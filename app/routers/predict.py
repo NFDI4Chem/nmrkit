@@ -1,10 +1,11 @@
 from fastapi import APIRouter, HTTPException, status, UploadFile, File, Form
 from app.schemas import HealthCheck
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from typing import Annotated, List, Literal, Optional, Union
 from enum import Enum
 import subprocess
 import json
+import re
 import tempfile
 import os
 import uuid
@@ -155,6 +156,25 @@ class NmrshiftOptions(BaseModel):
 # ============================================================================
 
 
+_COUNTS_LINE = re.compile(r"V[23]000\s*$")
+
+
+def restore_molfile_header(molfile: str) -> str:
+    """Put back header lines that whitespace trimming removed.
+
+    A molfile's first three lines (name, program, comment) are positional and
+    the name line is often empty. Clients that trim request strings drop it,
+    the counts line moves up, and nmr-cli returns no spectra without an error.
+    """
+    lines = molfile.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    for index, line in enumerate(lines[:4]):
+        if _COUNTS_LINE.search(line):
+            if index < 3:
+                return "\n".join([""] * (3 - index) + lines)
+            break
+    return molfile
+
+
 NMRDB_SUPPORTED_SPECTRA = {"proton", "carbon", "cosy", "hsqc", "hmbc"}
 NMRSHIFT_SUPPORTED_SPECTRA = {"proton", "carbon"}
 
@@ -166,6 +186,11 @@ class NmrdbPredictRequest(BaseModel):
     spectra: List[SpectraType] = Field(...,
                                        description="Spectra types", min_length=1)
     options: NmrdbOptions = Field(default_factory=NmrdbOptions)
+
+    @field_validator("structure")
+    @classmethod
+    def restore_header(cls, value: str) -> str:
+        return restore_molfile_header(value)
 
     @model_validator(mode="after")
     def validate_spectra(self):
@@ -186,6 +211,11 @@ class NmrshiftPredictRequest(BaseModel):
     spectra: List[SpectraType] = Field(...,
                                        description="Spectra types", min_length=1)
     options: NmrshiftOptions = Field(default_factory=NmrshiftOptions)
+
+    @field_validator("structure")
+    @classmethod
+    def restore_header(cls, value: str) -> str:
+        return restore_molfile_header(value)
 
     @model_validator(mode="after")
     def validate_spectra(self):
