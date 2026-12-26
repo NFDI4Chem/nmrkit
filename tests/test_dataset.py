@@ -68,7 +68,8 @@ import json, sys, uuid
 from pathlib import Path
 folder = Path(sys.argv[-1])
 name = lambda p: p.relative_to(folder.parent).as_posix()
-found = sorted([*folder.glob("*/acqus"), *folder.glob("jcamp/*")], reverse=True)[BROKEN:]
+one = [p for p in folder.glob("*/procpar") if "HSQC" not in p.read_text()]  # like nmr-cli, no 2D Varian
+found = sorted([*folder.glob("*/acqus"), *folder.glob("jcamp/*"), *folder.glob("jeol/*"), *one], reverse=True)[BROKEN:]
 print(json.dumps({"nmriumState": {"version": 1, "data": {
     "spectra": [{"id": str(uuid.uuid4()), "selector": {"files": [name(p)]},
                  "info": {"nucleus": "1H", "dimension": 1, "experiment": "1d"}} for p in found],
@@ -80,6 +81,10 @@ print(json.dumps({"nmriumState": {"version": 1, "data": {
 class FakeS3:
     """The S3 calls that sync uses."""
 
+    class exceptions:
+        class NoSuchKey(Exception):
+            pass
+
     def __init__(self):
         self.objects = {}
 
@@ -90,11 +95,14 @@ class FakeS3:
         yield {"Contents": [{"Key": k, "Size": len(v), "ETag": f'"{hashlib.md5(v).hexdigest()}"'}
                             for k, v in self.objects.items() if k.startswith(Prefix)]}
 
-    def put_object(self, Bucket, Key, Body):
-        self.objects[Key] = Body.read()
+    def put_object(self, Bucket, Key, Body, **condition):
+        self.objects[Key] = Body if isinstance(Body, bytes) else Body.read()
 
     def get_object(self, Bucket, Key):
-        return {"Body": io.BytesIO(self.objects[Key])}
+        if Key not in self.objects:
+            raise self.exceptions.NoSuchKey
+        body = self.objects[Key]
+        return {"Body": io.BytesIO(body), "ETag": f'"{hashlib.md5(body).hexdigest()}"'}
 
 
 class Case(unittest.TestCase):
@@ -226,9 +234,9 @@ class Case(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertEqual(sorted(p.name for p in out.iterdir()), ["1", "2"])
 
-    def test_unsupported_format_blocks(self):
+    def test_damaged_file_blocks(self):
         (self.src / "x.jdf").write_bytes(b"JEOL")
-        self.assertIn("not supported", self.add_and_run()[1])
+        self.assertIn("not a JEOL Delta file", self.add_and_run()[1])
 
     def test_repeatable(self):
         for n in ("10", "2"):
@@ -412,14 +420,17 @@ class Case(unittest.TestCase):
         bucket.objects.update(theirs)
         with mock.patch.object(storage, "connect", return_value=bucket):
             code, text = self.call("sync", "b", "--upload")
-            self.assertEqual((code, text.count("NOT UPLOADED: the bucket has 1 samples")), (1, 3), text)
-            self.assertEqual({t: bucket.objects[t] for t in tables}, theirs)
+            self.assertEqual(code, 0, text)
+            for t in tables:
+                self.assertIn(b"NOTHERS22", bucket.objects[t])
+                self.assertIn(sid.encode(), bucket.objects[t])
             self.assertIn(f"anonymised/{sid}/1/fid", bucket.objects)
-            bucket.objects.update({t: f"id,x\r\n{sid},old\r\n".encode() for t in tables})
+            bucket.objects.update({t: f"id,x\r\nNOTHERS22,1\r\n{sid},old\r\n".encode() for t in tables})
             self.assertEqual(self.call("sync", "b", "--upload")[0], 0)  # own rows can be updated
             self.correct(withhold="mixture")
             self.call("sync", "b", "--upload")
             self.assertNotIn(sid.encode(), bucket.objects["anonymised/index.csv"])  # and taken out
+            self.assertIn(b"NOTHERS22", bucket.objects["anonymised/index.csv"])
 
     def verify(self, reply):
         """Run verify against a stand-in for nmr-cli that prints the given reply."""
@@ -503,7 +514,7 @@ class Case(unittest.TestCase):
         sid, _, bag = self.bagged()
         code, text = self.bag("--all", "--force", broken=True)
         self.assertEqual(code, 1)
-        self.assertIn("2 of 3 spectra opened", text)
+        self.assertIn("did not open 1 of 3 experiments: jcamp/1.jdx", text)
         self.assertFalse(bag.exists())
         self.assertEqual(tool.read_csv(self.root / "standardised/index.csv"), [])
 

@@ -1,0 +1,218 @@
+"""Bring the samples of a repository into the dataset bucket, one at a time.
+
+Each sample gets an id, its original and anonymised folders are uploaded, and its rows are merged into the
+shared tables. Samples that the bucket's index already lists are skipped, so an import can be stopped and
+started again, and it needs disk space only for the samples it is working on. Only measured spectra are
+taken; a source has to mark samples with predicted or simulated ones.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures as futures
+import contextlib
+import io
+import json
+import multiprocessing
+import shutil
+import tempfile
+from pathlib import Path
+
+from app.modules.dataset import anonymise, registry
+from app.modules.dataset.common import Blocked, UsageError, load_rules
+from app.modules.dataset.sources import Sample, Source, load_source
+from app.modules.dataset.storage import connect, local_files, md5, remote_files
+from app.modules.dataset.tables import merge_table, read_table
+
+ORIGINAL, EVIDENCE, PUBLIC = "original/index.csv", "original/evidence.csv", "anonymised/index.csv"
+MERGE_EVERY = 100  # samples between two updates of the shared tables
+REDO = ("blocked", "held")
+
+
+def facts_of(sample: Sample) -> dict[str, str]:
+    return {"original_name": sample.title, "compound_name": sample.name or sample.title, "cas": sample.cas,
+            "smiles": sample.smiles, "inchi": sample.inchi, "inchikey": sample.inchikey, "formula": sample.formula,
+            "licence": sample.licence, "credit": sample.credit, "doi": sample.doi, "version": sample.version,
+            "extra_clues": sample.clues, "review": sample.review, "sharing": sample.sharing}
+
+
+def prepare(home: Path, source: str, sample: Sample, sid: str, rules_path: str) -> str:
+    """Give a fetched sample its id and build the anonymised copy, in a small dataset of its own. Runs in a process."""
+    left_out = json.loads((home / "left_out.json").read_text(encoding="utf-8"))
+    registry.register(home, home / "received", source, sample.path, facts_of(sample), stated=True, sid=sid, left_out=left_out)
+    shutil.rmtree(home / "received")
+    if sample.hold:
+        registry.update_row(home, sid, anonymised="held", note=sample.hold)
+        return f"{sid}  held: {sample.hold}"
+    return build(home, sid, rules_path)
+
+
+def build(home: Path, sid: str, rules_path: str) -> str:
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        anonymise.run(argparse.Namespace(root=str(home), ids=[sid], all=False, force=True, with_formula=False), load_rules(Path(rules_path)))
+    return "\n".join(said.getvalue().splitlines()[:-1])
+
+
+def upload(s3, bucket: str, home: Path, sid: str) -> None:
+    """Copy the sample's two folders. What an earlier build left in its anonymised folder is removed."""
+    folder = f"anonymised/{sid}/"
+    local = {k: p for k, p in local_files(home, "").items() if k.startswith((f"original/{sid}/", folder))}
+    for key, path in local.items():
+        with open(path, "rb") as f:
+            s3.put_object(Bucket=bucket, Key=key, Body=f)
+    there = {**remote_files(s3, bucket, f"original/{sid}/"), **remote_files(s3, bucket, folder)}
+    for key in [k for k in there if k.startswith(folder) and k not in local]:
+        s3.delete_object(Bucket=bucket, Key=key)
+    wrong = [k for k, p in local.items() if there.get(k) != (p.stat().st_size, md5(p))]
+    if wrong:
+        raise OSError(f"{len(wrong)} files did not arrive intact")
+
+
+class Import:
+    def __init__(self, a, s3) -> None:
+        self.root, self.bucket, self.rules, self.s3 = Path(a.root), a.bucket, str(a.rules), s3
+        self.pending = self.root / "pending"  # rows of uploaded samples that are not in the shared tables yet
+        self.pending.mkdir(parents=True, exist_ok=True)
+        self.counts: dict[str, int] = {}
+
+    def merge(self) -> None:
+        """Bring the rows of uploaded samples into the shared tables."""
+        files = sorted(self.pending.glob("N*.json"))
+        if not files:
+            return
+        tables = [json.loads(f.read_text(encoding="utf-8")) for f in files]
+        ids = {f.stem for f in files}
+        for key, columns in ((PUBLIC, anonymise.PUBLIC_COLUMNS), (EVIDENCE, registry.EVIDENCE_COLUMNS), (ORIGINAL, registry.INDEX_COLUMNS)):
+            merge_table(self.s3, self.bucket, key, [row for t in tables for row in t[key]], ids, columns)
+        for f in files:
+            f.unlink()
+        print(f"{len(ids)} samples written to the tables of {self.bucket}", flush=True)
+
+    def finish(self, home: Path, sid: str, said: str) -> None:
+        upload(self.s3, self.bucket, home, sid)
+        rows = {key: registry.read_csv(home / key) for key in (ORIGINAL, EVIDENCE, PUBLIC)}
+        waiting = self.pending / f"{sid}.tmp"
+        waiting.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+        waiting.rename(self.pending / f"{sid}.json")
+        state = rows[ORIGINAL][0]["anonymised"]
+        self.counts[state] = self.counts.get(state, 0) + 1
+        print(said, flush=True)
+
+    def all(self, tasks, start, workers: int) -> int:
+        """Run `start(processes, task)` for every task, a few at a time; a failed sample does not stop the others."""
+        failed = 0
+        context = multiprocessing.get_context("spawn")
+        with futures.ProcessPoolExecutor(workers, context) as processes, futures.ThreadPoolExecutor(workers * 2) as threads:
+            running: dict = {}
+            done = 0
+            tasks = iter(tasks)
+            more = True
+            while more or running:
+                while more and len(running) < workers * 2:
+                    task = next(tasks, None)
+                    if task is None:
+                        more = False
+                    else:
+                        running[threads.submit(start, processes, task)] = task
+                ready, _ = futures.wait(running, return_when=futures.FIRST_COMPLETED)
+                for job in ready:
+                    task = running.pop(job)
+                    if error := job.exception():
+                        failed += 1
+                        print(f"FAILED  {getattr(task, 'path', None) or task['id']}: {type(error).__name__}: {error}", flush=True)
+                    done += 1
+                    if done % MERGE_EVERY == 0:
+                        self.merge()
+        self.merge()
+        print(", ".join(f"{n} {state}" for state, n in sorted(self.counts.items())) + f"{', ' if self.counts else ''}{failed} failed")
+        return 1 if failed else 0
+
+
+def run_import(a, rules, s3=None, source: Source | None = None) -> int:
+    """Import what the bucket does not have yet."""
+    work = Import(a, s3 or connect())
+    source = source or load_source(a.source, a.cache)
+    work.merge()  # left from an interrupted run
+    rows, _, _ = read_table(work.s3, work.bucket, ORIGINAL)
+    known = {r["source_path"]: r for r in rows if r["source"] == source.name}
+    taken = {r["id"] for r in rows}
+
+    skipped: list[str] = []
+
+    def wanted():
+        count = 0
+        for sample in source.samples(set(known)):
+            if a.only and sample.path not in a.only:
+                continue
+            if sample.kind != "measured":
+                skipped.append(sample.path)
+                continue
+            old = known.get(sample.path)
+            if old:
+                if (old.get("version") or "") != sample.version:
+                    print(f"{old['id']}  CHANGED at the source since it was imported: {sample.path}")
+                continue
+            if a.limit and count >= a.limit:
+                return
+            count += 1
+            yield sample
+
+    def one(processes, sample: Sample) -> None:
+        sid = registry.new_id(taken)
+        with tempfile.TemporaryDirectory(prefix="import-", dir=work.root) as folder:
+            home = Path(folder)
+            (home / "received").mkdir()
+            try:
+                left_out = source.fetch(sample, home / "received")
+            except Blocked as e:
+                work.counts["without usable files"] = work.counts.get("without usable files", 0) + 1
+                print(f"SKIPPED  {sample.path}: {e}", flush=True)
+                return
+            (home / "left_out.json").write_text(json.dumps(left_out or []), encoding="utf-8")
+            said = processes.submit(prepare, home, source.name, sample, sid, work.rules).result()
+            work.finish(home, sid, said)
+
+    code = work.all(wanted(), one, a.workers)
+    if skipped:
+        print(f"{len(skipped)} left out because their spectra are not measured")
+    return code
+
+
+def rebuild(a, rules, s3=None) -> int:
+    """Build anonymised copies again from the originals in the bucket."""
+    work = Import(a, s3 or connect())
+    work.merge()
+    rows, _, _ = read_table(work.s3, work.bucket, ORIGINAL)
+    evidence, _, _ = read_table(work.s3, work.bucket, EVIDENCE)
+    unknown = set(a.ids) - {r["id"] for r in rows}
+    if unknown:
+        raise UsageError(f"unknown id: {', '.join(sorted(unknown))}")
+    if a.ids:
+        chosen = [r for r in rows if r["id"] in a.ids]
+    elif a.source:
+        chosen = [r for r in rows if r["source"] == a.source and (
+            r["anonymised"] in REDO if a.blocked else r["anonymised"] != "held" and r["rules_version"] != rules["version"])]
+    else:
+        raise UsageError("give ids, or --source")
+    corrections: dict[str, dict] = {}
+    for key in remote_files(work.s3, work.bucket, "original/_sources/"):
+        if key.endswith("/corrections.json"):
+            corrections |= json.loads(work.s3.get_object(Bucket=work.bucket, Key=key)["Body"].read())["samples"]
+
+    def one(processes, row: dict) -> None:
+        sid = row["id"]
+        with tempfile.TemporaryDirectory(prefix="rebuild-", dir=work.root) as folder:
+            home = Path(folder)
+            for key in remote_files(work.s3, work.bucket, f"original/{sid}/"):
+                (home / key).parent.mkdir(parents=True, exist_ok=True)
+                work.s3.download_file(work.bucket, key, str(home / key))
+            registry.write_csv(home / ORIGINAL, [row], registry.INDEX_COLUMNS)
+            registry.write_csv(home / EVIDENCE, [r for r in evidence if r["id"] == sid], registry.EVIDENCE_COLUMNS)
+            if sid in corrections:
+                fixes = home / "original" / "_sources" / row["source"] / "corrections.json"
+                fixes.parent.mkdir(parents=True)
+                fixes.write_text(json.dumps({"samples": {sid: corrections[sid]}}), encoding="utf-8")
+            work.finish(home, sid, processes.submit(build, home, sid, work.rules).result())
+
+    return work.all(chosen, one, a.workers)

@@ -1,6 +1,6 @@
 """NMRKit command line.
 
-Usage: python -m app.cli dataset {plan,register,add,run,check,verify,bag,validate,sync,list} --root ROOT ...
+Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,validate,sync,list} --root ROOT ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
@@ -12,7 +12,8 @@ import sys
 from pathlib import Path
 
 from app.modules import dataset
-from app.modules.dataset import anonymise, bags, grouping, reader, registry, storage
+from app.modules.dataset import anonymise, bags, grouping, importer, reader, registry, storage
+from app.modules.dataset.sources import SOURCES
 from app.modules.dataset.common import RULES, UsageError, load_rules
 
 
@@ -72,6 +73,24 @@ def add_dataset_commands(groups) -> None:
     register.add_argument("--config", required=True, type=Path)
     register.add_argument("--licence")
     register.set_defaults(func=grouping.register)
+
+    fetch = commands.add_parser("import", help="bring the samples of a repository into an S3 bucket",
+                                description=importer.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    fetch.add_argument("source", help=f"one of: {', '.join(sorted(SOURCES))}")
+    fetch.add_argument("--limit", type=int, help="stop after this many new samples")
+    fetch.add_argument("--only", nargs="+", metavar="PATH", help="only these samples, by their address at the source")
+    fetch.add_argument("--cache", type=Path, help="folder where the source may keep large downloads")
+    fetch.set_defaults(func=importer.run_import)
+
+    again = commands.add_parser("rebuild", help="build anonymised copies again from the originals in an S3 bucket")
+    again.add_argument("ids", nargs="*")
+    again.add_argument("--source", help="all samples of this source that other rules were used for")
+    again.add_argument("--blocked", action="store_true", help="with --source: the blocked and held samples instead")
+    again.set_defaults(func=importer.rebuild)
+
+    for command in (fetch, again):
+        command.add_argument("--bucket", required=True)
+        command.add_argument("--workers", type=int, default=4)
 
     show = commands.add_parser("list", help="show ids and the compounds behind them")
     show.set_defaults(func=registry.show)

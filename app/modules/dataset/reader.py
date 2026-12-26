@@ -9,7 +9,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
-from app.modules.dataset.common import UsageError
+from app.modules.dataset.common import UsageError, natural
 from app.modules.dataset.registry import pick, read_csv
 
 TIMEOUT_SECONDS = 600
@@ -24,8 +24,11 @@ def find_spectra(value) -> list | None:
     return next((s for s in map(find_spectra, value.values()) if s is not None), None)
 
 
-def expected_spectra(folder: Path) -> int:
-    return len(list(folder.glob("*/acqus"))) + len(list(folder.glob("jcamp/*.jdx")))
+def experiments_in(folder: Path) -> list[str]:
+    """The experiments of an anonymised copy: '1', '2', 'jcamp/1.jdx', 'jeol/1.jdf'."""
+    found = [p.parent for name in ("acqus", "procpar") for p in folder.glob(f"*/{name}")]
+    found += [*folder.glob("jcamp/*.jdx"), *folder.glob("jeol/*.jdf")]
+    return [p.as_posix() for p in sorted((p.relative_to(folder) for p in found), key=natural)]
 
 
 def reader_command() -> list[str]:
@@ -33,7 +36,7 @@ def reader_command() -> list[str]:
 
 
 def parse(folder: Path, command: list[str]) -> tuple[dict, list[str]]:
-    """The NMRium state of the folder, without the spectra's points, and why it is not complete."""
+    """The NMRium state of the folder, without the spectra's points, and the errors met."""
     try:
         result = subprocess.run([*command, "parse-spectra", "--dir-path", str(folder)],
                                 capture_output=True, timeout=TIMEOUT_SECONDS)
@@ -48,16 +51,17 @@ def parse(folder: Path, command: list[str]) -> tuple[dict, list[str]]:
         output = json.loads(result.stdout)
     except ValueError:
         return {}, ["nmr-cli gave no result"]
-    problems = [str(log.get("message", ""))[:200] for log in output.get("logs") or [] if log.get("levelLabel") in {"error", "fatal"}]
-    found, expected = len(find_spectra(output) or []), expected_spectra(folder)
-    if found < expected:
-        problems.append(f"{found} of {expected} spectra opened")
-    return output, problems
+    logs = output.get("logs") or []
+    return output, [str(log.get("message", ""))[:200] for log in logs if log.get("levelLabel") in {"error", "fatal"}]
 
 
 def read_problems(folder: Path, command: list[str]) -> list[str]:
     """Why nmr-cli cannot open everything in the folder; empty if it can."""
-    return parse(folder, command)[1]
+    output, problems = parse(folder, command)
+    found, expected = len(find_spectra(output) or []), len(experiments_in(folder))
+    if output and found < expected:
+        problems.append(f"{found} of {expected} spectra opened")
+    return problems
 
 
 def verify(a, rules) -> int:

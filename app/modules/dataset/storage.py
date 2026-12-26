@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import csv
 import hashlib
-import io
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from app.modules.dataset.common import UsageError, is_junk
 from app.modules.dataset.registry import read_csv
+from app.modules.dataset.tables import merge_table, read_table
 
 WORKERS = 16
 NOT_SYNCED = "metadata/"  # written by people in the dataset browser, only ever in the bucket
@@ -58,11 +57,25 @@ def local_files(root: Path, prefix: str) -> dict[str, Path]:
     return {k: v for k, v in files.items() if k.startswith(prefix)}
 
 
-def unknown_ids(s3, bucket: str, key: str, root: Path) -> set[str]:
-    """Samples in the bucket's table that this folder does not know. Withheld or blocked ones are known."""
-    text = s3.get_object(Bucket=bucket, Key=key)["Body"].read().decode("utf-8-sig")
-    known = {r["id"] for name in ("original/index.csv", key) for r in read_csv(root / name)}
-    return {r["id"] for r in csv.DictReader(io.StringIO(text, newline=""))} - known
+def own_ids(root: Path, key: str) -> set[str]:
+    """The samples whose rows of a shared table this folder decides on: those it lists, and those it took out."""
+    ids = {r["id"] for r in read_csv(root / key)}
+    if not key.startswith("original/"):
+        ids |= {r["id"] for r in read_csv(root / "original" / "index.csv") if r.get("anonymised") in {"blocked", "withheld"}}
+    return ids
+
+
+def same_rows(s3, bucket: str, key: str, root: Path) -> bool:
+    """Whether the bucket's table says the same about this folder's samples. Empty and missing columns are the same."""
+    def comparable(rows: list[dict]) -> list:
+        return sorted(sorted((k, v) for k, v in r.items() if v) for r in rows)
+    ids = own_ids(root, key)
+    return comparable([r for r in read_table(s3, bucket, key)[0] if r["id"] in ids]) == comparable(read_csv(root / key))
+
+
+def upload_table(s3, bucket: str, key: str, root: Path) -> None:
+    rows = read_csv(root / key)
+    merge_table(s3, bucket, key, rows, own_ids(root, key), list(rows[0]) if rows else ["id"])
 
 
 def sync(a, rules, s3=None) -> int:
@@ -75,6 +88,8 @@ def sync(a, rules, s3=None) -> int:
     def different(there: dict) -> list[str]:
         def differs(key: str) -> bool:
             path = local[key]
+            if key in SHARED_TABLES and key in there:
+                return not same_rows(s3, a.bucket, key, Path(a.root))
             return key not in there or there[key] != (path.stat().st_size, md5(path))
         return [k for k, d in zip(keys, pool.map(differs, keys)) if d]
 
@@ -86,15 +101,10 @@ def sync(a, rules, s3=None) -> int:
         there = remote_files(s3, a.bucket, a.only)
         todo = different(there)
         if a.upload and todo:
-            held = {}
-            for key in SHARED_TABLES & set(todo) & set(there):
-                if lost := unknown_ids(s3, a.bucket, key, Path(a.root)):
-                    held[key] = len(lost)
-            ready = [k for k in todo if k not in held]
-            list(pool.map(upload, ready))
-            print(f"uploaded {len(ready)}")
-            for key, count in sorted(held.items()):
-                print(f"{key}  NOT UPLOADED: the bucket has {count} samples that are not in the local index.csv")
+            list(pool.map(upload, [k for k in todo if k not in SHARED_TABLES]))
+            for key in sorted(SHARED_TABLES & set(todo)):  # last, so that a table never lists missing files
+                upload_table(s3, a.bucket, key, Path(a.root))
+            print(f"uploaded {len(todo)}")
             there = remote_files(s3, a.bucket, a.only)
             todo = different(there)
     extra = sorted(set(there) - set(local))

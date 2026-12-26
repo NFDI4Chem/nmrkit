@@ -21,13 +21,14 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
+from app.modules.dataset import varian
 from app.modules.dataset.anonymise import PUBLIC_COLUMNS
 from app.modules.dataset.common import Blocked, UsageError, files_of, manifest_of, natural, read_text, sha256, tree_digest
-from app.modules.dataset.reader import parse, reader_command
+from app.modules.dataset.reader import experiments_in, parse, reader_command
 from app.modules.dataset.registry import ID_RE, pick, read_csv, write_csv
 
 META = "nmrxiv-meta"
-BAG_COLUMNS = [*PUBLIC_COLUMNS, "files", "bytes", "anonymised_sha256", "manifest_sha256", "bag_version"]
+BAG_COLUMNS = [*PUBLIC_COLUMNS, "not_in_viewer", "files", "bytes", "anonymised_sha256", "manifest_sha256", "bag_version"]
 BAG_VERSION = "1-" + hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:8]
 BAGIT_TXT = "BagIt-Version: 1.0\nTag-File-Character-Encoding: UTF-8\n"
 TAG_FILES = ["bag-info.txt", "bagit.txt", "manifest-sha256.txt"]
@@ -63,9 +64,9 @@ def as_list(value) -> list:
 
 
 def experiment_of(path: str) -> str:
-    """The experiment a file belongs to: '<id>/1/pdata/1/1r' gives '<id>/1', a JCAMP file is its own."""
+    """The experiment a file belongs to: '<id>/1/pdata/1/1r' gives '<id>/1', a JCAMP or JEOL file is its own."""
     parts = PurePosixPath(path).parts
-    return "/".join(parts[:3] if parts[1] == "jcamp" else parts[:2])
+    return "/".join(parts[:3] if parts[1] in {"jcamp", "jeol"} else parts[:2])
 
 
 def payload_of(source: Path) -> list[Path]:
@@ -78,9 +79,37 @@ def payload_of(source: Path) -> list[Path]:
     return [f for f in files_of(source) if f.name not in real or (f.parent / real[f.name]).is_file()]
 
 
-def experiments_in(folder: Path) -> list[str]:
-    found = [p.parent for p in folder.glob("*/acqus")] + list(folder.glob("jcamp/*.jdx"))
-    return [p.relative_to(folder.parent).as_posix() for p in sorted(found, key=lambda p: natural(p.relative_to(folder)))]
+def varian_info(folder: Path) -> dict:
+    """What procpar says about an experiment, under the names nmr-cli uses."""
+    facts = varian.facts(read_text(folder / "procpar"))
+    nuclei = [n for n in facts["nuclei"].split("-") if n]
+    known = re.search(r"cosy|dept|hmbc|hmqc|hsqc|noesy|roesy|tocsy", facts["program"], re.I)
+    return {"nucleus": nuclei, "dimension": max(len(nuclei), 1), "pulseSequence": facts["program"], "solvent": facts["solvent"],
+            "experiment": known.group(0).lower() if known else "1d" if len(nuclei) < 2 else ""}
+
+
+def opened(nmrium: dict) -> dict[str, dict]:
+    """The info of the first spectrum of every experiment in the viewer file, by the path below data/."""
+    infos: dict[str, dict] = {}
+    for spectrum in nmrium["nmriumState"]["data"]["spectra"]:
+        infos.setdefault(experiment_of(spectrum["selector"]["files"][0]), spectrum["info"])
+    return infos
+
+
+def describe_experiments(sid: str, payload: Path, nmrium: dict) -> tuple[dict[str, dict], list[str]]:
+    """The info of every experiment, and the 2D Varian ones that NMRium cannot open. Any other gap is an error."""
+    seen, infos, closed, failed = opened(nmrium), {}, [], []
+    for name in experiments_in(payload):
+        path = f"{sid}/{name}"
+        extra = varian_info(payload / name) if (payload / name / "procpar").is_file() else {}
+        infos[path] = {**extra, **{k: v for k, v in seen.get(path, {}).items() if v not in (None, "")}}
+        if extra and "temperature" in infos[path]:
+            infos[path]["temperature"] = round(infos[path]["temperature"] + 273.15, 2)  # Varian gives Celsius
+        if path not in seen:
+            (closed if extra.get("dimension", 1) > 1 else failed).append(name)
+    if failed:
+        raise Blocked(f"nmr-cli did not open {len(failed)} of {len(infos)} experiments: {', '.join(failed[:5])}")
+    return infos, closed
 
 
 def tidy_nmrium(sid: str, output: dict) -> dict:
@@ -137,11 +166,8 @@ def dataset_entry(sid: str, path: str, info: dict) -> dict:
     }
 
 
-def bio_schema(sid: str, nmrium: dict) -> dict:
+def bio_schema(sid: str, infos: dict[str, dict]) -> dict:
     """nmrXiv's study description, without compound, people, DOI, citation and licence."""
-    infos: dict[str, dict] = {}
-    for spectrum in nmrium["nmriumState"]["data"]["spectra"]:
-        infos.setdefault(experiment_of(spectrum["selector"]["files"][0]), spectrum["info"])
     return {
         "@context": "https://schema.org",
         "@type": "Study",
@@ -174,7 +200,8 @@ def write_json(path: Path, value: dict) -> None:
     path.write_text(json.dumps(value, indent=1, ensure_ascii=False), encoding="utf-8")
 
 
-def build_bag(sid: str, source: Path, bag: Path, command: list[str]) -> None:
+def build_bag(sid: str, source: Path, bag: Path, command: list[str]) -> list[str]:
+    """Write the bag. Returns the experiments that the viewer file does not cover."""
     payload = bag / "data" / sid
     for f in payload_of(source):
         target = payload / f.relative_to(source)
@@ -184,9 +211,10 @@ def build_bag(sid: str, source: Path, bag: Path, command: list[str]) -> None:
     if problems:
         raise Blocked("; ".join(problems[:5]))
     nmrium = tidy_nmrium(sid, output)
+    infos, closed = describe_experiments(sid, payload, nmrium)
     (payload / META).mkdir()
     write_json(payload / META / f"{sid}.nmrium", nmrium)
-    write_json(payload / META / "bio-schema.json", bio_schema(sid, nmrium))
+    write_json(payload / META / "bio-schema.json", bio_schema(sid, infos))
 
     files = [p for p in payload.rglob("*") if p.is_file()]
     size = sum(p.stat().st_size for p in files)
@@ -196,6 +224,7 @@ def build_bag(sid: str, source: Path, bag: Path, command: list[str]) -> None:
         f"Bag-Size: {readable_size(size)}\nBagging-Date: {dt.date.today().isoformat()}\n", encoding="utf-8")
     write_manifest(bag / "manifest-sha256.txt", {p.relative_to(bag).as_posix(): sha256(p) for p in files})
     write_manifest(bag / "tagmanifest-sha256.txt", {name: sha256(bag / name) for name in TAG_FILES})
+    return closed
 
 
 def read_manifest(path: Path) -> dict[str, str]:
@@ -251,9 +280,8 @@ def description_problems(sid: str, bag: Path, source: Path) -> list[str]:
         return [f"{META} is missing or cannot be read"]
     if any(not (bag / "data" / p).is_file() for p in named):
         problems.append("the .nmrium names files that are not in the bag")
-    absent = [e for e in experiments_in(source) if e not in described]
-    if absent or len(described) != len(experiments_in(source)):
-        problems.append(f"{len(absent)} experiments are not described: {', '.join(absent[:5])}")
+    if described != [f"{sid}/{name}" for name in experiments_in(source)]:
+        problems.append("bio-schema.json does not describe the experiments in the bag")
     return problems
 
 
@@ -289,8 +317,9 @@ def bag(a, rules) -> int:
             return {**old, **row}, "current", []
         with tempfile.TemporaryDirectory(prefix=".building-", dir=home) as staging:
             out = Path(staging) / sid
+            closed: list[str] = []
             try:
-                build_bag(sid, source, out, command)
+                closed = build_bag(sid, source, out, command)
                 problems = bag_problems(sid, out, source)
             except Blocked as e:
                 problems = [str(e)]
@@ -302,7 +331,7 @@ def bag(a, rules) -> int:
                 return row, "", problems
             os.replace(out, final)
         files = [p for p in (final / "data").rglob("*") if p.is_file()]
-        return {**row, "files": str(len(files)), "bytes": str(sum(p.stat().st_size for p in files)), "anonymised_sha256": digest,
+        return {**row, "not_in_viewer": ";".join(closed), "files": str(len(files)), "bytes": str(sum(p.stat().st_size for p in files)), "anonymised_sha256": digest,
                 "manifest_sha256": sha256(final / "manifest-sha256.txt"), "bag_version": BAG_VERSION}, "built", []
 
     counts = {"built": 0, "current": 0, "failed": 0}
@@ -320,8 +349,11 @@ def bag(a, rules) -> int:
             if state:
                 done[row["id"]] = row
             save()
-            if state != "current":
-                print(f"{row['id']}  " + ("FAILED  " + "; ".join(problems) if problems else f"built  {row['files']} files"), flush=True)
+            if problems:
+                print(f"{row['id']}  FAILED  " + "; ".join(problems), flush=True)
+            elif state == "built":
+                note = f"  (NMRium cannot open {row['not_in_viewer']})" if row["not_in_viewer"] else ""
+                print(f"{row['id']}  built  {row['files']} files{note}", flush=True)
     print(f"{counts['built']} built, {counts['failed']} failed, {counts['current']} already up to date (bag version {BAG_VERSION})")
     return 1 if counts["failed"] else 0
 

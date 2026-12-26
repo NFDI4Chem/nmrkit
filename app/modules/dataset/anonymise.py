@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 
 from app.modules.dataset.bruker import build_bruker, clean_parameters, is_tuning_curve, parameter
+from app.modules.dataset import jeol, varian
 from app.modules.dataset.common import (
     CAS_RE,
     JCAMP_EXT,
@@ -33,11 +34,14 @@ from app.modules.dataset.jcamp import clean_jcamp
 from app.modules.dataset.registry import ID_RE, pick, read_csv, update_row, write_csv
 from app.modules.dataset.spectra import solvent_findings
 
-PUBLIC_COLUMNS = ["id", "experiments", "nuclei", "pulse_programs", "solvent", "proton_mhz", "formats"]
-NAMED_EXT = STRUCTURE_EXT | {".mnova", ".pdf", ".docx", ".pptx", ".jdx", ".dx", ".jcamp", ".zip", ".nmrium", ".rtf", ".txt"}
-# Pulse program names such as hmbcgp or hsqcedetgpsisp23: an experiment followed by Bruker's suffixes only.
-PULSE_NAME = re.compile(r"^(?:zg|zgpg|cosy|hsqc|hmqc|hmbc|noesy|roesy|tocsy|dipsi|mlev|dept|apt|inad)"
-                        r"(?:gp|et|ed|ph|pr|qf|qn|nd|lp|pl|si|sp|dc|dq|mf|pp|ig|fq|fh|\d)*$")
+PUBLIC_COLUMNS = ["id", "experiments", "nuclei", "pulse_programs", "solvent", "proton_mhz", "formats", "sharing"]
+NAMED_EXT = STRUCTURE_EXT | {".mnova", ".pdf", ".docx", ".pptx", ".jdx", ".dx", ".jcamp", ".zip", ".nmrium", ".rtf", ".txt", ".jdf", ".fid"}
+# Pulse program names such as hmbcgp, hsqcedetgpsisp23 or gHSQCAD: an experiment with the vendors' suffixes only.
+PULSE_NAME = re.compile(r"^g?(?:zg|zgpg|cosy|hsqc|hmqc|hmbc|noesy|roesy|tocsy|dipsi|mlev|dept|apt|inad)"
+                        r"(?:gp|ad|et|ed|ph|pr|qf|qn|nd|lp|pl|si|sp|dc|dq|mf|pp|ig|fq|fh|\d)*$")
+EXPERIMENT_WORD = re.compile(r"zg|hetero|presat|t1rho|esgp|cosy|hsqc|hmqc|hmbc|noesy|roesy|tocsy|dept|inad|nmr|1h|13c")
+# Files that say they hold no measured spectrum; the dataset takes measured ones only.
+NOT_MEASURED = re.compile(r"simulated|predicted|calculated", re.I)
 STRUCTURE_RE = re.compile(r"InChI=|V[23]000|M  END|\b[A-Z]{14}-[A-Z]{10}-[A-Z]\b|10\.\d{4,9}/")
 
 
@@ -99,6 +103,21 @@ def with_first_labels(root: Path, row: dict) -> dict:
     return {**row, "extra_clues": ";".join(p for p in parts if p)}
 
 
+def without_programs(names: set[str], programs: str) -> set[str]:
+    """The clues without those that only repeat a pulse program, as in titles that name the experiment.
+
+    A file called 'menthol_hsqc' gives the clue 'menthol' too, so a compound in a program's name is still found.
+    """
+    used = [norm(p) for p in programs.split(";")]
+    return {n for n in names if not (EXPERIMENT_WORD.search(n) and any(n in p for p in used))}
+
+
+def left_out(root: Path, sid: str) -> list[str]:
+    """Paths that the import marked as not for the anonymised copy, such as further exports of the same spectrum."""
+    path = root / "original" / sid / "source.json"
+    return json.loads(path.read_text(encoding="utf-8")).get("left_out", []) if path.is_file() else []
+
+
 def processed_data(exp: Path, rules: dict, excluded) -> set[str]:
     """Checksums of the processed spectra that build_bruker would keep."""
     return {sha256(p) for p in exp.glob("pdata/*/*") if p.name in rules["bruker_data_files"] and p.is_file()
@@ -106,7 +125,7 @@ def processed_data(exp: Path, rules: dict, excluded) -> set[str]:
 
 
 def build(sid: str, src: Path, dst: Path, work: Path, row: dict, rules: dict,
-          fix: dict | None = None) -> tuple[dict, dict, set[str], set[str]]:
+          fix: dict | None = None, skip: list[str] | None = None) -> tuple[dict, dict, set[str], set[str]]:
     fix = fix or {}
     notes: list[str] = []
     names: set[str] = set()
@@ -116,10 +135,9 @@ def build(sid: str, src: Path, dst: Path, work: Path, row: dict, rules: dict,
     findings: list[str] = []
     bruker_runs: set[str] = set()
     export_runs: list[tuple[str, set[str]]] = []
-    exclusions = Exclusions(fix)
+    exclusions = Exclusions({"exclude": [*fix.get("exclude", []), *(skip or [])]})
     mapping: dict[str, str] = {}
-    other: set[str] = set()
-    n_exp = n_jcamp = 0
+    n_exp = n_jcamp = n_jeol = 0
     data_names = set(rules["bruker_data_files"])
 
     for shown, tree in unpack(src, work, notes):
@@ -133,6 +151,9 @@ def build(sid: str, src: Path, dst: Path, work: Path, row: dict, rules: dict,
         # the clues above come from every file, also from those left out here
         files = [p for p in tree.rglob("*") if p.is_file() and not any(is_junk(x) for x in p.relative_to(tree).parts)
                  and not excluded(p)]
+        invented = {p for p in files if NOT_MEASURED.search(p.relative_to(tree).as_posix())}
+        mapping |= {shown + p.relative_to(tree).as_posix(): "not a measured spectrum, left out" for p in invented}
+        files = [p for p in files if p not in invented]
         for acqus in sorted((p for p in files if p.name == "acqus"), key=lambda p: natural(p.relative_to(tree))):
             exp = acqus.parent
             rel = shown + (exp.relative_to(tree).as_posix())
@@ -181,15 +202,37 @@ def build(sid: str, src: Path, dst: Path, work: Path, row: dict, rules: dict,
             if made:
                 export_runs.append((", ".join(made), set(re.findall(RUN_PATTERN, text))))
             mapping[shown + f.relative_to(tree).as_posix()] = ", ".join(made) or "no new spectrum in it, left out"
-        other |= {"JEOL .jdf" for p in files if p.suffix.lower() == ".jdf"}
-        other |= {"Varian/Agilent" for p in files if p.name == "procpar"}
+        for procpar in sorted((p for p in files if p.name == "procpar"), key=lambda p: natural(p.relative_to(tree))):
+            exp = procpar.parent
+            rel = shown + exp.relative_to(tree).as_posix()
+            fid = exp / "fid"
+            key = sha256(fid) if fid.is_file() and not excluded(fid) else ""
+            if key and key in seen:
+                mapping[rel] = "duplicate, left out"
+            elif key and varian.build_varian(exp, dst / str(n_exp + 1), rules, notes):
+                n_exp += 1
+                seen[key] = set()
+                mapping[rel] = str(n_exp)
+            else:
+                mapping[rel] = "no raw signal in it, left out"
+        for f in sorted((p for p in files if p.suffix.lower() == ".jdf"), key=lambda p: natural(p.relative_to(tree))):
+            rel = shown + f.relative_to(tree).as_posix()
+            blob = f.read_bytes()
+            key = hashlib.sha256(jeol.signal(blob)).hexdigest()
+            if key in seen:
+                mapping[rel] = "duplicate, left out"
+                continue
+            seen[key] = set()
+            n_jeol += 1
+            target = dst / "jeol" / f"{n_jeol}.jdf"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(jeol.clean_jdf(blob, rules, notes))
+            mapping[rel] = f"jeol/{n_jeol}.jdf"
 
     if exclusions.unused():
         raise Blocked(f"{exclusions.unused()} paths to exclude were not found")
-    if other:
-        raise Blocked(f"format not supported yet: {', '.join(sorted(other))}")
-    if not n_exp and not n_jcamp:
-        raise Blocked("no Bruker or JCAMP spectrum found")
+    if not n_exp and not n_jcamp and not n_jeol:
+        raise Blocked("no Bruker, Varian, JEOL or JCAMP spectrum found")
     for made, runs in export_runs:
         if runs and bruker_runs and not runs & bruker_runs:
             findings.append(f"{made} comes from another run than the Bruker data")
@@ -201,10 +244,10 @@ def build(sid: str, src: Path, dst: Path, work: Path, row: dict, rules: dict,
         report["corrections"] = fix
     if moved:
         report["reference_moved_ppm"] = moved
-    return report, describe(sid, dst, n_exp, n_jcamp), names, cas
+    return report, describe(sid, dst, n_exp, n_jcamp, n_jeol), names, cas
 
 
-def describe(sid: str, dst: Path, n_exp: int, n_jcamp: int) -> dict:
+def describe(sid: str, dst: Path, n_exp: int, n_jcamp: int, n_jeol: int = 0) -> dict:
     nuclei, programs, solvents, mhz = [], [], [], set()
     for acqus in sorted(dst.glob("*/acqus"), key=natural):
         text = read_text(acqus)
@@ -218,18 +261,37 @@ def describe(sid: str, dst: Path, n_exp: int, n_jcamp: int) -> dict:
             mhz.add(str(round(float(parameter(text, "BF1")) / ratio)))
         except (KeyError, ValueError):
             pass
+    vendor = [varian.facts(read_text(p)) for p in sorted(dst.glob("*/procpar"), key=natural)]
+    n_varian = len(vendor)
+    vendor += [jeol.facts(p.read_bytes()) for p in sorted(dst.glob("jeol/*.jdf"), key=natural)]
+    for facts in vendor:
+        nuclei.append(facts["nuclei"])
+        programs.append(facts["program"])
+        solvents.append(facts["solvent"])
+        mhz |= {facts["mhz"]} - {""}
     for f in sorted(dst.glob("jcamp/*.jdx"), key=natural):
         head = f.read_text(encoding="utf-8")[:4000]
         for key, target in ((".OBSERVE NUCLEUS", nuclei), (".SOLVENT NAME", solvents), (".PULSE SEQUENCE", programs)):
             m = re.search(rf"^##{re.escape(key)}= *\^?(.*)$", head, re.M)
-            if m and not n_exp:
+            if m and not n_exp and not n_jeol:
                 target.append(m.group(1))
 
     def join(values):
         return ";".join(dict.fromkeys(v for v in values if v))
-    formats = (["bruker"] if n_exp else []) + (["jcamp"] if n_jcamp else [])
-    return dict(zip(PUBLIC_COLUMNS, [sid, str(n_exp or n_jcamp), join(nuclei), join(programs), join(solvents),
+    formats = [name for name, count in (("bruker", n_exp - n_varian), ("varian", n_varian), ("jeol", n_jeol), ("jcamp", n_jcamp)) if count]
+    return dict(zip(PUBLIC_COLUMNS, [sid, str(n_exp + n_jeol or n_jcamp), join(nuclei), join(programs), join(solvents),
                                      join(sorted(mhz)), ";".join(formats)]))
+
+
+def values_only(text: str) -> str:
+    """The text without parameter names: those come from rules.json, but may look like a compound (ALPHA, DELTAX)."""
+    return re.sub(r"(?m)^##[^=\n]*=", "", text)
+
+
+def spectra_in(folder: Path) -> tuple[int, int, int]:
+    """How many numbered experiments, JCAMP and JEOL files a clean copy has."""
+    return (len(list(folder.glob("*/acqus"))) + len(list(folder.glob("*/procpar"))), len(list(folder.glob("jcamp/*.jdx"))),
+            len(list(folder.glob("jeol/*.jdf"))))
 
 
 def leak_check(dst: Path, rules: dict, names: set[str], cas: set[str]) -> list[str]:
@@ -261,7 +323,7 @@ def leak_check(dst: Path, rules: dict, names: set[str], cas: set[str]) -> list[s
             found.append(f"{where}: link")
             continue
         ok_place = re.fullmatch(r"\d+(/pdata/\d+)?/[^/]+", where) and path.name in data | params | lists
-        ok_place = ok_place or re.fullmatch(r"jcamp/\d+\.jdx", where)
+        ok_place = ok_place or re.fullmatch(r"jcamp/\d+\.jdx|jeol/\d+\.jdf|\d+/(?:fid|procpar)", where)
         if not ok_place:
             found.append(f"{where}: file that the rules do not allow")
             continue
@@ -271,18 +333,31 @@ def leak_check(dst: Path, rules: dict, names: set[str], cas: set[str]) -> list[s
                 if t in blob:
                     found.append(f"{where}: clue inside the signal data")
             continue
+        if path.suffix == ".jdf":
+            blob = path.read_bytes()
+            if jeol.clean_jdf(blob, rules, []) != blob:
+                found.append(f"{where}: content that the rules do not allow")
+            scan(jeol.text_of(blob), where)
+            signal = jeol.signal(blob).lower()
+            if any(t in signal for t in {n.encode() for n in long_names} | {c.encode() for c in cas_spellings}):
+                found.append(f"{where}: clue inside the signal data")
+            continue
         text = path.read_text(encoding="utf-8")
-        if path.name in params:
+        if path.name == "procpar":
+            if varian.clean_procpar(text, rules, []) != text:
+                found.append(f"{where}: line that the rules do not allow")
+            scan("\n".join(v for _, _, values in varian.parse_procpar(text) for v in values), where)
+        elif path.name in params:
             if clean_parameters(text, rules, []) != text:
                 found.append(f"{where}: line that the rules do not allow")
-            scan("\n".join(text.splitlines()[5:]), where)
+            scan(values_only("\n".join(text.splitlines()[5:])), where)
         elif path.name in lists:
             scan(text, where)
         else:
             if clean_jcamp(text, rules, []) != [text]:
                 found.append(f"{where}: line that the rules do not allow")
             lines = text.splitlines()
-            scan("\n".join(x for x in lines if x.startswith("##")), where)
+            scan(values_only("\n".join(x for x in lines if x.startswith("##"))), where)
             table = "\n".join(x for x in lines if not x.startswith("##")).lower()
             if any(n in table for n in long_names):
                 found.append(f"{where}: clue inside the number table")
@@ -292,7 +367,7 @@ def leak_check(dst: Path, rules: dict, names: set[str], cas: set[str]) -> list[s
 def run(a, rules) -> int:
     root = Path(a.root)
     public_index = root / "anonymised" / "index.csv"
-    clean = blocked = current = withheld = 0
+    clean = blocked = current = withheld = held = 0
     rows = read_csv(root / "original" / "index.csv")
     corrections = load_corrections(root, {r["id"] for r in rows}, rules)
     for row in pick(rows, a):
@@ -304,6 +379,9 @@ def run(a, rules) -> int:
         if "withhold" in fix:
             withhold(root, sid, fix, rules)
             withheld += 1
+            continue
+        if a.all and row["anonymised"] == "held":
+            held += 1  # there is a reason against a copy; name the id to build one anyway
             continue
         if final.is_dir() and row["anonymised"] == "clean" and row["rules_version"] == rules["version"] \
                 and (row.get("corrections") or "") == fingerprint(fix) and not a.force:
@@ -323,9 +401,12 @@ def run(a, rules) -> int:
             try:
                 if not src.is_dir():
                     raise Blocked("source folder not found")
-                report, public, names, cas = build(sid, src, out, Path(work), with_first_labels(root, row), rules, fix)
+                report, public, names, cas = build(sid, src, out, Path(work), with_first_labels(root, row), rules, fix,
+                                                   left_out(root, sid))
+                public["sharing"] = row.get("sharing") or ""
+                names = without_programs(names, public["pulse_programs"])
                 problems = leak_check(out, rules, names, cas)
-                if any(n in norm(" ".join(public.values())) for n in names):
+                if any(n in norm(public["pulse_programs"]) for n in names):  # the other columns have fixed words
                     problems.append("index row: name of the sample")
             except Blocked as e:
                 problems = [str(e)]
@@ -355,7 +436,7 @@ def run(a, rules) -> int:
             print(f"{sid}  clean    {public['experiments']} experiments" + (f"  ({'; '.join(report['notes'])})" if report["notes"] else ""))
         if report.get("findings"):
             print(f"{sid}  LOOK AT  " + "; ".join(report["findings"]))
-    print(f"{clean} clean, {blocked} blocked, {current} already up to date, {withheld} withheld (rules version {rules['version']})")
+    print(f"{clean} clean, {blocked} blocked, {current} already up to date, {withheld} withheld, {held} on hold (rules version {rules['version']})")
     return 1 if blocked else 0
 
 
@@ -397,6 +478,7 @@ def check(a, rules) -> int:
                     n, c = clues(tree, with_first_labels(root, row), rules)
                     names |= n
                     cas |= c
+            names = without_programs(names, describe(row["id"], folder, *spectra_in(folder))["pulse_programs"])
             problems = leak_check(folder, rules, names, cas)
             if tree_digest(manifest_of(folder)) != row["anonymised_sha256"]:
                 problems.append("files differ from those that were checked when it was built")

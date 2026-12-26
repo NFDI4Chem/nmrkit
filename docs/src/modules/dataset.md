@@ -22,6 +22,8 @@ python -m app.cli dataset bag    --all --root nmr-data
 | `run` | Builds `anonymised/<id>/`, checks it, and publishes it only if it is clean. Finished samples are skipped |
 | `check` | Searches published copies for leaks again |
 | `verify` | Opens published copies with **nmr-cli**, the reader behind NMRium, and counts the spectra |
+| `import` | Brings the samples of a repository into an S3 bucket |
+| `rebuild` | Builds anonymised copies again from the originals in a bucket |
 | `bag` | Packages the anonymised copies as BagIt bags in `standardised/`. Bags that are up to date are skipped |
 | `validate` | Checks the bags: checksums, completeness, and the same spectra as in `anonymised/` |
 | `sync` | Compares the folder with an S3 bucket. With `--upload` it uploads what differs. It never deletes |
@@ -123,12 +125,45 @@ Differences from nmrXiv's bags:
 One kind of file is left out: the imaginary part of a processed spectrum whose real part
 is missing. It shows nothing, and it keeps NMRium from opening the raw signal instead.
 
-A bag that `nmr-cli` cannot fully open is not published. The same input gives the same
+A bag that `nmr-cli` cannot fully open is not published. 2D Varian experiments are the one
+exception, because NMRium does not support them: they are in the bag and in
+`bio-schema.json`, but not in the `.nmrium` file. `not_in_viewer` in the index lists them.
+
+`sharing` is carried over to the index. The bag itself does not mention the licence.
+
+The same input gives the same
 bag, apart from `Bagging-Date`. With `--all`, bags of samples that are no longer in
 `anonymised/` are removed from the local folder.
 
 Do not edit a bag: that breaks its checksums. The dataset browser keeps what people add in
 `metadata/`, which `sync` ignores.
+
+## Importing from a repository
+
+```bash
+python -m app.cli dataset import nmrxiv --bucket my-bucket --root work --limit 20
+python -m app.cli dataset rebuild --source nmrxiv --bucket my-bucket --root work
+```
+
+`import` works against the bucket directly. For each sample it gives an id, builds the
+anonymised copy, uploads both folders and merges the rows into the shared tables. Samples
+that are already in the bucket's index are skipped, so it can be stopped and started again.
+`--root` is only a working folder. `rebuild` makes the anonymised copies again after the
+rules changed; `--blocked` takes the blocked and held samples instead.
+
+What the source says about a sample goes into `original/index.csv`: structure, `licence`
+word for word, `credit`, `doi` and the record's `version`. Two columns limit its use:
+
+- `sharing`: the anonymised copy may be used internally only, for example under a
+  no-derivatives licence. It is repeated in `anonymised/index.csv`.
+- `anonymised` is `held` when no copy may be made; `note` says why. `rebuild <id>` makes one anyway.
+
+| Source | Samples |
+|--------|---------|
+| `nmrxiv` | The BagIt archives of released samples in nmrXiv's public bucket, stored as they are |
+
+To add a source, write a class with `samples()` and `fetch()` in
+`app/modules/dataset/sources/` and name it in `SOURCES`. The base class explains both.
 
 ## Object storage
 
@@ -141,12 +176,10 @@ python -m app.cli dataset sync my-bucket --root nmr-data --upload
 `sync` compares size and MD5, and needs `boto3`. Files that exist only in the bucket are
 listed, and the exit code is then 1.
 
-`original/index.csv`, `original/evidence.csv` and `anonymised/index.csv` hold rows for
-every collection, and an upload replaces the whole file. `sync` therefore does not upload
-one of them when the bucket's copy lists samples that are not in
-the local `original/index.csv`. It cannot see
-that a row in the bucket is newer, so start from the latest tables, and let only one
-person or job upload at a time.
+The three `index.csv` files and `original/evidence.csv` hold rows for every collection.
+`sync` changes only the rows of the samples in the local copy of a table, and removes those
+of samples that were blocked or withheld. It cannot see that a row in the bucket is newer,
+so start from the latest tables.
 
 ## Where the ids are explained
 
@@ -187,8 +220,20 @@ Everything else is left out.
 7. The finished copy is checked again: every line must be allowed, and no known name, CAS
    number, run code or structure may remain. One hit blocks the sample.
 
-Bruker and JCAMP-DX are supported, also inside zip files. JEOL and Varian/Agilent samples
-are blocked with a message.
+Bruker, Varian/Agilent, JEOL Delta and JCAMP-DX are supported, also inside zip files, and zip
+files within those. In the copy they look like this:
+
+| Format | Files | What is rebuilt |
+|--------|-------|-----------------|
+| Bruker | `<n>/fid`, `<n>/acqus`, `<n>/pdata/...` | Parameter files, as above |
+| Varian/Agilent | `<n>/fid`, `<n>/procpar` | `procpar`, from the listed parameters. Processed data (`datdir`) is left out |
+| JEOL Delta | `jeol/<n>.jdf` | Header texts are blanked, parameters filtered, the text copy of all settings dropped. The signal is unchanged |
+| JCAMP-DX | `jcamp/<n>.jdx` | Everything but the listed fields |
+
+nmr-cli cannot open 2D Varian data yet, so `verify` reports those samples.
+
+Only measured spectra are wanted. Files whose path says simulated, predicted or calculated
+are left out.
 
 ## Reproducibility
 
