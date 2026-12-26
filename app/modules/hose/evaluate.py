@@ -1,0 +1,65 @@
+"""How good predictions from the lookup table are, and how often automatic matching agrees with people.
+
+Every prediction is made without any value of the same constitution, whatever its origin, so a compound is
+never predicted from its own spectrum, nor from that of a stereoisomer.
+"""
+
+from __future__ import annotations
+
+import random
+from collections import defaultdict
+from statistics import mean, median
+
+from app.modules.hose.codes import KINDS
+from app.modules.hose.table import NUCLEI, Table
+
+TESTED = 40_000  # signals of nmrshiftdb2 that are predicted
+AGREES = {"13C": 0.5, "1H": 0.05}  # ppm
+RELIABLE = 4
+
+
+def matching(by_author: list[dict], automatic: list[dict]) -> dict:
+    """Automatic matches against what the authors say, for signals of the same sample that have both."""
+    said = defaultdict(list)
+    for s in by_author:
+        said[s["compound_id"], s["sample_id"], s["nucleus"], s["atom"]].append(s["shift"])
+    result = {}
+    for nucleus in NUCLEI:
+        off = [min(abs(s["shift"] - x) for x in there) for s in automatic if s["nucleus"] == nucleus
+               and (there := said.get((s["compound_id"], s["sample_id"], nucleus, s["atom"])))]
+        if off:
+            result[nucleus] = {"compared": len(off), "agree": round(mean(x <= AGREES[nucleus] for x in off), 3),
+                               "within": AGREES[nucleus], "median_difference": round(median(off), 3)}
+    return result
+
+
+def quality(table: Table, tested: list[tuple], nucleus: str, kinds: tuple[str, ...]) -> dict:
+    found = [(p, ppm) for _, skeleton, codes, n, ppm in tested if n == nucleus
+             if (p := table.predict(nucleus, codes, without=skeleton, kinds=kinds))]
+    asked = sum(x[3] == nucleus for x in tested)
+    if not found:
+        return {"signals": asked, "predicted": 0.0}
+    off = [abs(p.shift - ppm) for p, ppm in found]
+    good = [o for o, (p, _) in zip(off, found) if p.spheres >= RELIABLE]
+    return {"signals": asked, "predicted": round(len(found) / asked, 4), "mean_error": round(mean(off), 3),
+            "median_error": round(median(off), 3), "with_4_spheres": round(len(good) / asked, 3),
+            "mean_error_with_4_spheres": round(mean(good), 3) if good else None}
+
+
+def predictions(tables: dict[str, Table], reference: list[tuple], own: list[tuple]) -> list[dict]:
+    """The errors of each table, on assigned signals of nmrshiftdb2 and on those the dataset's authors assigned."""
+    tests = {"nmrshiftdb2": random.Random(0).sample(reference, min(TESTED, len(reference))), "dataset, assigned by authors": own}
+    return [{"tested_on": test, "table": name, "nucleus": nucleus, "codes": label, **quality(table, signals, nucleus, kinds)}
+            for test, signals in tests.items() if signals for name, table in tables.items() for nucleus in NUCLEI
+            for label, kinds in (("3D and 2D", KINDS), ("2D", ("2D",)))]
+
+
+def show(summary: dict) -> None:
+    for name, count in summary["signals"].items():
+        print(f"{count:8} signals: {name}")
+    for nucleus, m in summary["matching_against_authors"].items():
+        print(f"automatic matching, {nucleus}: {m['agree']:.0%} of {m['compared']} signals within {m['within']} ppm of the author's")
+    for r in summary["prediction"]:
+        if r["predicted"]:
+            print(f"{r['tested_on']:30} table {r['table']:12} {r['nucleus']:4} {r['codes']:10} mean error {r['mean_error']:.2f}, "
+                  f"median {r['median_error']:.2f} ppm; {r['with_4_spheres']:.0%} with at least 4 spheres")

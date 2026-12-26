@@ -2,7 +2,7 @@ from typing import List, Annotated, Union
 from app.core.config import LWREG_CONFIG
 from fastapi import APIRouter, HTTPException, Body, Query, status
 from lwreg.utils import (
-    initdb,
+    _initdb,  # initdb asks for confirmation on the terminal, which a server does not have
     bulk_register,
     query,
     retrieve,
@@ -85,7 +85,7 @@ async def initialise_database(
     ### Returns
     `true` if initialization was successful, `null` if confirm was `false`.
     """
-    return initdb(config=LWREG_CONFIG, confirm=confirm)
+    return _initdb(config=LWREG_CONFIG, confirm=True) if confirm else None
 
 
 @router.post(

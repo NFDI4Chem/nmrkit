@@ -1,12 +1,14 @@
 """NMRKit command line.
 
 Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,list,compounds,quickcheck} --root ROOT ...
+       python -m app.cli hose {build,predict} ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
 """
 
 import argparse
+import importlib
 import os
 import sys
 from pathlib import Path
@@ -26,6 +28,19 @@ def run_quickcheck(a, rules) -> int:
     except ImportError as e:
         raise UsageError(f"quickcheck needs RDKit, jpype1 and pystow: {e}") from e
     return quickcheck(a, rules)
+
+
+HOSE_HELP = "Results go to hose/ in the bucket: compounds.csv, shifts.csv.gz, corpus.sqlt.gz and summary.json. See docs/src/modules/hose.md."
+
+
+def run_hose(name: str):
+    def run(a, rules) -> int:
+        try:
+            module = importlib.import_module(f"app.modules.hose.{name}")  # only these commands need RDKit, Java and lwreg
+        except ImportError as e:
+            raise UsageError(f"hose {name} needs RDKit, numpy, jpype1 and pystow: {e}") from e
+        return getattr(module, name)(a, rules)
+    return run
 
 
 def add_dataset_commands(groups) -> None:
@@ -147,9 +162,33 @@ def add_dataset_commands(groups) -> None:
     table.set_defaults(func=compounds.run, rules=RULES)
 
 
+def add_hose_commands(groups) -> None:
+    group = groups.add_parser("hose", help="HOSE codes of the dataset's compounds, and shifts predicted from them")
+    commands = group.add_subparsers(dest="command", required=True)
+
+    build = commands.add_parser("build", help="register the compounds, and build the table from HOSE code to measured shifts",
+                                description=HOSE_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    build.add_argument("--bucket", required=True)
+    build.add_argument("--root", required=True, help="folder for the results and for what a second run can use again")
+    build.add_argument("--upload", action="store_true", help="store the results in hose/ in the bucket")
+    build.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    build.add_argument("--nmrshiftdb2", type=Path, metavar="FILE", help="nmrshiftdb2withsignals.sd; downloaded if not given")
+    build.add_argument("--without-nmrshiftdb2", action="store_true", help="use the dataset's own spectra only")
+    build.set_defaults(func=run_hose("build"), rules=RULES)
+
+    predict = commands.add_parser("predict", help="predict the 13C and 1H shifts of a structure")
+    predict.add_argument("smiles")
+    predict.add_argument("--database", required=True, help="corpus.sqlt, written by hose build")
+    predict.add_argument("--table", choices=("all", "dataset", "nmrshiftdb2"), default="all", help="the shifts to predict from")
+    predict.add_argument("--json", action="store_true")
+    predict.set_defaults(func=run_hose("predict"), rules=RULES)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
-    add_dataset_commands(parser.add_subparsers(dest="group", required=True))
+    groups = parser.add_subparsers(dest="group", required=True)
+    add_dataset_commands(groups)
+    add_hose_commands(groups)
     a = parser.parse_args(argv)
     if a.command == "add" and len(a.folders) > 1 and (a.name or a.cas or a.source_path or a.clues):
         parser.error("--name, --cas, --clues and --source-path need exactly one folder")
