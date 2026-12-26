@@ -122,7 +122,8 @@ standardised/<id>/
 
 - **nmrXiv samples** keep the bag nmrXiv published, unchanged.
 - **Facts** come from the source. What the source does not say, such as an author or a DOI,
-  is left out, never guessed.
+  is left out, never guessed. A structure that the source does not give is taken from
+  `original/compounds.csv`, where it was found by CAS number.
 - **Peaks** are picked by `nmr-cli` the way nmrXiv does it: `ranges` in 1D and `zones` in 2D
   spectra. They are automatic, not reviewed, and small signals can be missing. `logs` in the
   `.nmrium` file names each spectrum they were picked for. Integrals come from the original files.
@@ -148,6 +149,9 @@ For data that was never published, state author and licence in `standardised/col
 open, mainly 2D Varian data. If NMRium does not open a JCAMP file, a simpler copy with the same
 points is put beside it (`-readable-1.jdx`). A processed spectrum is left out when its parameter
 files or its real part are missing, because it keeps NMRium from opening the raw signal.
+
+`doubtful_phase` lists 1H spectra for which only the raw signal exists and the automatic phase
+correction left much signal below zero. Do not rely on their peaks.
 
 The previews need a browser and a page that shows NMRium. `BASE_NMRIUM_URL` is the address of
 that page, and `SNAPSHOT_BROWSER=chromium` uses Chromium instead of Firefox.

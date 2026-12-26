@@ -554,6 +554,19 @@ class Case(unittest.TestCase):
         self.assertEqual(bags.numbers(["a/10", "a/11", "a/x.jdx"]), [10, 11, 12])
         self.assertEqual(bags.numbers(["a/1", "b/1"]), [1, 2])
 
+    def test_water_suppression_is_a_proton_spectrum(self):
+        for program, dimension, name in (("noesypr1d", 1, "1h"), ("tnnoesy", 1, "1h"), ("NOESY1D", 1, "noesy"), ("noesygpph", 2, "noesy"),
+                                         ("selnogp", 1, "1h"), ("deptsp135", 1, "dept")):
+            info = bags.named({"nucleus": ["1H"], "dimension": dimension, "pulseSequence": program, "solvent": ""})
+            self.assertEqual(bags.short_name(info), name)
+
+    def test_structure_comes_from_the_compound_table(self):
+        rows = [{"id": "A", "smiles": ""}, {"id": "B", "smiles": ""}, {"id": "C", "smiles": "C"}]
+        table = [{"compound_id": "1", "formula": "C2H6", "smiles": "CC", "inchi": "i", "inchikey": "k"}]
+        links = [{"compound_id": "1", "sample_id": i, "compounds_in_sample": n} for i, n in (("A", "1"), ("B", "2"), ("C", "1"))]
+        bags.add_structures(rows, table, links)
+        self.assertEqual([r["smiles"] for r in rows], ["CC", "", "C"])  # a mixture and a stated structure are left
+
     def test_published_facts_of_chemotion(self):
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / "data").mkdir()

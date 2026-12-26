@@ -40,7 +40,8 @@ from app.modules.dataset.registry import pick, read_csv, write_csv
 
 META = "nmrxiv-meta"
 COLLECTIONS = "standardised/collections.json"
-BAG_COLUMNS = [*PUBLIC_COLUMNS, "not_in_viewer", "files", "bytes", "made_from", "manifest_sha256", "bag_version"]
+COMPOUNDS, COMPOUND_SAMPLES = "original/compounds.csv", "original/compound-samples.csv"
+BAG_COLUMNS = [*PUBLIC_COLUMNS, "not_in_viewer", "doubtful_phase", "files", "bytes", "made_from", "manifest_sha256", "bag_version"]
 WITHOUT_BAG = {"held", "withheld"}  # no clear licence, or the label is known to be wrong
 BAG_VERSION = "3"  # raise it when the bag of an unchanged sample would come out differently
 AGENT = "nmrkit dataset bag"
@@ -75,6 +76,7 @@ VARIABLES = [
 FILES = re.compile(r"[/\\\x00-\x1f]")  # not in the name of a folder
 TAKEN = re.compile(r"\d+$|jcamp/|jeol/")  # where an experiment of the original went in the anonymised copy
 EXPERIMENT = re.compile(r"cosy|dept|hmbc|hmqc|hsqc|noesy|roesy|tocsy|inadequate|jres", re.I)
+ONE_D = re.compile(r"noesy\w*pr|tnnoesy|presat", re.I)  # noesypr1d is a 1H spectrum without the water signal
 MAX_NAME = 120  # letters in the name of a folder
 
 
@@ -138,6 +140,8 @@ def jeol_info(path: Path) -> dict:
 def named(info: dict) -> dict:
     """With the name of the experiment, as far as the pulse program tells it."""
     known = EXPERIMENT.search(info["pulseSequence"])
+    if known and info["dimension"] < 2 and ONE_D.search(info["pulseSequence"]):
+        known = None
     return {**info, "experiment": known.group(0).lower() if known else "1d" if info["dimension"] < 2 else ""}
 
 
@@ -322,8 +326,11 @@ def add_readable(payload: Path, closed: list[str], rules: dict) -> bool:
 
 
 def build_bag(row: dict, home: Path, bag: Path, command: list[str], rules: dict, fix: dict | None = None,
-              collection: dict | None = None) -> list[str]:
-    """Write the bag of the sample in original/<id>/. Returns the experiments that NMRium does not open."""
+              collection: dict | None = None) -> tuple[list[str], list[str]]:
+    """Write the bag of the sample in original/<id>/.
+
+    Returns the experiments that NMRium does not open, and those whose automatic phase correction looks wrong.
+    """
     fix = fix or {}
     study = publication.study_of(row, home / "files", collection)
     payload = bag / "data" / folder_name(study["name"])
@@ -358,6 +365,8 @@ def build_bag(row: dict, home: Path, bag: Path, command: list[str], rules: dict,
         info = {**info, **{k: v for k, v in seen.get(name, {}).items() if v not in (None, "")}}
         if (payload / name / "procpar").is_file() and "temperature" in info:
             info["temperature"] = round(info["temperature"] + 273.15, 2)  # Varian gives Celsius
+        if info.get("dimension") == 1 and ONE_D.search(str(info.get("pulseSequence") or "")):
+            info["experiment"] = "1d"  # nmr-cli goes by the first letters of the pulse program
         datasets.append(dataset_entry(study, name, origin, info))
     meta = payload / META
     (meta / "images").mkdir(parents=True)
@@ -368,7 +377,9 @@ def build_bag(row: dict, home: Path, bag: Path, command: list[str], rules: dict,
     write_json(meta / "bio-schema.json", publication.bio_schema(study, datasets))
     (meta / "CITATION.cff").write_text(publication.citation_cff(study), encoding="utf-8")
     seal(bag)
-    return [name for name, _, _ in experiments if name not in seen]
+    doubtful = {log["meta"]["id"] for log in nmrium.get("logs") or [] if log.get("message", "").startswith("Phase is doubtful")}
+    return [name for name, _, _ in experiments if name not in seen], [
+        PurePosixPath(s["selector"]["files"][0]).parts[1] for s in nmrium["nmriumState"]["data"]["spectra"] if s["id"] in doubtful]
 
 
 def unpack_published(home: Path, bag: Path) -> list[str]:
@@ -386,6 +397,16 @@ def unpack_published(home: Path, bag: Path) -> list[str]:
     files = [f for s in json.loads(read_text(viewer))["nmriumState"]["data"]["spectra"] for f in s["selector"]["files"]]
     described = [part["description"] for part in json.loads(read_text(schema)).get("hasPart") or [] if part and part.get("description")]
     return [d for d in described if not any(f"/{d}/" in f or f.endswith(f"/{d}") for f in files)]
+
+
+def add_structures(rows: list[dict], compounds: list[dict], links: list[dict]) -> None:
+    """Give samples that only state a CAS number the structure that the compound table has for it."""
+    known = {c["compound_id"]: c for c in compounds}
+    sole = {link["sample_id"]: known[link["compound_id"]] for link in links
+            if link["compounds_in_sample"] == "1" and link["compound_id"] in known}
+    for row in rows:
+        if not row.get("smiles") and row["id"] in sole:
+            row.update({k: sole[row["id"]][k] for k in ("formula", "smiles", "inchi", "inchikey")})
 
 
 def fingerprint(row: dict, fix: dict, collection: dict) -> str:
@@ -407,12 +428,12 @@ def make_bag(root: Path, row: dict, public: dict, fix: dict, collection: dict, c
     top, sid = root / "standardised", row["id"]
     top.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".building-", dir=top) as staging:
-        out, home, closed = Path(staging) / sid, root / "original" / sid, []
+        out, home, closed, doubtful = Path(staging) / sid, root / "original" / sid, [], []
         try:
             if row["source"] == "nmrxiv":
                 closed = unpack_published(home, out)
             else:
-                closed = build_bag(row, home, out, command, rules, fix, collection)
+                closed, doubtful = build_bag(row, home, out, command, rules, fix, collection)
             problems = bag_problems(out)
         except Blocked as e:
             problems = [str(e)]
@@ -425,7 +446,8 @@ def make_bag(root: Path, row: dict, public: dict, fix: dict, collection: dict, c
         os.replace(out, top / sid)
     files = [p for p in (top / sid / "data").rglob("*") if p.is_file()]
     return {**{k: public.get(k, "") for k in PUBLIC_COLUMNS}, "id": sid, "sharing": row.get("sharing") or "",
-            "not_in_viewer": ";".join(closed), "files": str(len(files)), "bytes": str(sum(p.stat().st_size for p in files)),
+            "not_in_viewer": ";".join(closed), "doubtful_phase": ";".join(doubtful),
+            "files": str(len(files)), "bytes": str(sum(p.stat().st_size for p in files)),
             "made_from": fingerprint(row, fix, collection), "manifest_sha256": sha256(top / sid / "manifest-sha256.txt"),
             "bag_version": BAG_VERSION}, []
 
@@ -497,6 +519,7 @@ def bag(a, rules) -> int:
     root = Path(a.root)
     everything = samples(root)
     rows, command = pick(everything, a), reader_command()
+    add_structures(everything, read_csv(root / COMPOUNDS), read_csv(root / COMPOUND_SAMPLES))
     fixes = load_corrections(root, {r["id"] for r in read_csv(root / "original" / "index.csv")}, rules)
     stated = json.loads(read_text(root / COLLECTIONS)) if (root / COLLECTIONS).is_file() else {}
     public = {r["id"]: r for r in read_csv(root / "anonymised" / "index.csv")}

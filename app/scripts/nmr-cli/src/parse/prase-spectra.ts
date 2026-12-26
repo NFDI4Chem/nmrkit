@@ -12,7 +12,9 @@ import { FileOptionsArgs } from '../index.js'
 import { isSpectrum2D } from './data/data2d/isSpectrum2D.js'
 import { initiateDatum2D } from './data/data2d/initiateDatum2D.js'
 import { initiateDatum1D } from './data/data1D/initiateDatum1D.js'
+import { correctStripShift } from './data/data2d/correctStripShift.js'
 import { detectZones } from './data/data2d/detectZones.js'
+import { isPhaseDoubtful } from './data/data1D/isPhaseDoubtful.js'
 import { detectRanges } from './data/data1D/detectRanges.js'
 import { Filters1DManager, Filters2DManager } from 'nmr-processing'
 import { type ArgumentsCamelCase } from 'yargs'
@@ -53,14 +55,16 @@ async function launchBrowser() {
 }
 
 /**
- * The spectrum without what the picture does not show. The imaginary quadrants of
- * a 2D spectrum are three quarters of its data and slow the page down.
+ * The spectrum as the picture needs it. Its filters are applied already; the page
+ * would apply them again and turn the phase twice. The imaginary quadrants of a
+ * 2D spectrum are three quarters of its data, slow the page down and are not shown.
  */
 function toDraw(spectrum: any) {
   const { data, info } = spectrum
-  if (info?.dimension !== 2 || info.isFid || !data?.rr) return { ...spectrum }
+  const drawn = { ...spectrum, filters: [] }
+  if (info?.dimension !== 2 || info.isFid || !data?.rr) return drawn
 
-  return { ...spectrum, data: { rr: data.rr } }
+  return { ...drawn, data: { rr: data.rr } }
 }
 
 async function captureSpectraViewAsBase64(
@@ -155,6 +159,7 @@ function processSpectra(
 
     if (autoProcessing) {
       try {
+        if (isSpectrum2D(spectrum)) correctStripShift(spectrum)
         isSpectrum2D(spectrum)
           ? Filters2DManager.reapplyFilters(spectrum)
           : Filters1DManager.reapplyFilters(spectrum)
@@ -162,6 +167,12 @@ function processSpectra(
           { id: inputSpectrum.id, stage: 'processing' },
           `Processed spectrum: ${inputSpectrum.id}`
         )
+        if (!isSpectrum2D(spectrum) && isPhaseDoubtful(spectrum)) {
+          logger.warn(
+            { id: inputSpectrum.id, stage: 'processing' },
+            `Phase is doubtful for spectrum: ${inputSpectrum.id}`
+          )
+        }
       } catch (e) {
         logger.error(
           { id: inputSpectrum.id, stage: 'processing', details: toMessage(e) },
