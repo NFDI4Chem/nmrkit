@@ -129,8 +129,16 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
 
 - **Compounds** lists each compound with its samples underneath. It needs
   `original/compounds.csv` and `original/compound-samples.csv`.
-- Compound names, formulas and structures are hidden until you tick **Show compound names**;
-  until then compounds appear by their id. They come from `original/`.
+- **Search by structure** takes a drawing, a SMILES or a SMARTS and finds compounds that contain
+  it, are similar to it, are exactly it, or are a stereoisomer of it. The index is built in
+  memory from `original/compounds.csv` at the first search, so it needs no database. The text
+  search covers names, CAS numbers and formulas.
+- **To check** marks compounds whose SMILES and InChI do not agree, from the column `review`.
+  Structure searches follow the InChI for them.
+- **About this sample** shows the compound, authors, licence, DOI and publications recorded in
+  the bag. **Download bag** gives the bag as one zip file, which nmrXiv's own viewer opens too.
+- Untick **Show compound names** to look at spectra without knowing the compound. Your browser
+  remembers the choice.
 - Metadata is saved in `metadata/<id>.json`, next to `original/` and `standardised/`, because
   it can name the compound. Training jobs must not read it. Bags are never changed.
 - Each save keeps the earlier versions in `history`. If someone else saved the sample since

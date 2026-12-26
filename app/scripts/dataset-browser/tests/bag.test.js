@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { loadBagMetadata } from '@viewer/bag/metadata.js';
 import { validateBag } from '@viewer/bag/validate.js';
 import { prepareLocalNmriumFiles } from '@viewer/nmrium/loadLocal.js';
-import { experimentPath, experimentsOf, hasBoth, onlyExperiment, onlyStored, remoteBag, withoutRaw } from '../src/bag.js';
+import { experimentPath, experimentsOf, hasBoth, onlyExperiment, onlyStored, remoteBag, webLink, withoutPictures, withoutRaw } from '../src/bag.js';
 
 const id = 'N2345678A';
 const bagWith = (contents, fetched = []) =>
@@ -64,8 +64,8 @@ describe('experiments', () => {
         expect(experimentsOf(bag, datasets).map((e) => [e.title, e.path, e.place])).toEqual([
             ['1H-13C HSQC', `${id}/1`, '1'],
             ['13C', `${id}/2`, '2'],
-            ['export', `${id}/jcamp/1.jdx`, 'jcamp/1.jdx'],
-            ['gone', null, `${id}/99`],
+            ['Spectrum', `${id}/jcamp/1.jdx`, 'jcamp/1.jdx'],
+            ['Spectrum', null, `${id}/99`],
         ]);
     });
 
@@ -143,4 +143,15 @@ describe('remote files', () => {
         expect(state.data.spectra).toHaveLength(1);
         expect(state.data.spectra[0].info.nucleus).toBe('1H');
     });
+});
+
+it('follows only links to web pages', () => {
+    expect(webLink('https://nmrxiv.org/S1')).toBe('https://nmrxiv.org/S1');
+    expect(webLink('javascript:alert(1)')).toBeNull();
+    expect(webLink(undefined)).toBeNull();
+});
+
+it('leaves out preview pictures', () => {
+    const bag = bagWith({ [`data/${id}/nmrxiv-meta/images/1.png`]: 'a', [`data/${id}/nmrxiv-meta/bio-schema.json`]: '{}' });
+    expect(paths(withoutPictures(bag))).toEqual([`data/${id}/nmrxiv-meta/bio-schema.json`]);
 });

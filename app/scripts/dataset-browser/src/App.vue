@@ -33,6 +33,7 @@
                     :key="sample.id"
                     :sample="sample"
                     :compound="shownAnswers?.samples[sample.id] ?? null"
+                    :show-names="showNames"
                     :relatives="relatives"
                     @dirty="dirty = $event"
                     @saved="sample.described = true"
@@ -56,7 +57,7 @@ import { groupByCompound } from './filters.js';
 const samples = ref([]);
 const links = shallowRef([]);
 const answers = shallowRef(null);
-const showNames = ref(false);
+const showNames = ref(localStorage.getItem('hide-names') !== 'yes');
 const selected = ref(null);
 const dirty = ref(false);
 const loading = ref(true);
@@ -92,6 +93,7 @@ async function load() {
     try {
         [samples.value, links.value] = await Promise.all([loadSamples(), loadGroups()]);
         selected.value = idInAddress();
+        void loadNames();
     } catch (e) {
         error.value = e.message;
     } finally {
@@ -119,17 +121,19 @@ function onAddress() {
     selected.value = id;
 }
 
-async function toggleNames(event) {
-    const box = event.target;
-    showNames.value = box.checked;
-    if (!box.checked || answers.value) {
+function toggleNames(event) {
+    showNames.value = event.target.checked;
+    localStorage.setItem('hide-names', showNames.value ? 'no' : 'yes');
+    void loadNames();
+}
+
+async function loadNames() {
+    if (!showNames.value || answers.value) {
         return;
     }
     try {
         answers.value = await loadAnswers();
     } catch (e) {
-        showNames.value = false;
-        box.checked = false;
         error.value = e.message;
     }
 }

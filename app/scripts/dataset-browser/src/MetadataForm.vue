@@ -1,8 +1,8 @@
 <template>
-    <form class="h-fit space-y-4 rounded-lg border border-gray-200 bg-white p-4 xl:sticky xl:top-4" @submit.prevent="save">
+    <form class="h-fit space-y-4 rounded-lg border border-gray-200 bg-white p-4" @submit.prevent="save">
         <div>
-            <h3 class="text-base font-bold">Metadata</h3>
-            <p class="mt-1 text-xs text-gray-500">Kept apart from the training data, so you can name the compound here.</p>
+            <h3 class="text-base font-bold">Added metadata</h3>
+            <p class="mt-1 text-xs text-gray-500">Your additions. They are saved next to the bag, which stays as it is.</p>
         </div>
 
         <p v-if="!fields && !error" class="text-sm text-gray-500">Loading…</p>

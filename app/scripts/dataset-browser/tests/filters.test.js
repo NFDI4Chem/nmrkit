@@ -66,4 +66,11 @@ describe('compounds', () => {
         expect(found({ text: 'menthol' }, answers)).toEqual([['C1', 'N2345678A']]);
         expect(found({ text: 'fraction' }, answers)).toEqual([['', 'N2345678C']]);
     });
+
+    it('keeps the order of a structure search', () => {
+        const order = (ids) => filterGroups(groups, none, null, new Map(ids.map((id, index) => [id, index]))).map((g) => g.id);
+        expect(order(['C1', 'C2'])).toEqual(['C1', 'C2']);
+        expect(order([])).toEqual([]);
+        expect(filterSamples(samples, none, null, new Set(['N2345678B'])).map((s) => s.id)).toEqual(['N2345678B']);
+    });
 });

@@ -13,6 +13,7 @@ import io
 import json
 import mimetypes
 import threading
+import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Iterator, Literal, Optional
 
@@ -30,7 +31,7 @@ WEB = Path(__file__).parents[1] / "scripts" / "dataset-browser" / "dist"
 HOSTS = ["localhost", "127.0.0.1"]
 CHUNK = 1 << 20
 LABEL_COLUMNS = ["compound_name", "cas", "formula", "smiles", "inchikey"]
-COMPOUND_COLUMNS = ["name", "other_names", "cas", "formula", "smiles", "inchikey"]
+COMPOUND_COLUMNS = ["name", "other_names", "cas", "formula", "smiles", "inchikey", "review"]
 # NMRium compiles code at run time, hence unsafe-eval. The page may only talk to this server.
 CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; worker-src 'self' blob:; "
@@ -105,6 +106,38 @@ def read_table(store, key: str) -> list[dict]:
     return list(csv.DictReader(io.StringIO(data.decode("utf-8-sig"), newline=""))) if data else []
 
 
+class Buffer:
+    """The end of a zip file that is sent while it is written."""
+
+    def __init__(self):
+        self.data = bytearray()
+
+    def write(self, data: bytes) -> int:
+        self.data += data
+        return len(data)
+
+    def flush(self) -> None:
+        pass
+
+    def take(self) -> bytes:
+        data, self.data = bytes(self.data), bytearray()
+        return data
+
+
+def zipped(store, prefix: str, files: dict[str, int]) -> Iterator[bytes]:
+    """The files below prefix as one zip, with bagit.txt at its root like nmrXiv's archives."""
+    out = Buffer()
+    with zipfile.ZipFile(out, "w") as z:  # not compressed: the signals hardly get smaller
+        for key, size in files.items():
+            info = zipfile.ZipInfo(key[len(prefix):])
+            info.file_size = size  # lets zipfile choose the format for files over 2 GB
+            with z.open(info, "w") as f:
+                for chunk in store.open(key)[1]:
+                    f.write(chunk)
+                    yield out.take()
+    yield out.take()
+
+
 Short = Annotated[str, Field(max_length=500)]
 
 
@@ -127,9 +160,16 @@ class Edit(BaseModel, extra="forbid"):
     fields: Fields
 
 
+class Query(BaseModel, extra="forbid"):
+    structure: Annotated[str, Field(min_length=1, max_length=5000)]  # SMILES, or SMARTS for a substructure
+    mode: Literal["substructure", "similar", "exact", "any-stereo"] = "substructure"
+
+
 def create_app(store, author: str = "", web: Path = WEB) -> FastAPI:
     app = FastAPI(title="NMR dataset browser", docs_url=None, redoc_url=None, openapi_url=None)
     writing = threading.Lock()
+    searching = threading.Lock()
+    index: dict = {}
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -172,12 +212,26 @@ def create_app(store, author: str = "", web: Path = WEB) -> FastAPI:
 
     @app.get("/api/answers")
     def answers():
-        """What the compounds are. The app asks for this only when the person chooses to see it."""
+        """What the compounds are. The app does not ask for this while names are hidden."""
         return {
             "samples": {row["id"]: {c: row.get(c) or "" for c in LABEL_COLUMNS} for row in read_table(store, "original/index.csv")},
             "compounds": {row["compound_id"]: {c: row.get(c) or "" for c in COMPOUND_COLUMNS}
                           for row in read_table(store, "original/compounds.csv")},
         }
+
+    @app.post("/api/search")
+    def search(query: Query):
+        from app.modules.compound_search import CompoundSearch  # RDKit takes a moment to load
+
+        table = read(store, "original/compounds.csv")
+        with searching:
+            if index.get("table") != table:  # the table was rebuilt, or this is the first search
+                index.update(table=table, search=CompoundSearch(read_table(store, "original/compounds.csv")))
+            found = index["search"]
+        try:
+            return found.find(query.structure.strip(), query.mode)
+        except ValueError as error:
+            raise HTTPException(422, str(error))
 
     @app.get("/api/samples/{sid}/files")
     def files(sid: SampleId):
@@ -196,6 +250,15 @@ def create_app(store, author: str = "", web: Path = WEB) -> FastAPI:
         except KeyError:
             raise HTTPException(404, "No such file")
         return StreamingResponse(chunks, media_type="application/octet-stream", headers={"Content-Length": str(size)})
+
+    @app.get("/api/samples/{sid}/bag.zip")
+    def bag(sid: SampleId):
+        prefix = f"standardised/{sid}/"
+        found = store.list(prefix)
+        if not found:
+            raise HTTPException(404, "There is no bag for this sample")
+        return StreamingResponse(zipped(store, prefix, found), media_type="application/zip",
+                                 headers={"Content-Disposition": f'attachment; filename="{sid}.zip"'})
 
     @app.get("/api/samples/{sid}/metadata")
     def metadata(sid: SampleId):

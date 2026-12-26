@@ -3,10 +3,12 @@ import io
 import json
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from app.modules.compound_search import CompoundSearch
 from app.modules.dataset_browser import BucketStore, FolderStore, create_app
 
 SID, OTHER = "N2345678A", "N2345678B"
@@ -94,6 +96,25 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/samples/{OTHER}/files").status_code, 404)
         self.assertEqual(self.client.get("/api/samples/index.csv/files").status_code, 422)
 
+    def test_searches_the_current_table(self):
+        def ask(structure):
+            return self.client.post("/api/search", json={"structure": structure, "mode": "exact"}, headers=HERE)
+
+        self.assertEqual(ask("COc1ccccc1").json(), [])
+        self.assertEqual(ask("C1CC").status_code, 422)
+        (self.root / "original/compounds.csv").write_text(
+            "compound_id,name,smiles,inchikey\nC2345678B,anisole,COc1ccccc1,RDOXTESZEPMUJZ-UHFFFAOYSA-N\n")
+        self.assertEqual(ask("COc1ccccc1").json(), [{"compound": "C2345678B"}])
+
+    def test_downloads_a_bag_as_one_zip(self):
+        answer = self.client.get(f"/api/samples/{SID}/bag.zip")
+        self.assertIn(f'"{SID}.zip"', answer.headers["content-disposition"])
+        with zipfile.ZipFile(io.BytesIO(answer.content)) as z:
+            self.assertIsNone(z.testzip())
+            self.assertEqual({n: z.read(n) for n in z.namelist()},
+                             {"bagit.txt": b"BagIt-Version: 1.0\n", f"data/{SID}/1/fid": b"signal"})
+        self.assertEqual(self.client.get(f"/api/samples/{OTHER}/bag.zip").status_code, 404)
+
     def test_saves_metadata_with_its_history_outside_the_bag(self):
         before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
         self.assertEqual(self.save(notes="first", custom={"pH": "7"}).json()["revision"], 1)
@@ -144,6 +165,44 @@ class BrowserTest(unittest.TestCase):
         self.assertIn("app", answer.text)
         self.assertIn("connect-src 'self'", answer.headers["content-security-policy"])
         self.assertEqual(self.client.get("/api/nothing").status_code, 404)
+
+
+class SearchTest(unittest.TestCase):
+    """Alanine as L, D and without stereochemistry, and two aromatic compounds."""
+
+    ROWS = [
+        # The SMILES of L is wrong on purpose: the InChI decides.
+        ("L", "C[C@@H](N)C(O)=O", "InChI=1S/C3H7NO2/c1-2(4)3(5)6/h2H,4H2,1H3,(H,5,6)/t2-/m0/s1", "QNAYBMKLOCPYGJ-REOHCLBHSA-N"),
+        ("D", "C[C@@H](N)C(O)=O", "InChI=1S/C3H7NO2/c1-2(4)3(5)6/h2H,4H2,1H3,(H,5,6)/t2-/m1/s1", "QNAYBMKLOCPYGJ-UWTATZPHSA-N"),
+        ("flat", "CC(N)C(O)=O", "", "QNAYBMKLOCPYGJ-UHFFFAOYSA-N"),
+        ("anisole", "COc1ccccc1", "", "RDOXTESZEPMUJZ-UHFFFAOYSA-N"),
+        ("phenetole", "CCOc1ccccc1", "", "DLRJIFUOBPOJNS-UHFFFAOYSA-N"),
+        ("unreadable", "[H", "", ""),
+    ]
+
+    def setUp(self):
+        self.search = CompoundSearch([dict(zip(("compound_id", "smiles", "inchi", "inchikey"), row)) for row in self.ROWS])
+
+    def found(self, query, mode):
+        return [f["compound"] for f in self.search.find(query, mode)]
+
+    def test_keeps_stereoisomers_apart(self):
+        self.assertEqual(self.found("C[C@H](N)C(=O)O", "exact"), ["L"])
+        self.assertEqual(self.found("C[C@H](N)C(=O)O", "any-stereo"), ["L", "D", "flat"])
+        self.assertEqual(self.found("C[C@H](N)C(=O)O", "substructure"), ["L"])
+        self.assertEqual(self.found("CC(N)C(=O)O", "substructure"), ["L", "D", "flat"])
+
+    def test_finds_parts_and_similar_compounds(self):
+        self.assertEqual(self.found("C1=CC=CC=C1", "substructure"), ["anisole", "phenetole"])
+        self.assertEqual(self.found("[#8]-[CH3]", "substructure"), ["anisole"])
+        similar = self.search.find("COc1ccccc1", "similar")
+        self.assertEqual(similar[0], {"compound": "anisole", "similarity": 1.0})
+        self.assertNotIn("L", [f["compound"] for f in similar])
+
+    def test_says_when_it_cannot_read_the_query(self):
+        for query, mode in (("[H", "substructure"), ("[#8]-[CH3", "similar"), ("C1CC", "exact")):
+            with self.assertRaises(ValueError):
+                self.search.find(query, mode)
 
 
 if __name__ == "__main__":

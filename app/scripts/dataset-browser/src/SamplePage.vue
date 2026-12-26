@@ -47,7 +47,7 @@
                 <p v-if="spectrumError" role="alert" class="text-sm text-red-700">{{ spectrumError }}</p>
                 <p v-for="warning in prepared?.warnings" :key="warning" class="text-sm text-amber-700">{{ warning }}</p>
                 <p v-if="active?.closed" class="nmrium-host flex items-center justify-center p-6 text-center text-sm text-gray-600">
-                    NMRium cannot open this spectrum. Its files are in the bag, in data/{{ active.path }}.
+                    NMRium cannot open this spectrum. Its files are in the bag, in the folder {{ active.place }}.
                 </p>
                 <label v-if="canShowRaw" class="flex items-center gap-2 text-sm text-gray-700">
                     <input v-model="withRaw" type="checkbox" class="h-4 w-4 accent-teal-600" @change="open(active)" />
@@ -85,25 +85,30 @@
             </template>
         </div>
 
-        <MetadataForm :id="sample.id" :compound="compound" @dirty="$emit('dirty', $event)" @saved="$emit('saved')" />
+        <div class="min-w-0 space-y-4">
+            <RecordInfo v-if="metadata" :id="sample.id" :metadata="metadata" :size="size" :show-names="showNames" />
+            <MetadataForm :id="sample.id" :compound="compound" @dirty="$emit('dirty', $event)" @saved="$emit('saved')" />
+        </div>
     </div>
 </template>
 
 <script setup>
-import { computed, markRaw, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import { computed, markRaw, onMounted, ref, shallowRef } from 'vue';
 import ValidationPanel from '@viewer/components/ValidationPanel.vue';
-import { loadBagMetadata, revokePreviewUrls } from '@viewer/bag/metadata.js';
+import { loadBagMetadata } from '@viewer/bag/metadata.js';
 import { buildSpectrumInfoRows } from '@viewer/bag/spectrumInfo.js';
 import { validateBag } from '@viewer/bag/validate.js';
 import { prepareLocalNmriumFiles } from '@viewer/nmrium/loadLocal.js';
 import MetadataForm from './MetadataForm.vue';
+import RecordInfo from './RecordInfo.vue';
 import SpectrumViewer from './SpectrumViewer.vue';
 import { loadFile, loadFiles } from './api.js';
-import { experimentsOf, hasBoth, onlyExperiment, onlyStored, remoteBag, withoutRaw } from './bag.js';
+import { experimentsOf, hasBoth, onlyExperiment, onlyStored, remoteBag, withoutPictures, withoutRaw } from './bag.js';
 
 const props = defineProps({
     sample: { type: Object, required: true },
     compound: { type: Object, default: null },
+    showNames: { type: Boolean, default: true },
     /** Each compound of this sample, with its other samples. */
     relatives: { type: Array, default: () => [] },
 });
@@ -187,7 +192,7 @@ onMounted(async () => {
     const { id } = props.sample;
     try {
         bag.value = markRaw(remoteBag(id, await loadFiles(id), (path) => loadFile(id, path)));
-        metadata.value = await loadBagMetadata(bag.value);
+        metadata.value = await loadBagMetadata(withoutPictures(bag.value));
         experiments.value = experimentsOf(bag.value, metadata.value.datasets, props.sample.not_in_viewer);
         if (experiments.value.length) {
             await open(experiments.value.find((e) => !e.closed) ?? experiments.value[0]);
@@ -196,5 +201,4 @@ onMounted(async () => {
         error.value = e.message;
     }
 });
-onBeforeUnmount(() => revokePreviewUrls(metadata.value?.previewObjectUrls));
 </script>

@@ -58,6 +58,16 @@ export function onlyExperiment(bag, path) {
     return bagOf(bag.id, bag.entries.filter((e) => isIn(normalizePath(e.path), `data/${path}`)));
 }
 
+/** The bag without its preview pictures, which the viewer would all fetch before it shows anything. */
+export function withoutPictures(bag) {
+    return bagOf(bag.id, bag.entries.filter((e) => !/\/nmrxiv-meta\/images\//.test(e.path)));
+}
+
+/** A link from a bag, if it leads to a web page: bags come from many people. */
+export function webLink(value) {
+    return typeof value === 'string' && /^https?:\/\//i.test(value) ? value : null;
+}
+
 const RAW = /(^|\/)(fid|ser)$/;
 const PROCESSED = /\/pdata\/[^/]+\/(1r|2rr)$/;
 
@@ -134,7 +144,7 @@ export function experimentsOf(bag, datasets, notInViewer = '') {
             path,
             nuclei,
             technique,
-            title: [nuclei, technique].filter(Boolean).join(' ') || dataset.name,
+            title: [nuclei, technique].filter(Boolean).join(' ') || 'Spectrum',
             place,
             closed: closed.has(place),
             variables: dataset.variables,

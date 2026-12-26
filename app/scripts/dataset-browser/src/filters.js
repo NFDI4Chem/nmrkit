@@ -1,3 +1,11 @@
+/** The structure searches of the server, as their results are described. */
+export const MODES = {
+    substructure: 'contain this structure',
+    similar: 'are similar to it',
+    exact: 'are exactly this compound',
+    'any-stereo': 'are this compound or a stereoisomer',
+};
+
 const split = (value) => String(value || '').split(';').filter(Boolean);
 
 /** Every value of a column that may hold several, with the number of samples, most frequent first. */
@@ -46,11 +54,12 @@ function matcher(filter) {
  * @param {Array<object>} samples rows of standardised/index.csv
  * @param {object} filter
  * @param {object|null} answers null while compound names are hidden
+ * @param {Set<string>|null} found ids of the samples that a structure search found
  */
-export function filterSamples(samples, filter, answers) {
+export function filterSamples(samples, filter, answers, found = null) {
     const matches = matcher(filter);
 
-    return samples.filter((sample) => matches(sample, answers?.samples[sample.id]));
+    return samples.filter((sample) => (!found || found.has(sample.id)) && matches(sample, answers?.samples[sample.id]));
 }
 
 /**
@@ -81,8 +90,10 @@ export function groupByCompound(links, samples) {
  * @param {Array<object>} groups from groupByCompound
  * @param {object} filter also `several`: '', 'samples' or 'collections'
  * @param {object|null} answers
+ * @param {Map<string, number>|null} found compounds that a structure search found, with their
+ *   place in the result, which then is the order of the list
  */
-export function filterGroups(groups, filter, answers) {
+export function filterGroups(groups, filter, answers, found = null) {
     const matches = matcher(filter);
     const several = {
         samples: (group) => group.id && group.samples.length > 1,
@@ -91,7 +102,7 @@ export function filterGroups(groups, filter, answers) {
     const name = (group) => answers?.compounds[group.id]?.name || group.id;
 
     return groups
-        .filter((group) => !several || several(group))
+        .filter((group) => (!found || found.has(group.id)) && (!several || several(group)))
         .map((group) => {
             const compound = answers?.compounds[group.id];
 
@@ -99,5 +110,5 @@ export function filterGroups(groups, filter, answers) {
             return { ...group, samples: group.samples.filter((s) => matches(s, { id: group.id }, group.id ? compound : answers?.samples[s.id])) };
         })
         .filter((group) => group.samples.length)
-        .sort((a, b) => !a.id - !b.id || b.samples.length - a.samples.length || name(a).localeCompare(name(b)));
+        .sort((a, b) => !a.id - !b.id || (found ? found.get(a.id) - found.get(b.id) : 0) || b.samples.length - a.samples.length || name(a).localeCompare(name(b)));
 }
