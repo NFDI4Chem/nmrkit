@@ -138,6 +138,7 @@ class Command(unittest.TestCase):
         self.assertEqual((row["verdict"], row["based_on"], row["samples"], row["13C_found"]), (FITS, "13C", "2", "5"))
         report = json.loads(self.s3.objects("b")[f"quickcheck/reports/{self.cid}.json"])
         self.assertEqual([s["verdict"] for s in report["samples"]], [FITS, UNCLEAR])
+        self.assertIn("V2000", report["molfile"])
         self.assertIn("no anonymised copy", report["samples"][1]["notes"][0])
         self.assertIn(b"anisole", self.s3.objects("b")[row["report"]])
         self.assertFalse(any(key.startswith("quickcheck/") for key in remote_files(self.s3, "b", "")))
