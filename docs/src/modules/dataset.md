@@ -162,6 +162,9 @@ tables from the index in the bucket. Run it again after every import.
 - A sample with several compounds is listed under each of them. `compounds_in_sample` says how many.
 - A sample without a structure joins the compound with its CAS number. If there is none, the CAS
   number becomes a compound without a structure.
+- `--look-up` sends such CAS numbers to the [Cheminformatics Microservice](https://api.naturalproducts.net/latest/docs),
+  which asks PubChem. The answers are kept in `original/cas-structures.csv` with the date and the
+  service's version, and later runs read them from there. Do not use it for CAS numbers that must stay private.
 - Ethane and propane are ignored: nmrXiv samples of extracts and unknown fractions carry them as
   placeholders. The list is `PLACEHOLDERS` in `compounds.py`.
 - Samples without any of this are in `compound-samples.csv` without a compound id.

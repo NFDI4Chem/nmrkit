@@ -8,13 +8,21 @@ Two tables are built from original/index.csv and replaced as a whole on every ru
   original/compounds.csv          one row per compound
   original/compound-samples.csv   one row per compound and sample; no compound id where none is known
 
-Compound ids are random and stay the same when the command is run again. Both tables name compounds.
+Structures for CAS numbers that no sample has a structure for are kept in original/cas-structures.csv.
+With --look-up, missing ones are asked from the Cheminformatics Microservice, which asks PubChem.
+
+Compound ids are random and stay the same when the command is run again. All these tables name compounds.
 """
 
 from __future__ import annotations
 
+import datetime as dt
+import json
 import re
 import secrets
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections import Counter
 
 from app.modules.dataset.common import CAS_RE, UsageError, valid_cas
@@ -26,6 +34,9 @@ INDEX, COMPOUNDS, LINKS = "original/index.csv", "original/compounds.csv", "origi
 COMPOUND_COLUMNS = ["compound_id", "name", "other_names", "cas", "formula", "smiles", "inchi", "inchikey",
                     "skeleton", "same_skeleton", "samples", "sources", "sample_ids"]
 LINK_COLUMNS = ["compound_id", "sample_id", "source", "matched_by", "compounds_in_sample", "note"]
+LOOKED_UP = "original/cas-structures.csv"
+LOOKED_UP_COLUMNS = ["cas", "smiles", "inchi", "inchikey", "formula", "pubchem_cids", "looked_up_with", "looked_up_on"]
+SERVICE = "https://api.naturalproducts.net/latest"
 INCHIKEY = re.compile(r"[A-Z]{14}-[A-Z]{8}[SNB][A-Z]-[A-Z]")
 # Entered on nmrXiv for plant extracts and unknown fractions, because a sample there must have a compound
 PLACEHOLDERS = {"OTMSDBZUPAUEDD-UHFFFAOYSA-N": "ethane", "ATUOYWHBWRKTHZ-UHFFFAOYSA-N": "propane"}
@@ -85,7 +96,39 @@ def new_id(taken: set[str]) -> str:
     return cid
 
 
-def group(index: list[dict], known: list[dict]) -> tuple[list[dict], list[dict]]:
+def ask(path: str) -> dict:
+    request = urllib.request.Request(SERVICE + path, headers={"User-Agent": "nmrkit"})
+    with urllib.request.urlopen(request, timeout=30) as answer:
+        return json.load(answer)
+
+
+def look_up(numbers: list[str], fetch=ask) -> list[dict]:
+    """The structure behind each CAS number. Numbers that the service does not know are left out."""
+    try:
+        from rdkit import Chem
+        from rdkit.Chem.rdMolDescriptors import CalcMolFormula
+    except ImportError as e:
+        raise UsageError("--look-up needs RDKit") from e
+    version = fetch("/openapi.json")["info"]["version"]
+    rows = []
+    for cas in numbers:
+        try:
+            answer = fetch("/chem/pubchem/smiles?" + urllib.parse.urlencode({"identifier": cas}))
+        except (urllib.error.URLError, TimeoutError) as e:
+            print(f"{cas}: {e}")
+            continue
+        mol = Chem.MolFromSmiles(answer.get("canonical_smiles") or "")
+        if mol is None or not mol.GetNumAtoms():
+            print(f"{cas}: no structure found")
+            continue
+        rows.append({"cas": cas, "smiles": Chem.MolToSmiles(mol), "inchi": Chem.MolToInchi(mol),
+                     "inchikey": Chem.MolToInchiKey(mol), "formula": CalcMolFormula(mol),
+                     "pubchem_cids": "; ".join(map(str, answer.get("cids") or [])),
+                     "looked_up_with": f"Cheminformatics Microservice {version}, PubChem", "looked_up_on": dt.date.today().isoformat()})
+    return rows
+
+
+def group(index: list[dict], known: list[dict], looked_up: list[dict] = ()) -> tuple[list[dict], list[dict]]:
     """The rows of both tables. `known` is the compound table so far, which gives compounds their ids."""
     structures = {row["id"]: structures_of(row) for row in index}
     keys_of_cas: dict[str, set[str]] = {}
@@ -93,6 +136,11 @@ def group(index: list[dict], known: list[dict]) -> tuple[list[dict], list[dict]]
         for key, facts in found.items():
             for cas in cas_numbers(facts["cas"]):
                 keys_of_cas.setdefault(cas, set()).add(key)
+
+    # a structure that a sample states for the number wins over a looked-up one
+    from_service = {x["cas"]: x for x in looked_up if x["cas"] not in keys_of_cas}
+    for cas, x in from_service.items():
+        keys_of_cas[cas] = {x["inchikey"]}
 
     compounds: dict[str, dict] = {}
     links = []
@@ -108,7 +156,11 @@ def group(index: list[dict], known: list[dict]) -> tuple[list[dict], list[dict]]
                 facts = {**dict.fromkeys(PROPERTIES, ""), "cas": cas}
                 if len(numbers) == 1:
                     facts.update(compound_name=row["compound_name"], formula=row["formula"])
-                members.append((next(iter(keys)) if len(keys) == 1 else cas, facts, "CAS number",
+                how = "CAS number"
+                if cas in from_service:
+                    how = "CAS number, structure looked up"
+                    facts.update({p: from_service[cas][p] for p in ("formula", "smiles", "inchi")})
+                members.append((next(iter(keys)) if len(keys) == 1 else cas, facts, how,
                                 "several structures have this CAS number" if len(keys) > 1 else ""))
         for key, facts, how, note in members:
             compound = compounds.setdefault(key, {"values": {p: Counter() for p in PROPERTIES}, "samples": [], "sources": []})
@@ -160,7 +212,12 @@ def run(a, rules, s3=None) -> int:
     if not index:
         raise UsageError(f"{a.bucket} has no {INDEX}")
     known, _, etag = read_table(s3, a.bucket, COMPOUNDS)
-    table, links = group(index, known)
+    looked_up, _, _ = read_table(s3, a.bucket, LOOKED_UP)
+    table, links = group(index, known, looked_up)
+    if a.look_up and (missing := [c["cas"] for c in table if not c["inchikey"]]):
+        looked_up += look_up(missing)
+        s3.put_object(Bucket=a.bucket, Key=LOOKED_UP, Body=table_bytes(looked_up, LOOKED_UP_COLUMNS))
+        table, links = group(index, known, looked_up)
     try:
         # two runs at once would give a new compound two ids, so the second one has to start again
         s3.put_object(Bucket=a.bucket, Key=COMPOUNDS, Body=table_bytes(table, COMPOUND_COLUMNS),

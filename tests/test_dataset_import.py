@@ -2,6 +2,7 @@
 import argparse
 import contextlib
 import hashlib
+import importlib.util
 import io
 import json
 import struct
@@ -290,7 +291,7 @@ class Compounds(unittest.TestCase):
     def build(self, s3, rows):
         s3.objects("b")[compounds.INDEX] = table_bytes(rows, registry.INDEX_COLUMNS)
         with contextlib.redirect_stdout(io.StringIO()):
-            compounds.run(argparse.Namespace(bucket="b"), {}, s3)
+            compounds.run(argparse.Namespace(bucket="b", look_up=False), {}, s3)
         return [read_table(s3, "b", key)[0] for key in (compounds.COMPOUNDS, compounds.LINKS)]
 
     def test_compounds(self):
@@ -330,6 +331,21 @@ class Compounds(unittest.TestCase):
         self.assertEqual([c["inchikey"] for c in table], [self.MENTHOL])
         self.assertEqual([(x["compound_id"], x["compounds_in_sample"]) for x in links], [("", ""), (table[0]["compound_id"], "2")])
         self.assertIn("lists ethane, a placeholder", links[0]["note"])
+
+    @unittest.skipUnless(importlib.util.find_spec("rdkit"), "needs RDKit")
+    def test_looked_up_structure(self):
+        s3, rows = FakeS3(), [{"id": "N1", "source": "x", "compound_name": "anisole", "cas": "100-66-3"}]
+        before = self.build(s3, rows)[0][0]
+
+        def service(path):
+            return {"info": {"version": "9"}} if path == "/openapi.json" else {"canonical_smiles": "COc1ccccc1", "cids": ["7519"]}
+
+        answers = compounds.look_up(["100-66-3"], service)
+        self.assertEqual((answers[0]["inchikey"], answers[0]["formula"]), (self.ANISOLE, "C7H8O"))
+        s3.objects("b")[compounds.LOOKED_UP] = table_bytes(answers, compounds.LOOKED_UP_COLUMNS)
+        table, links = self.build(s3, rows)
+        self.assertEqual((table[0]["compound_id"], table[0]["inchikey"]), (before["compound_id"], self.ANISOLE))
+        self.assertEqual(links[0]["matched_by"], "CAS number, structure looked up")
 
     def test_two_runs_at_once(self):
         s3 = FakeS3()
