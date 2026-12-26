@@ -6,6 +6,7 @@ import datetime as dt
 import io
 import json
 import re
+import urllib.request
 import zipfile
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -17,6 +18,7 @@ from app.modules.dataset.storage import connect, md5
 BUCKET = "nmrxiv-public"
 PREFIX = "archive/"
 BAG = re.compile(r"^archive/(S\d+)\.zip$")
+PUBLIC_LIST = "https://nmrxiv.org/api/v1/list/samples?page={}"
 UNCLEAR = re.compile(r"©|\bunknown\b|specified in the description", re.I)
 READ_AHEAD = 1 << 17
 
@@ -49,6 +51,21 @@ class RemoteFile(io.RawIOBase):
         buffer[:len(data)] = data
         self.at += len(data)
         return len(data)
+
+
+def list_page(number: int) -> dict:
+    request = urllib.request.Request(PUBLIC_LIST.format(number), headers={"User-Agent": "nmrkit"})
+    with urllib.request.urlopen(request, timeout=120) as answer:
+        return json.load(answer)
+
+
+def public_samples(page=list_page) -> dict[str, str]:
+    """The number of every sample that nmrXiv lists as public, with the CAS numbers it gives."""
+    first = page(1)
+    with ThreadPoolExecutor(3) as pool:
+        pages = [first, *pool.map(page, range(2, first["meta"]["last_page"] + 1))]
+    return {s["identifier"].rsplit(":", 1)[1]: joined(m.get("cas") for m in s.get("molecules") or [])
+            for p in pages for s in p["data"] if s.get("identifier") and s.get("is_public")}
 
 
 def joined(values) -> str:
@@ -101,9 +118,10 @@ def describe(number: str, study: dict | None, size: int, etag: str) -> Sample:
 class NmrXiv(Source):
     name = "nmrxiv"
 
-    def __init__(self, cache: Path | None = None, s3=None, today: str | None = None) -> None:
+    def __init__(self, cache: Path | None = None, s3=None, today: str | None = None, public=public_samples) -> None:
         super().__init__(cache)
         self.s3 = s3 or connect()
+        self.public = public
         self.today = today or dt.date.today().isoformat()
 
     def study(self, entry: tuple[str, int, str]) -> dict | None:
@@ -117,18 +135,20 @@ class NmrXiv(Source):
         entries = [(o["Key"], o["Size"], o["ETag"].strip('"')) for page in pages for o in page.get("Contents", [])
                    if BAG.match(o["Key"])]
         entries.sort(key=lambda e: int(BAG.match(e[0])[1][1:]))
-        embargoed = undated = 0
+        public = self.public()
+        embargoed = hidden = 0
         with ThreadPoolExecutor(16) as pool:
             for entry, study in zip(entries, pool.map(self.study, entries)):
-                released = (study or {}).get("datePublished") or ""
-                if study and released[:10] > self.today:
+                number = BAG.match(entry[0])[1]
+                if ((study or {}).get("datePublished") or "")[:10] > self.today:
                     embargoed += 1
-                    continue
-                if study and not released:
-                    undated += 1  # the bag does not show that it is public
-                    continue
-                yield describe(BAG.match(entry[0])[1], study, entry[1], entry[2])
-        print(f"{self.name}: left out {embargoed} not released yet, {undated} without a release date")
+                elif number not in public:
+                    hidden += 1
+                else:
+                    sample = describe(number, study, entry[1], entry[2])
+                    sample.cas = public[number]
+                    yield sample
+        print(f"{self.name}: left out {embargoed} with a release date in the future, {hidden} that nmrXiv does not list as public")
 
     def fetch(self, sample: Sample, folder: Path) -> None:
         number = sample.path.rsplit("/", 1)[1]
