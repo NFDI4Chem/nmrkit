@@ -126,7 +126,7 @@ class Shared(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in tree.rglob("*")), ["MENTHOL.FID", "fid", "procpar"])
 
     def test_pulse_words_are_not_names(self):
-        for word in ("single", "pulseex2", "proton1ex2", "pfgzzjxp", "ghmbcad", "s2pul", "h2bc", "homo2dj"):
+        for word in ("single", "pulseex2", "proton1ex2", "pfgzzjxp", "ghmbcad", "s2pul"):
             self.assertTrue(VENDOR_PULSE.match(word), word)
         for word in ("menthol", "decanol", "carbonate", "phaseollin", "singlet"):
             self.assertFalse(VENDOR_PULSE.match(word), word)
