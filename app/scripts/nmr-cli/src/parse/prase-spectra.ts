@@ -6,7 +6,7 @@ import {
   type NmriumState,
 } from '@zakodium/nmrium-core'
 import init from '@zakodium/nmrium-core-plugins'
-import playwright from 'playwright'
+import playwright, { type BrowserContext, type Page } from 'playwright'
 import { FileCollection } from 'file-collection'
 import { FileOptionsArgs } from '../index.js'
 import { isSpectrum2D } from './data/data2d/isSpectrum2D.js'
@@ -78,20 +78,23 @@ async function captureSpectraViewAsBase64(
   const url = generateNMRiumURL()
   const snapshots: Snapshot[] = []
   let browser = await launchBrowser()
+  // one context for all pages, so that the browser loads NMRium only once
+  let context: BrowserContext | null = null
 
   for (const spectrum of spectra) {
-    let context = null
+    let page: Page | null = null
 
     try {
       // recreate browser if it has crashed
       if (!browser.isConnected()) {
         browser = await launchBrowser()
+        context = null
       }
 
-      context = await browser.newContext(
+      context ??= await browser.newContext(
         playwright.devices['Desktop Chrome HiDPI']
       )
-      const page = await context.newPage()
+      page = await context.newPage()
 
       await page.goto(url)
       await page.locator('text=Loading').waitFor({ state: 'hidden' })
@@ -120,8 +123,9 @@ async function captureSpectraViewAsBase64(
       // browser crashed — close and recreate for next spectrum
       await browser.close().catch(() => {})
       browser = await launchBrowser()
+      context = null
     } finally {
-      await context?.close().catch(() => {})
+      await page?.close().catch(() => {})
     }
   }
 
