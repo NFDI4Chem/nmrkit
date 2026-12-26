@@ -10,6 +10,7 @@ from pathlib import Path
 from app.modules.dataset.common import UsageError
 
 SOURCES = {
+    "chemotion": "app.modules.dataset.sources.chemotion:Chemotion",
     "nmrxiv": "app.modules.dataset.sources.nmrxiv:NmrXiv",
 }
 

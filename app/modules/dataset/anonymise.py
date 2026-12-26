@@ -20,6 +20,7 @@ from app.modules.dataset.common import (
     Blocked,
     UsageError,
     is_junk,
+    label,
     manifest_of,
     natural,
     norm,
@@ -39,6 +40,7 @@ NAMED_EXT = STRUCTURE_EXT | {".mnova", ".pdf", ".docx", ".pptx", ".jdx", ".dx", 
 # Pulse program names such as hmbcgp, hsqcedetgpsisp23 or gHSQCAD: an experiment with the vendors' suffixes only.
 PULSE_NAME = re.compile(r"^g?(?:zg|zgpg|cosy|hsqc|hmqc|hmbc|noesy|roesy|tocsy|dipsi|mlev|dept|apt|inad)"
                         r"(?:gp|ad|et|ed|ph|pr|qf|qn|nd|lp|pl|si|sp|dc|dq|mf|pp|ig|fq|fh|\d)*$")
+SCAN_COUNT = re.compile(r"^ns\d+$")  # '1H_ns16' in a title is the number of scans
 EXPERIMENT_WORD = re.compile(r"zg|hetero|presat|t1rho|esgp|cosy|hsqc|hmqc|hmbc|noesy|roesy|tocsy|dept|inad|nmr|1h|13c")
 # Files that say they hold no measured spectrum; the dataset takes measured ones only.
 NOT_MEASURED = re.compile(r"simulated|predicted|calculated", re.I)
@@ -88,7 +90,8 @@ def clues(folder: Path, row: dict, rules: dict) -> tuple[set[str], set[str]]:
             if m:
                 raw.add(m.group(1))
     names = {norm(t) for t in raw}
-    names = {n for n in names if len(n) >= 4 and not n.isdigit() and n not in rules["_generic"] and not PULSE_NAME.match(n)}
+    names = {n for n in names if len(n) >= 4 and not n.isdigit() and n not in rules["_generic"] and not PULSE_NAME.match(n)
+             and not SCAN_COUNT.match(n)}
     cas = {"-".join(m.groups()) for t in cas_text for m in CAS_RE.finditer(t)}
     return names, cas
 
@@ -247,6 +250,15 @@ def build(sid: str, src: Path, dst: Path, work: Path, row: dict, rules: dict,
     return report, describe(sid, dst, n_exp, n_jcamp, n_jeol), names, cas
 
 
+def proton_mhz(nucleus: str, observed: str) -> str:
+    """1H frequency of the magnet, from the frequency of the observed nucleus in MHz."""
+    ratio = {"1H": 1, "13C": 0.25145020, "15N": 0.10136767, "19F": 0.94094011, "31P": 0.40480742}.get(nucleus)
+    try:
+        return str(round(float(observed) / ratio)) if ratio else ""
+    except ValueError:
+        return ""
+
+
 def describe(sid: str, dst: Path, n_exp: int, n_jcamp: int, n_jeol: int = 0) -> dict:
     nuclei, programs, solvents, mhz = [], [], [], set()
     for acqus in sorted(dst.glob("*/acqus"), key=natural):
@@ -256,11 +268,7 @@ def describe(sid: str, dst: Path, n_exp: int, n_jcamp: int, n_jeol: int = 0) -> 
         nuclei.append(parameter(text, "NUC1") + ("-" + parameter(read_text(acqus.parent / "acqu2s"), "NUC1") if twod else ""))
         programs.append(program)
         solvents.append(parameter(text, "SOLVENT"))
-        try:  # every Bruker channel is stored in MHz; 1H frequency from the ratio of the observed nucleus
-            ratio = {"1H": 1, "13C": 0.25145020, "15N": 0.10136767, "19F": 0.94094011, "31P": 0.40480742}[parameter(text, "NUC1")]
-            mhz.add(str(round(float(parameter(text, "BF1")) / ratio)))
-        except (KeyError, ValueError):
-            pass
+        mhz.add(proton_mhz(parameter(text, "NUC1"), parameter(text, "BF1")))
     vendor = [varian.facts(read_text(p)) for p in sorted(dst.glob("*/procpar"), key=natural)]
     n_varian = len(vendor)
     vendor += [jeol.facts(p.read_bytes()) for p in sorted(dst.glob("jeol/*.jdf"), key=natural)]
@@ -270,11 +278,12 @@ def describe(sid: str, dst: Path, n_exp: int, n_jcamp: int, n_jeol: int = 0) -> 
         solvents.append(facts["solvent"])
         mhz |= {facts["mhz"]} - {""}
     for f in sorted(dst.glob("jcamp/*.jdx"), key=natural):
-        head = f.read_text(encoding="utf-8")[:4000]
+        # labels are compared without spaces, because some programs write .OBSERVENUCLEUS
+        head = {label(k): v.strip(" ^") for k, v in re.findall(r"^##([^=\n]+)=(.*)$", f.read_text(encoding="utf-8")[:4000], re.M)}
         for key, target in ((".OBSERVE NUCLEUS", nuclei), (".SOLVENT NAME", solvents), (".PULSE SEQUENCE", programs)):
-            m = re.search(rf"^##{re.escape(key)}= *\^?(.*)$", head, re.M)
-            if m and not n_exp and not n_jeol:
-                target.append(m.group(1))
+            target.append(head.get(label(key), ""))
+        mhz.add(proton_mhz(head.get(label(".OBSERVE NUCLEUS"), ""), head.get(label(".OBSERVE FREQUENCY"), "")))
+    mhz.discard("")
 
     def join(values):
         return ";".join(dict.fromkeys(v for v in values if v))
