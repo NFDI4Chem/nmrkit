@@ -216,7 +216,7 @@ def group(entries: list[Entry]) -> dict[tuple, list[Entry]]:
         for signal in e.signals:
             owners[signal].add(e.accession)
     for e in entries:
-        e.solvent = SAME_SOLVENT.get(norm(e.solvent), norm(e.solvent))
+        e.solvent = norm(SAME_SOLVENT.get(norm(e.solvent), e.solvent))
     shared = [tuple(sorted(set().union(*(owners[s] for s in e.signals)))) for e in entries]
     for e, names in zip(entries, shared):
         if e.solvent:

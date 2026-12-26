@@ -61,6 +61,8 @@ class NpMrd(unittest.TestCase):
         self.archive("a.zip", {
             "NP0000001_1_1H_1D.zip": experiment(b"one"),
             "NP0000001_2_13C_1D.zip": experiment(b"two", "CDCL3"),
+            "NP0000002_8_1H_1D.zip": experiment(b"eight", "H2O+D2O"),
+            "NP0000002_9_1H_1D.zip": experiment(b"nine again", "H2O+D2O_met"),
             "NP0000001_3_1H_1D.zip": experiment(b"three", "DMSO"),
             "NP0000001_4_1H_1D.zip": experiment(b"both"),
             "NP0000002_5_1H_1D.zip": experiment(b"both"),
@@ -76,7 +78,7 @@ class NpMrd(unittest.TestCase):
             asked.assert_called_once_with("NP0000009")
         self.assertEqual({k: len(source.parts[s.path]) for k, s in samples.items()}, {
             "NP0000001#deposited,cdcl3": 2, "NP0000001#deposited,dmso": 1, "NP0000001+NP0000002#deposited,cdcl3": 2,
-            "NP0000003#deposited,unknown": 1, "NP0000001#backfilled,d2o": 1})
+            "NP0000002#deposited,h2od2o": 2, "NP0000003#deposited,unknown": 1, "NP0000001#backfilled,d2o": 1})
         both = samples["NP0000001+NP0000002#deposited,cdcl3"]
         self.assertEqual((both.inchikey, both.review), ("KEY1; KEY2", "the same signal is listed under 2 compounds"))
         one = samples["NP0000001#deposited,cdcl3"]
