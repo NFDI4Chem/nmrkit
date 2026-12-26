@@ -11,7 +11,6 @@ A bag is built from anonymised/<id>/ alone, so nothing in it can come from origi
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 import json
 import os
 import re
@@ -30,7 +29,7 @@ from app.modules.dataset.registry import ID_RE, pick, read_csv, write_csv
 
 META = "nmrxiv-meta"
 BAG_COLUMNS = [*PUBLIC_COLUMNS, "not_in_viewer", "files", "bytes", "anonymised_sha256", "manifest_sha256", "bag_version"]
-BAG_VERSION = "1-" + hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:8]
+BAG_VERSION = "2"  # raise it when the bag of an unchanged sample would come out differently
 BAGIT_TXT = "BagIt-Version: 1.0\nTag-File-Character-Encoding: UTF-8\n"
 TAG_FILES = ["bag-info.txt", "bagit.txt", "manifest-sha256.txt"]
 OBO = "http://purl.obolibrary.org/obo/"
@@ -131,6 +130,7 @@ def describe_experiments(sid: str, payload: Path, nmrium: dict) -> tuple[dict[st
             infos[path]["temperature"] = round(infos[path]["temperature"] + 273.15, 2)  # Varian gives Celsius
         if path not in seen:
             closed.append(name)
+    # an experiment that failed to load is in this list too, so its error message adds nothing
     if not seen and any(not (payload / name / "procpar").is_file() for name in closed):
         raise Blocked(f"nmr-cli opened none of {len(infos)} experiments")
     return infos, closed
@@ -232,7 +232,7 @@ def build_bag(sid: str, source: Path, bag: Path, command: list[str]) -> list[str
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(f, target)
     output, problems = parse(payload, command)
-    if problems:
+    if not output:
         raise Blocked("; ".join(problems[:5]))
     nmrium = tidy_nmrium(sid, output)
     infos, closed = describe_experiments(sid, payload, nmrium)
