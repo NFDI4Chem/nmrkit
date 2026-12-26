@@ -193,6 +193,36 @@ The three `index.csv` files and `original/evidence.csv` hold rows for every coll
 of samples that were blocked or withheld. It cannot see that a row in the bucket is newer,
 so start from the latest tables.
 
+## Compounds and their samples
+
+```bash
+python -m app.cli dataset compounds --bucket my-bucket
+```
+
+The index has one row per sample, and a compound can have several samples. This command builds two
+tables from the index in the bucket. Run it again after every import.
+
+| File | Content |
+|------|---------|
+| `original/compounds.csv` | One row per compound: a `C` id, name, CAS number, structure, and all its samples |
+| `original/compound-samples.csv` | One row per compound and sample, and how they were matched |
+
+- A compound is one full InChIKey, so stereoisomers are separate compounds. `same_skeleton` lists
+  the compounds that share the first block of the key.
+- Non-standard InChIKeys are converted to standard ones, which needs RDKit.
+- A sample with several compounds is listed under each of them. `compounds_in_sample` says how many.
+- A sample without a structure joins the compound with its CAS number. If there is none, the CAS
+  number becomes a compound without a structure.
+- `--look-up` sends such CAS numbers to the [Cheminformatics Microservice](https://api.naturalproducts.net/latest/docs),
+  which asks PubChem. The answers are kept in `original/cas-structures.csv` with the date and the
+  service's version, and later runs read them from there. Do not use it for CAS numbers that must stay private.
+- Ethane and propane are ignored: nmrXiv samples of extracts and unknown fractions carry them as
+  placeholders. The list is `PLACEHOLDERS` in `compounds.py`.
+- Samples without any of this are in `compound-samples.csv` without a compound id.
+
+Compound ids are random and stay the same between runs, so keep `compounds.csv`. They are not
+written to `anonymised/` or `standardised/`.
+
 ## Where the ids are explained
 
 | File | Content |
