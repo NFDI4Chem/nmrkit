@@ -172,3 +172,9 @@ it('does not call a 1D spectrum with solvent suppression a NOESY', () => {
     expect(title('noesygpph', 2)).toBe('1H NOESY');
     expect(title('dept135', 1)).toBe('1H DEPT');
 });
+
+it('marks spectra with a doubtful phase', async () => {
+    const bag = bagWith(files);
+    const { datasets } = await loadBagMetadata(bag);
+    expect(experimentsOf(bag, datasets, '', '2').filter((e) => e.doubtful).map((e) => e.place)).toEqual(['2']);
+});

@@ -46,6 +46,9 @@
 
                 <p v-if="spectrumError" role="alert" class="text-sm text-red-700">{{ spectrumError }}</p>
                 <p v-for="warning in prepared?.warnings" :key="warning" class="text-sm text-amber-700">{{ warning }}</p>
+                <p v-if="active?.doubtful" class="text-sm text-amber-700">
+                    The automatic phasing of this spectrum looks wrong, so its peaks are unreliable.
+                </p>
                 <p v-if="active?.closed" class="nmrium-host flex items-center justify-center p-6 text-center text-sm text-gray-600">
                     NMRium cannot open this spectrum. Its files are in the bag, in the folder {{ active.place }}.
                 </p>
@@ -103,6 +106,7 @@ import MetadataForm from './MetadataForm.vue';
 import RecordInfo from './RecordInfo.vue';
 import SpectrumViewer from './SpectrumViewer.vue';
 import { loadFile, loadFiles } from './api.js';
+import { processAsStored } from './processing.js';
 import { experimentsOf, hasBoth, onlyExperiment, onlyStored, remoteBag, withoutPictures, withoutRaw } from './bag.js';
 
 const props = defineProps({
@@ -163,6 +167,7 @@ async function open(experiment) {
             onlyStored(metadata.value.nmriumParsed, experiment.path),
         );
         if (turn === opened.value) {
+            processAsStored(result.state, metadata.value.nmriumParsed, experiment.path);
             prepared.value = markRaw(result);
         }
     } catch (e) {
@@ -193,7 +198,7 @@ onMounted(async () => {
     try {
         bag.value = markRaw(remoteBag(id, await loadFiles(id), (path) => loadFile(id, path)));
         metadata.value = await loadBagMetadata(withoutPictures(bag.value));
-        experiments.value = experimentsOf(bag.value, metadata.value.datasets, props.sample.not_in_viewer);
+        experiments.value = experimentsOf(bag.value, metadata.value.datasets, props.sample.not_in_viewer, props.sample.doubtful_phase);
         if (experiments.value.length) {
             await open(experiments.value.find((e) => !e.closed) ?? experiments.value[0]);
         }

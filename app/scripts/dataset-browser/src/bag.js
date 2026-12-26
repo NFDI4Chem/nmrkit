@@ -81,18 +81,21 @@ export function withoutRaw(bag) {
     return hasBoth(bag) ? bagOf(bag.id, bag.entries.filter((e) => !RAW.test(e.path))) : bag;
 }
 
+/** The spectra of one experiment in the archived .nmrium. */
+export function storedSpectra(nmrium, path) {
+    const spectra = nmrium?.nmriumState?.data?.spectra;
+
+    return Array.isArray(spectra)
+        ? spectra.filter((s) => s?.selector?.files?.some((file) => `/${normalizePath(file)}/`.includes(`/${path}/`)))
+        : [];
+}
+
 /**
  * The archived .nmrium with the spectra of one experiment only. The viewer matches peaks and
  * ranges by file name, and every Bruker spectrum is called 1r.
  */
 export function onlyStored(nmrium, path) {
-    const spectra = nmrium?.nmriumState?.data?.spectra;
-    if (!Array.isArray(spectra)) {
-        return null;
-    }
-    const own = spectra.filter((s) =>
-        s?.selector?.files?.some((file) => `/${normalizePath(file)}/`.includes(`/${path}/`)),
-    );
+    const own = storedSpectra(nmrium, path);
     // Without any peaks there is nothing to take over, and the viewer would warn about it.
     if (!own.some((s) => s.ranges?.values?.length || s.peaks?.values?.length || s.integrals?.values?.length)) {
         return null;
@@ -120,9 +123,12 @@ const TECHNIQUES = [
  * @param {Array<object>} datasets metadata.datasets from the viewer's loadBagMetadata
  * @param {string} [notInViewer] not_in_viewer of standardised/index.csv: the experiments that
  *   NMRium cannot open, for example "2;3"
+ * @param {string} [doubtfulPhase] doubtful_phase of the same table, in the same form
  */
-export function experimentsOf(bag, datasets, notInViewer = '') {
-    const closed = new Set(String(notInViewer).split(';').filter(Boolean));
+export function experimentsOf(bag, datasets, notInViewer = '', doubtfulPhase = '') {
+    const listed = (value) => new Set(String(value).split(';').filter(Boolean));
+    const closed = listed(notInViewer);
+    const doubtful = listed(doubtfulPhase);
 
     return datasets.map((dataset, index) => {
         const value = (name) => {
@@ -147,6 +153,7 @@ export function experimentsOf(bag, datasets, notInViewer = '') {
             title: [nuclei, technique].filter(Boolean).join(' ') || 'Spectrum',
             place,
             closed: closed.has(place),
+            doubtful: doubtful.has(place),
             variables: dataset.variables,
         };
     });
