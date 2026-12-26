@@ -173,7 +173,7 @@ def compound_rows(compounds: list[dict], structures: dict[str, Numbered], number
     return rows, {"mean_similarity": round(mean, 3), "groups": len(sizes), "alone": sum(n == 1 for n in sizes.values()),
                   "scaffolds": len({r["scaffold"] for r in rows if r["scaffold"]}),
                   "without_ring": sum(not r["scaffold"] for r in rows),
-                  "nearest_similarity": [sum(low <= r["nearest_similarity"] < low + 0.1 for r in rows) for low in (n / 10 for n in range(10))]}
+                  "nearest_similarity": [sum(min(int(r["nearest_similarity"] * 10 + 1e-9), 9) == n for r in rows) for n in range(10)]}
 
 
 def write_lookup(db: sqlite3.Connection, tables: dict[str, table.Table]) -> int:
