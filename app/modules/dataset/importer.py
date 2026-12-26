@@ -26,6 +26,7 @@ from app.modules.dataset.tables import merge_table, read_table
 
 ORIGINAL, EVIDENCE, PUBLIC = "original/index.csv", "original/evidence.csv", "anonymised/index.csv"
 MERGE_EVERY = 100  # samples between two updates of the shared tables
+UPLOADS = 8  # files of one sample at the same time
 REDO = ("blocked", "held")
 
 
@@ -58,9 +59,13 @@ def upload(s3, bucket: str, home: Path, sid: str) -> None:
     """Copy the sample's two folders. What an earlier build left in its anonymised folder is removed."""
     folder = f"anonymised/{sid}/"
     local = {k: p for k, p in local_files(home, "").items() if k.startswith((f"original/{sid}/", folder))}
-    for key, path in local.items():
-        with open(path, "rb") as f:
-            s3.put_object(Bucket=bucket, Key=key, Body=f)
+
+    def put(item: tuple[str, Path]) -> None:
+        with open(item[1], "rb") as f:
+            s3.put_object(Bucket=bucket, Key=item[0], Body=f)
+
+    with futures.ThreadPoolExecutor(UPLOADS) as pool:
+        list(pool.map(put, local.items()))
     there = {**remote_files(s3, bucket, f"original/{sid}/"), **remote_files(s3, bucket, folder)}
     for key in [k for k in there if k.startswith(folder) and k not in local]:
         s3.delete_object(Bucket=bucket, Key=key)
