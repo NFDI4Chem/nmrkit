@@ -42,6 +42,12 @@ def parameter(text: str, key: str) -> str:
     return next((v.strip("<> ") for k, v in parse_parameters(text) if k == "$" + key), "")
 
 
+def is_tuning_curve(proc: Path, rules: dict) -> bool:
+    """Whether a pdata folder holds a probe tuning curve instead of a spectrum."""
+    procs = proc / "procs"
+    return procs.is_file() and parameter(read_text(procs), "SPECTYP") in rules["skip_processed_types"]
+
+
 def build_bruker(src: Path, dst: Path, rules: dict, notes: list[str], excluded=lambda path: False) -> bool:
     """Write a clean copy of one experiment; False if it holds no spectrum."""
     data = set(rules["bruker_data_files"])
@@ -50,9 +56,8 @@ def build_bruker(src: Path, dst: Path, rules: dict, notes: list[str], excluded=l
     folders = [(src, dst)]
     if (src / "pdata").is_dir():
         for proc in sorted((p for p in (src / "pdata").iterdir() if p.name.isdigit()), key=lambda p: int(p.name)):
-            procs = proc / "procs"
-            if procs.is_file() and parameter(read_text(procs), "SPECTYP") in rules["skip_processed_types"]:
-                continue  # probe tuning curve, not a spectrum
+            if is_tuning_curve(proc, rules):
+                continue
             folders.append((proc, dst / "pdata" / proc.name))
     has_data = False
     for a, b in folders:

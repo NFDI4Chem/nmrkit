@@ -93,7 +93,7 @@ Deleting an entry rebuilds the copy without it, but values it wrote to `index.cs
 - the 13C signal shows CDCl3, but another solvent is given, or the signal is more than
   1 ppm from its place;
 - a JCAMP export comes from another spectrometer run than the Bruker data beside it;
-- one raw signal has different processed spectra. Only the first is kept.
+- copies of one raw signal have different processed spectra. Only the first is kept.
 
 ## Object storage
 
@@ -139,7 +139,7 @@ Everything else is left out.
    peak tables go.
 4. Titles, audit files, structures, PDF, images, MestReNova and NMRium files are left out.
 5. Probe tuning curves, and experiments with the same raw signal as an earlier one, are
-   left out.
+   left out. A copy that has a processed spectrum is preferred over one that has none.
 6. An unknown solvent is left out and noted in the report. Add it to `rules.json` if it
    is real.
 7. The finished copy is checked again: every line must be allowed, and no known name, CAS

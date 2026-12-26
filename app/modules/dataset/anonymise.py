@@ -10,7 +10,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from app.modules.dataset.bruker import build_bruker, clean_parameters, parameter
+from app.modules.dataset.bruker import build_bruker, clean_parameters, is_tuning_curve, parameter
 from app.modules.dataset.common import (
     CAS_RE,
     JCAMP_EXT,
@@ -99,8 +99,10 @@ def with_first_labels(root: Path, row: dict) -> dict:
     return {**row, "extra_clues": ";".join(p for p in parts if p)}
 
 
-def processed_data(exp: Path, data_names: set[str], excluded) -> set[str]:
-    return {sha256(p) for p in exp.glob("pdata/*/*") if p.name in data_names and p.is_file() and not excluded(p)}
+def processed_data(exp: Path, rules: dict, excluded) -> set[str]:
+    """Checksums of the processed spectra that build_bruker would keep."""
+    return {sha256(p) for p in exp.glob("pdata/*/*") if p.name in rules["bruker_data_files"] and p.is_file()
+            and p.stat().st_size and not excluded(p) and not is_tuning_curve(p.parent, rules)}
 
 
 def build(sid: str, src: Path, dst: Path, work: Path, row: dict, rules: dict,
@@ -110,6 +112,7 @@ def build(sid: str, src: Path, dst: Path, work: Path, row: dict, rules: dict,
     names: set[str] = set()
     cas: set[str] = set()
     seen: dict[str, set[str]] = {}  # processed spectra kept for each raw signal
+    copies: dict[str, str] = {}  # where the kept copy of each raw signal came from
     findings: list[str] = []
     bruker_runs: set[str] = set()
     export_runs: list[tuple[str, set[str]]] = []
@@ -139,17 +142,27 @@ def build(sid: str, src: Path, dst: Path, work: Path, row: dict, rules: dict,
             for f in raw or sorted(p for p in exp.rglob("*") if p.is_file() and p.name in data_names and not excluded(p)):
                 digest.update(f"{f.name}{sha256(f)}".encode())
             bruker_runs |= set(re.findall(RUN_PATTERN, read_text(acqus)))
-            processed = processed_data(exp, data_names, excluded)
-            if digest.hexdigest() in seen:
+            processed = processed_data(exp, rules, excluded)
+            key = digest.hexdigest()
+            if key in seen:
+                kept = copies.get(key)
+                if processed and kept and not seen[key]:
+                    # the first copy was never processed, so this one takes its place
+                    shutil.rmtree(dst / mapping[kept])
+                    build_bruker(exp, dst / mapping[kept], rules, notes, excluded)
+                    mapping[rel], mapping[kept] = mapping[kept], "duplicate without a processed spectrum, left out"
+                    seen[key], copies[key] = processed, rel
+                    continue
                 mapping[rel] = "duplicate, left out"
-                if not processed <= seen[digest.hexdigest()]:
+                if not processed <= seen[key]:
                     mapping[rel] += "; its processed spectrum is different"
                     findings.append("one raw signal has different processed spectra, only the first is kept")
                 continue
-            seen[digest.hexdigest()] = processed
+            seen[key] = processed
             if build_bruker(exp, dst / str(n_exp + 1), rules, notes, excluded):
                 n_exp += 1
                 mapping[rel] = str(n_exp)
+                copies[key] = rel
             else:
                 mapping[rel] = "no spectrum in it, left out"
         for f in sorted((p for p in files if p.suffix.lower() in JCAMP_EXT), key=lambda p: natural(p.relative_to(tree))):

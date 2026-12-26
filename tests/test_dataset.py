@@ -364,6 +364,19 @@ class Case(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("1 paths to exclude were not found", text)
 
+    def test_copy_with_a_processed_spectrum_is_preferred(self):
+        self.experiment("1", base=self.src / "again")
+        self.experiment("2", data=b"other")
+        (self.src / "1/pdata/1/1r").unlink()
+        code, text, row, out = self.add_and_run()
+        self.assertEqual((code, row["findings"]), (0, ""), text)
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["1", "2"])
+        self.assertEqual((out / "1/fid").read_bytes(), b"\1\2\3\4")
+        self.assertTrue((out / "1/pdata/1/1r").exists())
+        report = json.loads((self.root / "original" / row["id"] / "anonymise-report.json").read_text())
+        self.assertEqual(report["experiments"]["again/1"], "1")
+        self.assertIn("without a processed spectrum", report["experiments"]["1"])
+
     def test_files_that_do_not_fit_together_are_noticed(self):
         copy = self.experiment("1", base=self.src / "again")
         (copy / "pdata/1/1r").write_bytes(b"processed another way")
