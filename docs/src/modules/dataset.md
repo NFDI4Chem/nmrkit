@@ -129,7 +129,8 @@ cannot be shown, and it keeps NMRium from opening the raw signal instead.
 A sample of which `nmr-cli` opens nothing gets no bag. Single experiments that it does not
 open are in the bag and in `bio-schema.json`, but not in the `.nmrium` file, and
 `not_in_viewer` in the index lists them. These are 2D Varian experiments, which NMRium does
-not support, and experiments that came without some of their parameter files.
+not support, experiments that came without some of their files, and a few JEOL and 2D
+JCAMP files that its readers reject.
 
 `sharing` is carried over to the index. The bag itself does not mention the licence.
 
