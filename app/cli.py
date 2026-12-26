@@ -1,6 +1,6 @@
 """NMRKit command line.
 
-Usage: python -m app.cli dataset {plan,register,add,run,check,verify,sync,list} --root ROOT ...
+Usage: python -m app.cli dataset {plan,register,add,run,check,verify,sync,list,browse} --root ROOT ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
@@ -13,6 +13,11 @@ from pathlib import Path
 from app.modules import dataset
 from app.modules.dataset import anonymise, grouping, reader, registry, storage
 from app.modules.dataset.common import RULES, UsageError, load_rules
+
+
+def browse_samples(a, rules) -> int:
+    from app.modules import dataset_browser  # the other commands work without FastAPI
+    return dataset_browser.browse(a, rules)
 
 
 def add_dataset_commands(groups) -> None:
@@ -76,6 +81,14 @@ def add_dataset_commands(groups) -> None:
     plan.add_argument("--config", required=True, type=Path)
     plan.add_argument("--out", required=True, type=Path)
     plan.set_defaults(func=grouping.plan, rules=RULES)
+
+    browse = commands.add_parser("browse", help="open a web app to look at standardised samples and add metadata")
+    where = browse.add_mutually_exclusive_group(required=True)
+    where.add_argument("--root", help="folder laid out like the dataset bucket")
+    where.add_argument("--bucket", help="S3 bucket; needs the AWS_ variables, as sync does")
+    browse.add_argument("--port", type=int, default=8765)
+    browse.add_argument("--author", default="", help="name to store with the metadata you add")
+    browse.set_defaults(func=browse_samples, rules=RULES)
 
 
 def main(argv=None) -> int:

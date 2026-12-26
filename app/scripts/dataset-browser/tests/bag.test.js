@@ -1,0 +1,137 @@
+import { describe, expect, it } from 'vitest';
+import { loadBagMetadata } from '@viewer/bag/metadata.js';
+import { validateBag } from '@viewer/bag/validate.js';
+import { prepareLocalNmriumFiles } from '@viewer/nmrium/loadLocal.js';
+import { experimentPath, experimentsOf, hasBoth, onlyExperiment, onlyStored, remoteBag, withoutRaw } from '../src/bag.js';
+
+const id = 'N2345678A';
+const bagWith = (contents, fetched = []) =>
+    remoteBag(
+        id,
+        Object.entries(contents).map(([path, text]) => ({ path, size: text.length })),
+        async (path) => {
+            fetched.push(path);
+
+            return new Blob([contents[path]]);
+        },
+    );
+const paths = (bag) => bag.entries.map((e) => e.path);
+const variable = (name, value) => ({ name, value });
+
+const files = {
+    'bagit.txt': 'BagIt-Version: 1.0\n',
+    [`data/${id}/1/fid`]: 'a',
+    [`data/${id}/1/pdata/1/1r`]: 'b',
+    [`data/${id}/2/pdata/1/1r`]: 'c',
+    [`data/${id}/10/fid`]: 'd',
+    [`data/${id}/jcamp/1.jdx`]: 'e',
+    [`data/${id}/nmrxiv-meta/bio-schema.json`]: JSON.stringify({
+        name: id,
+        hasPart: [
+            {
+                name: 'first',
+                description: `${id}/1`,
+                variableMeasured: [
+                    variable('acquisition nucleus', ['1H', '13C']),
+                    variable('NMR spectrum by dimensionality', 2),
+                    variable('nuclear magnetic resonance pulse sequence', 'hsqcedetgpsisp2.3'),
+                ],
+            },
+            { name: 'as in nmrXiv', description: '2', variableMeasured: [variable('acquisition nucleus', ['13C'])] },
+            { name: 'export', description: `${id}/jcamp/1.jdx`, variableMeasured: [] },
+            { name: 'gone', description: `${id}/99`, variableMeasured: [] },
+        ],
+    }),
+};
+
+describe('experiments', () => {
+    it('selects the files of one experiment and not those of another pdata/1', () => {
+        const bag = bagWith(files);
+        expect(paths(onlyExperiment(bag, `${id}/1`))).toEqual([`data/${id}/1/fid`, `data/${id}/1/pdata/1/1r`]);
+        expect(paths(onlyExperiment(bag, `${id}/jcamp/1.jdx`))).toEqual([`data/${id}/jcamp/1.jdx`]);
+    });
+
+    it('finds an experiment given with or without its sample folder', () => {
+        const bag = bagWith(files);
+        expect(experimentPath(bag, `${id}/1`)).toBe(`${id}/1`);
+        expect(experimentPath(bag, '2')).toBe(`${id}/2`);
+        expect(experimentPath(bag, '99')).toBeNull();
+    });
+
+    it('names spectra from bio-schema.json', async () => {
+        const bag = bagWith(files);
+        const { datasets } = await loadBagMetadata(bag);
+        expect(experimentsOf(bag, datasets).map((e) => [e.title, e.path, e.place])).toEqual([
+            ['1H-13C HSQC', `${id}/1`, '1'],
+            ['13C', `${id}/2`, '2'],
+            ['export', `${id}/jcamp/1.jdx`, 'jcamp/1.jdx'],
+            ['gone', null, `${id}/99`],
+        ]);
+    });
+
+    it('leaves out the raw signal only if there is a processed spectrum', () => {
+        const bag = bagWith(files);
+        const both = onlyExperiment(bag, `${id}/1`);
+        const raw = onlyExperiment(bag, `${id}/10`);
+        expect([hasBoth(both), hasBoth(raw)]).toEqual([true, false]);
+        expect(paths(withoutRaw(both))).toEqual([`data/${id}/1/pdata/1/1r`]);
+        expect(paths(withoutRaw(raw))).toEqual([`data/${id}/10/fid`]);
+    });
+
+    it('takes peaks only from the same experiment', () => {
+        const stored = (folder, count) => ({ selector: { files: [`/x.zip/${folder}/pdata/1/1r`] }, peaks: { values: Array(count).fill({}) } });
+        const nmrium = { nmriumState: { data: { spectra: [stored(`${id}/1`, 1), stored(`${id}/2`, 2), stored(`${id}/10`, 0)] } } };
+        expect(onlyStored(nmrium, `${id}/1`).nmriumState.data.spectra).toHaveLength(1);
+        expect(onlyStored(nmrium, `${id}/1`).nmriumState.data.spectra[0].peaks.values).toHaveLength(1);
+        expect(onlyStored(nmrium, `${id}/10`)).toBeNull();
+        expect(onlyStored(null, `${id}/1`)).toBeNull();
+    });
+});
+
+describe('remote files', () => {
+    it('are fetched once, when first read, and again after a failure', async () => {
+        const fetched = [];
+        const bag = bagWith(files, fetched);
+        expect(fetched).toEqual([]);
+        await bag.byPath.get('bagit.txt').getBlob();
+        await bag.byPath.get('bagit.txt').getBlob();
+        expect(fetched).toEqual(['bagit.txt']);
+
+        let calls = 0;
+        const flaky = remoteBag(id, [{ path: 'a', size: 1 }], async () => {
+            calls += 1;
+            if (calls === 1) {
+                throw new Error('offline');
+            }
+
+            return new Blob(['a']);
+        });
+        await expect(flaky.entries[0].getBlob()).rejects.toThrow('offline');
+        expect(await (await flaky.entries[0].getBlob()).text()).toBe('a');
+    });
+
+    it('can be checked by the BagIt viewer', async () => {
+        const good = {
+            'bagit.txt': 'BagIt-Version: 1.0\n',
+            // printf a | sha256sum
+            'manifest-sha256.txt': 'ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb  data/a\n',
+            'data/a': 'a',
+        };
+        expect((await validateBag(bagWith(good))).valid).toBe(true);
+        expect((await validateBag(bagWith({ ...good, 'data/a': 'b' }))).valid).toBe(false);
+    });
+
+    it('open in NMRium', async () => {
+        const jdx = [
+            '##TITLE=x', '##JCAMP-DX=5.00', '##DATA TYPE=NMR SPECTRUM', '##DATA CLASS=XYDATA', '##ORIGIN=x', '##OWNER=x',
+            '##.OBSERVE FREQUENCY=600', '##.OBSERVE NUCLEUS=^1H', '##XUNITS=HZ', '##YUNITS=ARBITRARY UNITS', '##XFACTOR=1',
+            '##YFACTOR=1', '##FIRSTX=600', '##LASTX=0', '##DELTAX=-200', '##NPOINTS=4', '##FIRSTY=1',
+            '##XYDATA=(X++(Y..Y))', '600 1 5 9 2', '##END=', '',
+        ].join('\n');
+        const bag = bagWith({ [`data/${id}/jcamp/1.jdx`]: jdx });
+        const { state, warnings } = await prepareLocalNmriumFiles(onlyExperiment(bag, `${id}/jcamp/1.jdx`), null);
+        expect(warnings).toEqual([]);
+        expect(state.data.spectra).toHaveLength(1);
+        expect(state.data.spectra[0].info.nucleus).toBe('1H');
+    });
+});

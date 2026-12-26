@@ -1,0 +1,136 @@
+/** Connects bags that lie unpacked in storage to nmrXiv's BagIt viewer. */
+import { indexEntries, normalizePath } from '@viewer/bag/sources.js';
+
+/**
+ * A bag in the form the viewer works with. A file is fetched when it is first read.
+ *
+ * @param {string} id
+ * @param {Array<{ path: string, size: number }>} files
+ * @param {(path: string) => Promise<Blob>} fetchFile
+ */
+export function remoteBag(id, files, fetchFile) {
+    const entries = files.map(({ path, size }) => {
+        let blob = null;
+
+        return {
+            path,
+            size,
+            getBlob: () => {
+                blob ??= fetchFile(path).catch((error) => {
+                    blob = null; // so that the next attempt asks again
+                    throw error;
+                });
+
+                return blob;
+            },
+        };
+    });
+
+    return bagOf(id, entries);
+}
+
+function bagOf(id, entries) {
+    return { id, label: id, rootPath: '', kind: 'folder', zipName: null, entries, byPath: indexEntries(entries) };
+}
+
+/** Whether a path below data/ is the experiment itself or a file in it. */
+const isIn = (path, experiment) => path === experiment || path.startsWith(`${experiment}/`);
+
+/**
+ * The experiment's path below data/. nmrXiv's own bags give only the folder name ("14"),
+ * without the sample folder around it.
+ */
+export function experimentPath(bag, name) {
+    const paths = bag.entries.map((e) => normalizePath(e.path)).filter((p) => p.startsWith('data/')).map((p) => p.slice(5));
+    if (!name || paths.some((p) => isIn(p, name))) {
+        return name || null;
+    }
+    const tops = [...new Set(paths.map((p) => p.split('/')[0]))];
+
+    return tops.map((top) => `${top}/${name}`).find((full) => paths.some((p) => isIn(p, full))) ?? null;
+}
+
+/**
+ * The bag with the files of one experiment only. The viewer itself looks for "/1/" anywhere in
+ * a path, which also finds every pdata/1.
+ */
+export function onlyExperiment(bag, path) {
+    return bagOf(bag.id, bag.entries.filter((e) => isIn(normalizePath(e.path), `data/${path}`)));
+}
+
+const RAW = /(^|\/)(fid|ser)$/;
+const PROCESSED = /\/pdata\/[^/]+\/(1r|2rr)$/;
+
+/** Whether a Bruker experiment holds the raw signal and a processed spectrum. */
+export function hasBoth(bag) {
+    return bag.entries.some((e) => RAW.test(e.path)) && bag.entries.some((e) => PROCESSED.test(e.path));
+}
+
+/** Leave out the raw signal if there is a processed spectrum, or NMRium shows the spectrum twice. */
+export function withoutRaw(bag) {
+    return hasBoth(bag) ? bagOf(bag.id, bag.entries.filter((e) => !RAW.test(e.path))) : bag;
+}
+
+/**
+ * The archived .nmrium with the spectra of one experiment only. The viewer matches peaks and
+ * ranges by file name, and every Bruker spectrum is called 1r.
+ */
+export function onlyStored(nmrium, path) {
+    const spectra = nmrium?.nmriumState?.data?.spectra;
+    if (!Array.isArray(spectra)) {
+        return null;
+    }
+    const own = spectra.filter((s) =>
+        s?.selector?.files?.some((file) => `/${normalizePath(file)}/`.includes(`/${path}/`)),
+    );
+    // Without any peaks there is nothing to take over, and the viewer would warn about it.
+    if (!own.some((s) => s.ranges?.values?.length || s.peaks?.values?.length || s.integrals?.values?.length)) {
+        return null;
+    }
+
+    return { ...nmrium, nmriumState: { ...nmrium.nmriumState, data: { ...nmrium.nmriumState.data, spectra: own } } };
+}
+
+const TECHNIQUES = [
+    [/hsqc/i, 'HSQC'],
+    [/hmqc/i, 'HMQC'],
+    [/hmbc/i, 'HMBC'],
+    [/cosy/i, 'COSY'],
+    [/roesy/i, 'ROESY'],
+    [/noesy/i, 'NOESY'],
+    [/tocsy|mlev|dipsi/i, 'TOCSY'],
+    [/inad/i, 'INADEQUATE'],
+    [/dept/i, 'DEPT'],
+    [/jres/i, 'J-resolved'],
+];
+
+/**
+ * The spectra of a bag, as listed in its bio-schema.json.
+ *
+ * @param {object} bag
+ * @param {Array<object>} datasets metadata.datasets from the viewer's loadBagMetadata
+ */
+export function experimentsOf(bag, datasets) {
+    return datasets.map((dataset, index) => {
+        const value = (name) => {
+            const found = dataset.variables.find((v) => v.name?.toLowerCase() === name)?.value;
+
+            return Array.isArray(found) ? found : found == null ? [] : [found];
+        };
+        const nuclei = value('acquisition nucleus').join('-');
+        const pulse = String(value('nuclear magnetic resonance pulse sequence')[0] ?? '');
+        const dimension = Number(value('nmr spectrum by dimensionality')[0]);
+        const path = experimentPath(bag, dataset.folder);
+        const technique = TECHNIQUES.find(([pattern]) => pattern.test(pulse))?.[1] ?? (dimension >= 2 ? '2D' : '');
+
+        return {
+            key: `${index}`,
+            path,
+            nuclei,
+            technique,
+            title: [nuclei, technique].filter(Boolean).join(' ') || dataset.name,
+            place: path?.split('/').slice(1).join('/') || dataset.folder || '',
+            variables: dataset.variables,
+        };
+    });
+}

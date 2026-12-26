@@ -1,0 +1,235 @@
+"""A local web app to browse standardised samples and add metadata to them.
+
+The server keeps the storage keys and hands the browser only what the app needs. It reads
+standardised/, metadata/ and original/index.csv, and writes nothing but metadata/<id>.json.
+It has no login, so it only listens on this computer.
+"""
+
+from __future__ import annotations
+
+import csv
+import datetime as dt
+import io
+import json
+import mimetypes
+import threading
+from pathlib import Path, PurePosixPath
+from typing import Annotated, Iterator, Literal, Optional
+
+from fastapi import FastAPI, HTTPException, Path as PathParam, Request
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from app.modules.dataset import storage
+from app.modules.dataset.common import CAS_RE, UsageError, is_junk, valid_cas
+from app.modules.dataset.registry import ID_RE
+
+WEB = Path(__file__).parents[1] / "scripts" / "dataset-browser" / "dist"
+HOSTS = ["localhost", "127.0.0.1"]
+CHUNK = 1 << 20
+COMPOUND_COLUMNS = ["compound_name", "cas", "formula", "smiles", "inchikey"]
+# NMRium compiles code at run time, hence unsafe-eval. The page may only talk to this server.
+CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; "
+       "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; worker-src 'self' blob:; "
+       "frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+SampleId = Annotated[str, PathParam(pattern=ID_RE.pattern)]
+
+
+class FolderStore:
+    """A folder on this computer, laid out like the bucket."""
+
+    def __init__(self, root: Path):
+        self.root = root.resolve()
+
+    def list(self, prefix: str) -> dict[str, int]:
+        return {p.relative_to(self.root).as_posix(): p.stat().st_size
+                for p in sorted((self.root / prefix).rglob("*")) if p.is_file() and not is_junk(p.name)}
+
+    def _path(self, key: str) -> Path:
+        path = (self.root / key).resolve()
+        if not path.is_relative_to(self.root):
+            raise KeyError(key)
+        return path
+
+    def open(self, key: str) -> tuple[int, Iterator[bytes]]:
+        try:
+            f = open(self._path(key), "rb")
+        except (FileNotFoundError, IsADirectoryError):
+            raise KeyError(key)
+
+        def chunks():
+            with f:
+                while chunk := f.read(CHUNK):
+                    yield chunk
+        return self._path(key).stat().st_size, chunks()
+
+    def write(self, key: str, data: bytes) -> None:
+        path = self._path(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(path)
+
+
+class BucketStore:
+    def __init__(self, s3, bucket: str):
+        self.s3, self.bucket = s3, bucket
+
+    def list(self, prefix: str) -> dict[str, int]:
+        return {k: size for k, (size, _) in storage.remote_files(self.s3, self.bucket, prefix).items()}
+
+    def open(self, key: str) -> tuple[int, Iterator[bytes]]:
+        try:
+            found = self.s3.get_object(Bucket=self.bucket, Key=key)
+        except self.s3.exceptions.NoSuchKey:
+            raise KeyError(key)
+        return found["ContentLength"], found["Body"].iter_chunks(CHUNK)
+
+    def write(self, key: str, data: bytes) -> None:
+        self.s3.put_object(Bucket=self.bucket, Key=key, Body=data, ContentType="application/json")
+
+
+def read(store, key: str) -> Optional[bytes]:
+    try:
+        return b"".join(store.open(key)[1])
+    except KeyError:
+        return None
+
+
+def read_table(store, key: str) -> list[dict]:
+    data = read(store, key)
+    return list(csv.DictReader(io.StringIO(data.decode("utf-8-sig"), newline=""))) if data else []
+
+
+Short = Annotated[str, Field(max_length=500)]
+
+
+class Fields(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """What a person can add to a sample. Empty means not given."""
+
+    compound_name: Short = ""
+    cas: Annotated[str, Field(max_length=12)] = ""
+    smiles: Annotated[str, Field(max_length=5000)] = ""
+    sample_type: Literal["", "pure", "mixture"] = ""
+    quality: Literal["", "good", "usable", "poor"] = ""
+    concentration: Short = ""
+    tags: Annotated[list[Short], Field(max_length=50)] = []
+    notes: Annotated[str, Field(max_length=20000)] = ""
+    custom: Annotated[dict[Short, Annotated[str, Field(max_length=5000)]], Field(max_length=100)] = {}
+
+
+class Edit(BaseModel, extra="forbid"):
+    revision: int  # the revision the person started from; 0 when there was none
+    fields: Fields
+
+
+def create_app(store, author: str = "", web: Path = WEB) -> FastAPI:
+    app = FastAPI(title="NMR dataset browser", docs_url=None, redoc_url=None, openapi_url=None)
+    writing = threading.Lock()
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        # Other web pages open in the same browser must not be able to write here.
+        origin = request.headers.get("origin")
+        if request.method not in {"GET", "HEAD"} and origin != f"http://{request.headers.get('host')}":
+            return JSONResponse({"detail": "request from another site"}, status_code=403)
+        response = await call_next(request)
+        response.headers["Content-Security-Policy"] = CSP
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    # Added last, so it runs first: a foreign host name that resolves to 127.0.0.1 gets nothing.
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOSTS)
+
+    @app.exception_handler(Exception)
+    async def failed(request: Request, error: Exception):
+        return JSONResponse({"detail": f"The storage did not answer ({type(error).__name__})"}, status_code=502)
+
+    def stored(sid: str) -> dict:
+        data = read(store, f"metadata/{sid}.json")
+        return json.loads(data) if data else {"id": sid, "revision": 0, "fields": Fields().model_dump(), "history": []}
+
+    @app.get("/api/samples")
+    def samples():
+        described = {PurePosixPath(k).stem for k in store.list("metadata/")}
+        return [{**row, "described": row["id"] in described}
+                for row in read_table(store, "standardised/index.csv") if ID_RE.match(row["id"])]
+
+    @app.get("/api/compounds")
+    def compounds():
+        """The answers. The app asks for them only when the person chooses to see them."""
+        return {row["id"]: {c: row.get(c) or "" for c in COMPOUND_COLUMNS} for row in read_table(store, "original/index.csv")}
+
+    @app.get("/api/samples/{sid}/files")
+    def files(sid: SampleId):
+        prefix = f"standardised/{sid}/"
+        found = [{"path": k[len(prefix):], "size": size} for k, size in store.list(prefix).items()]
+        if not found:
+            raise HTTPException(404, "There is no bag for this sample")
+        return found
+
+    @app.get("/api/samples/{sid}/files/{path:path}")
+    def file(sid: SampleId, path: str):
+        if ".." in path.split("/") or "\\" in path:
+            raise HTTPException(404, "No such file")
+        try:
+            size, chunks = store.open(f"standardised/{sid}/{path}")
+        except KeyError:
+            raise HTTPException(404, "No such file")
+        return StreamingResponse(chunks, media_type="application/octet-stream", headers={"Content-Length": str(size)})
+
+    @app.get("/api/samples/{sid}/metadata")
+    def metadata(sid: SampleId):
+        return stored(sid)
+
+    @app.put("/api/samples/{sid}/metadata")
+    def save(sid: SampleId, edit: Edit):
+        cas = edit.fields.cas
+        m = CAS_RE.fullmatch(cas)
+        if cas and not (m and "_" not in cas and valid_cas(m)):
+            raise HTTPException(422, "This is not a valid CAS number")
+        with writing:
+            if not store.list(f"standardised/{sid}/"):
+                raise HTTPException(404, "There is no bag for this sample")
+            old = stored(sid)
+            if old["revision"] != edit.revision:
+                raise HTTPException(409, "Someone else changed this sample in the meantime. Reload it to see their version.")
+            history = old.pop("history")
+            if old["revision"]:
+                history.append({k: v for k, v in old.items() if k != "id"})
+            new = {"id": sid, "revision": edit.revision + 1, "updated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                   "author": author, "fields": edit.fields.model_dump(), "history": history}
+            store.write(f"metadata/{sid}.json", json.dumps(new, indent=1, ensure_ascii=False).encode())
+        return new
+
+    @app.get("/api/{path:path}")
+    def unknown(path: str) -> Response:
+        raise HTTPException(404, "Not found")
+
+    # Windows takes the type of .js files from the registry, where it can be wrong.
+    mimetypes.add_type("text/javascript", ".js")
+    app.mount("/", StaticFiles(directory=web, html=True))
+    return app
+
+
+def browse(a, rules) -> int:
+    if not (WEB / "index.html").exists():
+        raise UsageError(f"build the web app first: cd {WEB.parent} && npm ci && npm run build")
+    if a.bucket:
+        store = BucketStore(storage.connect(), a.bucket)
+    elif Path(a.root).is_dir():
+        store = FolderStore(Path(a.root))
+    else:
+        raise UsageError(f"not a folder: {a.root}")
+
+    import uvicorn
+    print(f"Open http://localhost:{a.port} in your browser. Press Ctrl+C to stop.")
+    uvicorn.run(create_app(store, a.author), host="127.0.0.1", port=a.port, log_level="warning")
+    return 0

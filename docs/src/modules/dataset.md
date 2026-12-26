@@ -23,6 +23,7 @@ python -m app.cli dataset verify --all --root nmr-data
 | `verify` | Opens published copies with **nmr-cli**, the reader behind NMRium, and counts the spectra |
 | `sync` | Compares the folder with an S3 bucket. With `--upload` it uploads what differs. It never deletes |
 | `list` | Shows which id is which compound |
+| `browse` | Opens a web app to look at standardised samples and add metadata |
 
 The exit code is 0 when everything is clean, 1 when a sample has a problem and 2 for a
 usage error.
@@ -112,6 +113,35 @@ one of them when the bucket's copy lists samples that are not in
 the local `original/index.csv`. It cannot see
 that a row in the bucket is newer, so start from the latest tables, and let only one
 person or job upload at a time.
+
+## Browsing and adding metadata
+
+`browse` starts a web app on your computer. It lists the samples in `standardised/`, shows
+their spectra in **NMRium**, checks the bags, and lets you add metadata.
+
+```bash
+cd app/scripts/dataset-browser && npm ci && npm run build && cd -    # once, and after an update
+python -m app.cli dataset browse --bucket my-bucket --author Ada     # or --root nmr-data
+```
+
+Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `sync`, and
+`--port` changes the port.
+
+- Compound names are hidden until you tick **Show compound names**. They come from
+  `original/index.csv`.
+- Metadata is saved in `metadata/<id>.json`, next to `original/` and `standardised/`, because
+  it can name the compound. Training jobs must not read it. Bags are never changed.
+- Each save keeps the earlier versions in `history`. If someone else saved the sample since
+  you opened it, your save is refused instead of replacing theirs.
+- Changes made inside NMRium, such as picked peaks, are not saved.
+
+The storage keys stay in the server. It has no login, so it only accepts connections from
+your own computer and is not part of the NMRKit API.
+
+The app is built from the source of nmrXiv's
+[BagIt viewer](https://github.com/NFDI4Chem/nmrxiv/tree/main/resources/bagit-viewer),
+taken from a fixed commit by `tools/fetch-viewer.mjs`. To work on it, run `npm run dev` beside
+a running `browse`.
 
 ## Where the ids are explained
 
