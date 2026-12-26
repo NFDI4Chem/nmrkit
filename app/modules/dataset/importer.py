@@ -15,13 +15,14 @@ import io
 import json
 import multiprocessing
 import shutil
+import signal
 import tempfile
 from pathlib import Path
 
 from app.modules.dataset import anonymise, registry
 from app.modules.dataset.common import Blocked, UsageError, load_rules
 from app.modules.dataset.sources import Sample, Source, load_source
-from app.modules.dataset.storage import connect, local_files, md5, remote_files
+from app.modules.dataset.storage import WORKERS, connect, local_files, md5, remote_files
 from app.modules.dataset.tables import merge_table, read_table
 
 ORIGINAL, EVIDENCE, PUBLIC = "original/index.csv", "original/evidence.csv", "anonymised/index.csv"
@@ -54,13 +55,16 @@ def build(home: Path, sid: str, rules_path: str) -> str:
     return "\n".join(said.getvalue().splitlines()[:-1])
 
 
-def upload(s3, bucket: str, home: Path, sid: str) -> None:
+def upload(s3, pool, bucket: str, home: Path, sid: str) -> None:
     """Copy the sample's two folders. What an earlier build left in its anonymised folder is removed."""
     folder = f"anonymised/{sid}/"
     local = {k: p for k, p in local_files(home, "").items() if k.startswith((f"original/{sid}/", folder))}
-    for key, path in local.items():
-        with open(path, "rb") as f:
+
+    def put(key: str) -> None:
+        with open(local[key], "rb") as f:
             s3.put_object(Bucket=bucket, Key=key, Body=f)
+
+    list(pool.map(put, local))
     there = {**remote_files(s3, bucket, f"original/{sid}/"), **remote_files(s3, bucket, folder)}
     for key in [k for k in there if k.startswith(folder) and k not in local]:
         s3.delete_object(Bucket=bucket, Key=key)
@@ -75,6 +79,13 @@ class Import:
         self.pending = self.root / "pending"  # rows of uploaded samples that are not in the shared tables yet
         self.pending.mkdir(parents=True, exist_ok=True)
         self.counts: dict[str, int] = {}
+        self.uploads = futures.ThreadPoolExecutor(WORKERS)
+        self.stopped = False
+
+    def stop(self, *_) -> None:
+        """Ctrl-C: start nothing new, so that no sample is left half uploaded."""
+        self.stopped = True
+        print("stopping after the samples in progress", flush=True)
 
     def merge(self) -> None:
         """Bring the rows of uploaded samples into the shared tables."""
@@ -90,7 +101,7 @@ class Import:
         print(f"{len(ids)} samples written to the tables of {self.bucket}", flush=True)
 
     def finish(self, home: Path, sid: str, said: str) -> None:
-        upload(self.s3, self.bucket, home, sid)
+        upload(self.s3, self.uploads, self.bucket, home, sid)
         rows = {key: registry.read_csv(home / key) for key in (ORIGINAL, EVIDENCE, PUBLIC)}
         waiting = self.pending / f"{sid}.tmp"
         waiting.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
@@ -102,15 +113,17 @@ class Import:
     def all(self, tasks, start, workers: int) -> int:
         """Run `start(processes, task)` for every task, a few at a time; a failed sample does not stop the others."""
         failed = 0
+        signal.signal(signal.SIGINT, self.stop)
         context = multiprocessing.get_context("spawn")
-        with futures.ProcessPoolExecutor(workers, context) as processes, futures.ThreadPoolExecutor(workers * 2) as threads:
+        with futures.ProcessPoolExecutor(
+                workers, context, signal.signal, (signal.SIGINT, signal.SIG_IGN)) as processes, futures.ThreadPoolExecutor(workers * 2) as threads:
             running: dict = {}
             done = 0
             tasks = iter(tasks)
             more = True
             while more or running:
                 while more and len(running) < workers * 2:
-                    task = next(tasks, None)
+                    task = None if self.stopped else next(tasks, None)
                     if task is None:
                         more = False
                     else:
