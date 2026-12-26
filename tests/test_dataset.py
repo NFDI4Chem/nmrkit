@@ -462,6 +462,8 @@ class Case(unittest.TestCase):
     def bagged(self):
         self.experiment("2", data=b"\5\6\7\x08")
         (self.src / "a.jdx").write_text(JDX.format(table="0 1 2 3"))
+        (self.src / "1/Icon\r").write_bytes(b"")  # a manifest cannot name it
+        (self.src / "1/a\rb").write_bytes(b"")
         _, _, row, _ = self.add_and_run()
         (self.root / "standardised").mkdir()
         (self.root / bags.COLLECTIONS).write_text(json.dumps({"t": {"licence": "CC0-1.0", "publisher": "Unpublished", "authors": [

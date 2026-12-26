@@ -344,9 +344,9 @@ def build_bag(row: dict, home: Path, bag: Path, command: list[str], rules: dict,
         for number, (origin, base, files, info) in zip(numbers([f[0] for f in found]), found):
             name = f"{number}_{short_name(info)}"
             for f in files:
-                if is_tuning_curve(f.parent, rules) or f.name.endswith(".csv.tmp"):
+                if is_tuning_curve(f.parent, rules) or f.name.endswith(".csv.tmp") or f.name == "Icon\r":  # a folder icon of macOS
                     continue
-                target = payload / name / f.relative_to(base)
+                target = payload.joinpath(name, *[FILES.sub("-", part) for part in f.relative_to(base).parts])
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(f, target)
             experiments.append((name, origin, info))
