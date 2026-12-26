@@ -27,18 +27,23 @@ class UsageError(Exception):
     """The command cannot start: wrong id, locked index and similar."""
 
 
+# Modules that move files or tables around, but do not decide what an anonymised copy holds.
+NOT_IN_VERSION = {"grouping.py", "importer.py", "reader.py", "storage.py", "tables.py"}
 RULES = Path(__file__).with_name("rules.json")
 
 
 def load_rules(path: Path) -> dict:
     source = path.read_bytes()
     rules = json.loads(source)
-    # The allow-list and this program both shape the output, so both are part of the version.
-    code = b"".join(f.read_bytes() for f in sorted(Path(__file__).parent.glob("*.py")))
+    # The allow-list and the code that shapes the output are both part of the version.
+    code = b"".join(f.read_bytes() for f in sorted(Path(__file__).parent.glob("*.py")) if f.name not in NOT_IN_VERSION)
     rules["version"] += "-" + hashlib.sha256(source + code).hexdigest()[:8]
     rules["_num"] = set(rules["numeric_parameters"])
     rules["_text"] = set(rules["text_parameters"])
     rules["_solvents"] = {norm(s): s for s in rules["solvents"]}
+    rules["_solvents"] |= {norm(other): s for s, others in rules["solvent_synonyms"].items() for other in others}
+    rules["_varian"] = {"number": set(rules["varian_numeric_parameters"]), "text": set(rules["varian_text_parameters"])}
+    rules["_jeol"] = {"number": set(rules["jeol_numeric_parameters"]), "text": set(rules["jeol_text_parameters"])}
     rules["_jnum"] = {label(k) for k in rules["jcamp_numeric_fields"]}
     rules["_jtext"] = {label(k) for k in rules["jcamp_text_fields"]}
     rules["_jdata"] = {label(k) for k in rules["jcamp_data_fields"]}
@@ -118,9 +123,13 @@ def is_junk(name: str) -> bool:
 
 def unpack(src: Path, work: Path, notes: list[str]) -> list[tuple[str, Path]]:
     """The source folder plus the content of any zip files in it, each with the prefix used in reports."""
-    trees, queue = [("", src)], sorted(p for p in src.rglob("*") if p.suffix.lower() == ".zip" and not is_junk(p.name))
+    def zips(tree: Path, shown: str) -> list[tuple[Path, str]]:
+        found = sorted(p for p in tree.rglob("*") if p.suffix.lower() == ".zip" and p.is_file() and not is_junk(p.name))
+        return [(p, f"{shown}{p.relative_to(tree).as_posix()}: ") for p in found]
+
+    trees, queue = [("", src)], zips(src, "")
     total = 0
-    for n, z in enumerate(queue):
+    for n, (z, shown) in enumerate(queue):  # grows while zips within zips are found
         try:
             with zipfile.ZipFile(z) as f:
                 total += sum(i.file_size for i in f.infolist())
@@ -131,7 +140,8 @@ def unpack(src: Path, work: Path, notes: list[str]) -> list[tuple[str, Path]]:
         except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError) as e:
             notes.append(f"a zip file could not be read ({type(e).__name__})")
             continue
-        trees.append((f"{z.relative_to(src).as_posix()}: ", target))
+        trees.append((shown, target))
+        queue += zips(target, shown)
     return trees
 
 

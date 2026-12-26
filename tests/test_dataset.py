@@ -211,9 +211,9 @@ class Case(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertEqual(sorted(p.name for p in out.iterdir()), ["1", "2"])
 
-    def test_unsupported_format_blocks(self):
+    def test_damaged_file_blocks(self):
         (self.src / "x.jdf").write_bytes(b"JEOL")
-        self.assertIn("not supported", self.add_and_run()[1])
+        self.assertIn("not a JEOL Delta file", self.add_and_run()[1])
 
     def test_repeatable(self):
         for n in ("10", "2"):

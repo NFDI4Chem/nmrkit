@@ -21,6 +21,8 @@ python -m app.cli dataset verify --all --root nmr-data
 | `run` | Builds `anonymised/<id>/`, checks it, and publishes it only if it is clean. Finished samples are skipped |
 | `check` | Searches published copies for leaks again |
 | `verify` | Opens published copies with **nmr-cli**, the reader behind NMRium, and counts the spectra |
+| `import` | Brings the samples of a repository into an S3 bucket |
+| `rebuild` | Builds anonymised copies again from the originals in a bucket |
 | `sync` | Compares the folder with an S3 bucket. With `--upload` it uploads what differs. It never deletes |
 | `list` | Shows which id is which compound |
 
@@ -95,6 +97,33 @@ Deleting an entry rebuilds the copy without it, but values it wrote to `index.cs
 - a JCAMP export comes from another spectrometer run than the Bruker data beside it;
 - copies of one raw signal have different processed spectra. Only the first is kept.
 
+## Importing from a repository
+
+```bash
+python -m app.cli dataset import nmrxiv --bucket my-bucket --root work --limit 20
+python -m app.cli dataset rebuild --source nmrxiv --bucket my-bucket --root work
+```
+
+`import` works against the bucket directly. For each sample it gives an id, builds the
+anonymised copy, uploads both folders and merges the rows into the shared tables. Samples
+that are already in the bucket's index are skipped, so it can be stopped and started again.
+`--root` is only a working folder. `rebuild` makes the anonymised copies again after the
+rules changed; `--blocked` takes the blocked and held samples instead.
+
+What the source says about a sample goes into `original/index.csv`: structure, `licence`
+word for word, `credit`, `doi` and the record's `version`. Two columns limit its use:
+
+- `sharing`: the anonymised copy may be used internally only, for example under a
+  no-derivatives licence. It is repeated in `anonymised/index.csv`.
+- `anonymised` is `held` when no copy may be made; `note` says why. `rebuild <id>` makes one anyway.
+
+| Source | Samples |
+|--------|---------|
+| `nmrxiv` | The BagIt archives of released samples in nmrXiv's public bucket, stored as they are |
+
+To add a source, write a class with `samples()` and `fetch()` in
+`app/modules/dataset/sources/` and name it in `SOURCES`. The base class explains both.
+
 ## Object storage
 
 ```bash
@@ -151,8 +180,20 @@ Everything else is left out.
 7. The finished copy is checked again: every line must be allowed, and no known name, CAS
    number, run code or structure may remain. One hit blocks the sample.
 
-Bruker and JCAMP-DX are supported, also inside zip files. JEOL and Varian/Agilent samples
-are blocked with a message.
+Bruker, Varian/Agilent, JEOL Delta and JCAMP-DX are supported, also inside zip files, and zip
+files within those. In the copy they look like this:
+
+| Format | Files | What is rebuilt |
+|--------|-------|-----------------|
+| Bruker | `<n>/fid`, `<n>/acqus`, `<n>/pdata/...` | Parameter files, as above |
+| Varian/Agilent | `<n>/fid`, `<n>/procpar` | `procpar`, from the listed parameters. Processed data (`datdir`) is left out |
+| JEOL Delta | `jeol/<n>.jdf` | Header texts are blanked, parameters filtered, the text copy of all settings dropped. The signal is unchanged |
+| JCAMP-DX | `jcamp/<n>.jdx` | Everything but the listed fields |
+
+nmr-cli cannot open 2D Varian data yet, so `verify` reports those samples.
+
+Only measured spectra are wanted. Files whose path says simulated, predicted or calculated
+are left out.
 
 ## Reproducibility
 
