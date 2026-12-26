@@ -12,7 +12,7 @@ from pathlib import Path
 
 from botocore.exceptions import ClientError
 
-from app.modules.dataset import importer, jeol, varian
+from app.modules.dataset import importer, jeol, registry, varian
 from app.modules.dataset.common import RULES, Blocked, load_rules
 from app.modules.dataset.sources import Sample, Source, nmrxiv
 from app.modules.dataset.tables import merge_table, read_table
@@ -266,6 +266,21 @@ class NmrXiv(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             source.fetch(sample, Path(folder))
             self.assertEqual([p.name for p in Path(folder).iterdir()], ["S10.zip"])
+
+
+class Evidence(unittest.TestCase):
+    def test_run_numbers_are_not_cas_numbers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name in ("email_M26_21_1.pdf", "89-78-1.pdf"):
+                (folder / name).write_bytes(b"%PDF")
+
+            def cas(stated):
+                rows, _ = registry.evidence("N1", folder, [("", folder)], stated)
+                return [r["value"] for r in rows if r["kind"] == "cas"]
+
+            self.assertEqual(cas({"name": "menthol"}), ["89-78-1"])
+            self.assertEqual(cas(None), ["26-21-1", "89-78-1"])
 
 
 if __name__ == "__main__":
