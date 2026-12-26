@@ -66,10 +66,14 @@ def make_jdf(title=b"menthol", little=True) -> bytes:
     head[808:814] = b"Proton"
     start = 1360 + len(block)
     signal = bytes(range(64))
+    values = struct.pack(order + "2d", 0.001, 0.002)
+    struct.pack_into(">8I", head, 1220, *[start] * 8)
+    struct.pack_into(">8I", head, 1252, 0, len(values), *[0] * 6)
     context = b'sample_id => "menthol"'
     struct.pack_into(">4I", head, 1204, 0, 0, 1360, len(block))
+    start += len(values)
     struct.pack_into(">IQQI", head, 1284, start, len(signal), start + len(signal), len(context))
-    return bytes(head) + block + signal + context
+    return bytes(head) + block + values + signal + context
 
 
 class FakeS3:
@@ -154,6 +158,7 @@ class Vendors(unittest.TestCase):
             self.assertNotIn(b"menthol", clean)
             self.assertNotIn(b"SHIM_Z1", clean)
             self.assertEqual(jeol.signal(clean), jeol.signal(blob))
+            self.assertIn(struct.pack(("<" if little else ">") + "2d", 0.001, 0.002), clean)
             self.assertEqual(jeol.clean_jdf(clean, self.rules, []), clean)
             self.assertEqual(jeol.facts(clean), {"nuclei": "1H", "program": "proton.jxp", "solvent": "CDCl3", "mhz": "500"})
 

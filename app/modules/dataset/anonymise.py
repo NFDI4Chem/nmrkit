@@ -40,10 +40,14 @@ NAMED_EXT = STRUCTURE_EXT | {".mnova", ".pdf", ".docx", ".pptx", ".jdx", ".dx", 
 # Pulse program names such as hmbcgp, hsqcedetgpsisp23 or gHSQCAD: an experiment with the vendors' suffixes only.
 PULSE_NAME = re.compile(r"^g?(?:zg|zgpg|cosy|hsqc|hmqc|hmbc|noesy|roesy|tocsy|dipsi|mlev|dept|apt|inad)"
                         r"(?:gp|ad|et|ed|ph|pr|qf|qn|nd|lp|pl|si|sp|dc|dq|mf|pp|ig|fq|fh|\d)*$")
-SCAN_COUNT = re.compile(r"^ns\d+$")  # '1H_ns16' in a title is the number of scans
-EXPERIMENT_WORD = re.compile(r"zg|hetero|presat|t1rho|esgp|cosy|hsqc|hmqc|hmbc|noesy|roesy|tocsy|dept|inad|nmr|1h|13c")
+SETTING = re.compile(r"^(?:ns|td|s)\d+$")  # '1H_ns16' in a title is the number of scans, S16.zip a file of nmrXiv
+EXPERIMENT_WORD = re.compile(r"zg|hetero|hetcor|jres|jmod|trosy|inept|rpdlf|h2bc|qmbc|hqqc|dipsi|presat|t1rho|esgp|cosy|hsqc|hmqc|hmbc|noesy|roesy|tocsy|dept|inad|nmr|1h|13c")
 # Files that say they hold no measured spectrum; the dataset takes measured ones only.
 NOT_MEASURED = re.compile(r"simulated|predicted|calculated", re.I)
+# Words of JEOL and Varian experiment names such as single_pulse.ex2 or dqf_cosy_pfg.ex2, which exports carry in their file names.
+VENDOR_PULSE = re.compile(r"^(?:1d|g)?(?:single|pulse|singlepulse|singlepulsedec|proton|carbon|auto|pfgz{0,2}|phase|edit|dec|pn|club|"
+                          r"dpfgse|difference|acquisition|gradient|shifted|dqf|cosy|hsqc|hmqc|hmbc|noesy|roesy|troesy|tocsy|dept|dipsi|s2pul)"
+                          r"(?:ad)?\d*(?:ex2|ex|jxp|j)?$")
 STRUCTURE_RE = re.compile(r"InChI=|V[23]000|M  END|\b[A-Z]{14}-[A-Z]{10}-[A-Z]\b|10\.\d{4,9}/")
 
 
@@ -90,8 +94,8 @@ def clues(folder: Path, row: dict, rules: dict) -> tuple[set[str], set[str]]:
             if m:
                 raw.add(m.group(1))
     names = {norm(t) for t in raw}
-    names = {n for n in names if len(n) >= 4 and not n.isdigit() and n not in rules["_generic"] and not PULSE_NAME.match(n)
-             and not SCAN_COUNT.match(n)}
+    names = {n for n in names if len(n) >= 4 and not n.isdigit() and n not in rules["_generic"]
+             and not any(p.match(n) for p in (PULSE_NAME, VENDOR_PULSE, SETTING))}
     cas = {"-".join(m.groups()) for t in cas_text for m in CAS_RE.finditer(t)}
     return names, cas
 
@@ -415,7 +419,7 @@ def run(a, rules) -> int:
                 public["sharing"] = row.get("sharing") or ""
                 names = without_programs(names, public["pulse_programs"])
                 problems = leak_check(out, rules, names, cas)
-                if any(n in norm(public["pulse_programs"]) for n in names):  # the other columns have fixed words
+                if any(n in norm(p) for p in public["pulse_programs"].split(";") for n in names):  # the other columns have fixed words
                     problems.append("index row: name of the sample")
             except Blocked as e:
                 problems = [str(e)]
