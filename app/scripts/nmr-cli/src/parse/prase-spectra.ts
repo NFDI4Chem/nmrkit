@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { join, isAbsolute } from 'node:path'
 import {
   NmriumData,
@@ -46,7 +47,20 @@ function generateNMRiumURL() {
 }
 
 async function launchBrowser() {
-  return playwright.firefox.launch()
+  return process.env['SNAPSHOT_BROWSER'] === 'chromium'
+    ? playwright.chromium.launch()
+    : playwright.firefox.launch()
+}
+
+/**
+ * The spectrum without what the picture does not show. The imaginary quadrants of
+ * a 2D spectrum are three quarters of its data and slow the page down.
+ */
+function toDraw(spectrum: any) {
+  const { data, info } = spectrum
+  if (info?.dimension !== 2 || info.isFid || !data?.rr) return { ...spectrum }
+
+  return { ...spectrum, data: { rr: data.rr } }
 }
 
 async function captureSpectraViewAsBase64(
@@ -79,7 +93,7 @@ async function captureSpectraViewAsBase64(
       await page.locator('text=Loading').waitFor({ state: 'hidden' })
 
       const stringObject = JSON.stringify(
-        { version, data: { spectra: [{ ...spectrum }] } },
+        { version, data: { spectra: [toDraw(spectrum)] } },
         (key, value: unknown) =>
           ArrayBuffer.isView(value)
             ? Array.from(value as unknown as Iterable<unknown>)
@@ -284,7 +298,26 @@ async function loadSpectrumFromFilePath(
     logger,
   })
 
+  if (state.data && !options.r) {
+    linkToFiles(state.data, fileCollection)
+  }
+
   processAndSerialize(state, options, logger)
+}
+
+/**
+ * Describe the files of a local directory as the data source, so that the spectra
+ * can be serialized without their data. The paths are relative and there is no
+ * baseURL: whoever opens the result says where the files are.
+ */
+function linkToFiles(data: NmriumData, { files }: FileCollection) {
+  const id = randomUUID()
+  data.sources = [
+    { id, entries: files.map(({ relativePath }) => ({ relativePath })) },
+  ]
+  for (const spectrum of data.spectra) {
+    spectrum.selector = { ...spectrum.selector, root: id }
+  }
 }
 
 function parseSpectra(argv: ArgumentsCamelCase<FileOptionsArgs>) {

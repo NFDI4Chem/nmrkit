@@ -1,0 +1,152 @@
+"""The quick check, tested on made-up peaks and predictions, without Java and nmr-cli."""
+import argparse
+import json
+import tempfile
+import unittest
+from unittest import mock
+
+import pytest
+
+pytest.importorskip("rdkit")
+
+from app.modules.dataset import compounds, registry
+from app.modules.dataset.common import UsageError
+from app.modules.dataset.storage import remote_files
+from app.modules.dataset.tables import read_table, table_bytes
+from app.modules.quickcheck import bucket_peaks, run
+from app.modules.quickcheck.compare import (FITS, LOOK, MISMATCH, UNCLEAR, Signal, compare, judge_compound, judge_sample,
+                                            merge_peaks)
+from app.modules.quickcheck.peaks import solvent_lines, wanted_folders
+from app.modules.quickcheck.structure import read_structure
+from tests.test_dataset_import import FakeS3
+
+ANISOLE = ("COc1ccccc1", "InChI=1S/C7H8O/c1-8-7-5-3-2-4-6-7/h2-6H,1H3", "RDOXTESZEPMUJZ-UHFFFAOYSA-N")
+CARBONS = {0: 55.1, 2: 159.8, 3: 114.0, 4: 129.5, 5: 120.7, 6: 129.5, 7: 114.0}
+
+
+def signals(*shifts, spheres=6):
+    return [Signal([n + 1], s, s, s, spheres) for n, s in enumerate(shifts)]
+
+
+def spectrum(nucleus="13C", peaks=(), experiment="1d", solvent="CDCl3", frequency=100.0):
+    return {"nucleus": nucleus, "solvent": solvent, "experiment": experiment, "pulse_sequence": "", "frequency": frequency,
+            "name": "", "peaks": list(peaks)}
+
+
+class Structures(unittest.TestCase):
+    def test_equivalent_atoms_share_a_group(self):
+        s = read_structure(*ANISOLE)
+        self.assertEqual(s.groups[3], s.groups[7])
+        self.assertNotEqual(s.groups[3], s.groups[4])
+
+    def test_inchi_replaces_a_wrong_or_unreadable_smiles(self):
+        for smiles in ("CCO", "C1CC(", ""):
+            self.assertEqual(read_structure(smiles, *ANISOLE[1:]).mol.GetNumAtoms(), 8)
+
+    def test_amides_are_written_as_amides(self):
+        s = read_structure("CC(O)=NC", "", "")
+        self.assertEqual([a.GetTotalNumHs() for a in s.mol.GetAtoms()], [3, 0, 0, 1, 3])
+        self.assertEqual(s.exchangeable(), 1)
+
+    def test_nothing_readable(self):
+        self.assertIsNone(read_structure("", "", ""))
+
+
+class Comparing(unittest.TestCase):
+    def test_right_structure_fits(self):
+        r = compare(signals(159.8, 129.5, 120.7, 114.0, 55.1), [], [159.6, 129.4, 120.6, 113.9, 77.2, 55.0], "CDCl3", "13C", 100.0)
+        self.assertEqual((r.verdict, r.solvent_peaks, r.unexplained), (FITS, [77.2], []))
+
+    def test_wrong_structure_does_not_fit(self):
+        r = compare(signals(159.8, 129.5, 120.7, 114.0, 55.1), [], [210.0, 41.0, 35.5, 27.0, 22.0], "CDCl3", "13C", 100.0)
+        self.assertEqual(r.verdict, MISMATCH)
+
+    def test_weak_spectrum_says_nothing(self):
+        def expected():
+            return signals(170.0, 150.0, 140.0, 130.0, 100.0, 60.0, 40.0, 30.0)
+        self.assertEqual(compare(expected(), [], [39.52], "DMSO", "13C", 100.0).verdict, UNCLEAR)
+        self.assertEqual(compare(expected(), [], [130.1, 60.2, 49.0], "CDCl3", "13C", 100.0).found, 2 / 8)
+
+    def test_shifted_scale_is_corrected_from_the_solvent(self):
+        off = [p - 1.5 for p in (159.8, 129.5, 120.7, 114.0, 77.48, 77.16, 76.84, 55.1)]
+        r = compare(signals(159.8, 129.5, 120.7, 114.0, 55.1), [], off, "CDCl3", "13C", 100.0)
+        self.assertEqual((r.verdict, r.moved, r.mean_deviation), (FITS, 1.5, 0.0))
+
+    def test_solvent_lines_need_even_spacing(self):
+        self.assertEqual(len(solvent_lines("CDCl3", [77.48, 77.16, 76.84], 100.0)), 3)
+        self.assertEqual(solvent_lines("CDCl3", [77.9, 77.16, 76.84], 100.0), [])
+
+    def test_two_signals_can_share_a_peak(self):
+        r = compare(signals(129.0, 128.6, 55.0), [], [128.9, 55.0], "CDCl3", "13C", 100.0)
+        self.assertEqual((r.found, r.verdict), (1.0, FITS))
+
+    def test_other_compounds_and_mobile_hydrogens_explain_peaks(self):
+        r = compare(signals(3.8, 7.0), signals(1.0), [7.0, 5.1, 3.8, 1.0], "DMSO", "1H", 400.0, exchangeable=1)
+        self.assertEqual((r.explained, r.verdict), (1.0, FITS))
+
+    def test_dept_adds_peaks_and_the_richest_spectrum_is_used(self):
+        peaks, solvent, _ = merge_peaks([spectrum(peaks=[77.2]), spectrum(peaks=[77.2, 55.0, 30.0]),
+                                         spectrum(peaks=[55.1, 20.0], experiment="dept"), spectrum("1H", [7.3])], "13C")
+        self.assertEqual((peaks, solvent), ([77.2, 55.0, 30.0, 20.0], "CDCl3"))
+
+    def test_verdicts_of_samples_and_compounds(self):
+        def result(verdict):
+            return mock.Mock(verdict=verdict)
+        self.assertEqual(judge_sample(result(FITS), result(LOOK)), FITS)
+        self.assertEqual(judge_sample(result(FITS), result(MISMATCH)), LOOK)
+        self.assertEqual(judge_sample(None, result(FITS)), FITS)
+        self.assertEqual(judge_compound([FITS, UNCLEAR]), FITS)
+        self.assertEqual(judge_compound([FITS, LOOK]), FITS)
+        self.assertEqual(judge_compound([FITS, MISMATCH]), LOOK)
+        self.assertEqual(judge_compound([UNCLEAR]), UNCLEAR)
+
+    def test_only_1d_carbon_and_proton_data_is_read(self):
+        nuclei = {"1/acqus": "##$NUC1= <13C>\n", "2/acqus": "##$NUC1= <19F>\n"}
+        names = ["1/acqus", "1/fid", "2/acqus", "2/fid", "3/acqus", "3/acqu2s", "3/ser", "jcamp/1.jdx"]
+        self.assertEqual(wanted_folders(names, nuclei.get), ["1/acqus", "1/fid", "jcamp/1.jdx"])
+
+
+class Command(unittest.TestCase):
+    def setUp(self):
+        self.s3 = FakeS3()
+        smiles, inchi, key = ANISOLE
+        rows = [{"id": sid, "source": "made-up", "compound_name": "anisole", "smiles": smiles, "inchi": inchi, "inchikey": key,
+                 "formula": "C7H8O", "anonymised": state, "anonymised_sha256": "1"}
+                for sid, state in (("NAAAAAAAA", "clean"), ("NBBBBBBBB", "held"))]
+        self.s3.objects("b")[compounds.INDEX] = table_bytes(rows, registry.INDEX_COLUMNS)
+        compounds.run(argparse.Namespace(bucket="b", look_up=False), {}, self.s3)
+        self.cid = read_table(self.s3, "b", compounds.COMPOUNDS)[0][0]["compound_id"]
+        self.s3.objects("b")["anonymised/NAAAAAAAA/1/acqus"] = b"##$NUC1= <13C>\n"
+        self.picked = {"spectra": [spectrum(peaks=[159.6, 129.4, 120.6, 113.9, 77.2, 55.0])], "problems": []}
+
+    def quickcheck(self, **options):
+        def predict(shifts):
+            values = {atom: {"shift": s, "low": s, "high": s, "spheres": 6} for atom, s in shifts.items()}
+            return mock.Mock(side_effect=lambda molblock: values, version="test")
+        a = argparse.Namespace(**{"bucket": "b", "ids": [], "source": None, "all": True, "limit": None, "force": False,
+                                  "jobs": 1, "root": self.root, **options})
+        with mock.patch.object(bucket_peaks, "pick_peaks", return_value=self.picked) as pick:
+            self.assertEqual(run.quickcheck(a, {}, self.s3, {"13C": predict(CARBONS), "1H": predict({})}), 0)
+        return pick.call_count
+
+    def test_reports_are_stored_and_peaks_reused(self):
+        with tempfile.TemporaryDirectory() as self.root:
+            self.assertEqual([self.quickcheck(), self.quickcheck(), self.quickcheck(force=True)], [1, 0, 1])
+            with self.assertRaises(UsageError):
+                self.quickcheck(all=False)
+        row, = read_table(self.s3, "b", run.RESULTS)[0]
+        self.assertEqual((row["verdict"], row["based_on"], row["samples"], row["13C_found"]), (FITS, "13C", "2", "5"))
+        report = json.loads(self.s3.objects("b")[f"quickcheck/reports/{self.cid}.json"])
+        self.assertEqual([s["verdict"] for s in report["samples"]], [FITS, UNCLEAR])
+        self.assertIn("no anonymised copy", report["samples"][1]["notes"][0])
+        self.assertIn(b"anisole", self.s3.objects("b")[row["report"]])
+        self.assertFalse(any(key.startswith("quickcheck/") for key in remote_files(self.s3, "b", "")))
+
+    def test_failed_reading_is_tried_again(self):
+        self.picked = {"spectra": [], "problems": ["nmr-cli timed out"]}
+        with tempfile.TemporaryDirectory() as self.root:
+            self.assertEqual([self.quickcheck(), self.quickcheck()], [1, 1])
+
+
+if __name__ == "__main__":
+    unittest.main()
