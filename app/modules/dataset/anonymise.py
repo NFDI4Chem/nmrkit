@@ -42,6 +42,10 @@ PULSE_NAME = re.compile(r"^g?(?:zg|zgpg|cosy|hsqc|hmqc|hmbc|noesy|roesy|tocsy|di
 EXPERIMENT_WORD = re.compile(r"zg|hetero|presat|t1rho|esgp|cosy|hsqc|hmqc|hmbc|noesy|roesy|tocsy|dept|inad|nmr|1h|13c")
 # Files that say they hold no measured spectrum; the dataset takes measured ones only.
 NOT_MEASURED = re.compile(r"simulated|predicted|calculated", re.I)
+# Words of JEOL and Varian experiment names such as single_pulse.ex2 or dqf_cosy_pfg.ex2, which exports carry in their file names.
+VENDOR_PULSE = re.compile(r"^(?:1d|g)?(?:single|pulse|singlepulse|singlepulsedec|proton|carbon|auto|pfgz{0,2}|phase|edit|dec|pn|club|"
+                          r"dpfgse|difference|acquisition|gradient|shifted|dqf|cosy|hsqc|hmqc|hmbc|noesy|roesy|troesy|tocsy|dept|dipsi|s2pul)"
+                          r"(?:ad)?\d*(?:ex2|ex|jxp|j)?$")
 STRUCTURE_RE = re.compile(r"InChI=|V[23]000|M  END|\b[A-Z]{14}-[A-Z]{10}-[A-Z]\b|10\.\d{4,9}/")
 
 
@@ -88,7 +92,8 @@ def clues(folder: Path, row: dict, rules: dict) -> tuple[set[str], set[str]]:
             if m:
                 raw.add(m.group(1))
     names = {norm(t) for t in raw}
-    names = {n for n in names if len(n) >= 4 and not n.isdigit() and n not in rules["_generic"] and not PULSE_NAME.match(n)}
+    names = {n for n in names if len(n) >= 4 and not n.isdigit() and n not in rules["_generic"]
+             and not PULSE_NAME.match(n) and not VENDOR_PULSE.match(n)}
     cas = {"-".join(m.groups()) for t in cas_text for m in CAS_RE.finditer(t)}
     return names, cas
 
