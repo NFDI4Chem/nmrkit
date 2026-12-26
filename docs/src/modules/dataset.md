@@ -127,8 +127,10 @@ python -m app.cli dataset browse --bucket my-bucket --author Ada     # or --root
 Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `sync`, and
 `--port` changes the port.
 
-- Compound names are hidden until you tick **Show compound names**. They come from
-  `original/index.csv`.
+- **Compounds** lists each compound with its samples underneath. It needs
+  `original/compounds.csv` and `original/compound-samples.csv`.
+- Compound names, formulas and structures are hidden until you tick **Show compound names**;
+  until then compounds appear by their id. They come from `original/`.
 - Metadata is saved in `metadata/<id>.json`, next to `original/` and `standardised/`, because
   it can name the compound. Training jobs must not read it. Bags are never changed.
 - Each save keeps the earlier versions in `history`. If someone else saved the sample since

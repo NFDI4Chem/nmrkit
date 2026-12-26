@@ -1,7 +1,7 @@
 """A local web app to browse standardised samples and add metadata to them.
 
 The server keeps the storage keys and hands the browser only what the app needs. It reads
-standardised/, metadata/ and original/index.csv, and writes nothing but metadata/<id>.json.
+standardised/, metadata/ and the tables in original/, and writes nothing but metadata/<id>.json.
 It has no login, so it only listens on this computer.
 """
 
@@ -29,7 +29,8 @@ from app.modules.dataset.registry import ID_RE
 WEB = Path(__file__).parents[1] / "scripts" / "dataset-browser" / "dist"
 HOSTS = ["localhost", "127.0.0.1"]
 CHUNK = 1 << 20
-COMPOUND_COLUMNS = ["compound_name", "cas", "formula", "smiles", "inchikey"]
+LABEL_COLUMNS = ["compound_name", "cas", "formula", "smiles", "inchikey"]
+COMPOUND_COLUMNS = ["name", "other_names", "cas", "formula", "smiles", "inchikey"]
 # NMRium compiles code at run time, hence unsafe-eval. The page may only talk to this server.
 CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; worker-src 'self' blob:; "
@@ -159,13 +160,24 @@ def create_app(store, author: str = "", web: Path = WEB) -> FastAPI:
     @app.get("/api/samples")
     def samples():
         described = {PurePosixPath(k).stem for k in store.list("metadata/")}
-        return [{**row, "described": row["id"] in described}
+        collections = {row["id"]: row.get("source") or "" for row in read_table(store, "original/index.csv")}
+        return [{**row, "collection": collections.get(row["id"], ""), "described": row["id"] in described}
                 for row in read_table(store, "standardised/index.csv") if ID_RE.match(row["id"])]
 
-    @app.get("/api/compounds")
-    def compounds():
-        """The answers. The app asks for them only when the person chooses to see them."""
-        return {row["id"]: {c: row.get(c) or "" for c in COMPOUND_COLUMNS} for row in read_table(store, "original/index.csv")}
+    @app.get("/api/groups")
+    def groups():
+        """Which samples hold the same compound, by neutral ids: nothing here names a compound."""
+        return [{"compound": row["compound_id"], "sample": row["sample_id"], "collection": row["source"]}
+                for row in read_table(store, "original/compound-samples.csv")]
+
+    @app.get("/api/answers")
+    def answers():
+        """What the compounds are. The app asks for this only when the person chooses to see it."""
+        return {
+            "samples": {row["id"]: {c: row.get(c) or "" for c in LABEL_COLUMNS} for row in read_table(store, "original/index.csv")},
+            "compounds": {row["compound_id"]: {c: row.get(c) or "" for c in COMPOUND_COLUMNS}
+                          for row in read_table(store, "original/compounds.csv")},
+        }
 
     @app.get("/api/samples/{sid}/files")
     def files(sid: SampleId):

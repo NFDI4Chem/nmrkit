@@ -15,7 +15,9 @@ DATASET = {
     "standardised/index.csv": f"\ufeffid,experiments,nuclei\n{SID},1,1H\n{OTHER},1,1H\n",
     f"standardised/{SID}/bagit.txt": "BagIt-Version: 1.0\n",
     f"standardised/{SID}/data/{SID}/1/fid": "signal",
-    "original/index.csv": f"\ufeffid,source_path,compound_name,cas\n{SID},/home/someone,menthol,89-78-1\n",
+    "original/index.csv": f"\ufeffid,source,source_path,compound_name,cas\n{SID},lab,/home/someone,menthol,89-78-1\n",
+    "original/compounds.csv": f"\ufeffcompound_id,name,cas,sample_ids\nC2345678A,menthol,89-78-1,{SID}\n",
+    "original/compound-samples.csv": f"\ufeffcompound_id,sample_id,source,note\nC2345678A,{SID},lab,\n,{OTHER},lab,mentions menthol\n",
     f"original/{SID}/source.json": "secret",
 }
 
@@ -67,12 +69,21 @@ class BrowserTest(unittest.TestCase):
     def save(self, revision=0, sid=SID, headers=HERE, **fields):
         return self.client.put(f"/api/samples/{sid}/metadata", json={"revision": revision, "fields": fields}, headers=headers)
 
-    def test_lists_samples_without_compounds(self):
-        answer = self.client.get("/api/samples")
-        self.assertEqual([s["id"] for s in answer.json()], [SID, OTHER])
-        self.assertNotIn("menthol", answer.text)
-        self.assertEqual(self.client.get("/api/compounds").json()[SID]["compound_name"], "menthol")
-        self.assertNotIn("someone", self.client.get("/api/compounds").text)
+    def test_names_compounds_only_when_asked(self):
+        samples, groups = self.client.get("/api/samples"), self.client.get("/api/groups")
+        self.assertEqual([(s["id"], s["collection"]) for s in samples.json()], [(SID, "lab"), (OTHER, "")])
+        self.assertEqual([(g["compound"], g["sample"]) for g in groups.json()], [("C2345678A", SID), ("", OTHER)])
+        self.assertNotIn("menthol", samples.text + groups.text)
+        answers = self.client.get("/api/answers")
+        self.assertEqual(answers.json()["samples"][SID]["compound_name"], "menthol")
+        self.assertEqual(answers.json()["compounds"]["C2345678A"]["cas"], "89-78-1")
+        self.assertNotIn("someone", answers.text)
+
+    def test_works_without_a_compound_table(self):
+        (self.root / "original" / "compounds.csv").unlink()
+        (self.root / "original" / "compound-samples.csv").unlink()
+        self.assertEqual(self.client.get("/api/groups").json(), [])
+        self.assertEqual(self.client.get("/api/answers").json()["compounds"], {})
 
     def test_serves_the_files_of_a_bag_and_nothing_else(self):
         paths = [f["path"] for f in self.client.get(f"/api/samples/{SID}/files").json()]

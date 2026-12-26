@@ -7,7 +7,7 @@
                 <h1 class="text-lg font-bold">Dataset browser</h1>
             </div>
             <label class="flex items-center gap-2 text-sm text-gray-700">
-                <input type="checkbox" class="h-4 w-4 accent-teal-600" :checked="showCompounds" @change="toggleCompounds" />
+                <input type="checkbox" class="h-4 w-4 accent-teal-600" :checked="showNames" @change="toggleNames" />
                 Show compound names
             </label>
         </header>
@@ -21,7 +21,8 @@
             <SampleList
                 class="max-h-80 border-b border-gray-200 lg:max-h-none lg:border-b-0 lg:border-r"
                 :samples="samples"
-                :compounds="shownCompounds"
+                :groups="groups"
+                :answers="shownAnswers"
                 :selected="selected"
                 :loading="loading"
                 @select="select"
@@ -31,7 +32,8 @@
                     v-if="sample"
                     :key="sample.id"
                     :sample="sample"
-                    :compound="shownCompounds?.[sample.id] ?? null"
+                    :compound="shownAnswers?.samples[sample.id] ?? null"
+                    :relatives="relatives"
                     @dirty="dirty = $event"
                     @saved="sample.described = true"
                 />
@@ -44,22 +46,35 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import AppLogo from '@viewer/components/AppLogo.vue';
 import SampleList from './SampleList.vue';
 import SamplePage from './SamplePage.vue';
-import { loadCompounds, loadSamples } from './api.js';
+import { loadAnswers, loadGroups, loadSamples } from './api.js';
+import { groupByCompound } from './filters.js';
 
 const samples = ref([]);
-const compounds = ref(null);
-const showCompounds = ref(false);
+const links = shallowRef([]);
+const answers = shallowRef(null);
+const showNames = ref(false);
 const selected = ref(null);
 const dirty = ref(false);
 const loading = ref(true);
 const error = ref(null);
 
 const sample = computed(() => samples.value.find((s) => s.id === selected.value));
-const shownCompounds = computed(() => (showCompounds.value ? compounds.value : null));
+const shownAnswers = computed(() => (showNames.value ? answers.value : null));
+const groups = computed(() => groupByCompound(links.value, samples.value));
+/** The other samples of each compound in the open sample. */
+const relatives = computed(() =>
+    groups.value
+        .filter((group) => group.id && group.samples.some((s) => s.id === selected.value))
+        .map((group) => ({
+            id: group.id,
+            name: shownAnswers.value?.compounds[group.id]?.name || group.id,
+            samples: group.samples.filter((s) => s.id !== selected.value),
+        })),
+);
 const emptyText = computed(() => {
     if (!samples.value.length) {
         return 'There are no standardised samples yet. Build them first, then reload this page.';
@@ -75,7 +90,7 @@ async function load() {
     loading.value = true;
     error.value = null;
     try {
-        samples.value = await loadSamples();
+        [samples.value, links.value] = await Promise.all([loadSamples(), loadGroups()]);
         selected.value = idInAddress();
     } catch (e) {
         error.value = e.message;
@@ -104,16 +119,16 @@ function onAddress() {
     selected.value = id;
 }
 
-async function toggleCompounds(event) {
+async function toggleNames(event) {
     const box = event.target;
-    showCompounds.value = box.checked;
-    if (!box.checked || compounds.value) {
+    showNames.value = box.checked;
+    if (!box.checked || answers.value) {
         return;
     }
     try {
-        compounds.value = await loadCompounds();
+        answers.value = await loadAnswers();
     } catch (e) {
-        showCompounds.value = false;
+        showNames.value = false;
         box.checked = false;
         error.value = e.message;
     }

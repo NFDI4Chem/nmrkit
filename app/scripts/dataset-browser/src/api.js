@@ -19,7 +19,8 @@ const json = async (path, options) => (await request(path, options)).json();
 const encodePath = (path) => path.split('/').map(encodeURIComponent).join('/');
 
 export const loadSamples = () => json('/samples');
-export const loadCompounds = () => json('/compounds');
+export const loadGroups = () => json('/groups');
+export const loadAnswers = () => json('/answers');
 export const loadFiles = (id) => json(`/samples/${id}/files`);
 export const loadFile = async (id, path) => (await request(`/samples/${id}/files/${encodePath(path)}`)).blob();
 export const loadMetadata = (id) => json(`/samples/${id}/metadata`);

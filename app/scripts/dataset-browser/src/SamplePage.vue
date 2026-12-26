@@ -8,6 +8,15 @@
                 </p>
             </div>
 
+            <p v-for="relative in relatives.filter((r) => r.samples.length)" :key="relative.id" class="text-sm text-gray-700">
+                Other samples of {{ relative.name }}:
+                <template v-for="(other, index) in relative.samples.slice(0, 8)" :key="other.id">
+                    {{ index ? ', ' : '' }}<span v-if="other.missing" class="font-mono text-gray-500" title="No standardised copy">{{ other.id }}</span
+                    ><a v-else :href="`#${other.id}`" class="font-mono text-teal-600 hover:underline">{{ other.id }}</a>
+                </template>
+                {{ relative.samples.length > 8 ? `and ${relative.samples.length - 8} more, listed under Compounds` : '' }}
+            </p>
+
             <p v-if="sample.sharing" class="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 first-letter:uppercase">
                 {{ sample.sharing }}
             </p>
@@ -95,6 +104,8 @@ import { experimentsOf, hasBoth, onlyExperiment, onlyStored, remoteBag, withoutR
 const props = defineProps({
     sample: { type: Object, required: true },
     compound: { type: Object, default: null },
+    /** Each compound of this sample, with its other samples. */
+    relatives: { type: Array, default: () => [] },
 });
 
 defineEmits(['dirty', 'saved']);
