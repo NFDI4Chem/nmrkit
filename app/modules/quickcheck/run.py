@@ -32,7 +32,7 @@ from app.modules.quickcheck.compare import (LOOK, MISMATCH, UNCLEAR, Comparison,
 from app.modules.quickcheck.peaks import NUCLEI
 from app.modules.quickcheck.predictor import Predictor
 from app.modules.quickcheck.report import page
-from app.modules.quickcheck.structure import Structure, read_structure
+from app.modules.quickcheck.structure import MAX_HEAVY_ATOMS, Structure, read_structure
 
 VERSION = "1"  # raise it when the comparison changes
 RESULTS = "quickcheck/index.csv"
@@ -131,7 +131,7 @@ def quickcheck(a, rules, s3=None, predictors=None) -> int:
             print(f"peaks of {len(peaks)} samples", flush=True)
 
     own_predictors = predictors is None
-    predictors = predictors or {n: Predictor(n) for n in NUCLEI}
+    predictors = predictors or {n: Predictor(n, max(1, a.jobs // 2)) for n in NUCLEI}
     by_id = {c["compound_id"]: c for c in compounds}
     known: dict[str, tuple[Structure | None, dict]] = {}
 
@@ -139,6 +139,8 @@ def quickcheck(a, rules, s3=None, predictors=None) -> int:
         if cid not in known:
             c = by_id[cid]
             structure = read_structure(c["smiles"], c["inchi"], c["inchikey"])
+            if len(known) % 500 == 499:
+                print(f"shifts of {len(known) + 1} compounds predicted", flush=True)
             known[cid] = (structure, {n: predictors[n](structure.molblock) if structure else {} for n in NUCLEI})
         return known[cid]
 
@@ -148,6 +150,7 @@ def quickcheck(a, rules, s3=None, predictors=None) -> int:
     rows, uploads = [], []
     try:
         with ThreadPoolExecutor(WORKERS) as pool:
+            list(pool.map(facts, {x for sid in needed for x in compounds_in[sid]}))  # predict several at a time
             for c in chosen:
                 cid = c["compound_id"]
                 own = facts(cid)
@@ -162,7 +165,7 @@ def quickcheck(a, rules, s3=None, predictors=None) -> int:
                           "molfile": Chem.MolToMolBlock(own[0].mol) if own[0] else "",  # the atom numbers refer to it
                           "samples": samples}
                 if own[0] is None:
-                    report["samples"][0]["notes"].append("The structure cannot be read, or is too large for the prediction.")
+                    report["samples"][0]["notes"].append(f"The structure cannot be read, or has more than {MAX_HEAVY_ATOMS} atoms besides hydrogen.")
                 rows.append(index_row(report))
                 base = f"{REPORTS}{cid}"
                 uploads.append(pool.submit(put, base + ".json", json.dumps(report, ensure_ascii=False, indent=1), "application/json"))

@@ -50,7 +50,7 @@ them into `anonymised/` or use the predicted shifts as data.
 | fits | At least 70% of the expected signals found, at least 85% of the peaks explained, mean deviation at most 2.5 ppm (¹³C) or 0.25 ppm (¹H) |
 | look at it | In between, or ¹³C and ¹H disagree, or one sample fits and another does not |
 | does not fit | Less than 70% of the signals found and of the peaks explained, or less than 50% and 85% |
-| cannot tell | No usable 1D spectrum, or too few peaks. Often a weak spectrum, where nmr-cli sees only the solvent |
+| cannot tell | No usable 1D spectrum, too few peaks, or more than 100 atoms besides hydrogen. Often a weak spectrum, where nmr-cli sees only the solvent |
 
 ## How far to trust it
 
