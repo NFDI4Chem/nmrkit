@@ -8,6 +8,10 @@
                 </p>
             </div>
 
+            <p v-if="sample.sharing" class="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 first-letter:uppercase">
+                {{ sample.sharing }}
+            </p>
+
             <p v-if="error" role="alert" class="text-sm text-red-700">{{ error }}</p>
             <p v-else-if="!experiments" class="text-sm text-gray-500">Opening the bag…</p>
             <template v-else>
@@ -33,6 +37,9 @@
 
                 <p v-if="spectrumError" role="alert" class="text-sm text-red-700">{{ spectrumError }}</p>
                 <p v-for="warning in prepared?.warnings" :key="warning" class="text-sm text-amber-700">{{ warning }}</p>
+                <p v-if="active?.closed" class="nmrium-host flex items-center justify-center p-6 text-center text-sm text-gray-600">
+                    NMRium cannot open this spectrum. Its files are in the bag, in data/{{ active.path }}.
+                </p>
                 <label v-if="canShowRaw" class="flex items-center gap-2 text-sm text-gray-700">
                     <input v-model="withRaw" type="checkbox" class="h-4 w-4 accent-teal-600" @change="open(active)" />
                     Also show the raw signal, processed by NMRium
@@ -112,7 +119,7 @@ const size = computed(() => {
 
     return bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} kB` : `${Math.round(bytes / 1e6)} MB`;
 });
-const canShowRaw = computed(() => Boolean(active.value?.path) && hasBoth(onlyExperiment(bag.value, active.value.path)));
+const canShowRaw = computed(() => Boolean(active.value?.path) && !active.value.closed && hasBoth(onlyExperiment(bag.value, active.value.path)));
 const rows = computed(() => {
     const spectrum = prepared.value?.state?.data?.spectra?.[0];
 
@@ -129,7 +136,10 @@ async function open(experiment) {
 
         return;
     }
-    loading.value = true;
+    loading.value = !experiment.closed;
+    if (experiment.closed) {
+        return;
+    }
     try {
         const files = onlyExperiment(bag.value, experiment.path);
         const result = await prepareLocalNmriumFiles(
@@ -167,9 +177,9 @@ onMounted(async () => {
     try {
         bag.value = markRaw(remoteBag(id, await loadFiles(id), (path) => loadFile(id, path)));
         metadata.value = await loadBagMetadata(bag.value);
-        experiments.value = experimentsOf(bag.value, metadata.value.datasets);
+        experiments.value = experimentsOf(bag.value, metadata.value.datasets, props.sample.not_in_viewer);
         if (experiments.value.length) {
-            await open(experiments.value[0]);
+            await open(experiments.value.find((e) => !e.closed) ?? experiments.value[0]);
         }
     } catch (e) {
         error.value = e.message;

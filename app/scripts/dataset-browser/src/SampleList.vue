@@ -44,8 +44,9 @@
                         {{ compounds[sample.id]?.compound_name || 'No name' }}
                     </span>
                     <span class="block truncate text-xs text-gray-500">
-                        {{ [sample.solvent, count(sample.experiments), sample.nuclei?.replaceAll(';', ', ')].filter(Boolean).join(' · ') }}
+                        {{ [sample.solvent?.replaceAll(';', ', '), count(sample.experiments), sample.nuclei?.replaceAll(';', ', ')].filter(Boolean).join(' · ') }}
                     </span>
+                    <span v-if="sample.sharing" class="block truncate text-xs text-amber-800 first-letter:uppercase">{{ sample.sharing }}</span>
                 </button>
             </li>
         </ul>

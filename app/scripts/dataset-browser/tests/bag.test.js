@@ -69,6 +69,15 @@ describe('experiments', () => {
         ]);
     });
 
+    it('marks the spectra that NMRium cannot open', async () => {
+        const bag = bagWith(files);
+        const { datasets } = await loadBagMetadata(bag);
+        const closed = (list) => experimentsOf(bag, datasets, list).filter((e) => e.closed).map((e) => e.place);
+        expect(closed('2;jcamp/1.jdx')).toEqual(['2', 'jcamp/1.jdx']);
+        expect(closed('10')).toEqual([]);
+        expect(closed(undefined)).toEqual([]);
+    });
+
     it('leaves out the raw signal only if there is a processed spectrum', () => {
         const bag = bagWith(files);
         const both = onlyExperiment(bag, `${id}/1`);

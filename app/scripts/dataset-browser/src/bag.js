@@ -109,8 +109,12 @@ const TECHNIQUES = [
  *
  * @param {object} bag
  * @param {Array<object>} datasets metadata.datasets from the viewer's loadBagMetadata
+ * @param {string} [notInViewer] not_in_viewer of standardised/index.csv: the experiments that
+ *   NMRium cannot open, for example "2;3"
  */
-export function experimentsOf(bag, datasets) {
+export function experimentsOf(bag, datasets, notInViewer = '') {
+    const closed = new Set(String(notInViewer).split(';').filter(Boolean));
+
     return datasets.map((dataset, index) => {
         const value = (name) => {
             const found = dataset.variables.find((v) => v.name?.toLowerCase() === name)?.value;
@@ -123,13 +127,16 @@ export function experimentsOf(bag, datasets) {
         const path = experimentPath(bag, dataset.folder);
         const technique = TECHNIQUES.find(([pattern]) => pattern.test(pulse))?.[1] ?? (dimension >= 2 ? '2D' : '');
 
+        const place = path?.split('/').slice(1).join('/') || dataset.folder || '';
+
         return {
             key: `${index}`,
             path,
             nuclei,
             technique,
             title: [nuclei, technique].filter(Boolean).join(' ') || dataset.name,
-            place: path?.split('/').slice(1).join('/') || dataset.folder || '',
+            place,
+            closed: closed.has(place),
             variables: dataset.variables,
         };
     });

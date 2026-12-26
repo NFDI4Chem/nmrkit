@@ -23,7 +23,7 @@ export function filterSamples(samples, filter, compounds) {
 
     return samples.filter((sample) => {
         const compound = compounds?.[sample.id];
-        const text = [sample.id, sample.solvent, sample.nuclei, sample.pulse_programs, compound?.compound_name, compound?.cas, compound?.formula]
+        const text = [sample.id, sample.solvent, sample.nuclei, sample.pulse_programs, sample.sharing, compound?.compound_name, compound?.cas, compound?.formula]
             .join(' ')
             .toLowerCase();
 
