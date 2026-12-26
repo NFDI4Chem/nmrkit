@@ -58,6 +58,43 @@ removed from folder names before they are used as compound names. `run_pattern` 
 to the pattern of your spectrometer's run names. `grouping.csv` names compounds, so keep
 it with the originals and out of the repository.
 
+## Corrections
+
+When a person finds a wrong label, record it in
+`original/_sources/<collection>/corrections.json`. Every `run` applies the file, so a
+rebuild never loses a correction, and a changed entry rebuilds its sample.
+`original/<id>/` itself is never changed. The file names compounds, so keep it with the
+data and out of the repository.
+
+```json
+{
+  "samples": {
+    "N2345678A": { "compound_name": "menthol", "cas": "89-78-1", "note": "label was swapped" },
+    "N2345678B": { "exclude": ["exports/other.jdx", "old.zip: 3"] },
+    "N2345678C": { "solvent": "CDCl3", "rereference": true },
+    "N2345678D": { "withhold": "mixture" }
+  }
+}
+```
+
+| Key | Effect |
+|-----|--------|
+| `compound_name`, `cas`, `smiles`, `note`, `review` | New values in `index.csv`. Formula and InChI follow from `smiles`. A new name clears `review` unless one is given |
+| `exclude` | Files or folders below `files/` that must not reach the copy |
+| `solvent` | The solvent the spectra were really measured in |
+| `rereference` | Moves the shift scale so that the CDCl3 signals are at 7.26 and 77.16 ppm. Signal files are not touched, and JCAMP files keep their own scale. Needs a 1H and a 13C raw signal |
+| `withhold` | Reason; the sample is taken out of `anonymised/` |
+
+Deleting an entry rebuilds the copy without it, but values it wrote to `index.csv` stay.
+
+`run` also points out what a person should look at, in the `findings` column of
+`original/index.csv`. It does not block or change anything because of them:
+
+- the 13C signal shows CDCl3, but another solvent is given, or the signal is more than
+  1 ppm from its place;
+- a JCAMP export comes from another spectrometer run than the Bruker data beside it;
+- one raw signal has different processed spectra. Only the first is kept.
+
 ## Object storage
 
 ```bash
@@ -74,7 +111,7 @@ because an upload replaces the one in the bucket.
 
 | File | Content |
 |------|---------|
-| `original/index.csv` | One row per id: source, folder name, compound name, CAS number, structure, `review`, checksums |
+| `original/index.csv` | One row per id: source, folder name, compound name, CAS number, structure, `review`, `findings`, checksums |
 | `original/evidence.csv` | Every compound name and CAS number found, and in which files |
 | `original/<id>/source.json` | Origin and a checksum for every file |
 | `original/<id>/anonymise-report.json` | Which source experiment became which number |

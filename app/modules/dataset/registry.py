@@ -34,7 +34,7 @@ ID_RE = re.compile(rf"^N[{ID_ALPHABET}]{{8}}$")
 INDEX_COLUMNS = [
     "id", "source", "source_path", "original_name", "compound_name", "cas", "formula", "smiles",
     "inchi", "inchikey", "extra_clues", "review", "licence", "split", "added", "content_sha256",
-    "anonymised", "rules_version", "anonymised_sha256", "note",
+    "anonymised", "rules_version", "corrections", "anonymised_sha256", "findings", "note",
 ]
 EVIDENCE_COLUMNS = ["id", "kind", "value", "check", "count", "found_in"]
 

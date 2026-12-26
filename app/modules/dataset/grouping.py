@@ -23,10 +23,10 @@ import tempfile
 from pathlib import Path
 
 from app.modules.dataset import registry
-from app.modules.dataset.common import CAS_RE, UsageError, files_of, read_text, sha256, title_lines, valid_cas
+from app.modules.dataset.common import CAS_RE, RUN_PATTERN, UsageError, files_of, read_text, sha256, title_lines, valid_cas
 
 COLUMNS = ["sample", "main", "source_folder", "joined_by", "compound_name", "cas", "raw_signals", "files"]
-DEFAULTS = {"wrappers": [], "reference": [], "status_words": [], "name_prefixes": [], "run_pattern": r"AV\w*-\d{4}[A-Z]\d+"}
+DEFAULTS = {"wrappers": [], "reference": [], "status_words": [], "name_prefixes": [], "run_pattern": RUN_PATTERN}
 
 
 def load_config(path: Path) -> dict:

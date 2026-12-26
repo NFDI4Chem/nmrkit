@@ -11,6 +11,7 @@ from pathlib import Path
 
 STRUCTURE_EXT = {".mol", ".sdf", ".sd", ".mol2", ".cdx", ".cdxml", ".cml", ".smi", ".smiles", ".inchi", ".cif", ".xyz"}
 JCAMP_EXT = {".jdx", ".dx", ".jcamp"}
+RUN_PATTERN = r"AV\w*-\d{4}[A-Z]\d+"  # run names of the spectrometers, e.g. AV600-0101X01
 MAX_ZIP_BYTES = 8 * 1024**3
 NUMBER = r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?"
 NUMERIC_VALUE = re.compile(rf"^(?:\(\d+\.\.\d+\)\s*)?(?:(?:{NUMBER}|yes|no)[\s,]*)*$", re.I)

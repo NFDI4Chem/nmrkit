@@ -14,6 +14,7 @@ from app.modules.dataset.bruker import build_bruker, clean_parameters, parameter
 from app.modules.dataset.common import (
     CAS_RE,
     JCAMP_EXT,
+    RUN_PATTERN,
     STRUCTURE_EXT,
     Blocked,
     UsageError,
@@ -27,8 +28,10 @@ from app.modules.dataset.common import (
     unpack,
     valid_cas,
 )
+from app.modules.dataset.corrections import Exclusions, correct_solvent, fingerprint, index_changes, load_corrections
 from app.modules.dataset.jcamp import clean_jcamp
 from app.modules.dataset.registry import ID_RE, pick, read_csv, update_row, write_csv
+from app.modules.dataset.spectra import solvent_findings
 
 PUBLIC_COLUMNS = ["id", "experiments", "nuclei", "pulse_programs", "solvent", "proton_mhz", "formats"]
 NAMED_EXT = STRUCTURE_EXT | {".mnova", ".pdf", ".docx", ".pptx", ".jdx", ".dx", ".jcamp", ".zip", ".nmrium", ".rtf", ".txt"}
@@ -56,7 +59,7 @@ def clues(folder: Path, row: dict, rules: dict) -> tuple[set[str], set[str]]:
         raw |= name_variants(row.get(key) or "")
     raw |= {t for t in (row.get("extra_clues") or "").split(";")}
     raw |= {row.get(k) or "" for k in ("smiles", "inchi", "inchikey")}
-    cas_text = [row.get("cas") or "", row.get("original_name") or ""]
+    cas_text = [row.get("cas") or "", row.get("original_name") or "", row.get("extra_clues") or ""]
     for path in folder.rglob("*"):
         if is_junk(path.name):
             continue
@@ -86,11 +89,31 @@ def clues(folder: Path, row: dict, rules: dict) -> tuple[set[str], set[str]]:
     return names, cas
 
 
-def build(sid: str, src: Path, dst: Path, work: Path, row: dict, rules: dict) -> tuple[dict, dict, set[str], set[str]]:
+def with_first_labels(root: Path, row: dict) -> dict:
+    """The row, with the name and CAS number it was registered under as clues, in case they were corrected since."""
+    path = root / "original" / row["id"] / "source.json"
+    if not path.is_file():
+        return row
+    first = json.loads(path.read_text(encoding="utf-8"))
+    parts = [row.get("extra_clues") or "", first.get("compound_name") or "", first.get("cas") or ""]
+    return {**row, "extra_clues": ";".join(p for p in parts if p)}
+
+
+def processed_data(exp: Path, data_names: set[str], excluded) -> set[str]:
+    return {sha256(p) for p in exp.glob("pdata/*/*") if p.name in data_names and p.is_file() and not excluded(p)}
+
+
+def build(sid: str, src: Path, dst: Path, work: Path, row: dict, rules: dict,
+          fix: dict | None = None) -> tuple[dict, dict, set[str], set[str]]:
+    fix = fix or {}
     notes: list[str] = []
     names: set[str] = set()
     cas: set[str] = set()
-    seen: set[str] = set()
+    seen: dict[str, set[str]] = {}  # processed spectra kept for each raw signal
+    findings: list[str] = []
+    bruker_runs: set[str] = set()
+    export_runs: list[tuple[str, set[str]]] = []
+    exclusions = Exclusions(fix)
     mapping: dict[str, str] = {}
     other: set[str] = set()
     n_exp = n_jcamp = 0
@@ -100,45 +123,71 @@ def build(sid: str, src: Path, dst: Path, work: Path, row: dict, rules: dict) ->
         a, b = clues(tree, row, rules)
         names |= a
         cas |= b
-        files = [p for p in tree.rglob("*") if p.is_file() and not any(is_junk(x) for x in p.relative_to(tree).parts)]
+
+        def excluded(path: Path, shown=shown, tree=tree) -> bool:
+            return exclusions(shown + path.relative_to(tree).as_posix())
+
+        # the clues above come from every file, also from those left out here
+        files = [p for p in tree.rglob("*") if p.is_file() and not any(is_junk(x) for x in p.relative_to(tree).parts)
+                 and not excluded(p)]
         for acqus in sorted((p for p in files if p.name == "acqus"), key=lambda p: natural(p.relative_to(tree))):
             exp = acqus.parent
             rel = shown + (exp.relative_to(tree).as_posix())
             digest = hashlib.sha256()
             # the same raw signal is one experiment, however often it was processed
-            raw = [exp / n for n in ("fid", "ser") if (exp / n).is_file() and (exp / n).stat().st_size]
-            for f in raw or sorted(p for p in exp.rglob("*") if p.is_file() and p.name in data_names):
+            raw = [exp / n for n in ("fid", "ser") if (exp / n).is_file() and (exp / n).stat().st_size and not excluded(exp / n)]
+            for f in raw or sorted(p for p in exp.rglob("*") if p.is_file() and p.name in data_names and not excluded(p)):
                 digest.update(f"{f.name}{sha256(f)}".encode())
+            bruker_runs |= set(re.findall(RUN_PATTERN, read_text(acqus)))
+            processed = processed_data(exp, data_names, excluded)
             if digest.hexdigest() in seen:
                 mapping[rel] = "duplicate, left out"
+                if not processed <= seen[digest.hexdigest()]:
+                    mapping[rel] += "; its processed spectrum is different"
+                    findings.append("one raw signal has different processed spectra, only the first is kept")
                 continue
-            seen.add(digest.hexdigest())
-            if build_bruker(exp, dst / str(n_exp + 1), rules, notes):
+            seen[digest.hexdigest()] = processed
+            if build_bruker(exp, dst / str(n_exp + 1), rules, notes, excluded):
                 n_exp += 1
                 mapping[rel] = str(n_exp)
             else:
                 mapping[rel] = "no spectrum in it, left out"
         for f in sorted((p for p in files if p.suffix.lower() in JCAMP_EXT), key=lambda p: natural(p.relative_to(tree))):
             made = []
-            for doc in clean_jcamp(read_text(f), rules, notes):
+            text = read_text(f)
+            for doc in clean_jcamp(text, rules, notes):
                 key = hashlib.sha256(doc.encode()).hexdigest()
                 if key in seen:
                     continue
-                seen.add(key)
+                seen[key] = set()
                 n_jcamp += 1
                 target = dst / "jcamp" / f"{n_jcamp}.jdx"
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(doc, encoding="utf-8")
                 made.append(f"jcamp/{n_jcamp}.jdx")
+            if made:
+                export_runs.append((", ".join(made), set(re.findall(RUN_PATTERN, text))))
             mapping[shown + f.relative_to(tree).as_posix()] = ", ".join(made) or "no new spectrum in it, left out"
         other |= {"JEOL .jdf" for p in files if p.suffix.lower() == ".jdf"}
         other |= {"Varian/Agilent" for p in files if p.name == "procpar"}
 
+    if exclusions.unused():
+        raise Blocked(f"{exclusions.unused()} paths to exclude were not found")
     if other:
         raise Blocked(f"format not supported yet: {', '.join(sorted(other))}")
     if not n_exp and not n_jcamp:
         raise Blocked("no Bruker or JCAMP spectrum found")
-    report = {"rules_version": rules["version"], "experiments": mapping, "notes": sorted(set(notes))}
+    for made, runs in export_runs:
+        if runs and bruker_runs and not runs & bruker_runs:
+            findings.append(f"{made} comes from another run than the Bruker data")
+    moved = correct_solvent(dst, fix, rules, notes)
+    findings += solvent_findings(dst)
+    report = {"rules_version": rules["version"], "experiments": mapping, "notes": sorted(set(notes)),
+              "findings": list(dict.fromkeys(findings))}
+    if fix:
+        report["corrections"] = fix
+    if moved:
+        report["reference_moved_ppm"] = moved
     return report, describe(sid, dst, n_exp, n_jcamp), names, cas
 
 
@@ -230,15 +279,25 @@ def leak_check(dst: Path, rules: dict, names: set[str], cas: set[str]) -> list[s
 def run(a, rules) -> int:
     root = Path(a.root)
     public_index = root / "anonymised" / "index.csv"
-    clean = blocked = current = 0
-    for row in pick(read_csv(root / "original" / "index.csv"), a):
+    clean = blocked = current = withheld = 0
+    rows = read_csv(root / "original" / "index.csv")
+    corrections = load_corrections(root, {r["id"] for r in rows}, rules)
+    for row in pick(rows, a):
         sid = row["id"]
         if not ID_RE.match(sid):
             raise UsageError(f"index.csv holds a malformed id: {sid!r}")
         final = root / "anonymised" / sid
-        if final.is_dir() and row["anonymised"] == "clean" and row["rules_version"] == rules["version"] and not a.force:
+        fix = corrections.get(sid, {})
+        if "withhold" in fix:
+            withhold(root, sid, fix, rules)
+            withheld += 1
+            continue
+        if final.is_dir() and row["anonymised"] == "clean" and row["rules_version"] == rules["version"] \
+                and (row.get("corrections") or "") == fingerprint(fix) and not a.force:
             current += 1
             continue
+        row.update(index_changes(fix))
+        update_row(root, sid, corrections=fingerprint(fix), **index_changes(fix))
         src = root / "original" / sid / "files"
         if not src.is_dir():
             src = Path(row["source_path"])
@@ -251,7 +310,7 @@ def run(a, rules) -> int:
             try:
                 if not src.is_dir():
                     raise Blocked("source folder not found")
-                report, public, names, cas = build(sid, src, out, Path(work), row, rules)
+                report, public, names, cas = build(sid, src, out, Path(work), with_first_labels(root, row), rules, fix)
                 problems = leak_check(out, rules, names, cas)
                 if any(n in norm(" ".join(public.values())) for n in names):
                     problems.append("index row: name of the sample")
@@ -274,15 +333,31 @@ def run(a, rules) -> int:
             public["formula"] = row.get("formula", "")
         write_csv(public_index, sorted(others + ([public] if public and not problems else []), key=lambda r: r["id"]), PUBLIC_COLUMNS)
         update_row(root, sid, anonymised="blocked" if problems else "clean", rules_version=rules["version"],
-                   anonymised_sha256=output)
+                   anonymised_sha256=output, findings="; ".join(report.get("findings", [])))
         if problems:
             blocked += 1
             print(f"{sid}  BLOCKED  " + "; ".join(problems[:5]))
         else:
             clean += 1
             print(f"{sid}  clean    {public['experiments']} experiments" + (f"  ({'; '.join(report['notes'])})" if report["notes"] else ""))
-    print(f"{clean} clean, {blocked} blocked, {current} already up to date (rules version {rules['version']})")
+        if report.get("findings"):
+            print(f"{sid}  LOOK AT  " + "; ".join(report["findings"]))
+    print(f"{clean} clean, {blocked} blocked, {current} already up to date, {withheld} withheld (rules version {rules['version']})")
     return 1 if blocked else 0
+
+
+def withhold(root: Path, sid: str, fix: dict, rules: dict) -> None:
+    """Take a sample out of anonymised/. Its original stays."""
+    public_index = root / "anonymised" / "index.csv"
+    if (root / "anonymised" / sid).is_dir():
+        shutil.rmtree(root / "anonymised" / sid)
+    write_csv(public_index, [r for r in read_csv(public_index) if r["id"] != sid], PUBLIC_COLUMNS)
+    (root / "original" / sid / "anonymise-report.json").write_text(json.dumps(
+        {"rules_version": rules["version"], "corrections": fix, "result": "withheld", "anonymised_sha256": ""},
+        indent=1, ensure_ascii=False), encoding="utf-8")
+    update_row(root, sid, **{**index_changes(fix), "anonymised": "withheld", "rules_version": rules["version"],
+                             "corrections": fingerprint(fix), "anonymised_sha256": "", "findings": ""})
+    print(f"{sid}  withheld")
 
 
 def check(a, rules) -> int:
@@ -306,7 +381,7 @@ def check(a, rules) -> int:
             with tempfile.TemporaryDirectory(prefix="nmr-") as work:
                 names, cas = set(), set()
                 for _, tree in unpack(src, Path(work), []):
-                    n, c = clues(tree, row, rules)
+                    n, c = clues(tree, with_first_labels(root, row), rules)
                     names |= n
                     cas |= c
             problems = leak_check(folder, rules, names, cas)

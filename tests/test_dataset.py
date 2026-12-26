@@ -2,6 +2,7 @@
 import contextlib
 import hashlib
 import io
+import json
 import os
 import sys
 import tempfile
@@ -9,6 +10,8 @@ import unittest
 import zipfile
 from pathlib import Path
 from unittest import mock
+
+import numpy as np
 
 from app import cli
 from app.modules.dataset import registry as tool
@@ -274,6 +277,101 @@ class Case(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("1 only in bucket", text)
             self.assertIn("original/extra", bucket.objects)
+
+    def correct(self, **fix):
+        """Write a corrections file for the only sample, and run again."""
+        sid = tool.read_csv(self.root / "original/index.csv")[0]["id"]
+        path = self.root / "original/_sources/t/corrections.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"samples": {sid: fix}}))
+        code, text = self.call("run", "--all")
+        return code, text, tool.read_csv(self.root / "original/index.csv")[0]
+
+    def signal(self, name, nucleus, mhz, lines, label="D2O"):
+        """An experiment with a real signal; lines are given in ppm."""
+        exp = self.experiment(name, pulprog="zgpg30" if nucleus == "13C" else "zg30", solvent=label)
+        width, points = 200.0 * mhz if nucleus == "13C" else 12.0 * mhz, 32768
+        centre = 100.0 if nucleus == "13C" else 6.0
+        time = np.arange(points) / width
+        fid = sum(np.exp(2j * np.pi * (ppm - centre) * mhz * time) for ppm in lines) * np.exp(-3 * time)
+        fid = fid + np.random.default_rng(1).normal(size=points) * 0.02
+        (np.stack([fid.real, fid.imag], 1).ravel() * 1e6).astype("<i4").tofile(exp / "fid")
+        (exp / "acqus").write_text(
+            f"##TITLE= x\n##$BF1= {mhz}\n##$BYTORDA= 0\n##$DTYPA= 0\n##$GRPDLY= 0\n##$NUC1= <{nucleus}>\n##$O1= {centre * mhz}\n"
+            f"##$PULPROG= <{'zgpg30' if nucleus == '13C' else 'zg30'}>\n##$SFO1= {mhz + centre * mhz * 1e-6}\n"
+            f"##$SOLVENT= <{label}>\n##$SW_h= {width}\n##END=\n")
+        (exp / "pdata/1/procs").write_text(f"##$OFFSET= {centre + 6}\n##$SF= {mhz}\n##$SPECTYP= <>\n##END=\n")
+
+    def wrongly_locked(self):
+        """CDCl3 labelled D2O: 13C is 2.6 ppm and 1H 2.5 ppm too low."""
+        self.signal("2", "13C", 150.0, [50, 74.56 - 32 / 150, 74.56, 74.56 + 32 / 150])
+        self.signal("3", "1H", 600.0, [1.2, 4.76])
+
+    def test_wrong_solvent_is_noticed(self):
+        self.wrongly_locked()
+        code, text, row, _ = self.add_and_run()
+        self.assertEqual(code, 0, text)
+        self.assertRegex(row["findings"], r"given as D2O, but experiment 2 shows CDCl3 at 74\.5\d ppm")
+
+    def test_solvent_correction_moves_the_scale(self):
+        self.wrongly_locked()
+        out = self.add_and_run()[3]
+        code, text, row = self.correct(solvent="CDCl3", rereference=True)
+        self.assertEqual((code, row["findings"]), (0, ""), text)
+        report = json.loads((self.root / "original" / row["id"] / "anonymise-report.json").read_text())
+        self.assertAlmostEqual(report["reference_moved_ppm"]["13C"], 2.6, 2)
+        self.assertAlmostEqual(report["reference_moved_ppm"]["1H"], 2.5, 2)
+        self.assertIn("##$SOLVENT= <CDCl3>", (out / "3/acqus").read_text())
+        self.assertEqual((out / "2/fid").read_bytes(), (self.src / "2/fid").read_bytes())
+        self.assertEqual(tool.read_csv(self.root / "anonymised/index.csv")[0]["solvent"], "CDCl3")
+        self.assertEqual(self.call("check", "--all")[0], 0)
+
+    def test_corrections_are_applied_by_every_run(self):
+        self.experiment("9", data=b"other", base=self.src / "wrong")
+        out = self.add_and_run()[3]
+        self.assertTrue((out / "2").exists())
+        code, text, row = self.correct(compound_name="neomenthol", cas="2216-52-6", exclude=["wrong"])
+        self.assertEqual((code, row["compound_name"], row["cas"], row["review"]), (0, "neomenthol", "2216-52-6", ""), text)
+        self.assertFalse((out / "2").exists())
+        self.assertIn("1 already up to date", self.call("run", "--all")[1])
+        self.assertEqual(self.call("run", "--all", "--force")[0], 0)
+        self.assertFalse((out / "2").exists())
+        self.assertEqual(self.call("check", "--all")[0], 0)
+        (self.root / "original/_sources/t/corrections.json").unlink()
+        self.call("run", "--all")
+        self.assertTrue((out / "2").exists())
+
+    def test_first_name_stays_a_clue_after_a_correction(self):
+        self.src = self.src.rename(self.src.with_name("folder"))
+        self.experiment("2", pulprog="zg_isoborneol", data=b"5678")
+        self.assertEqual(self.call("add", self.src, "--source", "t", "--name", "isoborneol")[0], 0)
+        self.assertEqual(self.correct(compound_name="camphor")[0], 1)
+
+    def test_withheld_sample_is_taken_out(self):
+        out = self.add_and_run()[3]
+        code, text, row = self.correct(withhold="mixture")
+        self.assertEqual((code, row["anonymised"], out.exists()), (0, "withheld", False), text)
+        self.assertEqual(tool.read_csv(self.root / "anonymised/index.csv"), [])
+        self.assertEqual(self.call("run", "--all", "--force")[0], 0)
+        self.assertFalse(out.exists())
+        self.assertEqual(self.call("check", "--all")[0], 0)
+
+    def test_mistakes_in_corrections_are_reported(self):
+        self.add_and_run()
+        self.assertEqual(self.correct(witholds="typo")[0], 2)
+        self.assertEqual(self.correct(solvent="menthol")[0], 2)
+        code, text, _ = self.correct(exclude=["not there"])
+        self.assertEqual(code, 1)
+        self.assertIn("1 paths to exclude were not found", text)
+
+    def test_files_that_do_not_fit_together_are_noticed(self):
+        copy = self.experiment("1", base=self.src / "again")
+        (copy / "pdata/1/1r").write_bytes(b"processed another way")
+        (self.src / "x.jdx").write_text(JDX.format(table="10.5+1+2").replace("c:/menthol/1", "c:/AV600-0202X02/1"))
+        code, text, row, _ = self.add_and_run()
+        self.assertEqual(code, 0, text)
+        self.assertIn("different processed spectra", row["findings"])
+        self.assertIn("jcamp/1.jdx comes from another run", row["findings"])
 
     def verify(self, reply):
         """Run verify against a stand-in for nmr-cli that prints the given reply."""

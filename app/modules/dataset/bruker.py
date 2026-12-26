@@ -42,7 +42,7 @@ def parameter(text: str, key: str) -> str:
     return next((v.strip("<> ") for k, v in parse_parameters(text) if k == "$" + key), "")
 
 
-def build_bruker(src: Path, dst: Path, rules: dict, notes: list[str]) -> bool:
+def build_bruker(src: Path, dst: Path, rules: dict, notes: list[str], excluded=lambda path: False) -> bool:
     """Write a clean copy of one experiment; False if it holds no spectrum."""
     data = set(rules["bruker_data_files"])
     params = set(rules["bruker_parameter_files"])
@@ -57,7 +57,7 @@ def build_bruker(src: Path, dst: Path, rules: dict, notes: list[str]) -> bool:
     has_data = False
     for a, b in folders:
         for f in sorted(a.iterdir()):
-            if not f.is_file():
+            if not f.is_file() or excluded(f):
                 continue
             if f.name in data:
                 if f.stat().st_size:
