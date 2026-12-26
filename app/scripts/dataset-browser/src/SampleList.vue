@@ -28,7 +28,7 @@
             </p>
         </div>
         <ul class="min-h-0 flex-1 overflow-y-auto">
-            <li v-for="sample in shown" :key="sample.id" class="border-b border-gray-100">
+            <li v-for="sample in shown.slice(0, limit)" :key="sample.id" class="border-b border-gray-100">
                 <button
                     type="button"
                     class="block w-full px-3 py-2 text-left hover:bg-gray-50"
@@ -49,12 +49,17 @@
                     <span v-if="sample.sharing" class="block truncate text-xs text-amber-800 first-letter:uppercase">{{ sample.sharing }}</span>
                 </button>
             </li>
+            <li v-if="shown.length > limit" class="p-3">
+                <button type="button" class="text-sm font-medium text-teal-600 hover:underline" @click="limit += PAGE">
+                    Show {{ Math.min(PAGE, shown.length - limit) }} more
+                </button>
+            </li>
         </ul>
     </aside>
 </template>
 
 <script setup>
-import { computed, reactive } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { choices, filterSamples } from './filters.js';
 
 const props = defineProps({
@@ -67,8 +72,11 @@ const props = defineProps({
 defineEmits(['select']);
 
 const filter = reactive({ text: '', nuclei: '', solvent: '', described: '' });
+const PAGE = 200; // thousands of rows at once make every search slow
+const limit = ref(PAGE);
 const nuclei = computed(() => choices(props.samples, 'nuclei'));
 const solvents = computed(() => choices(props.samples, 'solvent'));
 const shown = computed(() => filterSamples(props.samples, filter, props.compounds));
+watch(filter, () => (limit.value = PAGE));
 const count = (n) => (n ? `${n} ${n === '1' ? 'spectrum' : 'spectra'}` : '');
 </script>
