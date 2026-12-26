@@ -104,8 +104,14 @@ python -m app.cli dataset sync my-bucket --root nmr-data --upload
 ```
 
 `sync` compares size and MD5, and needs `boto3`. Files that exist only in the bucket are
-listed, and the exit code is then 1. Always work from the latest `original/index.csv`,
-because an upload replaces the one in the bucket.
+listed, and the exit code is then 1.
+
+`original/index.csv`, `original/evidence.csv` and `anonymised/index.csv` hold rows for
+every collection, and an upload replaces the whole file. `sync` therefore does not upload
+one of them when the bucket's copy lists samples that are not in
+the local `original/index.csv`. It cannot see
+that a row in the bucket is newer, so start from the latest tables, and let only one
+person or job upload at a time.
 
 ## Where the ids are explained
 

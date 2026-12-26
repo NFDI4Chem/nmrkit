@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from app.modules.dataset.common import UsageError, is_junk
+from app.modules.dataset.registry import read_csv
 
 WORKERS = 16
+SHARED_TABLES = {"original/index.csv", "original/evidence.csv", "anonymised/index.csv"}  # rows from every collection
 
 
 def connect():
@@ -51,6 +55,13 @@ def local_files(root: Path, prefix: str) -> dict[str, Path]:
     return {k: v for k, v in files.items() if k.startswith(prefix)}
 
 
+def unknown_ids(s3, bucket: str, key: str, root: Path) -> set[str]:
+    """Samples in the bucket's table that this folder does not know. Withheld or blocked ones are known."""
+    text = s3.get_object(Bucket=bucket, Key=key)["Body"].read().decode("utf-8-sig")
+    known = {r["id"] for r in read_csv(root / "original" / "index.csv")}
+    return {r["id"] for r in csv.DictReader(io.StringIO(text, newline=""))} - known
+
+
 def sync(a, rules, s3=None) -> int:
     s3 = s3 or connect()
     local = local_files(Path(a.root), a.only)
@@ -72,8 +83,15 @@ def sync(a, rules, s3=None) -> int:
         there = remote_files(s3, a.bucket, a.only)
         todo = different(there)
         if a.upload and todo:
-            list(pool.map(upload, todo))
-            print(f"uploaded {len(todo)}")
+            held = {}
+            for key in SHARED_TABLES & set(todo) & set(there):
+                if lost := unknown_ids(s3, a.bucket, key, Path(a.root)):
+                    held[key] = len(lost)
+            ready = [k for k in todo if k not in held]
+            list(pool.map(upload, ready))
+            print(f"uploaded {len(ready)}")
+            for key, count in sorted(held.items()):
+                print(f"{key}  NOT UPLOADED: the bucket has {count} samples that are not in the local index.csv")
             there = remote_files(s3, a.bucket, a.only)
             todo = different(there)
     extra = sorted(set(there) - set(local))

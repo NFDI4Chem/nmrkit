@@ -63,7 +63,7 @@ $$ ##TITLE= menthol
 
 
 class FakeS3:
-    """The three S3 calls that sync uses."""
+    """The S3 calls that sync uses."""
 
     def __init__(self):
         self.objects = {}
@@ -77,6 +77,9 @@ class FakeS3:
 
     def put_object(self, Bucket, Key, Body):
         self.objects[Key] = Body.read()
+
+    def get_object(self, Bucket, Key):
+        return {"Body": io.BytesIO(self.objects[Key])}
 
 
 class Case(unittest.TestCase):
@@ -385,6 +388,23 @@ class Case(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertIn("different processed spectra", row["findings"])
         self.assertIn("jcamp/1.jdx comes from another run", row["findings"])
+
+    def test_sync_keeps_rows_of_other_collections(self):
+        sid = self.add_and_run()[2]["id"]
+        bucket = FakeS3()
+        tables = ("original/index.csv", "original/evidence.csv", "anonymised/index.csv")
+        theirs = {t: b"\xef\xbb\xbfid,x\r\nNOTHERS22,1\r\n" for t in tables}
+        bucket.objects.update(theirs)
+        with mock.patch.object(storage, "connect", return_value=bucket):
+            code, text = self.call("sync", "b", "--upload")
+            self.assertEqual((code, text.count("NOT UPLOADED: the bucket has 1 samples")), (1, 3), text)
+            self.assertEqual({t: bucket.objects[t] for t in tables}, theirs)
+            self.assertIn(f"anonymised/{sid}/1/fid", bucket.objects)
+            bucket.objects.update({t: f"id,x\r\n{sid},old\r\n".encode() for t in tables})
+            self.assertEqual(self.call("sync", "b", "--upload")[0], 0)  # own rows can be updated
+            self.correct(withhold="mixture")
+            self.call("sync", "b", "--upload")
+            self.assertNotIn(sid.encode(), bucket.objects["anonymised/index.csv"])  # and taken out
 
     def verify(self, reply):
         """Run verify against a stand-in for nmr-cli that prints the given reply."""
