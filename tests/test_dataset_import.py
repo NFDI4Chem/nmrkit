@@ -340,7 +340,7 @@ class Compounds(unittest.TestCase):
         def service(path):
             return {"info": {"version": "9"}} if path == "/openapi.json" else {"canonical_smiles": "COc1ccccc1", "cids": ["7519"]}
 
-        answers = compounds.look_up(["100-66-3"], service)
+        answers = compounds.look_up(["100-66-3"], service, pause=0)
         self.assertEqual((answers[0]["inchikey"], answers[0]["formula"]), (self.ANISOLE, "C7H8O"))
         s3.objects("b")[compounds.LOOKED_UP] = table_bytes(answers, compounds.LOOKED_UP_COLUMNS)
         table, links = self.build(s3, rows)

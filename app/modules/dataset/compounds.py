@@ -20,6 +20,7 @@ import datetime as dt
 import json
 import re
 import secrets
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -102,7 +103,7 @@ def ask(path: str) -> dict:
         return json.load(answer)
 
 
-def look_up(numbers: list[str], fetch=ask) -> list[dict]:
+def look_up(numbers: list[str], fetch=ask, pause: float = 0.5) -> list[dict]:
     """The structure behind each CAS number. Numbers that the service does not know are left out."""
     try:
         from rdkit import Chem
@@ -112,6 +113,7 @@ def look_up(numbers: list[str], fetch=ask) -> list[dict]:
     version = fetch("/openapi.json")["info"]["version"]
     rows = []
     for cas in numbers:
+        time.sleep(pause)  # asked faster, PubChem refuses, and the service then answers as if it had found nothing
         try:
             answer = fetch("/chem/pubchem/smiles?" + urllib.parse.urlencode({"identifier": cas}))
         except (urllib.error.URLError, TimeoutError) as e:
