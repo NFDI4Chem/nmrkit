@@ -14,7 +14,7 @@ from app.modules.dataset.common import unpack
 from app.modules.dataset.sources import npmrd
 
 ACQUS = "##TITLE= x\n##$SOLVENT= <{}>\n##END=\n"
-JCAMP = "##TITLE=x\n##.SOLVENT NAME={}\n##END=\n"
+JCAMP = "##TITLE={}\n##JCAMP-DX=5.00 $$ {}\n##.SOLVENT NAME={}\n##END=\n"
 
 
 def experiment(signal: bytes, solvent="CDCl3", folder="1H_1D/") -> bytes:
@@ -66,7 +66,10 @@ class NpMrd(unittest.TestCase):
             "NP0000002_5_1H_1D.zip": experiment(b"both"),
             "NP0000003_6_1H_1D.zip": b"not a zip file",
             "NP0000009_7_1H_1D.zip": experiment(b"nine", "")})
-        self.archive("b.zip", {"NP0000001_nmroned_1_2.jdx": JCAMP.format("DEUTERIUM OXIDE")})
+        self.archive("b.zip", {
+            "NP0000001_nmroned_1_2.jdx": JCAMP.format("x", "ACD/SpecManager v 9.11", "DEUTERIUM OXIDE"),
+            "NP0000001_nmroned_3_4.jdx": JCAMP.format("Simulated spectrum from assignments", "", "D2O"),
+            "NP0000001_nmroned_5_6.jdx": JCAMP.format("x", "another program", "D2O")})
         source = npmrd.NpMrd(self.cache)
         with mock.patch.object(npmrd, "current_accession", side_effect={"NP0000009": "NP0000003"}.get) as asked:
             samples = {s.path.removeprefix(npmrd.PAGE): s for s in source.samples()}
@@ -94,11 +97,21 @@ class NpMrd(unittest.TestCase):
             z = npmrd.open_archive(path)
         self.assertEqual({n: z.read(n) for n in members}, members)
 
-    def test_broken_download_is_not_kept(self):
-        answer = mock.MagicMock(headers={"Content-Length": "10"})
+    def answer(self, status, length, *chunks):
+        answer = mock.MagicMock(headers={"Content-Length": str(length)}, status=status)
         answer.__enter__.return_value = answer
-        answer.read.side_effect = [b"short", b""] * npmrd.TRIES
-        with mock.patch("urllib.request.urlopen", return_value=answer), mock.patch("time.sleep"), self.assertRaises(OSError):
+        answer.read.side_effect = [*chunks, b""]
+        return answer
+
+    def test_download_continues(self):
+        answers = [self.answer(200, 10, b"first"), self.answer(206, 5, b"-half")]
+        with mock.patch("urllib.request.urlopen", side_effect=answers) as asked, mock.patch("time.sleep"):
+            self.assertEqual(npmrd.download("http://x/new.zip", self.cache / "new.zip").read_bytes(), b"first-half")
+        self.assertEqual(asked.call_args.args[0].get_header("Range"), "bytes=5-")
+
+    def test_broken_download_is_not_kept(self):
+        answers = [self.answer(200, 10, b"short") for _ in range(npmrd.TRIES)]
+        with mock.patch("urllib.request.urlopen", side_effect=answers), mock.patch("time.sleep"), self.assertRaises(OSError):
             npmrd.download("http://x/new.zip", self.cache / "new.zip")
         self.assertFalse((self.cache / "new.zip").exists())
 
@@ -113,7 +126,7 @@ class Shared(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in tree.rglob("*")), ["MENTHOL.FID", "fid", "procpar"])
 
     def test_pulse_words_are_not_names(self):
-        for word in ("single", "pulseex2", "proton1ex2", "pfgzzjxp", "ghmbcad", "s2pul"):
+        for word in ("single", "pulseex2", "proton1ex2", "pfgzzjxp", "ghmbcad", "s2pul", "h2bc", "homo2dj"):
             self.assertTrue(VENDOR_PULSE.match(word), word)
         for word in ("menthol", "decanol", "carbonate", "phaseollin", "singlet"):
             self.assertFalse(VENDOR_PULSE.match(word), word)

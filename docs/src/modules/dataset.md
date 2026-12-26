@@ -120,7 +120,7 @@ word for word, `credit`, `doi` and the record's `version`. Two columns limit its
 | Source | Samples |
 |--------|---------|
 | `nmrxiv` | The BagIt archives of released samples in nmrXiv's public bucket, stored as they are |
-| `npmrd` | Measured spectra from the bulk downloads of [NP-MRD](https://np-mrd.org/downloads), CC BY-NC 4.0. Simulated and predicted spectra are not downloaded |
+| `npmrd` | Measured spectra from the bulk downloads of [NP-MRD](https://np-mrd.org/downloads), CC BY-NC 4.0. Simulated and predicted spectra are left out |
 
 `npmrd` needs about 55 GB for its archives. Give `--cache DIR` to keep them for the next
 run. NP-MRD has no record of physical samples, so all spectra of one compound in one solvent

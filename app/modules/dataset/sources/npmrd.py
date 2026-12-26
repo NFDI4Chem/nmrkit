@@ -1,7 +1,8 @@
 """Measured spectra of NP-MRD, the Natural Products Magnetic Resonance Database, from its bulk downloads.
 
 NP-MRD offers a few large archives, each with the spectra of many compounds. They are downloaded once into the
-cache folder and read from there. Its simulated and predicted spectra are in other archives, which are not used.
+cache folder and read from there. Simulated and predicted spectra are not used: most of them are in other archives,
+but jcamp.zip mixes a few hundred measured spectra with more than a million simulated ones.
 
 A sample is what NP-MRD lists under one compound, in one solvent and from one of the two collections (deposited, or
 taken over from other databases). NP-MRD has no record of physical samples. A spectrum that is listed under several
@@ -53,8 +54,12 @@ SAME_SOLVENT = {"cdcl3": "CDCl3", "chloroformd": "CDCl3", "chloroform": "CDCl3",
                 "methanold3": "MeOD", "cd3odspe": "MeOD", "meodhigherlockpower": "MeOD", "meodhighlock": "MeOD"}
 RAW = {"fid", "ser"}
 HEAD = 300_000  # bytes of a parameter or JCAMP file that are searched for the solvent
-ENTRIES_VERSION = 1  # raise it when read_entry changes
+ENTRIES_VERSION = 2  # raise it when read_entry changes
 CHUNK = 1 << 20
+MEASURED = b"ACD/SpecManager"  # wrote the measured spectra in jcamp.zip; the simulated ones say so in their title
+START = 2000  # bytes in which a JCAMP file names its title and program
+TOGETHER = 500  # members read as one task
+UNREADABLE, NOT_MEASURED = "no readable spectrum", "not measured"
 WRAP = 1 << 32
 TRIES = 5
 AGENT = {"User-Agent": "nmrkit-dataset-import (https://github.com/NFDI4Chem/nmrkit)"}  # the site refuses Python's default
@@ -75,22 +80,29 @@ class Entry:
 
 
 def download(url: str, target: Path) -> Path:
-    """Fetch a file unless it is there already. The server cannot resume, so a broken transfer starts again."""
+    """Fetch a file unless it is there already. A transfer that broke off is continued where it stopped."""
     if target.is_file():
         return target
     target.parent.mkdir(parents=True, exist_ok=True)
     part = target.with_name(target.name + ".part")
     for attempt in range(TRIES):
+        there = part.stat().st_size if part.is_file() else 0
+        headers = {**AGENT, "Range": f"bytes={there}-"} if there else AGENT
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=AGENT), timeout=120) as answer, open(part, "wb") as out:
-                expected = int(answer.headers.get("Content-Length") or 0)
-                while chunk := answer.read(CHUNK):
-                    out.write(chunk)
-            if expected and part.stat().st_size != expected:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120) as answer:
+                if answer.status != 206:
+                    there = 0  # the server sends the whole file
+                expected = there + int(answer.headers.get("Content-Length") or 0)
+                with open(part, "ab" if there else "wb") as out:
+                    while chunk := answer.read(CHUNK):
+                        out.write(chunk)
+            if expected > there and part.stat().st_size != expected:
                 raise OSError(f"{target.name} did not arrive completely")
             part.replace(target)
             return target
-        except OSError:
+        except OSError as error:
+            if getattr(error, "code", None) == 416:
+                part.unlink()  # what is there does not belong to the file that the server has now
             if attempt == TRIES - 1:
                 raise
             time.sleep(2 ** (attempt + 1))
@@ -165,21 +177,24 @@ def words(value) -> list[str]:
     return [str(value).strip()] if value else []
 
 
-def read_entry(z: zipfile.ZipFile, info: zipfile.ZipInfo) -> dict | None:
-    """What an archive member holds; None if there is no measured signal in it."""
+def read_entry(z: zipfile.ZipFile, info: zipfile.ZipInfo) -> dict | str:
+    """What an archive member holds, or why it is not used."""
     accession = ACCESSION.search(info.filename)
     if not accession:
-        return None
+        return UNREADABLE
     signals, solvent = [], ""
     if Path(info.filename).suffix.lower() in JCAMP_EXT:
         with z.open(info) as f:
-            solvent = solvent_of(f.read(HEAD))
+            head = f.read(START)
+            if MEASURED not in head or b"imulated" in head:
+                return NOT_MEASURED
+            solvent = solvent_of(head + f.read(HEAD))
         signals = [f"{info.file_size}:{info.CRC}"]
     else:
         try:
             inner = zipfile.ZipFile(io.BytesIO(z.read(info)))
         except zipfile.BadZipFile:
-            return None
+            return UNREADABLE
         for i in inner.infolist():
             base = i.filename.rsplit("/", 1)[-1].lower()
             jcamp = Path(base).suffix in JCAMP_EXT
@@ -189,7 +204,7 @@ def read_entry(z: zipfile.ZipFile, info: zipfile.ZipInfo) -> dict | None:
                 with inner.open(i) as f:
                     solvent = solvent_of(f.read(HEAD))
     if not signals:
-        return None
+        return UNREADABLE
     return {"name": info.filename, "accession": accession[1], "crc": info.CRC, "signals": signals, "solvent": solvent}
 
 
@@ -229,7 +244,6 @@ class NpMrd(Source):
 
     def entries(self, wanted: str) -> Iterator[Entry]:
         """The content of a collection's archives. Reading them takes minutes, so the list is kept beside each of them."""
-        empty = 0
         for collection, url in ARCHIVES:
             if collection != wanted:
                 continue
@@ -239,17 +253,19 @@ class NpMrd(Source):
             listed = path.with_suffix(f".entries{ENTRIES_VERSION}.json")
             if not listed.is_file():
                 members = [i for i in z.infolist() if not i.is_dir()]
+                parts = [members[n:n + TOGETHER] for n in range(0, len(members), TOGETHER)]
                 with ThreadPoolExecutor(8) as pool:
-                    found = list(pool.map(lambda i, z=z: read_entry(z, i), members))
+                    found = [e for part in pool.map(lambda part, z=z: [read_entry(z, i) for i in part], parts) for e in part]
+                facts = {"entries": [e for e in found if isinstance(e, dict)],
+                         "left_out": collections.Counter(e for e in found if isinstance(e, str))}
                 part = listed.with_name(listed.name + ".part")
-                part.write_text(json.dumps(found), encoding="utf-8")
+                part.write_text(json.dumps(facts), encoding="utf-8")
                 part.replace(listed)
-            for facts in json.loads(listed.read_text(encoding="utf-8")):
-                if facts:
-                    yield Entry(path.name, collection, **facts)
-                else:
-                    empty += 1
-        print(f"{self.name}: {empty} {wanted} files without a readable spectrum")
+            facts = json.loads(listed.read_text(encoding="utf-8"))
+            for entry in facts["entries"]:
+                yield Entry(path.name, collection, **entry)
+            for reason, count in facts["left_out"].items():
+                print(f"{self.name}: {count} files in {path.name} left out, {reason}")
 
     def merged(self, missing: set[str]) -> dict[str, str]:
         """Where the entries that the metadata no longer lists went. The answers are kept in the cache."""

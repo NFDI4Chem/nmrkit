@@ -44,7 +44,7 @@ EXPERIMENT_WORD = re.compile(r"zg|hetero|presat|t1rho|esgp|cosy|hsqc|hmqc|hmbc|n
 NOT_MEASURED = re.compile(r"simulated|predicted|calculated", re.I)
 # Words of JEOL and Varian experiment names such as single_pulse.ex2 or dqf_cosy_pfg.ex2, which exports carry in their file names.
 VENDOR_PULSE = re.compile(r"^(?:1d|g)?(?:single|pulse|singlepulse|singlepulsedec|proton|carbon|auto|pfgz{0,2}|phase|edit|dec|pn|club|"
-                          r"dpfgse|difference|acquisition|gradient|shifted|dqf|cosy|hsqc|hmqc|hmbc|noesy|roesy|troesy|tocsy|dept|dipsi|s2pul)"
+                          r"dpfgse|difference|acquisition|gradient|shifted|dqf|cosy|hsqc|hmqc|hmbc|noesy|roesy|troesy|tocsy|dept|dipsi|s2pul|h2bc|homo2dj)"
                           r"(?:ad)?\d*(?:ex2|ex|jxp|j)?$")
 STRUCTURE_RE = re.compile(r"InChI=|V[23]000|M  END|\b[A-Z]{14}-[A-Z]{10}-[A-Z]\b|10\.\d{4,9}/")
 
