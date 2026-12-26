@@ -19,6 +19,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
 
+from rdkit import Chem
+
 from app.modules.dataset.common import UsageError
 from app.modules.dataset.compounds import COMPOUNDS, INDEX, LINKS
 from app.modules.dataset.reader import reader_command
@@ -157,6 +159,7 @@ def quickcheck(a, rules, s3=None, predictors=None) -> int:
                 report = {**{k: c[k] for k in ("compound_id", "name", "formula", "inchikey", "smiles")},
                           "verdict": judge_compound([s["verdict"] for s in samples]), "structure_review": c.get("review") or "",
                           "version": VERSION, "predictors": {n: f"{n} shifts: nmrshiftdb2 {p.version}" for n, p in predictors.items()},
+                          "molfile": Chem.MolToMolBlock(own[0].mol) if own[0] else "",  # the atom numbers refer to it
                           "samples": samples}
                 if own[0] is None:
                     report["samples"][0]["notes"].append("The structure cannot be read, or is too large for the prediction.")
