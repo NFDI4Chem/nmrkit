@@ -23,6 +23,7 @@ from pathlib import Path, PurePosixPath
 
 from app.modules.dataset import varian
 from app.modules.dataset.anonymise import PUBLIC_COLUMNS
+from app.modules.dataset.bruker import parameter
 from app.modules.dataset.common import Blocked, UsageError, files_of, manifest_of, natural, read_text, sha256, tree_digest
 from app.modules.dataset.reader import experiments_in, parse, reader_command
 from app.modules.dataset.registry import ID_RE, pick, read_csv, write_csv
@@ -72,20 +73,40 @@ def experiment_of(path: str) -> str:
 def payload_of(source: Path) -> list[Path]:
     """The anonymised files that go into the bag.
 
-    An imaginary part without its real part shows nothing, and readers that find it do not
-    look at the raw signal any more, so it is left out.
+    Readers that find a processed spectrum do not look at the raw signal any more. One that
+    cannot be shown is therefore left out: without its parameters, or an imaginary part alone.
     """
-    real = {"1i": "1r", "2ri": "2rr", "2ir": "2rr", "2ii": "2rr", "3iii": "3rrr"}
-    return [f for f in files_of(source) if f.name not in real or (f.parent / real[f.name]).is_file()]
+    parts = {"1r": 1, "1i": 1, "2rr": 2, "2ri": 2, "2ir": 2, "2ii": 2, "3rrr": 3, "3iii": 3}
+    files = files_of(source)
+    there = set(files)
+
+    def usable(f: Path) -> bool:
+        if f.parent.parent.name != "pdata":
+            return True
+        dimension = max((parts.get(p.name, 0) for p in there if p.parent == f.parent), default=0)
+        if any(f.parent / name not in there for name in ("procs", "proc2s", "proc3s")[:dimension]):
+            return False
+        return f.name not in parts or f.parent / ("1r", "2rr", "3rrr")[parts[f.name] - 1] in there
+
+    return [f for f in files if usable(f)]
 
 
-def varian_info(folder: Path) -> dict:
-    """What procpar says about an experiment, under the names nmr-cli uses."""
-    facts = varian.facts(read_text(folder / "procpar"))
-    nuclei = [n for n in facts["nuclei"].split("-") if n]
-    known = re.search(r"cosy|dept|hmbc|hmqc|hsqc|noesy|roesy|tocsy", facts["program"], re.I)
-    return {"nucleus": nuclei, "dimension": max(len(nuclei), 1), "pulseSequence": facts["program"], "solvent": facts["solvent"],
-            "experiment": known.group(0).lower() if known else "1d" if len(nuclei) < 2 else ""}
+def own_info(folder: Path) -> dict:
+    """What the parameter files say about a Bruker or Varian experiment, under the names nmr-cli uses."""
+    if (folder / "procpar").is_file():
+        facts = varian.facts(read_text(folder / "procpar"))
+        nuclei, program, solvent = [n for n in facts["nuclei"].split("-") if n], facts["program"], facts["solvent"]
+        dimension = max(len(nuclei), 1)
+    elif (folder / "acqus").is_file():
+        texts = [read_text(p) for p in (folder / "acqus", folder / "acqu2s") if p.is_file()]
+        nuclei = [n for n in (parameter(t, "NUC1") for t in texts) if n and n != "off"]
+        program, solvent = parameter(texts[0], "PULPROG"), parameter(texts[0], "SOLVENT")
+        dimension = 2 if len(texts) > 1 or (folder / "ser").is_file() else 1
+    else:
+        return {}
+    known = re.search(r"cosy|dept|hmbc|hmqc|hsqc|noesy|roesy|tocsy", program, re.I)
+    return {"nucleus": nuclei, "dimension": dimension, "pulseSequence": program, "solvent": solvent,
+            "experiment": known.group(0).lower() if known else "1d" if dimension < 2 else ""}
 
 
 def opened(nmrium: dict) -> dict[str, dict]:
@@ -97,18 +118,21 @@ def opened(nmrium: dict) -> dict[str, dict]:
 
 
 def describe_experiments(sid: str, payload: Path, nmrium: dict) -> tuple[dict[str, dict], list[str]]:
-    """The info of every experiment, and the 2D Varian ones that NMRium cannot open. Any other gap is an error."""
-    seen, infos, closed, failed = opened(nmrium), {}, [], []
+    """The info of every experiment, and the names of those that NMRium did not open.
+
+    Not opened are 2D Varian experiments, and those that came without a part of their files.
+    """
+    seen, infos, closed = opened(nmrium), {}, []
     for name in experiments_in(payload):
         path = f"{sid}/{name}"
-        extra = varian_info(payload / name) if (payload / name / "procpar").is_file() else {}
+        extra = own_info(payload / name)
         infos[path] = {**extra, **{k: v for k, v in seen.get(path, {}).items() if v not in (None, "")}}
-        if extra and "temperature" in infos[path]:
+        if (payload / name / "procpar").is_file() and "temperature" in infos[path]:
             infos[path]["temperature"] = round(infos[path]["temperature"] + 273.15, 2)  # Varian gives Celsius
         if path not in seen:
-            (closed if extra.get("dimension", 1) > 1 else failed).append(name)
-    if failed:
-        raise Blocked(f"nmr-cli did not open {len(failed)} of {len(infos)} experiments: {', '.join(failed[:5])}")
+            closed.append(name)
+    if not seen and any(not (payload / name / "procpar").is_file() for name in closed):
+        raise Blocked(f"nmr-cli opened none of {len(infos)} experiments")
     return infos, closed
 
 
@@ -330,7 +354,7 @@ def report(row: dict, state: str, problems: list[str]) -> None:
     if problems:
         print(f"{row['id']}  FAILED  " + "; ".join(problems), flush=True)
     elif state == "built":
-        note = f"  (NMRium cannot open {row['not_in_viewer']})" if row["not_in_viewer"] else ""
+        note = f"  (NMRium does not open {row['not_in_viewer']})" if row["not_in_viewer"] else ""
         print(f"{row['id']}  built  {row['files']} files{note}", flush=True)
 
 

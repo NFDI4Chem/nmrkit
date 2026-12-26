@@ -123,12 +123,13 @@ Differences from nmrXiv's bags:
 - `description` in `bio-schema.json` is the path below `data/`, for example `<id>/1`;
 - paths in the `.nmrium` file are relative to `data/`, without a `baseURL`.
 
-One kind of file is left out: the imaginary part of a processed spectrum whose real part
-is missing. It shows nothing, and it keeps NMRium from opening the raw signal instead.
+A processed spectrum is left out when its parameter files or its real part are missing. It
+cannot be shown, and it keeps NMRium from opening the raw signal instead.
 
-A bag that `nmr-cli` cannot fully open is not published. 2D Varian experiments are the one
-exception, because NMRium does not support them: they are in the bag and in
-`bio-schema.json`, but not in the `.nmrium` file. `not_in_viewer` in the index lists them.
+A sample of which `nmr-cli` opens nothing gets no bag. Single experiments that it does not
+open are in the bag and in `bio-schema.json`, but not in the `.nmrium` file, and
+`not_in_viewer` in the index lists them. These are 2D Varian experiments, which NMRium does
+not support, and experiments that came without some of their parameter files.
 
 `sharing` is carried over to the index. The bag itself does not mention the licence.
 

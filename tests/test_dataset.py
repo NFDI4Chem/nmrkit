@@ -450,7 +450,7 @@ class Case(unittest.TestCase):
         self.assertIn("bad axis", text)
         self.assertIn("0 of 1 spectra opened", text)
 
-    def bag(self, *args, broken=False):
+    def bag(self, *args, broken=0):
         """Run bag against a stand-in for nmr-cli that describes each experiment it finds."""
         script = self.src.parent / "reader.py"
         script.write_text(READER.replace("BROKEN", str(broken)))
@@ -510,11 +510,17 @@ class Case(unittest.TestCase):
         (copy / "1/fid").write_bytes(b"newer")
         self.assertIn("not those in anonymised/", self.call("validate", sid)[1])
 
-    def test_unreadable_sample_gets_no_bag(self):
+    def test_unreadable_experiment_is_listed_and_unreadable_sample_gets_no_bag(self):
         sid, _, bag = self.bagged()
-        code, text = self.bag("--all", "--force", broken=True)
+        code, text = self.bag("--all", "--force", broken=2)  # only the first experiment opens
+        self.assertEqual(code, 0, text)
+        self.assertEqual(tool.read_csv(self.root / "standardised/index.csv")[0]["not_in_viewer"], "2;jcamp/1.jdx")
+        second = json.loads((bag / "data" / sid / "nmrxiv-meta/bio-schema.json").read_text())["hasPart"][1]
+        self.assertEqual(second["keywords"], ["CDCl3", "1D", "1H"])
+        self.assertEqual(self.call("validate", "--all")[0], 0)
+        code, text = self.bag("--all", "--force", broken=3)
         self.assertEqual(code, 1)
-        self.assertIn("did not open 1 of 3 experiments: jcamp/1.jdx", text)
+        self.assertIn("opened none of 3 experiments", text)
         self.assertFalse(bag.exists())
         self.assertEqual(tool.read_csv(self.root / "standardised/index.csv"), [])
 
@@ -524,8 +530,10 @@ class Case(unittest.TestCase):
         sid, copy, bag = self.bagged()
         self.assertTrue((bag / "data" / sid / "1/pdata/1/1i").is_file())
         (copy / "1/pdata/1/1r").unlink()
+        (copy / "2/pdata/1/procs").unlink()
         self.assertEqual(self.bag()[0], 0)
         self.assertFalse((bag / "data" / sid / "1/pdata/1/1i").exists())
+        self.assertFalse((bag / "data" / sid / "2/pdata").exists())  # a spectrum without its parameters
         self.assertEqual(self.call("validate", "--all")[0], 0)
 
     def test_techniques(self):

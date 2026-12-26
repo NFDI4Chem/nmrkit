@@ -264,7 +264,7 @@ class Bags(unittest.TestCase):
         (root / "anonymised/index.csv").write_text(f"id,sharing\n{sid},internal only\n")
         script = root / "reader.py"
 
-        def call(command, broken=False):
+        def call(command, broken=0):
             script.write_text(READER.replace("BROKEN", str(broken)))
             said = io.StringIO()
             with contextlib.redirect_stdout(said), mock.patch.dict(os.environ, {"NMR_CLI": f"{sys.executable} {script}"}):
@@ -307,7 +307,7 @@ class Bags(unittest.TestCase):
         self.assertIn("not the one in original/index.csv", build()[1])
 
         (copy / "1/fid").write_bytes(b"changed")
-        self.assertEqual(call("bag", broken=True)[0], 1)  # any other experiment that does not open is an error
+        self.assertEqual(call("bag", broken=2)[0], 1)  # nothing opens
 
 
 class NmrXiv(unittest.TestCase):
