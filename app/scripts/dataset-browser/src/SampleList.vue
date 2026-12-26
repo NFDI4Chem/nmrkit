@@ -22,7 +22,7 @@
                 aria-label="Search samples"
             />
             <div v-if="structure" class="flex items-center gap-2 rounded-md border border-teal-600 bg-teal-50 p-1.5 text-xs">
-                <span class="shrink-0" v-html="queryPicture"></span>
+                <span class="shrink-0" v-html="structureSvg(structure.structure, 70, 45)"></span>
                 <span class="min-w-0 flex-1">Compounds that {{ MODES[structure.mode] }}</span>
                 <button type="button" class="font-semibold text-teal-700 hover:underline" @click="searching = true">Edit</button>
                 <button type="button" class="font-semibold text-teal-700 hover:underline" @click="structure = null">Clear</button>
@@ -83,7 +83,7 @@
                             {{ group.samples.length }} {{ group.samples.length === 1 ? 'sample' : 'samples' }}</span>
                     </button>
                     <div v-if="opened.has(group.id)" class="border-l-4 border-gray-200 bg-white">
-                        <div v-if="compoundOf(group)" class="flex justify-center" v-html="moleculeSvg(compoundOf(group).smiles, 240, 140)"></div>
+                        <div v-if="compoundOf(group)" class="flex justify-center" v-html="structureSvg(compoundOf(group).smiles, 240, 140)"></div>
                         <SampleRow
                             v-for="sample in group.samples"
                             :key="sample.id"
@@ -109,12 +109,11 @@
 
 <script setup>
 import { computed, reactive, ref, shallowRef, watch } from 'vue';
-import { Molecule } from 'openchemlib';
-import { moleculeSvg } from '@viewer/bag/chem.js';
 import SampleRow from './SampleRow.vue';
 import { collectionName } from './collections.js';
 import StructureSearch from './StructureSearch.vue';
 import { MODES, choices, filterGroups, filterSamples } from './filters.js';
+import { structureSvg } from './structure.js';
 
 const props = defineProps({
     samples: { type: Array, required: true },
@@ -136,13 +135,6 @@ const filter = reactive({ text: '', collection: '', nuclei: '', solvent: '', des
 const nuclei = computed(() => choices(props.samples, 'nuclei'));
 const solvents = computed(() => choices(props.samples, 'solvent'));
 const collections = computed(() => choices(props.samples, 'collection'));
-const queryPicture = computed(() => {
-    try {
-        return Molecule.fromSmiles(structure.value.structure).toSVG(70, 45, undefined, { suppressChiralText: true, suppressCIPParity: true, suppressESR: true });
-    } catch {
-        return ''; // a SMARTS
-    }
-});
 const foundCompounds = computed(() => structure.value && new Map(structure.value.found.map((f, index) => [f.compound, index])));
 const foundSamples = computed(
     () => structure.value && new Set(props.groups.filter((g) => foundCompounds.value.has(g.id)).flatMap((g) => g.samples.map((s) => s.id))),

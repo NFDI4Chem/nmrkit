@@ -110,7 +110,6 @@ const TECHNIQUES = [
     [/noesy/i, 'NOESY'],
     [/tocsy|mlev|dipsi/i, 'TOCSY'],
     [/inad/i, 'INADEQUATE'],
-    [/dept/i, 'DEPT'],
     [/jres/i, 'J-resolved'],
 ];
 
@@ -135,7 +134,8 @@ export function experimentsOf(bag, datasets, notInViewer = '') {
         const pulse = String(value('nuclear magnetic resonance pulse sequence')[0] ?? '');
         const dimension = Number(value('nmr spectrum by dimensionality')[0]);
         const path = experimentPath(bag, dataset.folder);
-        const technique = TECHNIQUES.find(([pattern]) => pattern.test(pulse))?.[1] ?? (dimension >= 2 ? '2D' : '');
+        // A 1D spectrum measured with noesypr1d is no NOESY: that only suppresses the solvent.
+        const technique = dimension >= 2 ? TECHNIQUES.find(([pattern]) => pattern.test(pulse))?.[1] ?? '2D' : /dept/i.test(pulse) ? 'DEPT' : '';
 
         const place = path?.split('/').slice(1).join('/') || dataset.folder || '';
 

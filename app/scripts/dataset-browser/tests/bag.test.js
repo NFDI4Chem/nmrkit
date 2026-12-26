@@ -155,3 +155,20 @@ it('leaves out preview pictures', () => {
     const bag = bagWith({ [`data/${id}/nmrxiv-meta/images/1.png`]: 'a', [`data/${id}/nmrxiv-meta/bio-schema.json`]: '{}' });
     expect(paths(withoutPictures(bag))).toEqual([`data/${id}/nmrxiv-meta/bio-schema.json`]);
 });
+
+it('does not call a 1D spectrum with solvent suppression a NOESY', () => {
+    const title = (pulse, dimension) =>
+        experimentsOf(bagWith({}), [
+            {
+                folder: '1',
+                variables: [
+                    variable('acquisition nucleus', ['1H']),
+                    variable('nmr spectrum by dimensionality', dimension),
+                    variable('nuclear magnetic resonance pulse sequence', pulse),
+                ],
+            },
+        ])[0].title;
+    expect(title('noesypr1d', 1)).toBe('1H');
+    expect(title('noesygpph', 2)).toBe('1H NOESY');
+    expect(title('dept135', 1)).toBe('1H DEPT');
+});

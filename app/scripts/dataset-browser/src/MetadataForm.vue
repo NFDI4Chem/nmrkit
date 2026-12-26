@@ -87,7 +87,7 @@
 
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
-import { moleculeSvg } from '@viewer/bag/chem.js';
+import { structureSvg } from './structure.js';
 import { loadMetadata, saveMetadata } from './api.js';
 
 const props = defineProps({
@@ -106,7 +106,7 @@ const saving = ref(false);
 const error = ref(null);
 const reloadable = ref(false);
 
-const structure = computed(() => moleculeSvg(fields.value?.smiles.trim(), 260, 170));
+const structure = computed(() => structureSvg(fields.value?.smiles.trim(), 260, 170));
 const edited = computed(() => ({
     ...fields.value,
     tags: [...new Set(tags.value.split(',').map((t) => t.trim()).filter(Boolean))],

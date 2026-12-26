@@ -4,15 +4,17 @@
 
         <template v-if="showNames">
             <div v-for="molecule in metadata.molecules" :key="molecule.id" class="space-y-1 border-b border-gray-100 pb-4">
-                <div v-if="moleculeSvg(molecule.smiles)" class="flex justify-center" v-html="moleculeSvg(molecule.smiles, 280, 180)"></div>
+                <div v-if="molecule.smiles" class="flex justify-center" v-html="structureSvg(molecule.smiles, 280, 180)"></div>
                 <p v-if="molecule.name" class="font-semibold [overflow-wrap:anywhere]">{{ molecule.name }}</p>
                 <p v-if="molecule.molecularFormula" class="text-gray-700">
-                    {{ formatFormula(molecule.molecularFormula) }}{{ molecule.molecularWeight ? ` · ${molecule.molecularWeight} g/mol` : '' }}
+                    {{ formatFormula(molecule.molecularFormula) }}{{ molecule.molecularWeight ? ` · ${Math.round(molecule.molecularWeight * 100) / 100} g/mol` : '' }}
                 </p>
                 <p v-if="molecule.inChIKey" class="break-all font-mono text-xs text-gray-600">{{ molecule.inChIKey }}</p>
                 <p v-if="molecule.description" class="text-xs text-gray-600">{{ molecule.description }}</p>
             </div>
         </template>
+
+        <p v-if="showNames && metadata.description" class="max-h-60 overflow-y-auto whitespace-pre-wrap text-gray-700">{{ metadata.description }}</p>
 
         <div>
             <h4 class="font-bold">Authors</h4>
@@ -71,9 +73,10 @@
 import { computed } from 'vue';
 import CitationCard from '@viewer/components/CitationCard.vue';
 import LicenseInfo from '@viewer/components/LicenseInfo.vue';
-import { formatFormula, moleculeSvg } from '@viewer/bag/chem.js';
+import { formatFormula } from '@viewer/bag/chem.js';
 import { normalizeDoi } from '@viewer/bag/citation.js';
 import { webLink } from './bag.js';
+import { structureSvg } from './structure.js';
 
 const props = defineProps({
     id: { type: String, required: true },
