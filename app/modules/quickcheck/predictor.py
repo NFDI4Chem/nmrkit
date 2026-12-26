@@ -77,10 +77,10 @@ def _predict_safely(molblock: str) -> dict[int, dict]:
 class Predictor:
     """Predicts for one nucleus: atom number in the molfile, from 0, to its shift."""
 
-    def __init__(self, nucleus: str):
+    def __init__(self, nucleus: str, jobs: int = 1):
         files = [os.fspath(p) for p in programs(nucleus)]
         self.version = version(nucleus)
-        self._pool = ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn"),
+        self._pool = ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context("spawn"),
                                          initializer=_start, initargs=(nucleus, files))
 
     def __call__(self, molblock: str) -> dict[int, dict]:

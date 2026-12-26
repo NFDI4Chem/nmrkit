@@ -50,6 +50,7 @@ class Structures(unittest.TestCase):
 
     def test_nothing_readable(self):
         self.assertIsNone(read_structure("", "", ""))
+        self.assertIsNone(read_structure("C" * 101, "", ""))
 
 
 class Comparing(unittest.TestCase):

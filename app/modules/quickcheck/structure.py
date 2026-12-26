@@ -8,7 +8,8 @@ from rdkit import Chem, RDLogger
 from rdkit.Chem import rdDepictor
 
 RDLogger.DisableLog("rdApp.*")
-MAX_ATOMS = 999  # what a V2000 molfile can hold
+MAX_ATOMS = 999  # with hydrogens; what a V2000 molfile can hold
+MAX_HEAVY_ATOMS = 100  # above this, predicting one compound takes minutes to hours
 IMIDIC_ACID = Chem.MolFromSmarts("[OX2H1:1][CX3;!$(C~[N,O,S;R]~a):2]=[NX2;!$(N[O,N,S]):3]")
 
 
@@ -51,7 +52,7 @@ def read_structure(smiles: str, inchi: str, inchikey: str) -> Structure | None:
     mol = Chem.MolFromSmiles(smiles) if smiles else None
     if mol is None or (inchikey and Chem.MolToInchiKey(mol)[:14] != inchikey[:14]):
         mol = (Chem.MolFromInchi(inchi) if inchi else None) or mol
-    if mol is None or not mol.GetNumAtoms():
+    if mol is None or not 0 < mol.GetNumAtoms() <= MAX_HEAVY_ATOMS:
         return None
     mol = amides(Chem.RemoveHs(mol))
     for atom in mol.GetAtoms():
