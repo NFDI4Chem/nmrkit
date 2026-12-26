@@ -1,17 +1,18 @@
 """NMRKit command line.
 
-Usage: python -m app.cli dataset {plan,register,add,run,check,verify,sync,list} --root ROOT ...
+Usage: python -m app.cli dataset {plan,register,add,run,check,verify,bag,validate,sync,list} --root ROOT ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
 """
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
 from app.modules import dataset
-from app.modules.dataset import anonymise, grouping, reader, registry, storage
+from app.modules.dataset import anonymise, bags, grouping, reader, registry, storage
 from app.modules.dataset.common import RULES, UsageError, load_rules
 
 
@@ -46,7 +47,16 @@ def add_dataset_commands(groups) -> None:
     verify = commands.add_parser("verify", help="open published copies with nmr-cli")
     verify.set_defaults(func=reader.verify)
 
-    for command in (run, check, verify):
+    bag = commands.add_parser("bag", help="package anonymised copies as BagIt bags in nmrXiv's layout",
+                              description=bags.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    bag.add_argument("--force", action="store_true", help="rebuild bags that are up to date")
+    bag.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="samples to build at the same time")
+    bag.set_defaults(func=bags.bag)
+
+    validate = commands.add_parser("validate", help="check the bags: checksums, completeness, same spectra as anonymised/")
+    validate.set_defaults(func=bags.validate)
+
+    for command in (run, check, verify, bag, validate):
         command.add_argument("ids", nargs="*")
         command.add_argument("--all", action="store_true")
 

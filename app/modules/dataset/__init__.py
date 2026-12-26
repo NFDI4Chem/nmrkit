@@ -1,4 +1,4 @@
-"""Build NMR datasets for training: ids, evidence and anonymised copies.
+"""Build NMR datasets for training: ids, evidence, anonymised copies and bags.
 
 Works on a root folder laid out like the dataset bucket. original/ holds the answers,
 anonymised/ holds copies that do not reveal the compound::
@@ -9,6 +9,7 @@ anonymised/ holds copies that do not reveal the compound::
     ROOT/original/<id>/source.json  origin and checksums
     ROOT/anonymised/index.csv       measurement facts only
     ROOT/anonymised/<id>/           clean copy
+    ROOT/standardised/<id>/         the clean copy as a BagIt bag, laid out like nmrXiv's
 
 Parameter files are rebuilt from the allow-list in rules.json; they are not searched for
 names to delete. The same input and rules always give the same output.

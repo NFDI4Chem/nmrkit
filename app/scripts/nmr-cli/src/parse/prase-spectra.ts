@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { join, isAbsolute } from 'node:path'
 import {
   NmriumData,
@@ -284,7 +285,26 @@ async function loadSpectrumFromFilePath(
     logger,
   })
 
+  if (state.data && !options.r) {
+    linkToFiles(state.data, fileCollection)
+  }
+
   processAndSerialize(state, options, logger)
+}
+
+/**
+ * Describe the files of a local directory as the data source, so that the spectra
+ * can be serialized without their data. The paths are relative and there is no
+ * baseURL: whoever opens the result says where the files are.
+ */
+function linkToFiles(data: NmriumData, { files }: FileCollection) {
+  const id = randomUUID()
+  data.sources = [
+    { id, entries: files.map(({ relativePath }) => ({ relativePath })) },
+  ]
+  for (const spectrum of data.spectra) {
+    spectrum.selector = { ...spectrum.selector, root: id }
+  }
 }
 
 function parseSpectra(argv: ArgumentsCamelCase<FileOptionsArgs>) {

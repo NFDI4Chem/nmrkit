@@ -15,7 +15,7 @@ import numpy as np
 
 from app import cli
 from app.modules.dataset import registry as tool
-from app.modules.dataset import storage
+from app.modules.dataset import bags, storage
 from app.modules.dataset.common import CAS_RE
 
 ACQUS = """##TITLE= Parameter file, TopSpin 3.5 pl 5
@@ -59,6 +59,21 @@ $$ ##TITLE= menthol
 {table}
 ##END=
 ##END=
+"""
+
+
+# Stands in for nmr-cli: one spectrum per experiment, in no useful order and with new ids every time.
+READER = """
+import json, sys, uuid
+from pathlib import Path
+folder = Path(sys.argv[-1])
+name = lambda p: p.relative_to(folder.parent).as_posix()
+found = sorted([*folder.glob("*/acqus"), *folder.glob("jcamp/*")], reverse=True)[BROKEN:]
+print(json.dumps({"nmriumState": {"version": 1, "data": {
+    "spectra": [{"id": str(uuid.uuid4()), "selector": {"files": [name(p)]},
+                 "info": {"nucleus": "1H", "dimension": 1, "experiment": "1d"}} for p in found],
+    "sources": [{"id": str(uuid.uuid4()), "entries": [{"relativePath": name(p)} for p in folder.rglob("*") if p.is_file()]}],
+}}, "logs": []}))
 """
 
 
@@ -423,6 +438,102 @@ class Case(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("bad axis", text)
         self.assertIn("0 of 1 spectra opened", text)
+
+    def bag(self, *args, broken=False):
+        """Run bag against a stand-in for nmr-cli that describes each experiment it finds."""
+        script = self.src.parent / "reader.py"
+        script.write_text(READER.replace("BROKEN", str(broken)))
+        with mock.patch.dict(os.environ, {"NMR_CLI": f"{sys.executable} {script}"}):
+            return self.call("bag", *(args or ["--all"]))
+
+    def bagged(self):
+        self.experiment("2", data=b"\5\6\7\x08")
+        (self.src / "a.jdx").write_text(JDX.format(table="0 1 2 3"))
+        _, _, row, copy = self.add_and_run()
+        code, text = self.bag()
+        self.assertEqual(code, 0, text)
+        return row["id"], copy, self.root / "standardised" / row["id"]
+
+    def test_bag_is_laid_out_like_nmrxiv(self):
+        sid, copy, bag = self.bagged()
+        self.assertEqual(sorted(p.name for p in bag.iterdir()),
+                         ["bag-info.txt", "bagit.txt", "data", "manifest-sha256.txt", "tagmanifest-sha256.txt"])
+        payload = bag / "data" / sid
+        meta = [f"nmrxiv-meta/{sid}.nmrium", "nmrxiv-meta/bio-schema.json"]
+        self.assertEqual(self.files(payload), sorted(self.files(copy) + meta))
+        for name in self.files(copy):
+            self.assertEqual((payload / name).read_bytes(), (copy / name).read_bytes())
+        for line in (bag / "manifest-sha256.txt").read_text().splitlines():
+            checksum, name = line.split(" ", 1)
+            self.assertEqual(hashlib.sha256((bag / name).read_bytes()).hexdigest(), checksum)
+        schema = json.loads((payload / meta[1]).read_text())
+        self.assertEqual([p["description"] for p in schema["hasPart"]], [f"{sid}/1", f"{sid}/2", f"{sid}/jcamp/1.jdx"])
+        self.assertEqual(schema["hasPart"][0]["measurementTechnique"]["@id"], "CHMO:0000593")
+        self.assertEqual(self.call("validate", "--all")[0], 0)
+        self.assertNotIn("menthol", "".join(p.read_text("latin-1") for p in bag.rglob("*") if p.is_file()))
+
+    def test_bags_are_repeatable_and_follow_the_copies(self):
+        sid, copy, bag = self.bagged()
+        before = (bag / "manifest-sha256.txt").read_bytes()
+        self.assertIn("1 already up to date", self.bag()[1])
+        self.assertIn("1 built", self.bag("--all", "--force")[1])
+        self.assertEqual((bag / "manifest-sha256.txt").read_bytes(), before)
+        self.correct(withhold="mixture")
+        (self.root / "anonymised/index.csv").write_text("id\nN22222222\n")  # another sample is left
+        self.assertIn("removed", self.bag()[1])
+        self.assertFalse(bag.exists())
+
+    def test_validate_finds_damage(self):
+        sid, copy, bag = self.bagged()
+        fid = bag / "data" / sid / "1/fid"
+        good = fid.read_bytes()
+        fid.write_bytes(b"other")
+        code, text = self.call("validate", "--all")
+        self.assertEqual(code, 1)
+        self.assertIn("differ from manifest", text)
+        fid.write_bytes(good)
+        (bag / "data" / sid / "extra").write_text("x")
+        self.assertIn("extra", self.call("validate", sid)[1])
+        (bag / "data" / sid / "extra").unlink()
+        self.assertEqual(self.call("validate", sid)[0], 0)
+        (copy / "1/fid").write_bytes(b"newer")
+        self.assertIn("not those in anonymised/", self.call("validate", sid)[1])
+
+    def test_unreadable_sample_gets_no_bag(self):
+        sid, _, bag = self.bagged()
+        code, text = self.bag("--all", "--force", broken=True)
+        self.assertEqual(code, 1)
+        self.assertIn("2 of 3 spectra opened", text)
+        self.assertFalse(bag.exists())
+        self.assertEqual(tool.read_csv(self.root / "standardised/index.csv"), [])
+
+    def test_imaginary_part_alone_is_left_out(self):
+        proc = self.src / "1/pdata/1"
+        (proc / "1i").write_bytes(b"\1\1\1\1")
+        sid, copy, bag = self.bagged()
+        self.assertTrue((bag / "data" / sid / "1/pdata/1/1i").is_file())
+        (copy / "1/pdata/1/1r").unlink()
+        self.assertEqual(self.bag()[0], 0)
+        self.assertFalse((bag / "data" / sid / "1/pdata/1/1i").exists())
+        self.assertEqual(self.call("validate", "--all")[0], 0)
+
+    def test_techniques(self):
+        def technique(**info):
+            return bags.dataset_entry("N", "N/1", info)["measurementTechnique"]
+        self.assertEqual(technique(nucleus=["1H", "13C"], experiment="hsqc")["@id"], "CHMO:0000604")
+        self.assertEqual(technique(nucleus="19F", experiment="1d")["name"], "19F nuclear magnetic resonance spectroscopy")
+        self.assertNotIn("@id", technique(nucleus=["1H", "1H"], experiment="noesy"))
+
+    def test_sync_covers_bags_and_leaves_added_metadata_alone(self):
+        sid, _, _ = self.bagged()
+        bucket = FakeS3()
+        bucket.objects[f"metadata/{sid}.json"] = b"{}"
+        with mock.patch.object(storage, "connect", return_value=bucket):
+            code, text = self.call("sync", "b", "--upload", "--only", "standardised/")
+            self.assertEqual(code, 0, text)
+            self.assertEqual(self.call("sync", "b", "--upload")[0], 0)
+        self.assertIn(f"standardised/{sid}/bagit.txt", bucket.objects)
+        self.assertEqual(bucket.objects[f"metadata/{sid}.json"], b"{}")
 
     def test_unknown_id_and_missing_reader_are_usage_errors(self):
         self.add_and_run()

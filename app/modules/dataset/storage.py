@@ -13,7 +13,9 @@ from app.modules.dataset.common import UsageError, is_junk
 from app.modules.dataset.registry import read_csv
 
 WORKERS = 16
-SHARED_TABLES = {"original/index.csv", "original/evidence.csv", "anonymised/index.csv"}  # rows from every collection
+NOT_SYNCED = "metadata/"  # written by people in the dataset browser, only ever in the bucket
+SHARED_TABLES = {"original/index.csv", "original/evidence.csv", "anonymised/index.csv",
+                 "standardised/index.csv"}  # rows from every collection
 
 
 def connect():
@@ -40,13 +42,14 @@ def md5(path: Path) -> str:
 
 def remote_files(s3, bucket: str, prefix: str) -> dict[str, tuple[int, str]]:
     pages = s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix)
-    return {o["Key"]: (o["Size"], o["ETag"].strip('"')) for page in pages for o in page.get("Contents", [])}
+    return {o["Key"]: (o["Size"], o["ETag"].strip('"')) for page in pages for o in page.get("Contents", [])
+            if not o["Key"].startswith(NOT_SYNCED)}
 
 
 def local_files(root: Path, prefix: str) -> dict[str, Path]:
-    """Everything below original/ and anonymised/, without locks and half-built copies."""
+    """Everything below original/, anonymised/ and standardised/, without locks and half-built copies."""
     files = {}
-    for top in ("original", "anonymised"):
+    for top in ("original", "anonymised", "standardised"):
         for p in (root / top).rglob("*"):
             parts = p.relative_to(root).parts
             unfinished = parts[1].startswith((".building-", ".index.lock")) or p.name.endswith(".csv.tmp")
@@ -58,7 +61,7 @@ def local_files(root: Path, prefix: str) -> dict[str, Path]:
 def unknown_ids(s3, bucket: str, key: str, root: Path) -> set[str]:
     """Samples in the bucket's table that this folder does not know. Withheld or blocked ones are known."""
     text = s3.get_object(Bucket=bucket, Key=key)["Body"].read().decode("utf-8-sig")
-    known = {r["id"] for r in read_csv(root / "original" / "index.csv")}
+    known = {r["id"] for name in ("original/index.csv", key) for r in read_csv(root / name)}
     return {r["id"] for r in csv.DictReader(io.StringIO(text, newline=""))} - known
 
 

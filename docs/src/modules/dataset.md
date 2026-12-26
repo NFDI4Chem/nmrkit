@@ -13,6 +13,7 @@ copies that folder to object storage.
 python -m app.cli dataset add    path/to/samples/* --source my-collection --root nmr-data
 python -m app.cli dataset run    --all --root nmr-data
 python -m app.cli dataset verify --all --root nmr-data
+python -m app.cli dataset bag    --all --root nmr-data
 ```
 
 | Command | What it does |
@@ -21,6 +22,8 @@ python -m app.cli dataset verify --all --root nmr-data
 | `run` | Builds `anonymised/<id>/`, checks it, and publishes it only if it is clean. Finished samples are skipped |
 | `check` | Searches published copies for leaks again |
 | `verify` | Opens published copies with **nmr-cli**, the reader behind NMRium, and counts the spectra |
+| `bag` | Packages the anonymised copies as BagIt bags in `standardised/`. Bags that are up to date are skipped |
+| `validate` | Checks the bags: checksums, completeness, and the same spectra as in `anonymised/` |
 | `sync` | Compares the folder with an S3 bucket. With `--upload` it uploads what differs. It never deletes |
 | `list` | Shows which id is which compound |
 
@@ -28,7 +31,7 @@ The exit code is 0 when everything is clean, 1 when a sample has a problem and 2
 usage error.
 
 The commands need Python only. Formula, SMILES, InChI and InChIKey are filled in when
-RDKit is installed. `verify` runs `nmr-cli`; set `NMR_CLI` if it is started another way,
+RDKit is installed. `verify` and `bag` run `nmr-cli`; set `NMR_CLI` if it is started another way,
 for example `NMR_CLI="node app/scripts/nmr-cli/build/index.js"`.
 
 ## Collections with mixed folders
@@ -95,6 +98,38 @@ Deleting an entry rebuilds the copy without it, but values it wrote to `index.cs
 - a JCAMP export comes from another spectrometer run than the Bruker data beside it;
 - copies of one raw signal have different processed spectra. Only the first is kept.
 
+## Bags
+
+`bag` reads only `anonymised/`, so a bag cannot contain anything from `original/`. The
+layout is that of the bags nmrXiv publishes:
+
+```
+standardised/index.csv                 the rows of anonymised/index.csv, sizes and checksums
+standardised/<id>/
+  bagit.txt  bag-info.txt  manifest-sha256.txt  tagmanifest-sha256.txt
+  data/<id>/
+    1/  2/  jcamp/1.jdx                the anonymised files, byte for byte
+    nmrxiv-meta/<id>.nmrium            the spectra as NMRium lists them, pointing at the files
+    nmrxiv-meta/bio-schema.json        one entry per experiment: nucleus, solvent, pulse program ...
+```
+
+Differences from nmrXiv's bags:
+
+- they are folders, not zip files, so that one experiment can be loaded alone;
+- compound, authors, DOI, citation, licence, structure files and preview images are left out;
+- `description` in `bio-schema.json` is the path below `data/`, for example `<id>/1`;
+- paths in the `.nmrium` file are relative to `data/`, without a `baseURL`.
+
+One kind of file is left out: the imaginary part of a processed spectrum whose real part
+is missing. It shows nothing, and it keeps NMRium from opening the raw signal instead.
+
+A bag that `nmr-cli` cannot fully open is not published. The same input gives the same
+bag, apart from `Bagging-Date`. With `--all`, bags of samples that are no longer in
+`anonymised/` are removed from the local folder.
+
+Do not edit a bag: that breaks its checksums. The dataset browser keeps what people add in
+`metadata/`, which `sync` ignores.
+
 ## Object storage
 
 ```bash
@@ -121,6 +156,7 @@ person or job upload at a time.
 | `original/evidence.csv` | Every compound name and CAS number found, and in which files |
 | `original/<id>/source.json` | Origin and a checksum for every file |
 | `original/<id>/anonymise-report.json` | Which source experiment became which number |
+| `standardised/index.csv` | The same, with size and checksums of each bag |
 | `anonymised/index.csv` | Nuclei, pulse programs, solvent, field. No compound information |
 
 `review` lists what a person should look at before the spectra are validated: conflicting
