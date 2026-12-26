@@ -160,7 +160,7 @@ word for word, `credit`, `doi` and the record's `version`. Two columns limit its
 
 | Source | Samples |
 |--------|---------|
-| `nmrxiv` | The BagIt archives of released samples in nmrXiv's public bucket, stored as they are |
+| `nmrxiv` | The BagIt archives in nmrXiv's public bucket, stored as they are. Only samples that nmrXiv lists as public, and whose release date is not in the future |
 
 To add a source, write a class with `samples()` and `fetch()` in
 `app/modules/dataset/sources/` and name it in `SOURCES`. The base class explains both.
