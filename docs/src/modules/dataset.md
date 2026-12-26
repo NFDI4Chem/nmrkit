@@ -119,8 +119,12 @@ word for word, `credit`, `doi` and the record's `version`. Two columns limit its
 
 | Source | Samples |
 |--------|---------|
+<<<<<<< HEAD
 | `nmrxiv` | The BagIt archives of released samples in nmrXiv's public bucket, stored as they are |
 | `chemotion` | Published samples with NMR data in the Chemotion Repository, from its public BagIt downloads. Only the NMR analyses and the metadata are stored. Exports of a spectrum that is also there as Bruker data, and edited copies of a JCAMP file, stay out of the anonymised copy |
+=======
+| `nmrxiv` | The BagIt archives in nmrXiv's public bucket, stored as they are. Only samples that nmrXiv lists as public, and whose release date is not in the future |
+>>>>>>> c4d0088f5b00272c6cc41bc0f316838464df4c3d
 
 To add a source, write a class with `samples()` and `fetch()` in
 `app/modules/dataset/sources/` and name it in `SOURCES`. The base class explains both.

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from botocore.exceptions import ClientError
 
-from app.modules.dataset import importer, jeol, varian
+from app.modules.dataset import anonymise, importer, jeol, varian
 from app.modules.dataset.common import RULES, Blocked, load_rules
 from app.modules.dataset.sources import Sample, Source, chemotion, nmrxiv
 from app.modules.dataset.tables import merge_table, read_table
@@ -252,15 +252,17 @@ class NmrXiv(unittest.TestCase):
         s3.objects("nmrxiv-public").update({
             "archive/.zip": b"x", "archive/S10.zip": self.bag(study), "archive/S9.zip": self.bag({**study, "license": {"name": "© Authors"}}),
             "archive/S11.zip": self.bag({**study, "datePublished": "2030-01-01"}),
-            "archive/S12.zip": self.bag({**study, "datePublished": None})})
-        source = nmrxiv.NmrXiv(s3=s3, today="2026-01-01")
+            "archive/S12.zip": self.bag(study)})
+        listed = [{"identifier": f"NMRXIV:S{n}", "is_public": n != 12, "molecules": [{"cas": "89-78-1"}]} for n in (9, 10, 11, 12)]
+        source = nmrxiv.NmrXiv(s3=s3, today="2026-01-01", public=lambda: nmrxiv.public_samples(
+            lambda number: {"meta": {"last_page": 2}, "data": listed[number - 1::2]}))
         with contextlib.redirect_stdout(io.StringIO()) as said:
             held, sample = source.samples()
-        self.assertIn("1 not released yet, 1 without a release date", said.getvalue())
+        self.assertIn("1 with a release date in the future, 1 that nmrXiv does not list as public", said.getvalue())
         self.assertEqual((sample.path, sample.name, sample.credit), ("https://nmrxiv.org/S10", molecule["iupacName"], "A B"))
         self.assertTrue(sample.sharing.startswith("internal only") and not sample.hold)
         self.assertTrue(held.hold)
-        self.assertEqual(sample.clues, "sample 1;menthol")
+        self.assertEqual((sample.clues, sample.cas), ("sample 1;menthol", "89-78-1"))
         with tempfile.TemporaryDirectory() as folder:
             source.fetch(sample, Path(folder))
             self.assertEqual([p.name for p in Path(folder).iterdir()], ["S10.zip"])
@@ -320,6 +322,9 @@ class Chemotion(unittest.TestCase):
                 chemotion.unpack_bag(self.bag(work, metadata, files, f"{'0' * 32}  {second}b.dx\n"), out)
             with self.assertRaises(Blocked):
                 chemotion.unpack_bag(self.bag(work, metadata, {mass + "ms.jdx": "x"}), out)
+
+    def test_rows_of_a_2d_file_are_not_sample_codes(self):
+        self.assertEqual(anonymise.values_only("##PAGE= F1=2162.75\n##PAGE= F12-16\n##ALPHA= 1"), "\n F12-16\n 1")
 
     def test_edited_copy_is_used_if_there_is_nothing_else(self):
         self.assertEqual(chemotion.leave_out(["d/a.edit.jdx", "d/a.peak.jdx"], lambda name: False), ["d/a.peak.jdx"])
