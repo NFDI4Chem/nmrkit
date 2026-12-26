@@ -12,6 +12,7 @@ from pathlib import Path
 STRUCTURE_EXT = {".mol", ".sdf", ".sd", ".mol2", ".cdx", ".cdxml", ".cml", ".smi", ".smiles", ".inchi", ".cif", ".xyz"}
 JCAMP_EXT = {".jdx", ".dx", ".jcamp"}
 RUN_PATTERN = r"AV\w*-\d{4}[A-Z]\d+"  # run names of the spectrometers, e.g. AV600-0101X01
+VENDOR_NAMES = {"acqus", "acqu2s", "acqu3s", "fid", "ser", "pdata", "procs", "proc2s", "proc3s", "1r", "1i", "2rr", "procpar"}
 MAX_ZIP_BYTES = 8 * 1024**3
 NUMBER = r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?"
 NUMERIC_VALUE = re.compile(rf"^(?:\(\d+\.\.\d+\)\s*)?(?:(?:{NUMBER}|yes|no)[\s,]*)*$", re.I)
@@ -121,6 +122,14 @@ def is_junk(name: str) -> bool:
     return name.startswith("._") or name in {".DS_Store", "__MACOSX", "Thumbs.db"}
 
 
+def lower_vendor_names(tree: Path) -> None:
+    """Some old archives hold FID and PROCPAR in capitals; the formats use small letters."""
+    for path in sorted(tree.rglob("*"), reverse=True):  # what is in a folder comes before the folder
+        small = path.with_name(path.name.lower())
+        if path.name != small.name and small.name in VENDOR_NAMES and not small.exists():
+            path.rename(small)
+
+
 def unpack(src: Path, work: Path, notes: list[str]) -> list[tuple[str, Path]]:
     """The source folder plus the content of any zip files in it, each with the prefix used in reports."""
     def zips(tree: Path, shown: str) -> list[tuple[Path, str]]:
@@ -137,6 +146,7 @@ def unpack(src: Path, work: Path, notes: list[str]) -> list[tuple[str, Path]]:
                     raise Blocked("zip files unpack to more than 8 GB")
                 target = work / f"zip{n}"
                 f.extractall(target)
+                lower_vendor_names(target)
         except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError) as e:
             notes.append(f"a zip file could not be read ({type(e).__name__})")
             continue
