@@ -120,7 +120,7 @@ class FakeS3:
     def download_file(self, Bucket, Key, Filename):
         Path(Filename).write_bytes(self.objects(Bucket)[Key])
 
-    def put_object(self, Bucket, Key, Body, IfMatch=None, IfNoneMatch=None):
+    def put_object(self, Bucket, Key, Body, ContentType=None, IfMatch=None, IfNoneMatch=None):
         if self.before_put and (IfMatch or IfNoneMatch):
             hook, self.before_put = self.before_put, None
             hook()

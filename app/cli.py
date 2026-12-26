@@ -1,6 +1,6 @@
 """NMRKit command line.
 
-Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,list,compounds} --root ROOT ...
+Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,list,compounds,quickcheck} --root ROOT ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
@@ -15,6 +15,17 @@ from app.modules import dataset
 from app.modules.dataset import anonymise, bags, bucket_bags, compounds, grouping, importer, reader, registry, storage
 from app.modules.dataset.sources import SOURCES
 from app.modules.dataset.common import RULES, UsageError, load_rules
+
+
+QUICKCHECK_HELP = "Compare the peaks of each compound's 1D spectra with predicted shifts, and store reports in quickcheck/."
+
+
+def run_quickcheck(a, rules) -> int:
+    try:
+        from app.modules.quickcheck.run import quickcheck  # only this command needs RDKit and Java
+    except ImportError as e:
+        raise UsageError(f"quickcheck needs RDKit, jpype1 and pystow: {e}") from e
+    return quickcheck(a, rules)
 
 
 def add_dataset_commands(groups) -> None:
@@ -115,6 +126,18 @@ def add_dataset_commands(groups) -> None:
     plan.add_argument("--config", required=True, type=Path)
     plan.add_argument("--out", required=True, type=Path)
     plan.set_defaults(func=grouping.plan, rules=RULES)
+
+    quick = commands.add_parser("quickcheck", help="check for each compound whether its spectra fit its structure, and store reports",
+                                description=QUICKCHECK_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    quick.add_argument("ids", nargs="*", metavar="COMPOUND_ID")
+    quick.add_argument("--bucket", required=True)
+    quick.add_argument("--root", required=True, help="folder for temporary files")
+    quick.add_argument("--source", nargs="+", metavar="NAME", help="all compounds with a sample in these collections")
+    quick.add_argument("--all", action="store_true")
+    quick.add_argument("--limit", type=int, help="only the first of the chosen compounds")
+    quick.add_argument("--force", action="store_true", help="pick peaks again that were picked before")
+    quick.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="samples to read at the same time")
+    quick.set_defaults(func=run_quickcheck, rules=RULES)
 
     table = commands.add_parser("compounds", help="list the compounds in an S3 bucket, each with its samples",
                                 description=compounds.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
