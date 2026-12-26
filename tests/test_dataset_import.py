@@ -17,7 +17,7 @@ from unittest import mock
 from botocore.exceptions import ClientError
 
 from app import cli
-from app.modules.dataset import bags, bucket_bags, compounds, importer, jeol, registry, varian
+from app.modules.dataset import bags, bucket_bags, compounds, importer, jeol, registry, stats, varian
 from app.modules.dataset.common import RULES, Blocked, UsageError, load_rules
 from app.modules.dataset.registry import read_csv
 from app.modules.dataset.sources import Sample, Source, nmrxiv
@@ -453,6 +453,65 @@ class Compounds(unittest.TestCase):
         s3.before_put = lambda: s3.objects("b").update({compounds.COMPOUNDS: b"compound_id,inchikey,cas"})
         with self.assertRaises(UsageError):
             self.build(s3, [{"id": "N1", "source": "x", "inchikey": self.MENTHOL}])
+
+
+class Statistics(unittest.TestCase):
+    def test_names(self):
+        for program, dimension, nuclei, expected in [
+                ("zg30", 1, ["1H"], "1H"), ("noesypr1d", 1, ["1H"], "1H"), ("deptsp135", 1, ["13C"], "DEPT"), ("jmod", 1, ["13C"], "APT"),
+                ("hsqcedetgpsisp2.3", 2, ["1H", "13C"], "HSQC"), ("hsqcdietgpsisp.2", 2, ["1H", "13C"], "HSQC"),
+                ("hsqcetgpml", 2, ["1H", "13C"], "HSQC-TOCSY"), ("dipsi2phpr", 2, ["1H", "1H"], "TOCSY"),
+                ("ledbpgp2s", 2, ["1H", "1H"], "DOSY"), ("unknown", 2, ["1H", "1H"], "Other 2D"), ("", 1, [], "Other 1D")]:
+            self.assertEqual(stats.experiment_name(program, dimension, nuclei), expected, program)
+        self.assertEqual([stats.magnet(m) for m in ("399.9", "601", "61", "", "431")], ["400", "600", "60", "", "Other"])
+        self.assertEqual(stats.weight_class(99), "under 100")
+        self.assertEqual(stats.weight_class(100), "100–200")
+        self.assertEqual(stats.weight_class(1200), "1000 or more")
+        self.assertEqual(stats.atoms("2C2H6O.HCl"), {"C": 4, "H": 13, "O": 2, "Cl": 1})
+        self.assertEqual(stats.licence_name("Creative Commons Attribution Non Commercial Share Alike 4.0 International (CC BY-NC-SA 4.0)"), "CC BY-NC-SA")
+        self.assertEqual(stats.licence_name("CC-BY-4.0"), "CC BY")
+        names = {"5 mm PABBO BB-1H/D Z-GRD Z108618/0120", "Z108618_0120", "CP TCI 600S3", ""}
+        full = stats.full_probe_names(names)
+        self.assertEqual(full["Z108618_0120"], "5 mm PABBO BB-1H/D Z-GRD Z108618/0120")
+        self.assertEqual({n: stats.probe_type(full[n]) for n in names}, {
+            "5 mm PABBO BB-1H/D Z-GRD Z108618/0120": "Broadband observe, room temperature", "Z108618_0120": "Broadband observe, room temperature",
+            "CP TCI 600S3": "Inverse, cryogenic", "": "Not stated"})
+        self.assertEqual(stats.fact_row(["Proton", "Carbon13"], 2, "", "None", "")["nuclei"], "1H-13C")
+
+    @unittest.skipUnless(importlib.util.find_spec("rdkit"), "needs RDKit")
+    def test_figures(self):
+        s3, spectrum = FakeS3(), "##.OBSERVE NUCLEUS= ^13C\n##.SOLVENT NAME= CDCl3\n##END=\n"
+        index = [{"id": "N2", "source": "x", "anonymised": "clean", "licence": "CC-BY-4.0"},
+                 {"id": "N3", "source": "y", "anonymised": "clean", "licence": "CC-BY-4.0"},
+                 {"id": "N4", "source": "y", "anonymised": "held", "licence": ""}]
+        s3.objects("b").update({
+            "original/index.csv": table_bytes(index, registry.INDEX_COLUMNS),
+            "original/compounds.csv": table_bytes([{"compound_id": "C1", "formula": "C10H20O", "samples": "2", "sources": "x; y"}],
+                                                  compounds.COMPOUND_COLUMNS),
+            "original/compound-samples.csv": table_bytes([{"compound_id": "C1", "sample_id": s, "source": "-"} for s in ("N2", "N3")],
+                                                         compounds.LINK_COLUMNS),
+            "anonymised/N2/1/acqus": b"##$NUC1= <1H>\n##$PULPROG= <zg30>\n##$SOLVENT= <DMSO>\n##$BF1= 400.1\n##$TE= 298.1\n##$NS= 16\n",
+            "anonymised/N2/1/fid": b"1", "anonymised/N2/jcamp/1.jdx": spectrum.encode(), "anonymised/N3/jcamp/1.jdx": spectrum.encode()})
+        with tempfile.TemporaryDirectory() as root:
+            def run():
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(stats.run(argparse.Namespace(bucket="b", root=root, licence=["y=CC0-1.0"]), {}, s3), 0)
+                rows = json.loads((Path(root) / "stats.json").read_text(encoding="utf-8"))["rows"]
+                return {(r["chart"], r["source"], r["label"]): r["count"] for r in rows}
+
+            counts = run()
+            before = dict(s3.objects("b"))
+            # the second run remembers the spectra, and reads none of them again
+            with mock.patch.object(stats, "bruker_facts", side_effect=AssertionError), mock.patch.object(stats, "jcamp_facts", side_effect=AssertionError):
+                self.assertEqual(run(), counts)
+            self.assertEqual(s3.objects("b"), before)
+        # the JCAMP file beside raw data is not a second spectrum
+        self.assertEqual([counts["totals", s, "spectra"] for s in ("all", "x", "y")], [2, 1, 1])
+        self.assertEqual([counts["totals", s, "compounds"] for s in ("all", "x", "y")], [1, 1, 1])
+        self.assertEqual((counts["totals", "all", "samples"], counts["totals", "all", "samples with spectra"]), (3, 2))
+        self.assertEqual((counts["solvent", "x", "DMSO-d6"], counts["temperature", "x", "298 K"], counts["magnet", "x", "400"]), (1, 1, 1))
+        self.assertEqual((counts["weight", "all", "100–200"], counts["licence", "y", "CC0"]), (1, 1))
+        self.assertEqual(counts["exports", "x", "without raw data of the same nuclei"], 1)
 
 
 if __name__ == "__main__":

@@ -241,6 +241,28 @@ tables from the index in the bucket. Run it again after every import.
 Compound ids are random and stay the same between runs, so keep `compounds.csv`. They are not
 written to `anonymised/` or `standardised/`.
 
+## Statistics
+
+```bash
+python -m app.cli dataset stats --bucket my-bucket --root work --licence my-collection=CC0-1.0
+```
+
+Counts compounds, samples and spectra, and how they were measured: nuclei, solvents, temperatures, experiments,
+pulse programs, scans, magnets and probes, as on nmrXiv's statistics page. It also counts molecular weights, elements,
+licences, and how many compounds have a full set of spectra for structure elucidation. It needs RDKit, only reads from
+the bucket, and writes two files to `--root`:
+
+| File | Content |
+|------|---------|
+| `stats.json` | One row per bar of a chart: `chart`, `source`, `group`, `label`, `count`. No compound is named |
+| `spectra.csv` | One row per spectrum with its parameters. Keep it: the next run then reads only new spectra |
+
+- Every figure is given for each source and for `all`. Compounds do not add up, because one can be in several sources.
+- Spectra are counted in `anonymised/`, so samples that are `held`, `blocked` or `withheld` add none.
+- JCAMP files count only in samples without raw data. `exports` says how many were left out, and how many of
+  these have no raw spectrum of the same nuclei beside them.
+- `--licence` names the licence of a source whose samples state none.
+
 ## Where the ids are explained
 
 | File | Content |
