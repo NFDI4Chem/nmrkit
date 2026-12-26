@@ -33,7 +33,7 @@ from app.modules.dataset.tables import read_table, table_bytes
 
 INDEX, COMPOUNDS, LINKS = "original/index.csv", "original/compounds.csv", "original/compound-samples.csv"
 COMPOUND_COLUMNS = ["compound_id", "name", "other_names", "cas", "formula", "smiles", "inchi", "inchikey",
-                    "skeleton", "same_skeleton", "samples", "sources", "sample_ids"]
+                    "skeleton", "same_skeleton", "samples", "sources", "sample_ids", "review"]
 LINK_COLUMNS = ["compound_id", "sample_id", "source", "matched_by", "compounds_in_sample", "note"]
 LOOKED_UP = "original/cas-structures.csv"
 LOOKED_UP_COLUMNS = ["cas", "smiles", "inchi", "inchikey", "formula", "pubchem_cids", "looked_up_with", "looked_up_on"]
@@ -48,18 +48,89 @@ def parts(value: str | None) -> list[str]:
     return [p.strip() for p in (value or "").split("; ") if p.strip()]
 
 
-def standard_key(key: str, smiles: str) -> str:
-    """The standard InChIKey. Some sources give a non-standard one, which would split a compound in two."""
+def standard(key: str, smiles: str, inchi: str) -> tuple[str, str]:
+    """The standard InChIKey and InChI. Some sources give non-standard ones, which would split a compound in two."""
     if key[23] == "S" or not smiles:
-        return key
+        return key, inchi
     try:
         from rdkit import Chem, RDLogger
     except ImportError as e:
         raise UsageError("this table has non-standard InChIKeys; install RDKit to convert them") from e
     RDLogger.DisableLog("rdApp.*")
     mol = Chem.MolFromSmiles(smiles)
-    new = Chem.MolToInchiKey(mol) if mol is not None else ""
-    return new if new[:14] == key[:14] else key
+    new = Chem.MolToInchi(mol) if mol is not None else ""
+    new_key = Chem.InchiToInchiKey(new) if new else ""
+    return (new_key, new) if new_key and new_key[:14] == key[:14] else (key, inchi)
+
+
+def stereo_of(inchi: str) -> tuple[list[dict], str]:
+    """Double bonds and centres with a stated geometry as (component, atoms) to sign, and the mirror layer."""
+    layers = {}
+    for layer in inchi.split("/")[2:]:
+        if layer[0] in "fir":
+            break
+        layers.setdefault(layer[0], layer[1:])
+    found = []
+    for name in "bt":
+        stated, component = {}, 0
+        for block in layers.get(name, "").split(";"):
+            times, block = re.fullmatch(r"(?:(\d+)\*)?(.*)", block).groups()
+            for _ in range(int(times or 1)):
+                stated |= {(component, x[:-1]): x[-1] for x in block.split(",") if x[-1:] in ("+", "-")}
+                component += 1
+        found.append(stated)
+    return found, layers.get("m", "")
+
+
+def disagreement(smiles: str, inchi: str, key: str) -> str:
+    """What a person should look at because SMILES, InChI and InChIKey do not describe the same structure."""
+    try:
+        from rdkit import Chem, RDLogger
+    except ImportError:
+        return ""
+    RDLogger.DisableLog("rdApp.*")
+    if not smiles or not inchi:
+        return ""
+    if (own := Chem.InchiToInchiKey(inchi)) and own != key:
+        return "InChI and InChIKey do not belong together"
+    mol = Chem.MolFromSmiles(smiles)
+    here, aux = Chem.MolToInchiAndAuxInfo(mol) if mol is not None else ("", "")
+    if not here:
+        return "RDKit cannot read the SMILES"
+    if Chem.InchiToInchiKey(here) == key:
+        return ""
+    if Chem.InchiToInchiKey(here)[:14] != key[:14]:
+        return "SMILES and InChI are different structures"
+    (bonds, centres), mirror = stereo_of(here)
+    (source_bonds, source_centres), source_mirror = stereo_of(inchi)
+    if (bonds, centres) == (source_bonds, source_centres):
+        return "SMILES is the mirror image of the InChI" if mirror != source_mirror else "SMILES and InChI differ in charge or isotopes"
+
+    numbers = [part.split(",") for part in re.search(r"/N:([^/]*)", aux)[1].split(";")]
+
+    def notation(place: tuple[int, str]) -> bool:
+        component, atoms = place
+        try:
+            a, b = (int(numbers[component][int(n) - 1]) - 1 for n in atoms.split("-"))
+        except (IndexError, ValueError):
+            return False
+        bond = mol.GetBondBetweenAtoms(a, b)
+        return bond is not None and bond.GetBondType() != Chem.BondType.DOUBLE
+
+    # InChI states a geometry for the bonds of large conjugated rings such as porphyrins. Where the SMILES has
+    # an aromatic or single bond in that place, that is another way to write the ring and not another structure
+    only_inchi = [p for p in source_bonds if p not in bonds and not notation(p)] + [p for p in source_centres if p not in centres]
+    only_smiles = [p for p in bonds if p not in source_bonds] + [p for p in centres if p not in source_centres]
+    opposite = [p for p in bonds if source_bonds.get(p, bonds[p]) != bonds[p]]
+    opposite += [p for p in centres if source_centres.get(p, centres[p]) != centres[p]]
+    said = []
+    if opposite or (not only_inchi and not only_smiles and mirror != source_mirror):
+        said.append("SMILES and InChI state opposite stereochemistry")
+    if only_inchi:
+        said.append("the SMILES leaves stereochemistry open that the InChI states")
+    if only_smiles:
+        said.append("the InChI leaves stereochemistry open that the SMILES states")
+    return ", ".join(said)
 
 
 def structures_of(row: dict) -> dict[str, dict]:
@@ -73,7 +144,8 @@ def structures_of(row: dict) -> dict[str, dict]:
         # equal or missing values are listed once or not at all, and then nobody can tell whose they are
         facts = {p: v[n] if len(v) == len(keys) else "" for p, v in values.items()}
         facts["formula"] = facts["formula"] or (facts["inchi"].split("/") + ["", ""])[1]
-        found.setdefault(standard_key(key, facts["smiles"]), facts)
+        key, facts["inchi"] = standard(key, facts["smiles"], facts["inchi"])
+        found.setdefault(key, facts)
     return found
 
 
@@ -86,8 +158,18 @@ def best_name(names: Counter) -> str:
     return min(names, key=lambda n: ("_" in n or not re.search(r"[^\W\d_]{4}", n), -names[n], len(n), n), default="")
 
 
-def most_common(values: Counter) -> str:
-    return min(values, key=lambda v: (-values[v], v), default="")
+def most_common(values: Counter, good=()) -> str:
+    return min(values, key=lambda v: (v not in good, -values[v], v), default="")
+
+
+def structure_columns(key: str, values: dict[str, Counter]) -> dict[str, str]:
+    """The SMILES and InChI to show for a compound, preferably a pair that fits its InChIKey."""
+    pairs = {(smiles, inchi): disagreement(smiles, inchi, key)
+             for smiles in values["smiles"] or [""] for inchi in values["inchi"] or [""]}
+    fitting = [pair for pair, doubt in pairs.items() if not doubt]
+    inchi = most_common(values["inchi"], {i for _, i in fitting})
+    smiles = most_common(values["smiles"], {s for s, i in fitting if i == inchi})
+    return {"smiles": smiles, "inchi": inchi, "review": pairs[smiles, inchi]}
 
 
 def new_id(taken: set[str]) -> str:
@@ -197,7 +279,8 @@ def group(index: list[dict], known: list[dict], looked_up: list[dict] = ()) -> t
             "compound_id": given[key], "name": name,
             "other_names": "; ".join(sorted(set(values["compound_name"]) - {name})),
             "cas": "; ".join(sorted(values["cas"])),
-            **{p: most_common(values[p]) for p in ("formula", "smiles", "inchi")},
+            "formula": most_common(values["formula"]),
+            **(structure_columns(key, values) if structure else {}),
             "inchikey": key if structure else "", "skeleton": key[:14] if structure else "",
             "same_skeleton": "; ".join(c for c in skeletons.get(key[:14], []) if c != given[key]),
             "samples": len(compound["samples"]), "sources": "; ".join(sorted(set(compound["sources"]))),
@@ -234,5 +317,6 @@ def run(a, rules, s3=None) -> int:
     print(f"{sum(c['samples'] > 1 for c in table)} compounds have several samples, "
           f"{sum('; ' in c['sources'] for c in table)} occur in several sources, "
           f"{sum(bool(c['same_skeleton']) for c in table)} share their skeleton with another compound")
+    print(f"{sum(bool(c.get('review')) for c in table)} compounds need a look because SMILES and InChI do not fit together")
     print(f"{sum(not link['compound_id'] for link in links)} samples have no known compound")
     return 0

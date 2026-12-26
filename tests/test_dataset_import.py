@@ -347,6 +347,28 @@ class Compounds(unittest.TestCase):
         self.assertEqual((table[0]["compound_id"], table[0]["inchikey"]), (before["compound_id"], self.ANISOLE))
         self.assertEqual(links[0]["matched_by"], "CAS number, structure looked up")
 
+    @unittest.skipUnless(importlib.util.find_spec("rdkit"), "needs RDKit")
+    def test_smiles_that_does_not_fit(self):
+        key, inchi = "QNAYBMKLOCPYGJ-REOHCLBHSA-N", "InChI=1S/C3H7NO2/c1-2(4)3(5)6/h2H,4H2,1H3,(H,5,6)/t2-/m0/s1"
+        right, mirrored, flat = "C[C@H](N)C(=O)O", "C[C@@H](N)C(=O)O", "CC(N)C(=O)O"
+        self.assertEqual(compounds.disagreement(right, inchi, key), "")
+        self.assertEqual(compounds.disagreement(mirrored, inchi, key), "SMILES is the mirror image of the InChI")
+        self.assertIn("SMILES leaves", compounds.disagreement(flat, inchi, key))
+        self.assertIn("InChI leaves", compounds.disagreement(right, inchi.split("/t")[0], "QNAYBMKLOCPYGJ-UHFFFAOYSA-N"))
+        self.assertIn("cannot read", compounds.disagreement("C(C)(C)(C)(C)C", inchi, key))
+        self.assertIn("belong together", compounds.disagreement(right, inchi, self.ANISOLE))
+        rows = [{"id": f"N{n}", "source": "x", "inchikey": key, "inchi": inchi, "smiles": x} for n, x in enumerate([mirrored, mirrored])]
+        s3 = FakeS3()
+        self.assertEqual([c["review"] for c in self.build(s3, rows)[0]], ["SMILES is the mirror image of the InChI"])
+        table, _ = self.build(s3, [*rows, {**rows[0], "id": "N9", "smiles": right}])
+        self.assertEqual([(c["smiles"], c["review"]) for c in table], [(right, "")])
+
+    @unittest.skipUnless(importlib.util.find_spec("rdkit"), "needs RDKit")
+    def test_non_standard_inchi(self):
+        table, _ = self.build(FakeS3(), [{"id": "N1", "source": "x", "smiles": "COc1ccccc1", "inchikey": "RDOXTESZEPMUJZ-UHFFFAOYNA-N",
+                                          "inchi": "InChI=1/C7H8O/c1-8-7-5-3-2-4-6-7/h2-6H,1H3"}])
+        self.assertEqual([(c["inchikey"], c["inchi"][:9], c["review"]) for c in table], [(self.ANISOLE, "InChI=1S/", "")])
+
     def test_two_runs_at_once(self):
         s3 = FakeS3()
         s3.before_put = lambda: s3.objects("b").update({compounds.COMPOUNDS: b"compound_id,inchikey,cas"})

@@ -169,6 +169,10 @@ tables from the index in the bucket. Run it again after every import.
   placeholders. The list is `PLACEHOLDERS` in `compounds.py`.
 - Samples without any of this are in `compound-samples.csv` without a compound id.
 
+`review` says where a source's SMILES, InChI and InChIKey do not describe the same structure, for example
+because one is the mirror image of the other. Both stay as the source gives them. If several samples
+give different SMILES, one that fits the InChIKey is shown. This check needs RDKit.
+
 Compound ids are random and stay the same between runs, so keep `compounds.csv`. They are not
 written to `anonymised/` or `standardised/`.
 
