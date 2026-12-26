@@ -47,7 +47,20 @@ function generateNMRiumURL() {
 }
 
 async function launchBrowser() {
-  return playwright.firefox.launch()
+  return process.env['SNAPSHOT_BROWSER'] === 'chromium'
+    ? playwright.chromium.launch()
+    : playwright.firefox.launch()
+}
+
+/**
+ * The spectrum without what the picture does not show. The imaginary quadrants of
+ * a 2D spectrum are three quarters of its data and slow the page down.
+ */
+function toDraw(spectrum: any) {
+  const { data, info } = spectrum
+  if (info?.dimension !== 2 || info.isFid || !data?.rr) return { ...spectrum }
+
+  return { ...spectrum, data: { rr: data.rr } }
 }
 
 async function captureSpectraViewAsBase64(
@@ -80,7 +93,7 @@ async function captureSpectraViewAsBase64(
       await page.locator('text=Loading').waitFor({ state: 'hidden' })
 
       const stringObject = JSON.stringify(
-        { version, data: { spectra: [{ ...spectrum }] } },
+        { version, data: { spectra: [toDraw(spectrum)] } },
         (key, value: unknown) =>
           ArrayBuffer.isView(value)
             ? Array.from(value as unknown as Iterable<unknown>)

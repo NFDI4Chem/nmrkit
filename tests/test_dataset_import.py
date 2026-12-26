@@ -17,7 +17,7 @@ from unittest import mock
 from botocore.exceptions import ClientError
 
 from app import cli
-from app.modules.dataset import bucket_bags, compounds, importer, jeol, registry, varian
+from app.modules.dataset import bags, bucket_bags, compounds, importer, jeol, registry, varian
 from app.modules.dataset.common import RULES, Blocked, UsageError, load_rules
 from app.modules.dataset.registry import read_csv
 from app.modules.dataset.sources import Sample, Source, nmrxiv
@@ -249,66 +249,94 @@ class Importing(unittest.TestCase):
 
 
 class Bags(unittest.TestCase):
-    def test_jeol_and_varian(self):
+    def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        root, sid = Path(tmp.name), "N22222222"
-        copy = root / "anonymised" / sid
-        rules = load_rules(RULES)
+        self.root = Path(tmp.name)
+
+    def call(self, function, *args, broken=0):
+        script, said = self.root / "reader.py", io.StringIO()
+        script.write_text(READER.replace("BROKEN", str(broken)))
+        with contextlib.redirect_stdout(said), mock.patch.dict(os.environ, {"NMR_CLI": f"{sys.executable} {script}"}):
+            return function(*args), said.getvalue()
+
+    def dataset(self, *command, broken=0):
+        return self.call(cli.main, ["dataset", *command, "--root", str(self.root / "data")], broken=broken)
+
+    def test_jeol_varian_and_bucket(self):
+        source = self.root / "menthol"
         two = PROCPAR.replace('"C13"', '"H1"').replace("1 0 \n", "1 64 \n").replace('"s2pul"', '"gHSQCAD"') + 'dn 2 2 8 0 0 2 1 0 1 64\n1 "C13"\n0 \n'
         for n, text in (("1", PROCPAR), ("2", two)):
-            (copy / n).mkdir(parents=True)
-            (copy / n / "fid").write_bytes(n.encode())
-            (copy / n / "procpar").write_text(varian.clean_procpar(text, rules, []))
-        (copy / "jeol").mkdir()
-        (copy / "jeol/1.jdf").write_bytes(jeol.clean_jdf(make_jdf(), rules, []))
-        (root / "anonymised/index.csv").write_text(f"id,sharing\n{sid},internal only\n")
-        script = root / "reader.py"
-
-        def call(command, broken=0):
-            script.write_text(READER.replace("BROKEN", str(broken)))
-            said = io.StringIO()
-            with contextlib.redirect_stdout(said), mock.patch.dict(os.environ, {"NMR_CLI": f"{sys.executable} {script}"}):
-                return cli.main(["dataset", command, "--all", "--root", str(root)]), said.getvalue()
-
-        code, said = call("bag")
+            (source / n).mkdir(parents=True)
+            (source / n / "fid").write_bytes(n.encode())
+            (source / n / "procpar").write_text(text)
+        (source / "x.jdf").write_bytes(make_jdf())
+        self.dataset("add", str(source), "--source", "t")
+        code, said = self.dataset("run", "--all")
         self.assertEqual(code, 0, said)
-        self.assertEqual(call("validate"), (0, "1 checked, 0 with problems\n"))
-        row = read_csv(root / "standardised/index.csv")[0]
-        self.assertEqual((row["sharing"], row["not_in_viewer"]), ("internal only", "2"))
-        schema = json.loads((root / "standardised" / sid / "data" / sid / "nmrxiv-meta/bio-schema.json").read_text())
-        self.assertEqual([p["description"] for p in schema["hasPart"]], [f"{sid}/1", f"{sid}/2", f"{sid}/jeol/1.jdf"])
-        hsqc = schema["hasPart"][1]
-        self.assertEqual(hsqc["measurementTechnique"]["@id"], "CHMO:0000604")
-        self.assertEqual(hsqc["keywords"], ["CDCl3", "2D", "1H", "13C"])
+        data = self.root / "data"
+        original = read_csv(data / "original/index.csv")
+        sid = original[0]["id"]
 
         s3 = FakeS3()
         there = s3.objects("b")
-        there.update({p.relative_to(root).as_posix(): p.read_bytes() for p in copy.rglob("*") if p.is_file()})
-        merge_table(s3, "b", "anonymised/index.csv", [{"id": sid, "sharing": "internal only"}], {sid}, ["id", "sharing"])
-        merge_table(s3, "b", "original/index.csv", [{"id": sid, "source": "t", "anonymised_sha256": row["anonymised_sha256"]}], {sid},
-                    ["id", "source", "anonymised_sha256"])
+        there.update({p.relative_to(data).as_posix(): p.read_bytes() for p in data.rglob("*") if p.is_file()})
         there[f"standardised/{sid}/left"] = b"by an older bag"
-        options = argparse.Namespace(bucket="b", ids=[], source=["t"], all=False, force=False, jobs=2, root=str(root / "work"))
+        there["standardised/collections.json"] = b'{"t": {"licence": "CC0-1.0"}}'
+        there["original/_sources/t/corrections.json"] = json.dumps({"samples": {sid: {"exclude": ["1"]}}}).encode()
+        before = {k: v for k, v in there.items() if not k.startswith("standardised/")}
 
-        def build():
-            said = io.StringIO()
-            with contextlib.redirect_stdout(said), mock.patch.dict(os.environ, {"NMR_CLI": f"{sys.executable} {script}"}):
-                return bucket_bags.bag_bucket(options, rules, s3), said.getvalue()
+        def build(broken=0, **options):
+            a = argparse.Namespace(**{"bucket": "b", "ids": [], "source": ["t"], "all": False, "force": False, "jobs": 2,
+                                      "root": str(self.root / "work"), **options})
+            return self.call(bucket_bags.bag_bucket, a, load_rules(RULES), s3, broken=broken)
 
+        code, said = build(broken=9)
+        self.assertEqual(code, 1, said)
+        self.assertIn(f"standardised/{sid}/left", there)  # the old bag stays until a new one is valid
+        del there["original/_sources/t/corrections.json"], before["original/_sources/t/corrections.json"]
         code, said = build()
         self.assertEqual(code, 0, said)
-        bag = root / "standardised" / sid
-        self.assertEqual({k: v for k, v in there.items() if k.startswith(f"standardised/{sid}/")},
-                         {p.relative_to(root).as_posix(): p.read_bytes() for p in bag.rglob("*") if p.is_file()})
-        self.assertEqual(s3.copied, 5)
-        self.assertEqual(read_table(s3, "b", "standardised/index.csv")[0], [row])
+        self.assertNotIn(f"standardised/{sid}/left", there)
+        self.assertEqual({k: v for k, v in there.items() if not k.startswith("standardised/")}, before)
+        self.assertGreaterEqual(s3.copied, 5)
+        row = read_table(s3, "b", "standardised/index.csv")[0][0]
+        self.assertEqual((row["not_in_viewer"], row["pulse_programs"] != ""), ("2_hsqc", True))
         self.assertIn("1 already up to date", build()[1])
-        there[f"anonymised/{sid}/1/fid"], options.force = b"changed", True
-        self.assertIn("not the one in original/index.csv", build()[1])
+        there["standardised/collections.json"] = b"{}"
+        self.assertIn("1 built", build()[1])
 
-        (copy / "1/fid").write_bytes(b"changed")
-        self.assertEqual(call("bag", broken=2)[0], 1)  # nothing opens
+        for key, body in there.items():
+            (data / key).parent.mkdir(parents=True, exist_ok=True)
+            (data / key).write_bytes(body)
+        self.assertEqual(self.dataset("validate", "--all"), (0, "1 checked, 0 with problems\n"))
+        payload = next((data / "standardised" / sid / "data").iterdir())
+        schema = json.loads((payload / "nmrxiv-meta/bio-schema.json").read_text())
+        self.assertEqual([p["description"] for p in schema["hasPart"]], ["1_13c", "2_hsqc", "3_1h"])
+        hsqc = schema["hasPart"][1]
+        self.assertEqual(hsqc["measurementTechnique"]["@id"], "CHMO:0000604")
+        self.assertEqual(hsqc["keywords"], ["cdcl3", "2D", "1H", "13C"])
+        rows = [{**r, "anonymised": "held"} for r in original]
+        merge_table(s3, "b", "original/index.csv", rows, {sid}, list(rows[0]))
+        with self.assertRaises(UsageError):
+            build(ids=[sid])
+
+    def test_published_bag_is_kept_as_it_is(self):
+        files = {"data/m/1_1h/fid": b"1", "data/m/nmrxiv-meta/bio-schema.json": json.dumps({"hasPart": [None, {"description": "1_1h"}]}).encode(),
+                 "data/m/nmrxiv-meta/S1.nmrium": json.dumps({"nmriumState": {"data": {"spectra": []}}}).encode()}
+        lines = "".join(f"{hashlib.sha256(v).hexdigest()} {k}\n" for k, v in files.items()).encode()
+        files |= {"bagit.txt": b"BagIt-Version: 1.0\n", "bag-info.txt": b"Source-Organization: nmrXiv\n", "manifest-sha256.txt": lines}
+        files["tagmanifest-sha256.txt"] = f"{hashlib.sha256(lines).hexdigest()} manifest-sha256.txt\n".encode()
+        home = self.root / "original/N22222222/files"
+        home.mkdir(parents=True)
+        with zipfile.ZipFile(home / "S1.zip", "w") as z:
+            for name, body in files.items():
+                z.writestr(name, body)
+        row = {"id": "N22222222", "source": "nmrxiv", "sharing": "internal only"}
+        made, problems = bags.make_bag(self.root, row, {}, {}, {}, [], {})
+        self.assertEqual((problems, made["not_in_viewer"], made["sharing"]), ([], "1_1h", "internal only"))
+        bag = self.root / "standardised/N22222222"
+        self.assertEqual({p.relative_to(bag).as_posix(): p.read_bytes() for p in bag.rglob("*") if p.is_file()}, files)
 
 
 class NmrXiv(unittest.TestCase):

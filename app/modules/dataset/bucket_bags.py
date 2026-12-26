@@ -1,20 +1,22 @@
 """Build the bags of a dataset bucket, one sample at a time.
 
-For each sample the anonymised copy is downloaded, packaged and checked. The bucket then copies the spectra
-itself, so only the few new files are uploaded. Bags that are up to date are skipped, so a run can be
-stopped and started again, and it needs disk space only for the samples it is working on.
+For each sample the original is downloaded, packaged and checked. The bucket then copies the spectra
+itself, so only the new files are uploaded. An older bag is replaced only when the new one is valid.
+Bags that are up to date are skipped, so a run can be stopped and started again, and it needs disk
+space only for the samples it is working on.
 """
 
 from __future__ import annotations
 
+import json
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from app.modules.dataset.bags import BAG_COLUMNS, BAG_VERSION, make_bag, report
+from app.modules.dataset.bags import BAG_COLUMNS, BAG_VERSION, COLLECTIONS, WITHOUT_BAG, fingerprint, is_current, make_bag, report
 from app.modules.dataset.common import UsageError
+from app.modules.dataset.corrections import load_corrections
 from app.modules.dataset.reader import reader_command
-from app.modules.dataset.registry import ID_RE
 from app.modules.dataset.storage import WORKERS, connect, md5, remote_files
 from app.modules.dataset.tables import merge_table, read_table
 
@@ -22,15 +24,18 @@ ORIGINAL, PUBLIC, BAGS = "original/index.csv", "anonymised/index.csv", "standard
 MERGE_EVERY = 50  # samples between two updates of the index
 
 
-def upload(s3, pool, bucket: str, root: Path, sid: str, there: dict[str, tuple[int, str]]) -> None:
-    """Bring the bag into the bucket. What an earlier bag of the sample left behind is removed."""
+def upload(s3, pool, bucket: str, root: Path, sid: str, original: dict[str, tuple[int, str]]) -> None:
+    """Bring the bag into the bucket. What an earlier bag of the sample left behind is removed last."""
     folder = f"standardised/{sid}/"
     local = {p.relative_to(root).as_posix(): p for p in (root / folder).rglob("*") if p.is_file()}
     want = {key: (path.stat().st_size, md5(path)) for key, path in local.items()}
+    there = remote_files(s3, bucket, folder)
+    same = {content: key for key, content in original.items()}
 
     def put(key: str) -> None:
-        source = key.replace(f"{folder}data/", "anonymised/", 1)
-        if there.get(source) == want[key]:
+        if there.get(key) == want[key]:
+            return
+        if source := same.get(want[key]):
             s3.copy_object(Bucket=bucket, Key=key, CopySource={"Bucket": bucket, "Key": source})
         else:
             with open(local[key], "rb") as f:
@@ -38,24 +43,37 @@ def upload(s3, pool, bucket: str, root: Path, sid: str, there: dict[str, tuple[i
 
     list(pool.map(put, local))
     result = remote_files(s3, bucket, folder)
-    for key in set(result) - set(want):
-        s3.delete_object(Bucket=bucket, Key=key)
     wrong = [key for key in want if result.get(key) != want[key]]
     if wrong:
         raise OSError(f"{len(wrong)} files did not arrive intact")
+    list(pool.map(lambda key: s3.delete_object(Bucket=bucket, Key=key), set(result) - set(want)))
 
 
-def choose(a, originals: list[dict], public: list[dict]) -> list[dict]:
-    ids = {r["id"] for r in public}
-    if unknown := set(a.ids) - ids:
-        raise UsageError(f"no anonymised copy: {', '.join(sorted(unknown))}")
+def choose(a, originals: list[dict]) -> list[dict]:
+    rows = {r["id"]: r for r in originals if r["anonymised"] and r["anonymised"] not in WITHOUT_BAG}
+    if unknown := set(a.ids) - set(rows):
+        raise UsageError(f"unknown, held or withheld: {', '.join(sorted(unknown))}")
     if a.ids:
-        ids = set(a.ids)
-    elif a.source:
-        ids &= {r["id"] for r in originals if r["source"] in a.source}
-    elif not a.all:
+        return [rows[sid] for sid in a.ids]
+    if not a.source and not a.all:
         raise UsageError("give ids, --source or --all")
-    return [r for r in public if r["id"] in ids and ID_RE.match(r["id"])]
+    return [r for r in rows.values() if a.all or r["source"] in a.source]
+
+
+def read_corrections(s3, bucket: str, known: set[str], rules: dict) -> dict[str, dict]:
+    with tempfile.TemporaryDirectory() as folder:
+        for key in remote_files(s3, bucket, "original/_sources/"):
+            if key.endswith("/corrections.json"):
+                (Path(folder) / key).parent.mkdir(parents=True, exist_ok=True)
+                s3.download_file(bucket, key, str(Path(folder) / key))
+        return load_corrections(Path(folder), known, rules)
+
+
+def read_collections(s3, bucket: str) -> dict[str, dict]:
+    try:
+        return json.loads(s3.get_object(Bucket=bucket, Key=COLLECTIONS)["Body"].read())
+    except s3.exceptions.NoSuchKey:
+        return {}
 
 
 def bag_bucket(a, rules, s3=None) -> int:
@@ -63,22 +81,17 @@ def bag_bucket(a, rules, s3=None) -> int:
     command = reader_command()
     Path(a.root).mkdir(parents=True, exist_ok=True)
     originals = read_table(s3, a.bucket, ORIGINAL)[0]
-    checksums = {r["id"]: r["anonymised_sha256"] for r in originals}
-    public = read_table(s3, a.bucket, PUBLIC)[0]
+    public = {r["id"]: r for r in read_table(s3, a.bucket, PUBLIC)[0]}
     old = {r["id"]: r for r in read_table(s3, a.bucket, BAGS)[0]}
-    counts = {"built": 0, "failed": 0, "current": 0}
+    fixes = read_corrections(s3, a.bucket, {r["id"] for r in originals}, rules)
+    stated = read_collections(s3, a.bucket)
+    chosen = choose(a, originals)
+    todo = [r for r in chosen if a.force or not is_current(
+        old.get(r["id"], {}), fingerprint(r, fixes.get(r["id"], {}), stated.get(r["source"], {})))]
+    counts = {"built": 0, "failed": 0, "current": len(chosen) - len(todo)}
     finished: list[dict] = []
-    todo = []
-    for row in choose(a, originals, public):
-        before = old.get(row["id"], {})
-        if a.force or (before.get("anonymised_sha256"), before.get("bag_version")) != (checksums.get(row["id"]), BAG_VERSION):
-            todo.append(row)
-            continue
-        counts["current"] += 1
-        if any((before.get(k) or "") != v for k, v in row.items()):
-            finished.append({**before, **row})  # the bag stays, only the index changes
-    for sid in sorted(set(old) - {r["id"] for r in public}):
-        print(f"{sid}  has a bag but no anonymised copy any more")
+    for sid in sorted(set(old) - {r["id"] for r in originals if r["anonymised"] not in WITHOUT_BAG}):
+        print(f"{sid}  has a bag but may not have one any more")
 
     def merge() -> None:
         if finished:
@@ -88,33 +101,32 @@ def bag_bucket(a, rules, s3=None) -> int:
 
     with ThreadPoolExecutor(WORKERS) as transfers, ThreadPoolExecutor(max(1, a.jobs)) as pool:
 
-        def one(row: dict) -> tuple[dict, str, list[str]]:
+        def one(row: dict) -> tuple[dict, list[str]]:
             sid = row["id"]
             with tempfile.TemporaryDirectory(prefix="bag-", dir=a.root) as folder:
                 root = Path(folder)
-                there = remote_files(s3, a.bucket, f"anonymised/{sid}/")
+                there = remote_files(s3, a.bucket, f"original/{sid}/")
 
                 def fetch(key: str) -> None:
                     (root / key).parent.mkdir(parents=True, exist_ok=True)
                     s3.download_file(a.bucket, key, str(root / key))
 
                 list(transfers.map(fetch, there))
-                row, state, problems = make_bag(root, row, {}, command)
-                if not problems and row["anonymised_sha256"] != checksums.get(sid):
-                    problems = ["the anonymised copy is not the one in original/index.csv"]
+                made, problems = make_bag(root, row, public.get(sid, {}), fixes.get(sid, {}), stated.get(row["source"], {}),
+                                          command, rules)
                 if not problems:
                     upload(s3, transfers, a.bucket, root, sid, there)
-                return row, state, problems
+                return made, problems
 
         jobs = {pool.submit(one, row): row for row in todo}
         try:
             for job in as_completed(jobs):
                 if error := job.exception():
-                    row, state, problems = jobs[job], "", [f"{type(error).__name__}: {error}"]
+                    row, problems = jobs[job], [f"{type(error).__name__}: {error}"]
                 else:
-                    row, state, problems = job.result()
+                    row, problems = job.result()
                 counts["failed" if problems else "built"] += 1
-                report(row, state, problems)
+                report(row, problems)
                 if not problems:
                     finished.append(row)
                 if len(finished) >= MERGE_EVERY:
