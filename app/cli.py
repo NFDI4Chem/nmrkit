@@ -1,6 +1,6 @@
 """NMRKit command line.
 
-Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,validate,sync,list} --root ROOT ...
+Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,list} --root ROOT ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from app.modules import dataset
-from app.modules.dataset import anonymise, bags, grouping, importer, reader, registry, storage
+from app.modules.dataset import anonymise, bags, bucket_bags, grouping, importer, reader, registry, storage
 from app.modules.dataset.sources import SOURCES
 from app.modules.dataset.common import RULES, UsageError, load_rules
 
@@ -91,6 +91,16 @@ def add_dataset_commands(groups) -> None:
     for command in (fetch, again):
         command.add_argument("--bucket", required=True)
         command.add_argument("--workers", type=int, default=4)
+
+    remote = commands.add_parser("bag-bucket", help="build the bags of an S3 bucket, without a local copy of the dataset",
+                                 description=bucket_bags.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    remote.add_argument("bucket")
+    remote.add_argument("ids", nargs="*")
+    remote.add_argument("--source", nargs="+", metavar="NAME", help="all samples of these collections")
+    remote.add_argument("--all", action="store_true")
+    remote.add_argument("--force", action="store_true", help="rebuild bags that are up to date")
+    remote.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="samples to build at the same time")
+    remote.set_defaults(func=bucket_bags.bag_bucket)
 
     show = commands.add_parser("list", help="show ids and the compounds behind them")
     show.set_defaults(func=registry.show)

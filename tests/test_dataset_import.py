@@ -16,7 +16,7 @@ from unittest import mock
 from botocore.exceptions import ClientError
 
 from app import cli
-from app.modules.dataset import importer, jeol, registry, varian
+from app.modules.dataset import bucket_bags, importer, jeol, registry, varian
 from app.modules.dataset.common import RULES, Blocked, load_rules
 from app.modules.dataset.registry import read_csv
 from app.modules.dataset.sources import Sample, Source, nmrxiv
@@ -91,6 +91,7 @@ class FakeS3:
     def __init__(self):
         self.buckets = {}
         self.before_put = None
+        self.copied = 0
 
     def objects(self, bucket):
         return self.buckets.setdefault(bucket, {})
@@ -126,6 +127,10 @@ class FakeS3:
         if (IfNoneMatch and there is not None) or (IfMatch and (there is None or self.etag(there) != IfMatch)):
             raise ClientError({"Error": {"Code": "PreconditionFailed"}, "ResponseMetadata": {"HTTPStatusCode": 412}}, "PutObject")
         self.objects(Bucket)[Key] = Body if isinstance(Body, bytes) else Body.read()
+
+    def copy_object(self, Bucket, Key, CopySource):
+        self.copied += 1
+        self.objects(Bucket)[Key] = self.objects(CopySource["Bucket"])[CopySource["Key"]]
 
     def delete_object(self, Bucket, Key):
         self.objects(Bucket).pop(Key, None)
@@ -275,6 +280,32 @@ class Bags(unittest.TestCase):
         hsqc = schema["hasPart"][1]
         self.assertEqual(hsqc["measurementTechnique"]["@id"], "CHMO:0000604")
         self.assertEqual(hsqc["keywords"], ["CDCl3", "2D", "1H", "13C"])
+
+        s3 = FakeS3()
+        there = s3.objects("b")
+        there.update({p.relative_to(root).as_posix(): p.read_bytes() for p in copy.rglob("*") if p.is_file()})
+        merge_table(s3, "b", "anonymised/index.csv", [{"id": sid, "sharing": "internal only"}], {sid}, ["id", "sharing"])
+        merge_table(s3, "b", "original/index.csv", [{"id": sid, "source": "t", "anonymised_sha256": row["anonymised_sha256"]}], {sid},
+                    ["id", "source", "anonymised_sha256"])
+        there[f"standardised/{sid}/left"] = b"by an older bag"
+        options = argparse.Namespace(bucket="b", ids=[], source=["t"], all=False, force=False, jobs=2, root=str(root / "work"))
+
+        def build():
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said), mock.patch.dict(os.environ, {"NMR_CLI": f"{sys.executable} {script}"}):
+                return bucket_bags.bag_bucket(options, rules, s3), said.getvalue()
+
+        code, said = build()
+        self.assertEqual(code, 0, said)
+        bag = root / "standardised" / sid
+        self.assertEqual({k: v for k, v in there.items() if k.startswith(f"standardised/{sid}/")},
+                         {p.relative_to(root).as_posix(): p.read_bytes() for p in bag.rglob("*") if p.is_file()})
+        self.assertEqual(s3.copied, 5)
+        self.assertEqual(read_table(s3, "b", "standardised/index.csv")[0], [row])
+        self.assertIn("1 already up to date", build()[1])
+        there[f"anonymised/{sid}/1/fid"], options.force = b"changed", True
+        self.assertIn("not the one in original/index.csv", build()[1])
+
         (copy / "1/fid").write_bytes(b"changed")
         self.assertEqual(call("bag", broken=True)[0], 1)  # any other experiment that does not open is an error
 

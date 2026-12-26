@@ -25,6 +25,7 @@ python -m app.cli dataset bag    --all --root nmr-data
 | `import` | Brings the samples of a repository into an S3 bucket |
 | `rebuild` | Builds anonymised copies again from the originals in a bucket |
 | `bag` | Packages the anonymised copies as BagIt bags in `standardised/`. Bags that are up to date are skipped |
+| `bag-bucket` | Does the same for the samples of an S3 bucket, one at a time |
 | `validate` | Checks the bags: checksums, completeness, and the same spectra as in `anonymised/` |
 | `sync` | Compares the folder with an S3 bucket. With `--upload` it uploads what differs. It never deletes |
 | `list` | Shows which id is which compound |
@@ -134,6 +135,15 @@ exception, because NMRium does not support them: they are in the bag and in
 The same input gives the same
 bag, apart from `Bagging-Date`. With `--all`, bags of samples that are no longer in
 `anonymised/` are removed from the local folder.
+
+For a dataset that is too large to keep on one disk, build the bags against the bucket:
+
+```bash
+python -m app.cli dataset bag-bucket my-bucket --source nmrxiv --root work
+```
+
+`--root` is only a working folder. Bags that are up to date are skipped, so a run can be
+stopped and started again.
 
 Do not edit a bag: that breaks its checksums. The dataset browser keeps what people add in
 `metadata/`, which `sync` ignores.

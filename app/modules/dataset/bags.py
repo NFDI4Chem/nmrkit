@@ -295,6 +295,45 @@ def samples(root: Path) -> list[dict]:
     return rows
 
 
+def make_bag(root: Path, row: dict, old: dict, command: list[str], force: bool = False) -> tuple[dict, str, list[str]]:
+    """Build one bag from its row of anonymised/index.csv. Returns the index row, 'built', 'current' or '', and problems."""
+    home, sid = root / "standardised", row["id"]
+    source, final = root / "anonymised" / sid, home / sid
+    if not source.is_dir():
+        return row, "", ["no anonymised copy"]
+    digest = tree_digest(manifest_of(source))
+    if not force and final.is_dir() and (old.get("anonymised_sha256"), old.get("bag_version")) == (digest, BAG_VERSION):
+        return {**old, **row}, "current", []
+    home.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".building-", dir=home) as staging:
+        out = Path(staging) / sid
+        closed: list[str] = []
+        try:
+            closed = build_bag(sid, source, out, command)
+            problems = bag_problems(sid, out, source)
+        except Blocked as e:
+            problems = [str(e)]
+        except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
+            problems = [f"could not be processed: {type(e).__name__}"]
+        if final.is_dir():
+            shutil.rmtree(final)  # made by an earlier run
+        if problems:
+            return row, "", problems
+        os.replace(out, final)
+    files = [p for p in (final / "data").rglob("*") if p.is_file()]
+    return {**row, "not_in_viewer": ";".join(closed), "files": str(len(files)), "bytes": str(sum(p.stat().st_size for p in files)),
+            "anonymised_sha256": digest, "manifest_sha256": sha256(final / "manifest-sha256.txt"),
+            "bag_version": BAG_VERSION}, "built", []
+
+
+def report(row: dict, state: str, problems: list[str]) -> None:
+    if problems:
+        print(f"{row['id']}  FAILED  " + "; ".join(problems), flush=True)
+    elif state == "built":
+        note = f"  (NMRium cannot open {row['not_in_viewer']})" if row["not_in_viewer"] else ""
+        print(f"{row['id']}  built  {row['files']} files{note}", flush=True)
+
+
 def bag(a, rules) -> int:
     root = Path(a.root)
     home, index = root / "standardised", root / "standardised" / "index.csv"
@@ -307,33 +346,6 @@ def bag(a, rules) -> int:
     def save() -> None:
         write_csv(index, [done[k] for k in sorted(done)], BAG_COLUMNS)
 
-    def make(row: dict) -> tuple[dict, str, list[str]]:
-        sid = row["id"]
-        source, final, old = root / "anonymised" / sid, home / sid, done.get(sid, {})
-        if not source.is_dir():
-            return row, "", ["no anonymised copy"]
-        digest = tree_digest(manifest_of(source))
-        if not a.force and final.is_dir() and (old.get("anonymised_sha256"), old.get("bag_version")) == (digest, BAG_VERSION):
-            return {**old, **row}, "current", []
-        with tempfile.TemporaryDirectory(prefix=".building-", dir=home) as staging:
-            out = Path(staging) / sid
-            closed: list[str] = []
-            try:
-                closed = build_bag(sid, source, out, command)
-                problems = bag_problems(sid, out, source)
-            except Blocked as e:
-                problems = [str(e)]
-            except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
-                problems = [f"could not be processed: {type(e).__name__}"]
-            if final.is_dir():
-                shutil.rmtree(final)  # made by an earlier run
-            if problems:
-                return row, "", problems
-            os.replace(out, final)
-        files = [p for p in (final / "data").rglob("*") if p.is_file()]
-        return {**row, "not_in_viewer": ";".join(closed), "files": str(len(files)), "bytes": str(sum(p.stat().st_size for p in files)), "anonymised_sha256": digest,
-                "manifest_sha256": sha256(final / "manifest-sha256.txt"), "bag_version": BAG_VERSION}, "built", []
-
     counts = {"built": 0, "current": 0, "failed": 0}
     if a.all:  # a sample taken out of anonymised/ must not live on here
         listed = {r["id"] for r in everything}
@@ -343,17 +355,13 @@ def bag(a, rules) -> int:
         done = {k: v for k, v in done.items() if k in listed}
         save()
     with ThreadPoolExecutor(max(1, a.jobs)) as pool:
-        for row, state, problems in pool.map(make, rows):
+        for row, state, problems in pool.map(lambda r: make_bag(root, r, done.get(r["id"], {}), command, a.force), rows):
             counts[state or "failed"] += 1
             done.pop(row["id"], None)
             if state:
                 done[row["id"]] = row
             save()
-            if problems:
-                print(f"{row['id']}  FAILED  " + "; ".join(problems), flush=True)
-            elif state == "built":
-                note = f"  (NMRium cannot open {row['not_in_viewer']})" if row["not_in_viewer"] else ""
-                print(f"{row['id']}  built  {row['files']} files{note}", flush=True)
+            report(row, state, problems)
     print(f"{counts['built']} built, {counts['failed']} failed, {counts['current']} already up to date (bag version {BAG_VERSION})")
     return 1 if counts["failed"] else 0
 
