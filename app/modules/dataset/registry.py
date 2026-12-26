@@ -108,7 +108,9 @@ def evidence(sid: str, folder: Path, trees: list[tuple[str, Path]], stated: dict
 
     def note_cas(text: str, where: str) -> None:
         for c in dict.fromkeys("-".join(m.groups()) for m in CAS_RE.finditer(text)):
-            note("cas", c, where)
+            # file names of a stated sample are run numbers such as M26_21_1, not a CAS number with underscores
+            if stated is None or c in text:
+                note("cas", c, where)
 
     if stated is None:
         note("folder name", CAS_RE.sub("", folder.name).strip("_ "), "folder name")
