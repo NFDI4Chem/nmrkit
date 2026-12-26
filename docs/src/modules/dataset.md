@@ -24,9 +24,9 @@ python -m app.cli dataset bag    --all --root nmr-data
 | `verify` | Opens published copies with **nmr-cli**, the reader behind NMRium, and counts the spectra |
 | `import` | Brings the samples of a repository into an S3 bucket |
 | `rebuild` | Builds anonymised copies again from the originals in a bucket |
-| `bag` | Packages the anonymised copies as BagIt bags in `standardised/`. Bags that are up to date are skipped |
+| `bag` | Packages the originals as BagIt bags in `standardised/`, like nmrXiv's. Bags that are up to date are skipped |
 | `bag-bucket` | Does the same for the samples of an S3 bucket, one at a time |
-| `validate` | Checks the bags: checksums, completeness, and the same spectra as in `anonymised/` |
+| `validate` | Checks the bags: checksums, completeness, and whether the description fits the files |
 | `sync` | Compares the folder with an S3 bucket. With `--upload` it uploads what differs. It never deletes |
 | `list` | Shows which id is which compound |
 
@@ -103,49 +103,63 @@ Deleting an entry rebuilds the copy without it, but values it wrote to `index.cs
 
 ## Bags
 
-`bag` reads only `anonymised/`, so a bag cannot contain anything from `original/`. The
-layout is that of the bags nmrXiv publishes:
+`bag` makes the bags that nmrXiv would publish, so its BagIt viewer opens them. They are
+built from `original/` and **name the compound: train on `anonymised/` only.**
 
 ```
-standardised/index.csv                 the rows of anonymised/index.csv, sizes and checksums
+standardised/index.csv                  facts, sizes and checksums, one row per bag
+standardised/collections.json           what a person states for a whole source
 standardised/<id>/
   bagit.txt  bag-info.txt  manifest-sha256.txt  tagmanifest-sha256.txt
-  data/<id>/
-    1/  2/  jcamp/1.jdx                the anonymised files, byte for byte
-    nmrxiv-meta/<id>.nmrium            the spectra as NMRium lists them, pointing at the files
-    nmrxiv-meta/bio-schema.json        one entry per experiment: nucleus, solvent, pulse program ...
+  data/<sample name>/
+    10_1h/  12_hsqc/                    one folder per experiment, the files as received
+    <InChIKey>.sdf                      the structure
+    nmrxiv-meta/<id>.nmrium             the spectra for NMRium, with peaks
+    nmrxiv-meta/bio-schema.json         compound, authors, licence, DOI and each experiment
+    nmrxiv-meta/CITATION.cff
+    nmrxiv-meta/images/                 a preview of each spectrum
 ```
 
-Differences from nmrXiv's bags:
+- **nmrXiv samples** keep the bag nmrXiv published, unchanged.
+- **Facts** come from the source. What the source does not say, such as an author or a DOI,
+  is left out, never guessed.
+- **Peaks** are picked by `nmr-cli` the way nmrXiv does it: `ranges` in 1D and `zones` in 2D
+  spectra. They are automatic, not reviewed, and small signals can be missing. `logs` in the
+  `.nmrium` file names each spectrum they were picked for. Integrals come from the original files.
+- **Corrections** in `corrections.json` are applied. A corrected solvent is mentioned in the
+  description.
+- **No bag** is made for samples that are `held` or `withheld`, or without a spectrum that opens.
 
-- they are folders, not zip files, so that one experiment can be loaded alone;
-- compound, authors, DOI, citation, licence, structure files and preview images are left out;
-- `description` in `bio-schema.json` is the path below `data/`, for example `<id>/1`;
-- paths in the `.nmrium` file are relative to `data/`, without a `baseURL`.
+Bags are folders, not zip files, so that one experiment can be loaded alone.
 
-A processed spectrum is left out when its parameter files or its real part are missing. It
-cannot be shown, and it keeps NMRium from opening the raw signal instead.
+For data that was never published, state author and licence in `standardised/collections.json`:
 
-A sample of which `nmr-cli` opens nothing gets no bag. Single experiments that it does not
-open are in the bag and in `bio-schema.json`, but not in the `.nmrium` file, and
-`not_in_viewer` in the index lists them. These are 2D Varian experiments, which NMRium does
-not support, experiments that came without some of their files, and a few JEOL and 2D
-JCAMP files that its readers reject.
+```json
+{
+  "my-collection": {
+    "licence": "CC0-1.0",
+    "publisher": "Unpublished",
+    "authors": [{ "given": "Ada", "family": "Example", "affiliation": "A University", "orcid": "" }]
+  }
+}
+```
 
-`sharing` is carried over to the index. The bag itself does not mention the licence.
+`not_in_viewer` in the index lists experiments that are in the bag but that NMRium does not
+open, mainly 2D Varian data. If NMRium does not open a JCAMP file, a simpler copy with the same
+points is put beside it (`-readable-1.jdx`). A processed spectrum is left out when its parameter
+files or its real part are missing, because it keeps NMRium from opening the raw signal.
 
-The same input gives the same
-bag, apart from `Bagging-Date`. With `--all`, bags of samples that are no longer in
-`anonymised/` are removed from the local folder.
+The previews need a browser and a page that shows NMRium. `BASE_NMRIUM_URL` is the address of
+that page, and `SNAPSHOT_BROWSER=chromium` uses Chromium instead of Firefox.
 
 For a dataset that is too large to keep on one disk, build the bags against the bucket:
 
 ```bash
-python -m app.cli dataset bag-bucket my-bucket --source nmrxiv --root work
+python -m app.cli dataset bag-bucket my-bucket --source chemotion --root work
 ```
 
 `--root` is only a working folder. Bags that are up to date are skipped, so a run can be
-stopped and started again.
+stopped and started again. An older bag is replaced only when the new one is valid.
 
 Do not edit a bag: that breaks its checksums. The dataset browser keeps what people add in
 `metadata/`, which `sync` ignores.

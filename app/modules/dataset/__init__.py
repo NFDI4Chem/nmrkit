@@ -9,7 +9,7 @@ anonymised/ holds copies that do not reveal the compound::
     ROOT/original/<id>/source.json  origin and checksums
     ROOT/anonymised/index.csv       measurement facts only
     ROOT/anonymised/<id>/           clean copy
-    ROOT/standardised/<id>/         the clean copy as a BagIt bag, laid out like nmrXiv's
+    ROOT/standardised/<id>/         the original as a BagIt bag like nmrXiv's; names the compound
 
 Parameter files are rebuilt from the allow-list in rules.json; they are not searched for
 names to delete. The same input and rules always give the same output.

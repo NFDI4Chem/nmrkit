@@ -59,13 +59,13 @@ def add_dataset_commands(groups) -> None:
     verify = commands.add_parser("verify", help="open published copies with nmr-cli")
     verify.set_defaults(func=reader.verify)
 
-    bag = commands.add_parser("bag", help="package anonymised copies as BagIt bags in nmrXiv's layout",
+    bag = commands.add_parser("bag", help="package the originals as BagIt bags like nmrXiv's",
                               description=bags.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     bag.add_argument("--force", action="store_true", help="rebuild bags that are up to date")
     bag.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="samples to build at the same time")
     bag.set_defaults(func=bags.bag)
 
-    validate = commands.add_parser("validate", help="check the bags: checksums, completeness, same spectra as anonymised/")
+    validate = commands.add_parser("validate", help="check the bags: checksums, completeness, description")
     validate.set_defaults(func=bags.validate)
 
     for command in (run, check, verify, bag, validate):

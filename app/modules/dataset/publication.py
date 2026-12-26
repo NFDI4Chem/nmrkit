@@ -1,0 +1,198 @@
+"""What a source says about a sample, written the way nmrXiv describes a study.
+
+Only what the source records is used. A detail that is missing, such as an author, is left out
+and never guessed, so that a reader sees that it is not recorded.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path, PurePosixPath
+
+from app.modules.dataset.common import read_text
+
+CHEMOTION = "data/publication-metadata.json"
+# SPDX identifier to the title and address that nmrXiv gives the licence
+LICENCES = {
+    "CC0-1.0": ("Creative Commons Zero v1.0 Universal (CC0 1.0)", "https://creativecommons.org/publicdomain/zero/1.0/legalcode"),
+    "CC-BY-4.0": ("Creative Commons Attribution 4.0 International (CC BY 4.0)", "https://creativecommons.org/licenses/by/4.0/legalcode"),
+    "CC-BY-SA-4.0": ("Creative Commons Attribution Share Alike 4.0 International (CC BY-SA 4.0)",
+                     "https://creativecommons.org/licenses/by-sa/4.0/legalcode"),
+    "CC-BY-NC-4.0": ("Creative Commons Attribution Non Commercial 4.0 International (CC BY-NC 4.0)",
+                     "https://creativecommons.org/licenses/by-nc/4.0/legalcode"),
+}
+SPDX = {"Creative Commons Attribution-NonCommercial 4.0 International License": "CC-BY-NC-4.0"}
+NPMRD = {"@type": "Organization", "name": "NP-MRD", "url": "https://np-mrd.org"}
+NPMRD_PAPER = {"title": "NP-MRD: the Natural Products Magnetic Resonance Database", "doi": "10.1093/nar/gkab1052"}
+
+
+def as_list(value) -> list:
+    return value if isinstance(value, list) else [] if value in (None, "") else [value]
+
+
+def bare_doi(value: str | None) -> str:
+    found = re.search(r"10\.\d{4,9}/\S+$", value or "")
+    return found.group(0) if found else ""
+
+
+def filled(value: dict) -> dict:
+    """The entries that say something."""
+    return {k: v for k, v in value.items() if v not in (None, "", [], {})}
+
+
+def licence(spdx: str) -> dict:
+    name, url = LICENCES.get(spdx, (spdx, ""))
+    return filled({"@type": "CreativeWork", "name": name, "url": url, "@id": spdx}) if spdx else {}
+
+
+def person(given: str = "", family: str = "", orcid: str = "", affiliation: str = "") -> dict:
+    orcid = re.sub(r"^https?://orcid\.org/", "", orcid or "")
+    return {"given": given or "", "family": family or "", "affiliation": affiliation or "",
+            "orcid": f"https://orcid.org/{orcid}" if orcid else ""}
+
+
+def molecules(row: dict) -> list[dict]:
+    """The compounds of an index row. Several structures are joined by '; ', but one name can contain that."""
+    structures = [s for s in (row.get("smiles") or "").split("; ") if s]
+    if len(structures) < 2:
+        found = filled({"name": row.get("compound_name"), "molecularFormula": row.get("formula"), "smiles": row.get("smiles"),
+                        "inChI": row.get("inchi"), "inChIKey": row.get("inchikey")})
+        return [found] if found.get("smiles") or found.get("inChI") or found.get("name") else []
+    from rdkit import Chem
+    from rdkit.Chem.rdMolDescriptors import CalcMolFormula
+    out = []
+    for smiles in structures:
+        mol = Chem.MolFromSmiles(smiles)
+        out.append({"smiles": smiles} if mol is None else {
+            "molecularFormula": CalcMolFormula(mol), "smiles": smiles, "inChI": Chem.MolToInchi(mol), "inChIKey": Chem.MolToInchiKey(mol)})
+    return out
+
+
+def from_chemotion(row: dict, metadata: dict) -> dict:
+    """Chemotion publishes schema.org metadata of its own, with a DOI for every analysis."""
+    published = metadata["hasPart"] if isinstance(metadata["hasPart"], dict) else metadata["hasPart"][0]
+    about = published.get("about") or {}
+    analyses = {}
+    for a in as_list(about.get("hasPart")):
+        spdx = (a.get("license") or {}).get("rightsIdentifier", "") if isinstance(a.get("license"), dict) else ""
+        facts = filled({"doi": bare_doi(a.get("@id")), "url": a.get("url"), "licence": spdx, "created": a.get("dateCreated"),
+                        "modified": a.get("dateModified"), "published": a.get("datePublished")})
+        analyses |= {folder: facts for folder in as_list(a.get("analyses"))}
+    molecule = about.get("hasBioChemEntityPart") or {}
+    weight = (molecule.get("molecularWeight") or {}).get("value") if isinstance(molecule.get("molecularWeight"), dict) else None
+    return {
+        "doi": bare_doi(metadata.get("@id")), "url": metadata.get("url"), "description": metadata.get("description"),
+        "keywords": [k["name"] if isinstance(k, dict) else k for k in as_list(metadata.get("keywords"))],
+        "created": metadata.get("dateCreated"), "modified": metadata.get("dateModified"), "published": metadata.get("datePublished"),
+        "publisher": {"@type": "Organization", "name": "Chemotion Repository", "url": "https://www.chemotion-repository.net"},
+        "authors": [person(a.get("givenName"), a.get("familyName") or a.get("name"), a.get("identifier"),
+                           "; ".join(x.get("name", "") for x in as_list(a.get("affiliation")) if isinstance(x, dict)))
+                    for a in as_list(metadata.get("author"))],
+        "molecules": [filled({**m, "iupacName": molecule.get("iupacName"), "molecularWeight": round(weight, 4) if weight else None})
+                      for m in molecules(row)],
+        "analyses": analyses,
+    }
+
+
+def study_of(row: dict, files: Path, collection: dict | None = None) -> dict:
+    """The facts about a sample. `collection` holds what a person stated for a whole source."""
+    study = {"id": row["id"], "name": row["original_name"], "licence": SPDX.get(row["licence"], row["licence"]), "molecules": molecules(row)}
+    if row["source"] == "chemotion":
+        study |= from_chemotion(row, json.loads(read_text(files / CHEMOTION)))
+    elif row["source"] == "npmrd":
+        study |= {"url": row["source_path"].split("#")[0], "publisher": NPMRD, "citations": [NPMRD_PAPER]}
+    if collection:
+        study["licence"] = collection.get("licence") or study["licence"]
+        study["authors"] = [person(**a) for a in collection.get("authors", [])]
+        if collection.get("publisher"):  # nmrXiv's viewer cites nmrXiv as the publisher where none is named
+            study["publisher"] = {"@type": "Organization", "name": collection["publisher"]}
+    return filled(study)
+
+
+def role(author: dict) -> dict:
+    name = f"{author['given']} {author['family']}".strip()
+    who = {"@type": "Person", "name": name, "givenName": author["given"], "familyName": author["family"],
+           "sameAs": author["orcid"], "affiliation": author["affiliation"], "@id": author["orcid"]}
+    return {"@type": "Role", "roleName": "Researcher", "author": filled(who)}
+
+
+def conforms_to(*urls: str) -> list[dict]:
+    return [{"@type": "CreativeWork", "@id": u} for u in urls]
+
+
+def molecule_entry(molecule: dict) -> dict:
+    return filled({
+        "@type": "MolecularEntity", "@id": molecule.get("inChIKey"),
+        "dct:conformsTo": conforms_to("https://bioschemas.org/types/MolecularEntity/0.3-RELEASE-2019_09_02"), **molecule})
+
+
+def bio_schema(study: dict, datasets: list[dict]) -> dict:
+    """bio-schema.json: the keys and their order are nmrXiv's."""
+    return filled({
+        "@context": "https://schema.org",
+        "@type": "Study",
+        "@id": study.get("doi"),
+        "dct:conformsTo": conforms_to("https://bioschemas.org/types/Study/0.3-DRAFT",
+                                      "https://isa-specs.readthedocs.io/en/latest/isamodel.html#study"),
+        "name": study["name"],
+        "description": study.get("description"),
+        "keywords": study.get("keywords"),
+        "license": licence(study.get("licence", "")),
+        "url": study.get("url"),
+        "dateCreated": study.get("created"),
+        "dateModified": study.get("modified"),
+        "datePublished": study.get("published"),
+        "about": filled({
+            "@type": "ChemicalSubstance", "@id": study.get("doi"),
+            "dct:conformsTo": conforms_to("https://bioschemas.org/types/ChemicalSubstance/0.3-RELEASE-2019_09_02"),
+            "name": f"{study['name']}_sample", "url": study.get("url"),
+            "hasBioChemEntityPart": [molecule_entry(m) for m in study.get("molecules", [])]}),
+        "studyDomain": "Chemistry",
+        "publisher": study.get("publisher"),
+        "author": [role(a) for a in study.get("authors", [])],
+        "citation": [filled({"@type": "ScholarlyArticle", "name": c["title"], "headline": c["title"], "@id": c.get("doi"),
+                             "sameAs": f"https://doi.org/{c['doi']}" if c.get("doi") else None}) for c in study.get("citations", [])],
+        "hasPart": datasets,
+    })
+
+
+def facts_for(study: dict, origin: str) -> dict:
+    """What the source says about the analysis that a file or folder of the original belongs to."""
+    parts = PurePosixPath(origin.split(": ")[0]).parts
+    return next((facts for folder, facts in study.get("analyses", {}).items() if folder in parts), {})
+
+
+def scalar(value: str) -> str:
+    return json.dumps(value, ensure_ascii=False)  # a JSON string is also a YAML string
+
+
+def citation_cff(study: dict) -> str:
+    """CITATION.cff as nmrXiv writes it. The format demands an author: without one, the publisher is named."""
+    lines = ["cff-version: 1.2.0", 'message: "If you use this dataset, please cite it as below."', "type: dataset",
+             f"title: {scalar(study['name'])}"]
+    if text := re.sub(r"\s+", " ", study.get("description", "")).strip():
+        lines.append(f"abstract: {scalar(text if len(text) <= 1000 else text[:1000] + '...')}")
+    lines.append("authors:")
+    for a in study.get("authors", []):
+        known = filled({"family-names": a["family"], "given-names": a["given"], "orcid": a["orcid"], "affiliation": a["affiliation"]})
+        lines += [f"{'    ' if n else '  - '}{k}: {scalar(v)}" for n, (k, v) in enumerate(known.items())]
+    if not study.get("authors"):
+        lines.append(f"  - name: {scalar(study.get('publisher', {}).get('name', 'Not recorded'))}")
+    doi, url = study.get("doi"), study.get("url")
+    if doi or url:
+        lines.append("identifiers:")
+    for kind, value in (("doi", doi), ("url", url)):
+        if value:
+            lines += [f"  - type: {kind}", f"    value: {scalar(value)}"]
+    if doi:
+        lines.append(f"doi: {scalar(doi)}")
+    if site := study.get("publisher", {}).get("url"):
+        lines.append(f"repository: {scalar(site)}")
+    if url:
+        lines.append(f"url: {scalar(url)}")
+    if study.get("licence"):
+        lines.append(f"license: {scalar(study['licence'])}")
+    if study.get("published"):
+        lines.append(f"date-released: {study['published'][:10]}")
+    return "\n".join(lines) + "\n"

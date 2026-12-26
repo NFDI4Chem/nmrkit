@@ -61,8 +61,8 @@ def local_files(root: Path, prefix: str) -> dict[str, Path]:
 def own_ids(root: Path, key: str) -> set[str]:
     """The samples whose rows of a shared table this folder decides on: those it lists, and those it took out."""
     ids = {r["id"] for r in read_csv(root / key)}
-    if not key.startswith("original/"):
-        ids |= {r["id"] for r in read_csv(root / "original" / "index.csv") if r.get("anonymised") in {"blocked", "withheld"}}
+    gone = {"anonymised": {"blocked", "withheld"}, "standardised": {"withheld"}}.get(key.split("/")[0], set())
+    ids |= {r["id"] for r in read_csv(root / "original" / "index.csv") if r.get("anonymised") in gone}
     return ids
 
 
