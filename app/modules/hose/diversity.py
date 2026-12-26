@@ -95,9 +95,9 @@ def growth(codes: dict[str, dict[int, tuple[str, str]]], spheres: int = 3, point
     """Different 3D surroundings against the number of compounds, added in random order."""
     order = np.random.default_rng(0).permutation(sorted(codes))
     seen, curve = set(), [(0, 0)]
-    step = max(1, len(order) // points)
+    stops = {round(len(order) * n / points) for n in range(1, points + 1)}
     for n, cid in enumerate(order, 1):
         seen |= {cut(pair[0], spheres) for pair in codes[cid].values()}
-        if n % step == 0 or n == len(order):
+        if n in stops:
             curve.append((n, len(seen)))
     return curve

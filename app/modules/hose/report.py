@@ -81,9 +81,10 @@ def page(s: dict) -> str:
     parts.append(grid(["Origin and nucleus", "Signals"], [[name, f"{n:,}"] for name, n in s["signals"].items()], 1))
     if s["matching_against_authors"]:
         parts.append("<h2>Automatic matches against the authors</h2>"
-                     "<p>Signals where both the author and the program name a shift for the same atom of the same sample.</p>")
-        parts.append(grid(["Nucleus", "Compared", "Same shift", "Within (ppm)"],
-                          [[n, f"{m['compared']:,}", percent(m["agree"]), m["within"]] for n, m in s["matching_against_authors"].items()], 1))
+                     "<p>Signals where both the author and the program name a shift for the same atom of the same sample. "
+                     "\"On one scale\" leaves out a constant difference between the author's referencing and the spectrum's.</p>")
+        parts.append(grid(["Nucleus", "Compared", "Same shift", "On one scale", "Within (ppm)"],
+                          [[n, f"{m['compared']:,}", percent(m["agree"]), percent(m["agree_on_one_scale"]), m["within"]] for n, m in s["matching_against_authors"].items()], 1))
     parts.append("<h2>Prediction from the lookup table</h2><p>Error in ppm. No value of the predicted compound, or of its stereoisomers, "
                  "is used. The last two columns are for the signals with at least four spheres in common with a known atom.</p>")
     parts.append(grid(["Tested on", "Table", "Codes", "Nucleus", "Signals", "Predicted", "Mean error", "Median error", "4+ spheres", "Mean error then"],

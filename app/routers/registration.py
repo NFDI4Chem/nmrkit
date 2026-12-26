@@ -191,7 +191,7 @@ async def register_compounds(
     except Exception as e:
         raise HTTPException(
             status_code=422,
-            detail="Registration failed: ALL_DUPLICATE_ENTRIES " + e.message,
+            detail="Registration failed: ALL_DUPLICATE_ENTRIES " + str(e),
         )
 
 
@@ -241,7 +241,7 @@ async def query_compounds(
         res = query(smiles=smi, config=LWREG_CONFIG)
         return res
     except Exception as e:
-        raise HTTPException(status_code=500, detail="Internal Server Error" + e.message)
+        raise HTTPException(status_code=500, detail="Internal Server Error" + str(e))
 
 
 @router.post(
@@ -294,4 +294,4 @@ async def retrieve_compounds(
         res = retrieve(ids=ids, config=LWREG_CONFIG)
         return res
     except Exception as e:
-        raise HTTPException(status_code=500, detail="Internal Server Error" + e.message)
+        raise HTTPException(status_code=500, detail="Internal Server Error" + str(e))

@@ -52,7 +52,8 @@ All are measured shifts; predicted ones never enter the table. The lookup is mad
 from `nmrshiftdb2`, from the `dataset`, and from `all`. Use `--without-nmrshiftdb2` to leave nmrshiftdb2 out.
 
 An automatic match is only used if the sample fits its structure, the peak is close to the prediction,
-the atom has at least 4 spheres in common with a known one, and no other atom shares the peak.
+the atom has at least 4 spheres in common with a known one, and no other pairing of peaks and atoms is
+about as good. ¹³C spectra in water are left out, because nothing in them shows whether the scale is right.
 It therefore favours what the reference already knows. Filter by `origin` if you need values set by people only.
 
 Assignments inside `.mnova` files are not read, because the format is closed. Export the

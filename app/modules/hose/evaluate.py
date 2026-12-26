@@ -19,16 +19,24 @@ RELIABLE = 4
 
 
 def matching(by_author: list[dict], automatic: list[dict]) -> dict:
-    """Automatic matches against what the authors say, for signals of the same sample that have both."""
+    """Automatic matches against what the authors say, for signals of the same sample that have both.
+
+    `agree_on_one_scale` first removes the constant difference that a sample has if author and spectrum are referenced differently.
+    """
     said = defaultdict(list)
     for s in by_author:
         said[s["compound_id"], s["sample_id"], s["nucleus"], s["atom"]].append(s["shift"])
     result = {}
     for nucleus in NUCLEI:
-        off = [min(abs(s["shift"] - x) for x in there) for s in automatic if s["nucleus"] == nucleus
-               and (there := said.get((s["compound_id"], s["sample_id"], nucleus, s["atom"])))]
+        by_sample = defaultdict(list)
+        for s in automatic:
+            if s["nucleus"] == nucleus and (there := said.get((s["compound_id"], s["sample_id"], nucleus, s["atom"]))):
+                by_sample[s["sample_id"]].append(min((s["shift"] - x for x in there), key=abs))
+        off = [abs(x) for found in by_sample.values() for x in found]
+        level = [abs(x - (median(found) if len(found) >= 3 else 0)) for found in by_sample.values() for x in found]
         if off:
             result[nucleus] = {"compared": len(off), "agree": round(mean(x <= AGREES[nucleus] for x in off), 3),
+                               "agree_on_one_scale": round(mean(x <= AGREES[nucleus] for x in level), 3),
                                "within": AGREES[nucleus], "median_difference": round(median(off), 3)}
     return result
 
@@ -58,7 +66,8 @@ def show(summary: dict) -> None:
     for name, count in summary["signals"].items():
         print(f"{count:8} signals: {name}")
     for nucleus, m in summary["matching_against_authors"].items():
-        print(f"automatic matching, {nucleus}: {m['agree']:.0%} of {m['compared']} signals within {m['within']} ppm of the author's")
+        print(f"automatic matching, {nucleus}: {m['agree']:.0%} of {m['compared']} signals within {m['within']} ppm of the author's, "
+              f"{m['agree_on_one_scale']:.0%} on the same scale")
     for r in summary["prediction"]:
         if r["predicted"]:
             print(f"{r['tested_on']:30} table {r['table']:12} {r['nucleus']:4} {r['codes']:10} mean error {r['mean_error']:.2f}, "
