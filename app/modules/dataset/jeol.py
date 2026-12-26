@@ -1,7 +1,8 @@
 """Rebuild JEOL Delta files (.jdf) from the allow-list.
 
 A .jdf file has a header, a list of parameters, the signal, and a text copy of all settings. The header's
-free text is blanked, the parameters are filtered, the signal is copied, and the text copy is dropped.
+free text is blanked, the parameters are filtered, the signal and the lists of values are
+copied, and the text copy is dropped.
 """
 
 from __future__ import annotations
@@ -74,6 +75,22 @@ def clean_record(name: str, kind: int, raw: bytes, rules: dict, notes: list[str]
     return bytes(4) + raw[4:16] + content + raw[32:36] + name.upper().encode("ascii").ljust(28, b" ")
 
 
+def number_lists(blob: bytes, notes: list[str]) -> list[bytes]:
+    """The list of values for each axis, such as the points measured in non-uniform sampling."""
+    starts, lengths = struct.unpack_from(">8I", blob, 1220), struct.unpack_from(">8I", blob, 1252)
+    order = ">" if blob[8] == 0 else "<"
+    kept = []
+    for start, length in zip(starts, lengths):
+        raw = blob[start:start + length]
+        values = struct.unpack(f"{order}{length // 8}d", raw) if length % 8 == 0 and len(raw) == length else None
+        # text read as numbers gives values far outside this range
+        if values is None or not all(v == 0 or 1e-12 < abs(v) < 1e12 for v in values):
+            notes.append("a list of values in a .jdf file could not be read and was left out")
+            raw = b""
+        kept.append(raw)
+    return kept
+
+
 def clean_jdf(blob: bytes, rules: dict, notes: list[str]) -> bytes:
     check_file(blob)
     order = ">" if blob[8] == 0 else "<"
@@ -85,15 +102,18 @@ def clean_jdf(blob: bytes, rules: dict, notes: list[str]) -> bytes:
             head[start:start + size] = bytes(size)
     kept = [r for r in (clean_record(*p, rules, notes) for p in records(blob)) if r is not None]
     block = struct.pack(order + "4I", PARAMETER_SIZE, 0, len(kept) - 1, len(kept)) + b"".join(kept)
-    if any(struct.unpack_from(">8I", blob, 1252)):
-        notes.append("the list of varied values in a .jdf file was left out")
+    parameters_length = len(block)
+    lists = number_lists(blob, notes)
     _, _, data_start, data_length = pointers(blob)
     data = blob[data_start:data_start + data_length]
+    list_starts = [HEADER_SIZE + len(block) + sum(map(len, lists[:i])) for i in range(8)]
+    block += b"".join(lists)
     new_start = -(-(HEADER_SIZE + len(block)) // 32) * 32
     end = new_start + data_length
     head[POINTERS:1328] = bytes(1328 - POINTERS)  # the units after it stay
-    struct.pack_into(">4I", head, 1204, 0, 0, HEADER_SIZE, len(block))
-    struct.pack_into(">8I", head, 1220, *[new_start] * 8)
+    struct.pack_into(">4I", head, 1204, 0, 0, HEADER_SIZE, parameters_length)
+    struct.pack_into(">8I", head, 1220, *list_starts)
+    struct.pack_into(">8I", head, 1252, *map(len, lists))
     struct.pack_into(">IQQIQIQ", head, 1284, new_start, data_length, end, 0, end, 0, end)
     return bytes(head) + block + bytes(new_start - HEADER_SIZE - len(block)) + data
 

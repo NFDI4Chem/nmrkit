@@ -34,7 +34,9 @@
     "Acetone": ["Aceton"],
     "CDCl3": ["CDCl3.3mm", "CHLOROFORM-D", "Chloroform-d1", "Chloroform"],
     "DMSO-d6": ["DMSO-D6", "(CD3)2SO"],
-    "CD3OD": ["METHANOL-D4", "MeOH-d4", "MeOD-d4", "Methanol", "Methanol-d3"],
+    "CD3OD": ["METHANOL-D4", "MeOH-d4", "MeOD-d4", "Methanol", "Methanol-d3", "CD3OD_SPE"],
+    "MeOD": ["MeOD-higher-lock-power", "MeOD-high-lock"],
+    "H2O+D2O": ["H2O+D2O_met"],
     "D2O": ["DEUTERIUM OXIDE", "Water-d2"],
     "Acetone-d6": ["ACETONE-D6"],
     "C6D6": ["BENZENE-D6", "Benzene"],
@@ -90,6 +92,6 @@
     "nmr", "proton", "carbon", "cosy", "dqfcosy", "hsqc", "hmqc", "hmbc", "noesy", "roesy", "tocsy", "dept", "dept90", "dept135",
     "apt", "inadequate", "wobble", "1h", "13c", "15n", "19f", "31p", "data", "raw", "spectra", "spectrum", "test", "sample", "unknown",
     "none", "unsauber", "fehlerhaft", "topspin", "bruker", "molecule", "structure",
-    "varian", "agilent", "jeol", "jcamp", "mnova", "vnmrj", "delta", "parm", "proc", "nmr fid", "nmr spectrum", "pabbo", "probe", "water", "presat", "wet", "aihe", "29si", "11b", "77se", "2d", "1d"
+    "varian", "agilent", "jeol", "jcamp", "mnova", "vnmrj", "delta", "parm", "proc", "solvent", "size", "pulse", "sequence", "phase", "nmr fid", "nmr spectrum", "pabbo", "probe", "water", "presat", "wet", "aihe", "29si", "11b", "77se", "2d", "1d"
   ]
 }

@@ -12,6 +12,7 @@ from app.modules.dataset.registry import read_csv
 from app.modules.dataset.tables import merge_table, read_table
 
 WORKERS = 16
+CONNECTIONS = 64  # kept open; an import uploads several samples at once
 NOT_SYNCED = "metadata/"  # written by people in the dataset browser, only ever in the bucket
 SHARED_TABLES = {"original/index.csv", "original/evidence.csv", "anonymised/index.csv",
                  "standardised/index.csv"}  # rows from every collection
@@ -27,7 +28,7 @@ def connect():
     except ImportError:
         raise UsageError("sync needs boto3: pip install boto3")
     return boto3.client("s3", endpoint_url=endpoint, config=Config(
-        s3={"addressing_style": "path"}, max_pool_connections=WORKERS, retries={"max_attempts": 8, "mode": "standard"},
+        s3={"addressing_style": "path"}, max_pool_connections=CONNECTIONS, retries={"max_attempts": 8, "mode": "standard"},
         request_checksum_calculation="when_required", response_checksum_validation="when_required"))
 
 
