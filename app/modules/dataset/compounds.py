@@ -1,6 +1,8 @@
 """List the compounds of the dataset, each with all its samples.
 
 A compound is one structure, identified by its full InChIKey, so stereoisomers are separate compounds.
+Where samples with the same InChIKey are named as different stereoisomers, such as (Rp) and (Sp), and
+the key leaves that open, each one is a compound of its own, told apart by the column stereo.
 A sample with several compounds belongs to each of them. A sample without a structure is matched by its
 CAS number, or stays without a compound.
 
@@ -32,7 +34,7 @@ from app.modules.dataset.storage import connect
 from app.modules.dataset.tables import read_table, table_bytes
 
 INDEX, COMPOUNDS, LINKS = "original/index.csv", "original/compounds.csv", "original/compound-samples.csv"
-COMPOUND_COLUMNS = ["compound_id", "name", "other_names", "cas", "formula", "smiles", "inchi", "inchikey",
+COMPOUND_COLUMNS = ["compound_id", "name", "other_names", "cas", "formula", "smiles", "inchi", "inchikey", "stereo",
                     "skeleton", "same_skeleton", "samples", "sources", "sample_ids", "review"]
 LINK_COLUMNS = ["compound_id", "sample_id", "source", "matched_by", "compounds_in_sample", "note"]
 LOOKED_UP = "original/cas-structures.csv"
@@ -41,6 +43,11 @@ SERVICE = "https://api.naturalproducts.net/latest"
 INCHIKEY = re.compile(r"[A-Z]{14}-[A-Z]{8}[SNB][A-Z]-[A-Z]")
 # Entered on nmrXiv for plant extracts and unknown fractions, because a sample there must have a compound
 PLACEHOLDERS = {"OTMSDBZUPAUEDD-UHFFFAOYSA-N": "ethane", "ATUOYWHBWRKTHZ-UHFFFAOYSA-N": "propane"}
+# How names state the stereochemistry of the whole molecule. Descriptors with a position, such as (2R), are left
+# out: the position depends on the name, so (2R) and (6R) can mean the same centre
+RACEMIC = re.compile(r"\((?:rac|±|\+/[-−–])\)|(?<![A-Za-z])(?:rac|racemic|racemate)(?![A-Za-z])|(?<![\w-])DL-(?=[A-Za-z])", re.I)
+ONE_ISOMER = re.compile(r"\(([RS]_?[pasPAS]|[RSMP]|[+−–-])\)|(?<![\w-])([DL])-(?=[A-Za-z]{3})")
+OPPOSITE = [set("RS"), set("MP"), set("DL"), set("+-"), {"Rp", "Sp"}, {"Ra", "Sa"}, {"R_S", "S_S"}]
 PROPERTIES = ("compound_name", "cas", "formula", "smiles", "inchi")
 
 
@@ -212,6 +219,43 @@ def look_up(numbers: list[str], fetch=ask, pause: float = 0.5) -> list[dict]:
     return rows
 
 
+def stated_stereo(row: dict) -> str:
+    """The stereoisomer that the names of a sample state: rac, or a descriptor such as Rp. Empty if none or several."""
+    names = f"{row.get('compound_name') or ''}\n{row.get('original_name') or ''}"
+    if RACEMIC.search(names):
+        return "rac"
+    found = set()
+    for m in ONE_ISOMER.finditer(names):
+        text = (m[1] or m[2]).replace("−", "-").replace("–", "-")
+        found.add(text[0].upper() + text[1:].replace("_s", "_S").replace("P", "p").replace("A", "a"))
+    return found.pop() if len(found) == 1 else ""
+
+
+def leaves_stereo_open(inchi: str) -> bool:
+    """Whether an InChI names no stereocentres, or some of them without saying which way round they are."""
+    centres = re.search(r"/t([^/]*)", inchi)
+    return centres is None or "?" in centres[1]
+
+
+def isomers(samples: dict[str, str], inchi: str) -> tuple[bool, str]:
+    """Whether samples with one InChIKey are different stereoisomers, and what to review if that is unclear.
+
+    `samples` maps sample ids to the stereochemistry that their names state.
+    """
+    stated = sorted(set(samples.values()) - {""})
+    conflict = len(stated) > 1 and ("rac" in stated or any(len(pair & set(stated)) > 1 for pair in OPPOSITE))
+    if leaves_stereo_open(inchi):
+        if conflict:
+            return True, ""
+        if len(stated) == 1 and stated != ["rac"] and "" in samples.values() and "/t" not in inchi:
+            return False, f"a sample name states ({stated[0]}), the others leave it open"
+    elif "rac" in stated and set(samples.values()) != {"rac"}:
+        return False, "a sample name says racemic, but the InChIKey is one stereoisomer"
+    elif conflict:
+        return False, f"sample names state different stereochemistry: {', '.join(stated)}"
+    return False, ""
+
+
 def group(index: list[dict], known: list[dict], looked_up: list[dict] = ()) -> tuple[list[dict], list[dict]]:
     """The rows of both tables. `known` is the compound table so far, which gives compounds their ids."""
     structures = {row["id"]: structures_of(row) for row in index}
@@ -226,8 +270,7 @@ def group(index: list[dict], known: list[dict], looked_up: list[dict] = ()) -> t
     for cas, x in from_service.items():
         keys_of_cas[cas] = {x["inchikey"]}
 
-    compounds: dict[str, dict] = {}
-    links = []
+    entries, links = [], []
     for row in index:
         found = structures[row["id"]]
         stand_ins = [PLACEHOLDERS[key] for key in found if key in PLACEHOLDERS]
@@ -246,46 +289,73 @@ def group(index: list[dict], known: list[dict], looked_up: list[dict] = ()) -> t
                     facts.update({p: from_service[cas][p] for p in ("formula", "smiles", "inchi")})
                 members.append((next(iter(keys)) if len(keys) == 1 else cas, facts, how,
                                 "several structures have this CAS number" if len(keys) > 1 else ""))
+        # the name of a mixture does not say which of its compounds it describes
+        stereo = stated_stereo(row) if len(members) + len(stand_ins) == 1 else ""
         for key, facts, how, note in members:
-            compound = compounds.setdefault(key, {"values": {p: Counter() for p in PROPERTIES}, "samples": [], "sources": []})
-            for p in PROPERTIES:
-                compound["values"][p].update(cas_numbers(facts[p]) if p == "cas" else filter(None, [facts[p]]))
-            compound["samples"].append(row["id"])
-            compound["sources"].append(row["source"])
-            links.append({"key": key, "sample_id": row["id"], "source": row["source"], "matched_by": how,
+            entries.append((key, stereo, facts, row))
+            links.append({"key": (key, stereo), "sample_id": row["id"], "source": row["source"], "matched_by": how,
                           "compounds_in_sample": len(members) + len(stand_ins), "note": note})
         if not members:
-            links.append({"key": "", "sample_id": row["id"], "source": row["source"], "matched_by": "",
+            links.append({"key": ("", ""), "sample_id": row["id"], "source": row["source"], "matched_by": "",
                           "compounds_in_sample": "", "note": note.replace(" also", "") or "no structure or valid CAS number"})
 
-    ids = {k["inchikey"] or k["cas"]: k["compound_id"] for k in known}
+    same_key: dict[str, dict[str, str]] = {}
+    inchis: dict[str, str] = {}
+    for key, stereo, facts, row in entries:
+        same_key.setdefault(key, {})[row["id"]] = stereo
+        inchis[key] = inchis.get(key) or facts["inchi"]
+    verdicts = {key: isomers(samples, inchis[key]) if INCHIKEY.fullmatch(key) else (False, "")
+                for key, samples in same_key.items()}
+
+    def compound_of(key: str, stereo: str) -> tuple[str, str]:
+        return key, stereo if key and verdicts[key][0] else ""
+
+    compounds: dict[tuple[str, str], dict] = {}
+    for key, stereo, facts, row in entries:
+        compound = compounds.setdefault(compound_of(key, stereo),
+                                        {"values": {p: Counter() for p in PROPERTIES}, "samples": [], "sources": []})
+        for p in PROPERTIES:
+            compound["values"][p].update(cas_numbers(facts[p]) if p == "cas" else filter(None, [facts[p]]))
+        compound["samples"].append(row["id"])
+        compound["sources"].append(row["source"])
+
+    ids = {(k["inchikey"] or k["cas"], k.get("stereo") or ""): k["compound_id"] for k in known}
     taken = set(ids.values())
-    given: dict[str, str] = {}
-    for key, compound in compounds.items():
-        # a compound known only by its CAS number keeps its id when a structure turns up
-        before = [key, *sorted(c for c in compound["values"]["cas"] if keys_of_cas.get(c, {key}) == {key})]
-        given[key] = next((ids[k] for k in before if k in ids and ids[k] not in given.values()), "") if ids else ""
-        given[key] = given[key] or new_id(taken)
+    given = {compound: ids[compound] for compound in compounds if compound in ids}
+    free = {k: cid for k, cid in ids.items() if k not in given}
+    # an id whose compound was split or merged goes on with the part that says least, then the racemate
+    for key, stereo in sorted(compounds, key=lambda c: (c[1] != "", c[1] != "rac", c[1])):
+        if (key, stereo) not in given:
+            # a compound known only by its CAS number keeps its id when a structure turns up
+            numbers = [c for c in compounds[key, stereo]["values"]["cas"] if keys_of_cas.get(c, {key}) == {key}]
+            before = [k for k in free if k[0] == key] + [k for k in free if k[0] in numbers]
+            given[key, stereo] = free.pop(before[0]) if before else new_id(taken)
 
     skeletons: dict[str, list[str]] = {}
-    for key in compounds:
+    for key, stereo in compounds:
         if INCHIKEY.fullmatch(key):
-            skeletons.setdefault(key[:14], []).append(given[key])
+            skeletons.setdefault(key[:14], []).append(given[key, stereo])
     table = []
-    for key, compound in compounds.items():
-        values, structure = compound["values"], bool(INCHIKEY.fullmatch(key))
+    for (key, stereo), compound in compounds.items():
+        values, structure, cid = compound["values"], bool(INCHIKEY.fullmatch(key)), given[key, stereo]
         name = best_name(values["compound_name"])
+        columns = structure_columns(key, values) if structure else {}
+        split, doubt = verdicts[key]
+        if split:
+            others = ", ".join(f"({x})" if x else "one without" for k, x in compounds if k == key and x != stereo)
+            doubt = (f"stereochemistry ({stereo}) comes only from the sample name" if stereo else
+                     f"no stereochemistry stated, while other samples of this structure are {others}")
         table.append({
-            "compound_id": given[key], "name": name,
+            "compound_id": cid, "name": name,
             "other_names": "; ".join(sorted(set(values["compound_name"]) - {name})),
             "cas": "; ".join(sorted(values["cas"])),
-            "formula": most_common(values["formula"]),
-            **(structure_columns(key, values) if structure else {}),
-            "inchikey": key if structure else "", "skeleton": key[:14] if structure else "",
-            "same_skeleton": "; ".join(c for c in skeletons.get(key[:14], []) if c != given[key]),
+            "formula": most_common(values["formula"]), **columns,
+            "inchikey": key if structure else "", "stereo": stereo, "skeleton": key[:14] if structure else "",
+            "same_skeleton": "; ".join(c for c in skeletons.get(key[:14], []) if c != cid),
             "samples": len(compound["samples"]), "sources": "; ".join(sorted(set(compound["sources"]))),
-            "sample_ids": "; ".join(compound["samples"])})
-    return table, [{**link, "compound_id": given.get(link["key"], "")} for link in links]
+            "sample_ids": "; ".join(compound["samples"]),
+            "review": "; ".join(filter(None, [columns.get("review"), doubt]))})
+    return table, [{**link, "compound_id": given.get(compound_of(*link["key"]), "")} for link in links]
 
 
 def run(a, rules, s3=None) -> int:
@@ -317,6 +387,6 @@ def run(a, rules, s3=None) -> int:
     print(f"{sum(c['samples'] > 1 for c in table)} compounds have several samples, "
           f"{sum('; ' in c['sources'] for c in table)} occur in several sources, "
           f"{sum(bool(c['same_skeleton']) for c in table)} share their skeleton with another compound")
-    print(f"{sum(bool(c.get('review')) for c in table)} compounds need a look because SMILES and InChI do not fit together")
+    print(f"{sum(bool(c.get('review')) for c in table)} compounds need a look, see the column review")
     print(f"{sum(not link['compound_id'] for link in links)} samples have no known compound")
     return 0

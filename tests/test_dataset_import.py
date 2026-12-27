@@ -369,6 +369,34 @@ class Compounds(unittest.TestCase):
                                           "inchi": "InChI=1/C7H8O/c1-8-7-5-3-2-4-6-7/h2-6H,1H3"}])
         self.assertEqual([(c["inchikey"], c["inchi"][:9], c["review"]) for c in table], [(self.ANISOLE, "InChI=1S/", "")])
 
+    def test_stereo_from_names(self):
+        flat = {"source": "x", "inchikey": self.ANISOLE, "inchi": "InChI=1S/C7H8O/c1-8-7-5-3-2-4-6-7/h2-6H,1H3"}
+        rows = [{**flat, "id": "N1", "compound_name": "(Rp)-phane"}, {**flat, "id": "N2", "compound_name": "C7H8O"}]
+        s3 = FakeS3()
+        first = self.build(s3, rows)[0]
+        self.assertEqual([(c["stereo"], c["samples"], c["review"]) for c in first],
+                         [("", "2", "a sample name states (Rp), the others leave it open")])
+        rows += [{**flat, "id": "N3", "compound_name": "(Sp) phane"}, {**flat, "id": "N4", "original_name": "SG-V1 rac"}]
+        table, links = self.build(s3, rows)
+        by = {c["stereo"]: c for c in table}
+        self.assertEqual({k: c["sample_ids"] for k, c in by.items()}, {"Rp": "N1", "": "N2", "Sp": "N3", "rac": "N4"})
+        self.assertEqual(by[""]["compound_id"], first[0]["compound_id"])
+        self.assertEqual(by["Rp"]["review"], "stereochemistry (Rp) comes only from the sample name")
+        self.assertEqual({x["sample_id"]: x["compound_id"] for x in links}, {c["sample_ids"]: c["compound_id"] for c in table})
+        again = {c["stereo"]: c["compound_id"] for c in self.build(s3, rows[::-1])[0]}
+        self.assertEqual(again, {k: c["compound_id"] for k, c in by.items()})
+
+    def test_names_do_not_split_a_stated_structure(self):
+        row = {"source": "x", "inchikey": self.MENTHOL, "inchi": "InChI=1S/C10H20O/c1/t8-,9+,10-/m1/s1"}
+        table, _ = self.build(FakeS3(), [{**row, "id": "N1", "compound_name": "DL-Menthol"}, {**row, "id": "N2", "compound_name": "menthol"}])
+        self.assertEqual([c["samples"] for c in table], ["2"])
+        self.assertIn("says racemic", table[0]["review"])
+
+    def test_stated_stereo(self):
+        for name, stereo in {"(R_S)-R16": "R_S", "(S_S)-R16": "S_S", "rac-X": "rac", "(±)-X": "rac", "(−)-pinene": "-", "L-Serine": "L",
+                             "(2R)-x": "", "TSK-R25-A": "", "diketo_L_selectride": "", "4-(p)-x": "", "trace": ""}.items():
+            self.assertEqual(compounds.stated_stereo({"compound_name": name}), stereo, name)
+
     def test_two_runs_at_once(self):
         s3 = FakeS3()
         s3.before_put = lambda: s3.objects("b").update({compounds.COMPOUNDS: b"compound_id,inchikey,cas"})
