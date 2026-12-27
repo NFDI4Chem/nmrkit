@@ -383,6 +383,19 @@ def count_compounds(figures: Figures, compounds: list[dict]) -> None:
             add("element", "A metal")
 
 
+def load_spectra(s3, bucket: str, root: str, index: list[dict]) -> list[dict]:
+    """The parameters of every spectrum in anonymised/, remembered in spectra.csv."""
+    memory = Path(root) / "spectra.csv"
+    memory.parent.mkdir(parents=True, exist_ok=True)
+    files = list_objects(s3, bucket, "anonymised")
+    spectra = read_spectra(s3, bucket, files, {r["id"]: r["source"] for r in index}, read_csv(memory) if memory.exists() else [])
+    with open(memory, "w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, COLUMNS)
+        writer.writeheader()
+        writer.writerows(spectra)
+    return spectra
+
+
 def run(a, rules, s3=None) -> int:
     s3 = s3 or connect()
     index, _, _ = read_table(s3, a.bucket, "original/index.csv")
@@ -390,16 +403,7 @@ def run(a, rules, s3=None) -> int:
     links, _, _ = read_table(s3, a.bucket, "original/compound-samples.csv")
     if not index or not compounds:
         raise UsageError(f"{a.bucket} needs original/index.csv and original/compounds.csv; run import and compounds first")
-    root = Path(a.root)
-    root.mkdir(parents=True, exist_ok=True)
-    memory = root / "spectra.csv"
-    files = list_objects(s3, a.bucket, "anonymised")
-    spectra = read_spectra(s3, a.bucket, files, {r["id"]: r["source"] for r in index}, read_csv(memory) if memory.exists() else [])
-    with open(memory, "w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, COLUMNS)
-        writer.writeheader()
-        writer.writerows(spectra)
-
+    spectra = load_spectra(s3, a.bucket, a.root, index)
     of_sample = defaultdict(list)
     known = {r["id"] for r in index}
     for link in links:
@@ -413,7 +417,7 @@ def run(a, rules, s3=None) -> int:
     count_compounds(figures, compounds)
     rows = figures.rows({"solvent", "temperature", "pulse_program", "scans", "probe_model", "nucleus"})
     made = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-    (root / "stats.json").write_text(json.dumps({"made": made, "rows": rows}, ensure_ascii=False, indent=0), encoding="utf-8")
+    (Path(a.root) / "stats.json").write_text(json.dumps({"made": made, "rows": rows}, ensure_ascii=False, indent=0), encoding="utf-8")
     total = figures.counts["totals", ALL]
     print(f"{total['', 'compounds']} compounds, {total['', 'samples']} samples, {total['', 'spectra']} spectra "
           f"in {total['', 'samples with spectra']} samples")

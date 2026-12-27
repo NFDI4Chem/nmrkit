@@ -17,7 +17,7 @@ from unittest import mock
 from botocore.exceptions import ClientError
 
 from app import cli
-from app.modules.dataset import bags, bucket_bags, compounds, importer, jeol, registry, stats, varian
+from app.modules.dataset import bags, bucket_bags, compounds, formulas, importer, jeol, registry, stats, varian
 from app.modules.dataset.common import RULES, Blocked, UsageError, load_rules
 from app.modules.dataset.registry import read_csv
 from app.modules.dataset.sources import Sample, Source, nmrxiv
@@ -516,3 +516,37 @@ class Statistics(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Formulas(unittest.TestCase):
+    def test_levels(self):
+        def spectrum(experiment, program="", nuclei="1H-13C"):
+            return {"experiment": experiment, "program": program, "nuclei": nuclei}
+
+        self.assertEqual(formulas.shows(spectrum("HSQC", "hsqcedetgpsisp2.3")), {"HSQC", "DEPT"})
+        self.assertEqual(formulas.shows(spectrum("HSQC", "hsqcetgpsi2")), {"HSQC"})
+        self.assertEqual(formulas.shows(spectrum("HMQC")), {"HSQC"})
+        self.assertEqual(formulas.shows(spectrum("HMBC", nuclei="1H-15N")), set())
+        self.assertEqual([formulas.level(s) for s in ({"1H", "13C", "COSY"}, {"1H", "HSQC", "HMBC", "COSY"},
+                                                      {"1H", "HSQC", "HMBC", "COSY", "13C"})], [0, 1, 3])
+
+    @unittest.skipUnless(importlib.util.find_spec("rdkit"), "needs RDKit")
+    def test_list(self):
+        def of(smiles, formula="", inchi=""):
+            return formulas.formula_of({"smiles": smiles, "formula": formula, "inchi": inchi})
+
+        self.assertEqual(of("CCO", "C2H6O"), ("C2H6O", "", ""))
+        self.assertEqual(of("CCN.Cl", "C2H7N.ClH"), ("C2H8ClN", "C2H7N", "2 parts"))
+        self.assertEqual(of("[2H]C([2H])([2H])O", "CHD3O"), ("CH4O", "", "contains deuterium, given as H"))
+        self.assertEqual(of("C[N+](C)(C)C", "C4H12N"), ("C4H12N", "", "charge +1"))
+        self.assertIn("disagree", of("CCO", "", "InChI=1S/CH4O/c1-2/h2H,1H3")[2])
+        self.assertEqual(of("", "C2H6O")[0], "C2H6O")
+
+        index = [{"id": i, "anonymised": state} for i, state in (("N1", "clean"), ("N2", "blocked"), ("N3", "clean"), ("N4", "clean"))]
+        links = [{"compound_id": "C1", "sample_id": i, "compounds_in_sample": n} for i, n in (("N4", "1"), ("N1", "1"), ("N2", "1"), ("N3", "2"))]
+        spectra = [{"id": i, "experiment": e, "program": "", "nuclei": "", "format": "Bruker" if e != "HMBC" or i == "N1" else "JEOL"}
+                   for i in ("N1", "N2", "N3", "N4") for e in ("1H", "HSQC", "HMBC")]
+        rows = formulas.list_formulas(index, [{"compound_id": "C1", "smiles": "CCO", "formula": "C2H6O", "inchi": "", "name": "ethanol"}], links, spectra)
+        # neither blocked samples nor mixtures; and nothing but the listed columns
+        self.assertEqual([(r["id"], r["formula"], r["level"], r["bruker_level"]) for r in rows], [("N1", "C2H6O", 1, 1), ("N4", "C2H6O", 1, 0)])
+        self.assertEqual((list(rows[0]), rows[0]["heavy_atoms"]), (formulas.COLUMNS, 3))

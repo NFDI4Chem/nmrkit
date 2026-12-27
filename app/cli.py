@@ -1,6 +1,6 @@
 """NMRKit command line.
 
-Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,list,compounds,stats} --root ROOT ...
+Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,list,compounds,stats,formulas} --root ROOT ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from app.modules import dataset
-from app.modules.dataset import anonymise, bags, bucket_bags, compounds, grouping, importer, reader, registry, stats, storage
+from app.modules.dataset import anonymise, bags, bucket_bags, compounds, formulas, grouping, importer, reader, registry, stats, storage
 from app.modules.dataset.sources import SOURCES
 from app.modules.dataset.common import RULES, UsageError, load_rules
 
@@ -130,6 +130,12 @@ def add_dataset_commands(groups) -> None:
     figures.add_argument("--licence", nargs="+", default=[], metavar="SOURCE=LICENCE",
                          help="the licence of a source whose samples state none, for example my-collection=CC0-1.0")
     figures.set_defaults(func=stats.run, rules=RULES)
+
+    known = commands.add_parser("formulas", help="list the molecular formulas of the samples that suit structure elucidation, by sample id",
+                                description=formulas.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    known.add_argument("--bucket", required=True)
+    known.add_argument("--root", required=True, help="folder for spectra.csv, the same as for stats")
+    known.set_defaults(func=formulas.run, rules=RULES)
 
 
 def main(argv=None) -> int:

@@ -264,6 +264,28 @@ the bucket, and writes two files to `--root`:
   these have no raw spectrum of the same nuclei beside them.
 - `--licence` names the licence of a source whose samples state none.
 
+## Formulas for structure elucidation
+
+```bash
+python -m app.cli dataset formulas --bucket my-bucket --root work
+```
+
+Structure elucidation needs the molecular formula, which `anonymised/` leaves out. This writes it to
+`formulas/index.csv` in the bucket, by sample id, for samples with one compound and enough spectra.
+Anything else that points to the compound stays out, and the anonymised copies do not change.
+
+| Column | Content |
+|--------|---------|
+| `formula` | The whole compound, without charge and with deuterium as H |
+| `largest_part` | For salts and solvates: the formula of the largest part. Empty otherwise |
+| `heavy_atoms` | Atoms other than hydrogen, in the largest part |
+| `level` | 1: 1H, HSQC and HMBC. 2: 13C too. 3: COSY too. 4: DEPT, APT or an edited HSQC too |
+| `bruker_level` | The level that the Bruker data alone reach, 0 for none |
+| `spectra` | Which of these spectra the sample has |
+| `note` | Charge, deuterium, number of parts, or structure data that disagree |
+
+Run it again after an import, after `compounds`. The table is replaced as a whole.
+
 ## Where the ids are explained
 
 | File | Content |
