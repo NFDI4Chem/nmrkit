@@ -22,3 +22,11 @@ def test_one_zip_for_each_compound():
     zips = {f"{x}/{n}/fid": f"si_00{n // 10}.zip" for n in (11, 12, 21, 22) for x in ("1H", "COSY")}
     found = keys(list(zips), zips)
     assert sorted(found) == ["si_001", "si_002"] and all(len(f) == 4 for f in found.values())
+
+
+def test_papers_with_other_numbers_in_their_folders():
+    paths = ["1_paenidepsin_A/13C/2_not_used/2/fid", "1_paenidepsin_A/1H/109_used_for_COSY/109/fid", "np5c01579_si_002/1_paenidepsin_A/1H/3/fid"]
+    found = group_natural(paths, lambda path: "np5c01579_si_002.zip")
+    assert [(p.key, p.label, len(files)) for p, files in found.items()] == [("1", "1", 3)]
+    # the same folders in another paper are sorted by the usual rules
+    assert len(group_natural(paths[:2], lambda path: "np0x00000_si_002.zip")) == 2

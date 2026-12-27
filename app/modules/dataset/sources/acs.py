@@ -15,7 +15,6 @@ import collections
 import contextlib
 import dataclasses
 import hashlib
-import http.client
 import io
 import json
 import multiprocessing
@@ -38,13 +37,11 @@ from app.modules.dataset.labels import STRUCTURE_FILES, match_paper
 from app.modules.dataset.sources import Sample, Source
 from app.modules.dataset.sources.jnatprod import group_natural
 from app.modules.dataset.sources.sifolders import LABEL, Place, group, readable, roots_of
-from app.modules.dataset.storage import md5
 
 API = "https://api.figshare.com/v2/"
 AGENT = {"User-Agent": "nmrkit-dataset-import (https://github.com/NFDI4Chem/nmrkit)"}
 PAGE = 1000
 TRIES = 6
-DOWNLOADS = 20  # times that a file is continued
 AHEAD = 4  # papers that are downloaded while others are imported
 READERS = 4  # papers whose supporting information is read at the same time
 READ_AHEAD = 1 << 17
@@ -111,20 +108,20 @@ class WebFile(io.RawIOBase):
 
 
 def download(file: dict, target: Path) -> Path:
-    """Fetch a file. Figshare often cuts a large one short, so it is continued where it stopped."""
-    target.write_bytes(b"")
-    for attempt in range(DOWNLOADS):
-        done = target.stat().st_size
-        if done < file["size"]:
-            with contextlib.suppress(OSError, http.client.HTTPException), \
-                    ask(file["download_url"], {"Range": f"bytes={done}-{file['size'] - 1}"}) as answer, open(target, "ab") as f:
-                shutil.copyfileobj(answer, f, CHUNK)
-        if target.stat().st_size >= file["size"]:
-            if md5(target) == file["computed_md5"]:
+    for attempt in range(TRIES):
+        digest = hashlib.md5()
+        try:
+            with ask(file["download_url"]) as answer, open(target, "wb") as f:
+                while chunk := answer.read(CHUNK):
+                    digest.update(chunk)
+                    f.write(chunk)
+        except OSError:
+            if attempt == TRIES - 1:
+                raise
+        else:
+            if digest.hexdigest() == (file["computed_md5"] or file.get("supplied_md5")):  # Figshare has not computed all
                 return target
-            target.write_bytes(b"")
-        if target.stat().st_size <= done:  # no progress
-            time.sleep(min(2 * 2**attempt, 60))
+        time.sleep(2 * 2**attempt)
     raise OSError(f"{file['name']} did not arrive intact")
 
 
@@ -356,7 +353,7 @@ class Acs(Source):
         return group(list(zip_of))
 
     def describe(self, doi: str, items: list[dict], version: str, paper: Paper, groups: dict[Place, list[str]]) -> list[Sample]:
-        people = "; ".join(dict.fromkeys(a["full_name"] for i in items for a in i["authors"]))
+        people = "; ".join(dict.fromkeys(plain(a["full_name"]) for i in items for a in i["authors"]))
         licence = "; ".join(dict.fromkeys((i.get("license") or {}).get("name", "") for i in items))
         samples = []
         for place, files in groups.items():
