@@ -26,6 +26,8 @@
 			header_up Host localhost:8765
 			header_up Origin http://localhost:8765
 			header_up -Authorization
+			# Votes and metadata are saved under this name; it replaces what a visitor sends
+			header_up X-Dataset-User {http.auth.user.id}
 		}
 	}
 }
