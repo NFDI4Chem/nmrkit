@@ -114,7 +114,7 @@ def bag_bucket(a, rules, s3=None) -> int:
             print(f"{len(finished)} rows written to {BAGS}", flush=True)
             finished.clear()
 
-    with (Readers(reader_command()) as readers, ThreadPoolExecutor(WORKERS) as transfers,
+    with (Readers(reader_command()) as readers, ThreadPoolExecutor(max(WORKERS, 4 * a.jobs)) as transfers,
           ThreadPoolExecutor(max(1, a.jobs)) as pool):
 
         def one(row: dict) -> tuple[dict, list[str]]:
