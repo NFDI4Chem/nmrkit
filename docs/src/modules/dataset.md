@@ -339,7 +339,8 @@ Set these variables for `dataset browse`:
   listed publicly there, but anyone who has the link of a job can open it.
 - Results are saved in `calculated/nutmeg/<compound id>/<solvent>-<method>.json`, apart from the measured data. Each
   file has the shift of every atom, the optimised geometry as a molfile with all hydrogens, the method, and who submitted it.
-  Atoms count from 0: those of its `smiles` as written, then the hydrogens as RDKit's `AddHs` adds them.
+  Atoms count from 0: those of its `smiles` as written, then the hydrogens as RDKit's `AddHs` adds them. The `smiles` is that of
+  `hose/compounds.csv` if it has the same structure, so the numbers fit the assigned shifts and HOSE codes.
   Training jobs must not read this folder.
 - `pbe0` optimises the geometry in the solvent, `b3lyp` in the gas phase. One conformer is calculated. Salts, ions, radicals and elements
   beyond krypton are refused. If the structure leaves stereocentres open, one isomer is calculated and the page says so.

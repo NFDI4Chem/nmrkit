@@ -498,7 +498,10 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         return json.loads(read(store, f"quickcheck/reports/{cid}.json") or "{}").get("molfile") or ""
 
     def smiles_of(cid: str) -> str:
-        return next((row["smiles"] for row in read_table(store, "original/compounds.csv") if row["compound_id"] == cid), "")
+        """The compound's structure. Its atoms are in the order of hose/ if that has the same one, so that their numbers fit the assigned shifts."""
+        known, ordered = (next((row["smiles"] for row in read_table(store, key) if row["compound_id"] == cid), "")
+                          for key in ("original/compounds.csv", "hose/compounds.csv"))
+        return ordered if known and ordered and calculations.canonical(ordered) == calculations.canonical(known) else known
 
     def followed(key: str) -> Optional[tuple[dict, str]]:
         """A calculation, with its results as soon as Nutmeg has them, and what an unfinished one is doing."""

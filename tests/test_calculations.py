@@ -120,6 +120,15 @@ class CalculationsTest(unittest.TestCase):
         self.assertEqual(self.submit().status_code, 200)
         self.assertEqual(len(self.nutmeg.sent), 3)
 
+    def test_counts_the_atoms_as_the_assigned_shifts_do(self):
+        (self.root / "hose").mkdir()
+        table = self.root / "hose" / "compounds.csv"
+        table.write_text(f"compound_id,smiles\n{CID},OCC\n")
+        self.submit()
+        table.write_text(f"compound_id,smiles\n{CID},OCCC\n")  # of an older dataset
+        self.submit(solvent="water")
+        self.assertEqual([job["smiles"] for job in self.nutmeg.sent], ["OCC", "CCO"])
+
     def test_refuses_what_it_cannot_or_may_not_do(self):
         self.assertEqual(self.submit(headers={"origin": "https://elsewhere.example"}).status_code, 403)
         self.assertEqual(self.submit(solvent="../x").status_code, 422)
