@@ -44,6 +44,7 @@ class Source:
     """Base class. The object lives for the whole import, so it may keep connections and open archives."""
 
     name = ""
+    part: tuple[int, int] | None = None  # (2, 4) for the second of four parts; for sources that can be split
 
     def __init__(self, cache: Path | None = None) -> None:
         self.cache = cache

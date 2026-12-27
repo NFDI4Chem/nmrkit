@@ -274,7 +274,9 @@ class Acs(Source):
         papers: dict[str, list[dict]] = {}
         for item in sorted(items.values(), key=lambda i: (i["published_date"], i["doi"]), reverse=True):
             papers.setdefault(item["resource_doi"] or re.sub(r"\.s\d+$", "", item["doi"]), []).append(item)
-        return [(doi, sorted(found, key=lambda i: i["doi"])) for doi, found in papers.items()]
+        part, parts = self.part or (1, 1)
+        return [(doi, sorted(found, key=lambda i: i["doi"])) for doi, found in papers.items()
+                if int(hashlib.md5(doi.encode()).hexdigest(), 16) % parts == part - 1]
 
     def noted(self, kind: str, key: str, make):
         """A JSON answer that is kept in the cache."""
