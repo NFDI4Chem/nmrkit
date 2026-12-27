@@ -138,7 +138,8 @@ standardised/<id>/
 - **Solvent**: its signals are kept, with the kind `nmrSolvent`. In 13C they are recognised by
   their pattern, also when the label is wrong. In 1H, water is marked too, and TMS as `reference`.
 - **Phase**: where a 13C spectrum processed from the raw signal is skewed or upside down, the angles
-  at the tops of its lines give the correction. `logs` names these spectra.
+  at the tops of its lines give the correction. A 1H spectrum with much signal below zero is
+  corrected the same way, or by the angles that leave the least there. `logs` names these spectra.
 - **1H integrals** of the ranges add up to the hydrogens of the compound if the sample is one known
   compound, without the marked signals. In D2O and CD3OD the hydrogens on O, N and S don't count.
 - **Shift scales** listed in `review/scales.csv` with `certain` = yes are corrected in the shift

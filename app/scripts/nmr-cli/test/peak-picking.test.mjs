@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { detectCarbons } from '../build/parse/data/data1D/detectCarbons.js'
 import { correctPhase } from '../build/parse/data/data1D/correctPhase.js'
+import { isPhaseDoubtful } from '../build/parse/data/data1D/isPhaseDoubtful.js'
 import { detectRanges } from '../build/parse/data/data1D/detectRanges.js'
 import { scaleProtons } from '../build/parse/data/data1D/scaleProtons.js'
 import { dropNoise } from '../build/parse/data/data2d/dropNoise.js'
@@ -106,7 +107,7 @@ test('weak protons are found beside strong water', () => {
 })
 
 /** A 13C spectrum with a phase error, before the phase correction. */
-function skewed(lines, ph0, ph1, experiment = '1d') {
+function skewed(lines, ph0, ph1, experiment = '1d', nucleus = '13C') {
   const size = 65536
   const next = noise(9)
   const x = Float64Array.from({ length: size }, (_, i) => -10 + (220 * i) / (size - 1))
@@ -123,7 +124,7 @@ function skewed(lines, ph0, ph1, experiment = '1d') {
     re[i] = a * Math.cos(angle) - b * Math.sin(angle)
     im[i] = a * Math.sin(angle) + b * Math.cos(angle)
   }
-  const info = { nucleus: '13C', originFrequency: 100, dimension: 1, isComplex: true, isFid: false, isFt: true, experiment }
+  const info = { nucleus, originFrequency: 100, dimension: 1, isComplex: true, isFid: false, isFt: true, experiment }
   const data = { x, re, im }
   return {
     info,
@@ -148,6 +149,14 @@ test('skewed and upside down 13C spectra get their phase right', () => {
       assert.ok(Math.max(...spectrum.data.re.slice(at - 3, at + 4)) > 0.9 * height, `${ppm} ppm with ${ph0}, ${ph1}`)
     }
   }
+})
+
+test('a 1H spectrum with much signal below zero gets its phase right', () => {
+  const spectrum = skewed(LINES, 100, 60, '1d', '1H')
+  assert.ok(isPhaseDoubtful(spectrum))
+  assert.ok(correctPhase(spectrum))
+  assert.equal(isPhaseDoubtful(spectrum), false)
+  assert.equal(correctPhase(spectrum), false)
 })
 
 test('a phase that is right stays, and so does the one of a DEPT', () => {
