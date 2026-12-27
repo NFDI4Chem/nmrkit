@@ -55,7 +55,7 @@ async function openSample(row, bag) {
             throw new Error('There is no bag for this sample');
         }
         const metadata = await loadBagMetadata(withoutPictures(bag));
-        const spectra = experimentsOf(bag, metadata.datasets, row.not_in_viewer, row.doubtful_phase).map((experiment) => ({
+        const spectra = experimentsOf(bag, metadata.datasets, row.not_in_viewer, row.doubtful_phase, row.doubtful_axis).map((experiment) => ({
             ...experiment,
             sample: id,
             solvent: solventOf(recordedSolvent(experiment) || (row.solvent.includes(';') ? '' : row.solvent)),

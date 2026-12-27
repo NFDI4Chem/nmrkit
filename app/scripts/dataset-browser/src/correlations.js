@@ -8,6 +8,7 @@
  */
 import { Molecule } from 'openchemlib';
 import { storedSpectra } from './bag.js';
+import { isMisplaced } from './processing.js';
 
 export const TYPES = {
     HMBC: { name: 'HMBC', color: '#7c3aed', nominal: 3, mark: '●' },
@@ -27,7 +28,7 @@ export function peaksOf(samples) {
         spectra
             .filter(({ technique, path }) => TYPE_OF[technique] && path)
             .flatMap(({ technique, nmrium, path }) =>
-                storedSpectra(nmrium, path).flatMap(({ info, zones }) => {
+                storedSpectra(nmrium, path).filter((stored) => !isMisplaced(stored)).flatMap(({ info, zones }) => {
                     const signals = (zones?.values ?? []).flatMap((zone) => zone.signals ?? []);
                     const points = signals.map(({ x, y }) => [x?.delta, y?.delta]).filter((p) => p.every(Number.isFinite));
 
