@@ -158,7 +158,7 @@ class Diversity(unittest.TestCase):
 class Registry(unittest.TestCase):
     def test_isomers_with_one_structure_keep_their_own_number(self):
         pytest.importorskip("lwreg")
-        rows = [{"compound_id": c, "name": c, "inchikey": "K", "smiles": ETHANOL, "stereo": s} for c, s in (("C1", "Rp"), ("C2", "Sp"), ("C3", "rac"))]
+        rows = [{"compound_id": c, "name": c, "inchikey": "K", "inchi": "", "smiles": ETHANOL, "stereo": s} for c, s in (("C1", "Rp"), ("C2", "Sp"), ("C3", "rac"))]
         with tempfile.TemporaryDirectory() as root:
             db, numbers, refused = build.registry.register(Path(root) / "r.sqlt", [(r, build.of_compound(r)) for r in rows])
             self.assertEqual((len(set(numbers.values())), refused), (3, []))
