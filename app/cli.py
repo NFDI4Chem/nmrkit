@@ -1,7 +1,7 @@
 """NMRKit command line.
 
 Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,list,compounds,quickcheck} --root ROOT ...
-       python -m app.cli hose {build,predict} ...
+       python -m app.cli hose {build,predict,diversity} ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
@@ -162,6 +162,14 @@ def add_dataset_commands(groups) -> None:
     table.set_defaults(func=compounds.run, rules=RULES)
 
 
+def run_diversity(a, rules) -> int:
+    try:
+        from app.modules.diversity.run import diversity
+    except ImportError as e:
+        raise UsageError(f"hose diversity needs RDKit, numpy, jpype1, pystow and umap-learn: {e}") from e
+    return diversity(a, rules)
+
+
 def add_hose_commands(groups) -> None:
     group = groups.add_parser("hose", help="HOSE codes of the dataset's compounds, and shifts predicted from them")
     commands = group.add_subparsers(dest="command", required=True)
@@ -175,6 +183,18 @@ def add_hose_commands(groups) -> None:
     build.add_argument("--nmrshiftdb2", type=Path, metavar="FILE", help="nmrshiftdb2withsignals.sd; downloaded if not given")
     build.add_argument("--without-nmrshiftdb2", action="store_true", help="use the dataset's own spectra only")
     build.set_defaults(func=run_hose("build"), rules=RULES)
+
+    diverse = commands.add_parser("diversity", help="how different the compounds and their atoms are, as an interactive page")
+    diverse.add_argument("--bucket", required=True)
+    diverse.add_argument("--database", required=True, help="corpus.sqlt, written by hose build")
+    diverse.add_argument("--root", required=True, help="folder for the results and for what a second run can use again")
+    diverse.add_argument("--nmrshiftdb2", type=Path, metavar="FILE", help="nmrshiftdb2withsignals.sd; downloaded if not given")
+    diverse.add_argument("--coconut", type=Path, metavar="FILE", help="Parquet file of doi 10.5281/zenodo.24872451, to compare with natural products")
+    diverse.add_argument("--coconut-sample", type=int, default=5000, metavar="N", help="compounds of COCONUT to compare with (default 5000)")
+    diverse.add_argument("--geometries", action="store_true", help="also calculate 3D structures; takes hours the first time")
+    diverse.add_argument("--upload", action="store_true", help="store the results in the bucket")
+    diverse.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    diverse.set_defaults(func=run_diversity, rules=RULES)
 
     predict = commands.add_parser("predict", help="predict the 13C and 1H shifts of a structure")
     predict.add_argument("smiles")

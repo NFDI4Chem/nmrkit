@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Diversity of the dataset</title>
+<style>
+:root{color-scheme:light dark;--page:#fff;--ink:#191919;--soft:#666;--line:#e7e7e7;--axis:#c2c2c2;--card:#fff;--one:#257de0;--two:#f47230;--three:#00b894;--rest:#c9c9c9;--none:#f4f4f4}
+@media(prefers-color-scheme:dark){:root{--page:#191919;--ink:#efefef;--soft:#9c9c9c;--line:#303030;--axis:#474747;--card:#222;--one:#338ced;--two:#e76624;--three:#00a888;--rest:#4d4d4d;--none:#242424}}
+[hidden]{display:none!important}*{box-sizing:border-box}
+body{background:var(--page);color:var(--ink);font:15px/1.5 system-ui,sans-serif;margin:0}
+main{max-width:1180px;margin:0 auto;padding:1.5rem 1.25rem 5rem}
+h1{font-size:1.5rem;margin:0}h2{font-size:1.25rem;margin:3rem 0 .2rem;scroll-margin-top:3.5rem}h3{font-size:1rem;margin:2rem 0 .2rem}
+p{margin:.3rem 0 .6rem;max-width:75ch}.soft,small{color:var(--soft)}small{font-size:.82rem}
+nav{position:sticky;top:0;background:var(--page);border-bottom:1px solid var(--line);z-index:5}
+nav div{max-width:1180px;margin:0 auto;padding:.55rem 1.25rem;display:flex;gap:1.2rem;overflow-x:auto;white-space:nowrap}
+nav a{color:var(--soft);text-decoration:none}nav a:hover,nav a:focus{color:var(--ink)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:1rem;margin:1.2rem 0}
+.tile{border:1px solid var(--line);border-radius:10px;padding:.8rem 1rem}.tile b{display:block;font-size:1.7rem;font-weight:600;line-height:1.2}
+.controls{display:flex;flex-wrap:wrap;gap:.5rem 1.1rem;align-items:center;margin:.6rem 0}
+label{color:var(--soft);display:inline-flex;gap:.4rem;align-items:center}
+select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--axis);border-radius:6px;padding:.2rem .5rem;max-width:260px}
+button{cursor:pointer}
+.map{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:1rem}
+.map canvas.plot{width:100%;height:560px;border:1px solid var(--line);border-radius:10px;touch-action:none;cursor:crosshair}
+.side{border:1px solid var(--line);border-radius:10px;padding:.8rem;min-height:300px;overflow-wrap:anywhere}
+.side canvas,.cards canvas{width:100%;display:block}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr));gap:1.2rem 2.2rem}
+.chart{overflow-x:auto}.chart svg{display:block;max-width:none}
+svg text{fill:var(--soft);font:12px system-ui,sans-serif}svg .strong{fill:var(--ink)}
+.cell:hover,.cell:focus{stroke:var(--ink);stroke-width:2;outline:none}
+.grid{stroke:var(--line)}.line{fill:none;stroke-width:2;stroke-linejoin:round}
+.key{display:flex;flex-wrap:wrap;gap:.3rem 1rem;align-items:center;color:var(--soft);font-size:.85rem;margin:.3rem 0}
+.key i{width:11px;height:11px;border-radius:50%;display:inline-block;margin-right:.35rem}.ramp{width:120px;height:10px;border-radius:3px;display:inline-block;margin:0 .4rem}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--page);padding:.35rem .6rem;border-radius:6px;font-size:.85rem;max-width:330px;z-index:9;display:none;white-space:pre-line}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:.8rem;margin-top:.6rem}
+.card{border:1px solid var(--line);border-radius:10px;padding:.5rem .7rem;font-size:.85rem}
+details{margin:.3rem 0}summary{cursor:pointer;color:var(--soft);font-size:.85rem}
+table{border-collapse:collapse;font-size:.85rem;font-variant-numeric:tabular-nums}td,th{padding:.15rem .7rem .15rem 0;text-align:right;border-bottom:1px solid var(--line)}td:first-child,th:first-child{text-align:left;white-space:nowrap}
+@media(max-width:800px){.map{grid-template-columns:1fr}.map canvas.plot{height:420px}}
+</style>
+<nav><div id="nav"></div></nav>
+<main id="main"></main>
+<div id="tip" role="status"></div>
+<script>
+"use strict";
+const D = /*DATA*/null;
+const RAMP = ["#cce3fd","#9dc8f7","#6aabf1","#338ced","#2370cd","#1757ac","#0e3d7e"], dark = matchMedia("(prefers-color-scheme:dark)");
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const main = document.getElementById("main"), tip = document.getElementById("tip");
+const count = n => n.toLocaleString("en"), pct = (v, d = 0) => (v > 0 && v < 10 ** -d ? "<" + 10 ** -d : v.toFixed(d)) + "%";
+
+function el(tag, attributes = {}, ...children) {
+  const svg = ["svg","rect","text","g","line","polyline","circle","path"].includes(tag);
+  const node = svg ? document.createElementNS("http://www.w3.org/2000/svg", tag) : document.createElement(tag);
+  for (const [k, v] of Object.entries(attributes)) k.startsWith("on") ? node.addEventListener(k.slice(2), v) : node.setAttribute(k, v);
+  node.append(...children);
+  return node;
+}
+function say(event, text) {
+  if (!text) { tip.style.display = "none"; return; }
+  tip.textContent = text; tip.style.display = "block";
+  const box = event.target.getBoundingClientRect(), x = event.clientX || box.right, y = event.clientY || box.top;
+  tip.style.left = Math.min(x + 14, innerWidth - tip.offsetWidth - 8) + "px";
+  tip.style.top = Math.max(8, Math.min(y + 14, innerHeight - tip.offsetHeight - 8)) + "px";
+}
+const hover = text => ({onpointermove: e => say(e, text), onpointerleave: e => say(e), onfocus: e => say(e, text), onblur: e => say(e)});
+function section(id, title, text) {
+  document.getElementById("nav").append(el("a", {href: "#" + id}, title));
+  main.append(el("h2", {id}, title), el("p", {}, text));
+}
+function choose(name, options, change, start) {
+  const list = el("select", {onchange: () => change(list.value)});
+  const add = (to, [value, text]) => to.append(el("option", {value}, text));
+  for (const o of options) if (Array.isArray(o[1])) { const g = el("optgroup", {label: o[0]}); o[1].forEach(x => add(g, x)); list.append(g); } else add(list, o);
+  if (start !== undefined) list.value = start;
+  return {box: el("label", {}, name, list), list};
+}
+function shade(v) {  // 0 to 1; no hue for nothing
+  if (v === null || v === undefined || isNaN(v)) return "var(--none)";
+  return v <= 0 ? "var(--none)" : RAMP[Math.min(RAMP.length - 1, Math.floor((dark.matches ? 1 - v : v) * RAMP.length))];
+}
+const written = v => { const n = Math.min(6, Math.floor((dark.matches ? 1 - v : v) * 7)); return v <= 0 ? "var(--soft)" : n >= 3 ? "#fff" : "#0b0b0b"; };
+function asTable(head, rows) {
+  const t = el("table", {}, el("tr", {}, ...head.map(h => el("th", {}, String(h)))));
+  rows.forEach(r => t.append(el("tr", {}, ...r.map(c => el("td", {}, String(c))))));
+  const d = el("details", {}, el("summary", {}, "As a table"));
+  d.addEventListener("toggle", () => d.children.length < 2 && d.append(el("div", {class: "chart"}, t)));
+  return d;
+}
+/* Heat map. value(r, c) is what is written, scale(r, c) the shade from 0 to 1. */
+function heat({rows, columns, value, scale, format = String, tell, click, size = [46, 22], left = 220, top, low = "less", high = "more", numbers = true}) {
+  const [w, h] = size, turned = columns.some(c => String(c).length * 6.6 > w);
+  top = top || (turned ? Math.min(210, 24 + Math.max(...columns.map(c => String(c).length)) * 4.7) : 22);
+  const wide = left + columns.length * w + (turned ? 140 : 10), svg = el("svg", {width: wide, height: top + rows.length * h + 4, role: "img"});
+  columns.forEach((c, i) => { const x = left + i * w + w / 2; svg.append(el("text", turned ? {transform: `translate(${x - 2},${top - 6}) rotate(-48)`} : {x, y: top - 7, "text-anchor": "middle"}, String(c))); });
+  rows.forEach((r, i) => {
+    svg.append(el("text", {class: "strong", x: left - 8, y: top + i * h + h / 2 + 4, "text-anchor": "end"}, String(r)));
+    columns.forEach((c, j) => {
+      const v = value(i, j), s = scale(i, j), text = tell(i, j);
+      const cell = el("rect", {class: "cell", x: left + j * w + 1, y: top + i * h + 1, width: w - 2, height: h - 2, rx: 2, ...hover(text), ...(click ? {onclick: () => click(i, j), style: "cursor:pointer"} : {})});
+      cell.style.fill = shade(s); svg.append(cell);
+      if (numbers && v !== null) { const t = el("text", {x: left + j * w + w / 2, y: top + i * h + h / 2 + 4, "text-anchor": "middle", "pointer-events": "none"}, format(v)); t.style.fill = written(s); svg.append(t); }
+    });
+  });
+  const ramp = el("span", {class: "ramp"}); ramp.style.background = `linear-gradient(90deg,${dark.matches ? [...RAMP].reverse() : RAMP})`;
+  return el("div", {}, el("div", {class: "chart"}, svg), el("div", {class: "key"}, el("span", {}, low, ramp, high)),
+    asTable(["", ...columns], rows.map((r, i) => [r, ...columns.map((_, j) => { const v = value(i, j); return v === null ? "" : format(v); })])));
+}
+function lines({stops, series, x, y}) {
+  const W = 520, H = 270, L = 62, B = 40, R = 118, most = Math.max(...Object.values(series).flat()), colours = ["--one", "--two", "--three"];
+  const step = [1, 2, 5].flatMap(n => [...Array(9).keys()].map(p => n * 10 ** p)).sort((a, b) => a - b).find(s => most <= 5 * s), top = Math.ceil(most / step) * step;
+  const px = v => L + v / stops.at(-1) * (W - L - R), py = v => H - B - v / top * (H - B - 12), svg = el("svg", {width: W, height: H, role: "img"});
+  for (let v = 0; v <= top; v += step) svg.append(el("line", {class: "grid", x1: L, x2: W - R, y1: py(v), y2: py(v)}), el("text", {x: L - 7, y: py(v) + 4, "text-anchor": "end"}, count(v)));
+  svg.append(el("text", {x: L, y: H - B + 16}, "0"), el("text", {x: W - R, y: H - B + 16, "text-anchor": "end"}, count(stops.at(-1))), el("text", {x: (L + W - R) / 2, y: H - 6, "text-anchor": "middle"}, x));
+  const names = Object.keys(series), ends = names.map(n => py(series[n].at(-1)));
+  const order = names.map((_, i) => i).sort((a, b) => ends[a] - ends[b]); for (let i = 1; i < order.length; i++) ends[order[i]] = Math.max(ends[order[i]], ends[order[i - 1]] + 15);
+  names.forEach((n, i) => {
+    const line = el("polyline", {class: "line", points: `${px(0)},${py(0)} ` + stops.map((s, k) => `${px(s)},${py(series[n][k])}`).join(" ")}); line.style.stroke = `var(${colours[i]})`;
+    const dot = el("circle", {cx: W - R + 8, cy: ends[i], r: 4}); dot.style.fill = `var(${colours[i]})`;
+    svg.append(line, dot, el("text", {class: "strong", x: W - R + 16, y: ends[i] + 4}, n));
+  });
+  const cross = el("line", {y1: 12, y2: H - B, stroke: "var(--axis)", visibility: "hidden"});
+  svg.append(cross, el("rect", {x: L, y: 0, width: W - L - R, height: H - B, fill: "transparent", onpointerleave: e => { cross.setAttribute("visibility", "hidden"); say(e); }, onpointermove: e => {
+    const at = (e.clientX - svg.getBoundingClientRect().left - L) / (W - L - R) * stops.at(-1), k = stops.reduce((best, s, i) => Math.abs(s - at) < Math.abs(stops[best] - at) ? i : best, 0);
+    cross.setAttribute("x1", px(stops[k])); cross.setAttribute("x2", px(stops[k])); cross.setAttribute("visibility", "visible");
+    say(e, `${count(stops[k])} carbons\n` + names.map(n => `${count(series[n][k])}  ${n}`).join("\n")); }}));
+  return el("div", {}, el("small", {}, y), el("div", {class: "chart"}, svg), asTable([x, ...names], stops.map((s, k) => [count(s), ...names.map(n => count(series[n][k]))])));
+}
+function bars({rows, values, format, tell, left = 220}) {
+  const W = 520, h = 24, most = Math.max(...values.filter(v => v !== null)), svg = el("svg", {width: W, height: rows.length * h + 4, role: "img"});
+  rows.forEach((r, i) => {
+    const v = values[i], long = v === null ? 0 : v / most * (W - left - 70), bar = el("rect", {x: left, y: i * h + 5, width: Math.max(long, 1), height: h - 10, rx: 3}); bar.style.fill = "var(--one)";
+    svg.append(el("text", {class: "strong", x: left - 8, y: i * h + h / 2 + 4, "text-anchor": "end"}, r), bar, el("text", {x: left + long + 6, y: i * h + h / 2 + 4}, v === null ? "none" : format(v)),
+      el("rect", {x: 0, y: i * h, width: W, height: h, fill: "transparent", tabindex: 0, ...hover(tell(i))}));
+  });
+  return el("div", {class: "chart"}, svg);
+}
+/* Structures: "name,x,y;...|a-b-order;...|marked atom" */
+function draw(canvas, text, height = 200, close = 0) {  // close: at least this scale, cut out around the marked atom
+  const wide = canvas.clientWidth || 260, ratio = devicePixelRatio || 1; canvas.width = wide * ratio; canvas.height = height * ratio; canvas.style.height = height + "px";
+  const g = canvas.getContext("2d"); g.scale(ratio, ratio);
+  const [a, b, mark] = text.split("|"), atoms = a.split(";").map(s => { const [n, x, y] = s.split(","); return [n, +x, +y]; });
+  const xs = atoms.map(p => p[1]), ys = atoms.map(p => p[2]), x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(...xs) - x0, h = Math.max(...ys) - y0;
+  const fits = Math.min((wide - 50) / (w || 1), (height - 34) / (h || 1), 1.7), s = Math.max(fits, close), [cx, cy] = s > fits ? atoms[+mark].slice(1) : [x0 + w / 2, y0 + h / 2];
+  const at = i => [(atoms[i][1] - cx) * s + wide / 2, (atoms[i][2] - cy) * s + height / 2];
+  if (mark) { const [x, y] = at(+mark); g.fillStyle = css("--two"); g.beginPath(); g.arc(x, y, Math.max(7, 6 * s), 0, 7); g.fill(); }
+  g.strokeStyle = css("--ink"); g.lineWidth = s < .8 ? 1 : 1.4; g.lineCap = "round";
+  const size = Math.max(8, Math.min(13, 9.5 * s)); g.font = `${size}px system-ui`; g.textAlign = "center"; g.textBaseline = "middle";
+  const line = (x1, y1, x2, y2) => { g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); };
+  for (const bond of b ? b.split(";") : []) {
+    const [i, j, n] = bond.split("-").map(Number); let [x1, y1] = at(i), [x2, y2] = at(j); const d = Math.hypot(x2 - x1, y2 - y1) || 1, ux = (x2 - x1) / d, uy = (y2 - y1) / d, gap = size * .62;
+    if (atoms[i][0]) { x1 += ux * gap; y1 += uy * gap; } if (atoms[j][0]) { x2 -= ux * gap; y2 -= uy * gap; }
+    const o = Math.max(1.4, 1.7 * s) * (n === 2 ? .75 : 1.3);
+    if (n !== 2) line(x1, y1, x2, y2); if (n > 1) { line(x1 - uy * o, y1 + ux * o, x2 - uy * o, y2 + ux * o); line(x1 + uy * o, y1 - ux * o, x2 + uy * o, y2 - ux * o); }
+  }
+  g.fillStyle = css("--ink"); atoms.forEach(([n], i) => n && g.fillText(n, ...at(i)));
+}
+const C = D.compounds.map(([id, name, sources, cls, groups, x, y, props, near, known, npr, guessed, drawing]) => ({id, name, sources, cls, groups, x, y, props, near, known, npr, guessed, drawing}));
+const T = D.totals, targets = ["This dataset", ...Object.keys(T.sample)], coverage = (target, known, kind) => D.coverage.find(c => c.target === target && c.known === known && c.kind === kind);
+const KNOWN = {assigned: "our assigned spectra", structures: "all our compounds, if every spectrum were assigned", nmrshiftdb2: "nmrshiftdb2", both: "our assigned spectra and nmrshiftdb2", all: "all our compounds and nmrshiftdb2"};
+
+/* Points that can be looked at one by one, with zoom */
+function scatter(host, {place, behind = () => [], frame}) {
+  const canvas = el("canvas", {class: "plot"}), side = el("div", {class: "side"}), key = el("div", {class: "key"});
+  host.append(key, el("div", {class: "map"}, canvas, side));
+  let view = [0, 0, 1], colour = () => css("--one"), big = () => false, shown = [], pinned = null, near = null;
+  const limits = () => frame ? frame.limits : (() => { const all = [...C.map(place).filter(Boolean), ...behind()], q = (i, p) => { const v = all.map(a => a[i]).sort((a, b) => a - b); return v[Math.floor(p * (v.length - 1))]; }; return [q(0, .002), q(0, .998), q(1, .002), q(1, .998)]; })();
+  let box = limits();
+  const screen = ([x, y]) => { const w = canvas.clientWidth, h = canvas.clientHeight; return [((x - box[0]) / (box[1] - box[0] || 1) * (w - 60) + 30) * view[2] + view[0], (h - 30 - (y - box[2]) / (box[3] - box[2] || 1) * (h - 60)) * view[2] + view[1]]; };
+  function paint() {
+    const ratio = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight; if (!w) return; canvas.width = w * ratio; canvas.height = h * ratio;
+    const g = canvas.getContext("2d"); g.scale(ratio, ratio); g.fillStyle = css("--rest"); g.globalAlpha = .55;
+    for (const p of behind()) { const [x, y] = screen(p); g.fillRect(x - 1.2, y - 1.2, 2.4, 2.4); }
+    if (frame) { g.globalAlpha = 1; frame.paint(g, screen); }
+    shown = []; const r = Math.min(5, 2.3 * Math.sqrt(view[2]));
+    for (const front of [false, true]) for (const c of C) { if (big(c) !== front) continue; const p = place(c); if (!p) continue; const [x, y] = screen(p); g.fillStyle = colour(c); g.globalAlpha = front ? .95 : .7; g.beginPath(); g.arc(x, y, front ? r + .8 : r, 0, 7); g.fill(); shown.push([x, y, c]); }
+    g.globalAlpha = 1; if (near) { const [x, y] = screen(place(near)); g.strokeStyle = css("--ink"); g.lineWidth = 2; g.beginPath(); g.arc(x, y, r + 4, 0, 7); g.stroke(); }
+  }
+  function describe(c) {
+    const picture = el("canvas"); side.replaceChildren();
+    if (!c) { side.append(el("p", {class: "soft"}, "Point at a compound to see its structure. Click to keep it, scroll to zoom, drag to move.")); return; }
+    side.append(picture, el("b", {}, c.name || c.id), el("p", {class: "soft"}, `${c.id} · ${c.sources.map(s => D.sources[s]).join(", ")}`), el("p", {}, D.classes[c.cls]),
+      el("small", {}, c.groups.map(n => D.groups[n]).join(", ")), el("p", {}, `${c.known}% of its carbons share 4 or more spheres with a known shift. Closest other compound: ${c.near}% similar.`));
+    if (c.npr) side.append(el("small", {}, c.guessed ? "3D: open stereochemistry was guessed." : "3D: stereochemistry as given."));
+    draw(picture, c.drawing);
+  }
+  const find = e => { const b = canvas.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top; let best = null, far = 400; for (const [a, d, c] of shown) { const q = (a - x) ** 2 + (d - y) ** 2; if (q <= far) { far = q; best = c; } } return best; };
+  let from = null, wait = 0; const later = () => { cancelAnimationFrame(wait); wait = requestAnimationFrame(paint); };
+  canvas.addEventListener("pointerdown", e => { from = [e.clientX, e.clientY, view[0], view[1], false]; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener("pointermove", e => { if (from) { const dx = e.clientX - from[0], dy = e.clientY - from[1]; if (Math.hypot(dx, dy) > 4) from[4] = true; if (from[4]) { view[0] = from[2] + dx; view[1] = from[3] + dy; later(); } return; } if (pinned) return; const c = find(e); if (c !== near) { near = c; if (c) describe(c); later(); } });
+  canvas.addEventListener("pointerup", e => { if (from && !from[4]) { pinned = find(e); near = pinned; describe(pinned); later(); } from = null; });
+  canvas.addEventListener("wheel", e => { e.preventDefault(); const b = canvas.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top, z = Math.max(1, Math.min(60, view[2] * Math.exp(-e.deltaY * .0016))), k = z / view[2]; view = z === 1 ? [0, 0, 1] : [x - (x - view[0]) * k, y - (y - view[1]) * k, z]; later(); }, {passive: false});
+  addEventListener("resize", later); dark.addEventListener("change", later); describe(null); requestAnimationFrame(paint);
+  return {key, paint: later, style(c, b) { colour = c; big = b; later(); }, reset() { view = [0, 0, 1]; box = limits(); later(); }};
+}
+function dots(key, items) { key.replaceChildren(...items.map(([c, t]) => { const i = el("i"); i.style.background = c; return el("span", {}, i, t); })); }
+
+/* ---- Page ---- */
+const goal = T.sample.COCONUT ? "COCONUT" : targets.at(-1), goalText = goal === "COCONUT" ? "natural products (COCONUT)" : goal;
+const own2 = coverage(goal, "assigned", 1), all2 = coverage(goal, "all", 1), both2 = coverage(goal, "both", 1), db2 = coverage(goal, "nmrshiftdb2", 1);
+main.append(el("h1", {}, "Diversity of the dataset"), el("p", {class: "soft"}, `${count(T.compounds)} compounds with ${count(T.carbons)} carbons. Compared with ${Object.entries(T.sample).map(([n, c]) => `${count(c)} random compounds of ${n}`).join(" and ")}. ${D.made}.`));
+main.append(el("p", {}, `The tiles show how many carbons of ${goalText} have four or more spheres of their 2D surroundings in common with an atom whose shift is known. From four spheres on, a looked-up ¹³C shift is off by ${D.kinds["2D"].errors[3].mean.toFixed(1)} ppm or less on average.`));
+main.append(el("div", {class: "tiles"}, ...[[own2, "with our assigned spectra"], [db2, "with nmrshiftdb2"], [both2, "with both, as it is today"], [all2, "with both, if all our compounds were assigned"]].map(([c, t]) => el("div", {class: "tile"}, el("b", {}, pct(100 * c.reliable)), t, el("br"), el("small", {}, `expected mean error ${c.error.toFixed(1)} ppm`)))));
+
+section("structures", "Structures", "Every point is a compound. Compounds with similar structures lie close together; the distance between far groups means nothing. Grey: compounds of the comparison sets. Grey areas without coloured points are chemistry the dataset does not have.");
+{
+  let axes = ["map", "map"], highlight = "", paintBy = "", back = {...Object.fromEntries(Object.keys(D.beside).map(n => [n, true]))};
+  const prop = Object.fromEntries(D.properties.map((n, i) => ["p" + i, n])), get = (c, k) => k === "near" ? c.near : k === "known" ? c.known : c.props[+k.slice(1)];
+  const host = el("div"), controls = el("div", {class: "controls"}); main.append(controls, host);
+  const plot = scatter(host, {place: c => axes[0] === "map" ? [c.x, -c.y] : [get(c, axes[0]), get(c, axes[1])], behind: () => axes[0] === "map" ? Object.entries(D.beside).flatMap(([n, p]) => back[n] ? p.map(q => [q[0], -q[1]]) : []) : []});
+  const member = c => !highlight ? false : highlight[0] === "c" ? c.cls === +highlight.slice(1) : highlight[0] === "g" ? c.groups.includes(+highlight.slice(1)) : c.sources.includes(+highlight.slice(1));
+  const label = () => highlight[0] === "c" ? D.classes[+highlight.slice(1)] : highlight[0] === "g" ? D.groups[+highlight.slice(1)] : D.sources[+highlight.slice(1)];
+  function restyle() {
+    if (paintBy) {
+      const v = C.map(c => get(c, paintBy)).sort((a, b) => a - b), low = v[Math.floor(.02 * v.length)], high = v[Math.floor(.98 * v.length)];
+      const ramp = dark.matches ? [...RAMP].reverse() : RAMP; plot.style(c => ramp[Math.max(0, Math.min(6, Math.floor((get(c, paintBy) - low) / (high - low || 1) * 7)))], member);
+      const r = el("span", {class: "ramp"}); r.style.background = `linear-gradient(90deg,${ramp})`; plot.key.replaceChildren(el("span", {}, String(low), r, String(high)));
+    } else {
+      const [one, two] = [css("--one"), css("--two")]; plot.style(c => member(c) ? two : one, member);
+      dots(plot.key, [...(highlight ? [[two, `${label()} (${count(C.filter(member).length)})`]] : []), [one, highlight ? "Other compounds of this dataset" : "This dataset"], ...(axes[0] === "map" ? [["var(--rest)", Object.keys(D.beside).join(", ")]] : [])]);
+    }
+  }
+  const mark = choose("Highlight", [["", "nothing"], ["Class", D.classes.map((n, i) => ["c" + i, n])], ["Functional group", D.groups.map((n, i) => ["g" + i, n])], ["Source", D.sources.map((n, i) => ["s" + i, n])]], v => { highlight = v; restyle(); });
+  const by = [["near", "Similarity to the closest other compound (%)"], ["known", "Carbons with 4+ known spheres (%)"], ...Object.entries(prop)];
+  const colourBy = choose("Colour by", [["", "dataset"], ...by], v => { paintBy = v; restyle(); });
+  const y = choose("and", Object.entries(prop), v => { axes[1] = v; plot.reset(); restyle(); }, "p2"); y.box.hidden = true;
+  const x = choose("Axes", [["map", "map of similarity"], ...Object.entries(prop)], v => { axes = v === "map" ? ["map", "map"] : [v, y.list.value]; y.box.hidden = v === "map"; plot.reset(); restyle(); });
+  controls.append(mark.box, colourBy.box, x.box, y.box, ...Object.keys(back).map(n => { const i = el("input", {type: "checkbox", onchange: () => { back[n] = i.checked; plot.paint(); }}); i.checked = true; return el("label", {}, i, n); }), el("button", {onclick: () => { plot.reset(); }}, "Reset view"));
+  dark.addEventListener("change", restyle); restyle();
+  const show = v => { mark.list.value = v; highlight = v; restyle(); document.getElementById("structures").scrollIntoView({behavior: "smooth"}); };
+
+  const names = Object.keys(D.group_shares), squeeze = v => Math.sqrt(Math.min(v, 60) / 60);
+  main.append(el("h3", {}, "Chemical classes"), el("p", {class: "soft"}, "Share of the compounds in percent. Each compound is in one class, the first rule that fits. Click a row to see it on the map."));
+  main.append(heat({rows: D.classes, columns: names, left: 240, size: [82, 22], value: (i, j) => D.class_shares[names[j]][i], scale: (i, j) => squeeze(D.class_shares[names[j]][i] * 2), format: v => v.toFixed(1), tell: (i, j) => `${D.class_shares[names[j]][i].toFixed(1)}%  ${D.classes[i]}, ${names[j]}`, click: i => show("c" + i)}));
+  main.append(el("h3", {}, "Functional groups"), el("p", {class: "soft"}, "Share of the compounds that have the group, in percent. A compound can have many. Click a row to see it on the map."));
+  main.append(heat({rows: D.groups, columns: names, size: [82, 22], value: (i, j) => D.group_shares[names[j]][i], scale: (i, j) => squeeze(D.group_shares[names[j]][i]), format: v => v.toFixed(1), tell: (i, j) => `${D.group_shares[names[j]][i].toFixed(1)}%  ${D.groups[i]}, ${names[j]}`, click: i => show("g" + i)}));
+  main.append(el("h3", {}, "Which functional groups occur together"), el("p", {class: "soft"}, "Of the compounds with the group of the row, how many also have the group of the column."));
+  main.append(heat({rows: D.groups, columns: D.groups, size: [20, 20], numbers: false, value: (i, j) => D.group_pairs[i][j], scale: (i, j) => i === j ? null : Math.sqrt(D.group_pairs[i][j] / 100), format: v => v.toFixed(0), tell: (i, j) => i === j ? D.groups[i] : `${D.group_pairs[i][j].toFixed(0)}% of the compounds with\n${D.groups[i]}\nalso have ${D.groups[j]}`, low: "0%", high: "100%"}));
+  main.append(el("h3", {}, "How similar the classes are"), el("p", {class: "soft"}, "Mean similarity of the compounds of the row to their closest compound in the column, in percent. On the diagonal: how alike the compounds of one class are. Low values there mean a varied class."));
+  main.append(heat({rows: D.classes, columns: D.classes, left: 240, size: [32, 22], value: (i, j) => D.class_similarity[i][j], scale: (i, j) => D.class_similarity[i][j] === null ? null : Math.min(1, D.class_similarity[i][j] / .7), format: v => (100 * v).toFixed(0), tell: (i, j) => D.class_similarity[i][j] === null ? "no other compound" : `${(100 * D.class_similarity[i][j]).toFixed(0)}% similar\n${D.classes[i]} to ${D.classes[j]}`}));
+  const near = Object.keys(D.nearest), sum = near.map(n => D.nearest[n].reduce((a, b) => a + b, 0)), bins = [...Array(10).keys()].map(n => `${n * 10}–${n * 10 + 10}`);
+  main.append(el("h3", {}, "Closest compound in the dataset"), el("p", {class: "soft"}, "Similarity in percent of each compound to its closest compound of this dataset, itself and its stereoisomers left out. The cells give the share of the compounds."));
+  main.append(heat({rows: near, columns: bins, left: 120, size: [62, 26], value: (i, j) => 100 * D.nearest[near[i]][j] / sum[i], scale: (i, j) => Math.min(1, 2.5 * D.nearest[near[i]][j] / sum[i]), format: v => v.toFixed(0), tell: (i, j) => `${pct(100 * D.nearest[near[i]][j] / sum[i], 1)} of ${near[i]}: closest compound is ${bins[j]}% similar`}));
+}
+
+function surroundings(id, title, text, name, kind) {
+  section(id, title, text);
+  const K = D.kinds[name], spheres = K.spread.map(s => s.spheres + (s.spheres === 1 ? " sphere" : " spheres"));
+  const columns = ["Different", "In one constitution only", "Cover half of all carbons", "Not in nmrshiftdb2"], value = (i, j) => { const s = K.spread[i]; return [s.codes, 100 * s.single / s.codes, s.half, 100 * s.new / s.codes][j]; };
+  const often = ["1", "2–4", "5–9", "10–49", "50–199", "200+"], pair = el("div", {class: "pair"}); main.append(pair);
+  pair.append(el("div", {}, el("h3", {}, "Different surroundings"), el("p", {class: "soft"}, `Of ${count(T.carbons)} carbons, by the number of spheres looked at.`), asPlain(["", ...columns], spheres.map((s, i) => [s, count(value(i, 0)), pct(value(i, 1)), count(value(i, 2)), pct(value(i, 3))]))),
+    el("div", {}, el("h3", {}, "How often each one occurs"), el("p", {class: "soft"}, "Share of the surroundings, in percent, that occur on so many carbons."),
+      heat({rows: spheres, columns: often, left: 80, size: [60, 26], value: (i, j) => 100 * K.spread[i].atoms_by_frequency[j] / K.spread[i].codes, scale: (i, j) => K.spread[i].atoms_by_frequency[j] / K.spread[i].codes, format: v => v < 1 && v > 0 ? "<1" : v.toFixed(0), tell: (i, j) => `${count(K.spread[i].atoms_by_frequency[j])} of ${count(K.spread[i].codes)} surroundings\noccur on ${often[j]} carbons`, low: "0%", high: "100%"})));
+  const second = el("div", {class: "pair"}), curve = el("div"), choice = choose("Spheres", [["2", "2"], ["3", "3"], ["4", "4"]], v => grow(v), "3");
+  const grow = n => curve.replaceChildren(lines({stops: K.stops, series: K.growth[n], x: "Carbons, compounds added in random order", y: "Different surroundings"}));
+  second.append(el("div", {}, el("h3", {}, "Does it still grow?"), el("p", {class: "soft"}, "A steep curve still finds new surroundings with every compound. A higher curve is a more varied collection for the same number of carbons."), choice.box, curve),
+    el("div", {}, el("h3", {}, "Error by known spheres"), el("p", {class: "soft"}, "Mean error in ppm of a ¹³C shift that is looked up with so many spheres in common, tested on nmrshiftdb2 without the compound itself."), bars({rows: spheres, left: 90, values: K.errors.map(e => e.mean), format: v => v.toFixed(1) + " ppm", tell: i => `mean ${K.errors[i].mean} ppm, median ${K.errors[i].median} ppm\n${count(K.errors[i].signals)} signals`})));
+  main.append(second); grow("3");
+
+  main.append(el("h3", {}, "How much is known, by kind of carbon and class"), el("p", {class: "soft"}, "For every carbon of the compounds to predict: how many spheres it shares with a known atom of another constitution. Rows add up to 100%. Dark on the right is good; dark on the left are gaps."));
+  let target = goal, known = "assigned"; const controls = el("div", {class: "controls"}), out = el("div"), sentence = el("p"); main.append(controls, sentence, out);
+  controls.append(choose("To predict", targets.map(t => [t, t]), v => { target = v; show(); }, target).box, choose("Known from", Object.entries(KNOWN), v => { known = v; show(); }, known).box);
+  const depths = ["0", "1", "2", "3", "4", "5", "6"];
+  function show() {
+    const c = coverage(target, known, kind); sentence.textContent = `${pct(100 * c.reliable)} of the carbons share four or more spheres. Expected mean error: ${c.error.toFixed(1)} ppm.`;
+    const part = (rows, names, left) => { const kept = names.map((n, i) => [n, rows[i], rows[i].reduce((a, b) => a + b, 0)]).filter(r => r[2] >= 20);
+      return heat({rows: kept.map(r => r[0]), columns: depths, left, size: [35, 22], value: (i, j) => 100 * kept[i][1][j] / kept[i][2], scale: (i, j) => Math.min(1, 1.6 * kept[i][1][j] / kept[i][2]), format: v => v.toFixed(0), tell: (i, j) => `${pct(100 * kept[i][1][j] / kept[i][2], 1)} of ${count(kept[i][2])} carbons\n${kept[i][0]}: ${depths[j]} spheres known`}); };
+    out.replaceChildren(el("div", {class: "pair"}, el("div", {}, el("small", {}, "Kind of carbon, by spheres known"), part(c.carbons, D.carbons, 245)), el("div", {}, el("small", {}, "Class of the compound, by spheres known"), part(c.classes, D.classes, 240))));
+  }
+  show();
+}
+function asPlain(head, rows) { const t = el("table", {}, el("tr", {}, ...head.map(h => el("th", {}, h)))); rows.forEach(r => t.append(el("tr", {}, ...r.map(c => el("td", {}, c))))); return el("div", {class: "chart"}, t); }
+
+surroundings("flat", "2D surroundings", "HOSE codes of the constitution alone: which atoms are how many bonds away. Stereoisomers get the same codes.", "2D", 1);
+surroundings("stereo", "Stereo-aware surroundings", "HOSE codes that also contain stereocentres and double bond geometry, as drawn in the structure. They are often called 3D codes, but no 3D structure is behind them.", "stereo", 0);
+main.append(el("h3", {}, "Does the stereochemistry change the shift?"), el("p", {class: "soft"}, "Atoms with the same 2D surroundings, where at least two different stereo-aware ones exist. Median difference of ¹³C shifts between constitutions, in ppm."),
+  asPlain(["", "2D surroundings", "With several stereo variants", "Same variant", "Different variant"], D.kinds.stereo.effect.map(e => [e.spheres + " spheres", count(e.codes), pct(100 * e.split / e.codes, 1), e.same + " ppm", e.different + " ppm"])));
+
+if (D.solid) {
+  const S = D.solid;
+  section("solid", "3D structures", `Calculated, not measured: up to 20 conformers per compound (RDKit ETKDG), each minimised with the MMFF94 force field in vacuum. The one of lowest energy is shown. ${count(S.calculated)} of ${count(T.compounds)} compounds; for ${count(S.guessed)} of them the source leaves stereochemistry open, so it was guessed.`);
+  const host = el("div"); main.append(el("h3", {}, "Shape of the molecules"), el("p", {class: "soft"}, "Long molecules are at the top left, flat ones at the bottom, ball-shaped ones at the top right."));
+  let highlight = ""; const controls = el("div", {class: "controls"}); main.append(controls, host);
+  const plot = scatter(host, {place: c => c.npr, frame: {limits: [0, 1, .5, 1], paint(g, at) { g.strokeStyle = css("--axis"); g.lineWidth = 1; g.beginPath(); [[0, 1], [.5, .5], [1, 1], [0, 1]].forEach((p, i) => g[i ? "lineTo" : "moveTo"](...at(p))); g.stroke(); g.fillStyle = css("--soft"); g.font = "12px system-ui"; g.textAlign = "center"; [["rod", [0, 1], -8], ["disc", [.5, .5], 18], ["ball", [1, 1], -8]].forEach(([t, p, d]) => { const [x, y] = at(p); g.fillText(t, x, y + d); }); }}});
+  const restyle = () => { const inside = c => highlight !== "" && (highlight === "guessed" ? c.guessed > 0 : c.cls === +highlight), [one, two] = [css("--one"), css("--two")]; plot.style(c => inside(c) ? two : one, inside); dots(plot.key, [[one, highlight === "" ? "Compounds" : "Other compounds"], ...(highlight === "" ? [] : [[two, `${highlight === "guessed" ? "Stereochemistry guessed" : D.classes[+highlight]} (${count(C.filter(c => c.npr && inside(c)).length)})`]])]); };
+  controls.append(choose("Highlight", [["", "nothing"], ["guessed", "Stereochemistry guessed"], ["Class", D.classes.map((n, i) => [i, n])]], v => { highlight = v; restyle(); }).box); restyle();
+  const crowd = ["0–1", "2–3", "4–5", "6–7", "8–9", "10+"], sums = S.crowding.map(r => r.reduce((a, b) => a + b, 0)), pair = el("div", {class: "pair"}); main.append(pair);
+  pair.append(el("div", {}, el("h3", {}, "Crowding around the carbons"), el("p", {class: "soft"}, "Heavy atoms within 4 Å that are four or more bonds away: close in space, but not visible in the first spheres of a HOSE code. Percent of the carbons in each row."),
+    heat({rows: D.carbons, columns: crowd, left: 245, size: [42, 22], value: (i, j) => sums[i] ? 100 * S.crowding[i][j] / sums[i] : null, scale: (i, j) => sums[i] ? Math.min(1, 1.4 * S.crowding[i][j] / sums[i]) : null, format: v => v.toFixed(0), tell: (i, j) => `${count(S.crowding[i][j])} of ${count(sums[i])} carbons\n${D.carbons[i]}: ${crowd[j]} atoms close in space`})));
+  const tests = S.tests.filter(t => t.groups.length), most = Math.max(...tests.flatMap(t => t.groups.map(g => g.median)));
+  if (tests.length) pair.append(el("div", {}, el("h3", {}, "Does the real geometry change the shift?"), el("p", {class: "soft"}, "Pairs of carbons with the same stereo-aware code in different compounds, in five equal groups from most similar to most different 3D surroundings. Median difference of their ¹³C shifts in ppm. If it rises to the right, the 3D structure tells something the code does not."),
+    heat({rows: tests.map(t => t.spheres + " spheres"), columns: ["alike", "2", "3", "4", "different"], left: 90, size: [70, 28], value: (i, j) => tests[i].groups[j].median, scale: (i, j) => tests[i].groups[j].median / most, format: v => v.toFixed(2), tell: (i, j) => { const g = tests[i].groups[j]; return `median ${g.median} ppm, a quarter above ${g.q3} ppm\n${count(g.pairs)} pairs`; }})));
+}
+
+section("next", "What to measure next", `The commonest 2D surroundings (3 spheres) in ${count(T.sample[D.missing_from])} random compounds of ${D.missing_from} that have no known shift. The orange atom is the one meant, in the smallest example; large structures are cut off.`);
+{
+  const cards = el("div", {class: "cards"}), show = which => { cards.replaceChildren(); for (const m of D.missing[which]) { const c = el("canvas"); cards.append(el("div", {class: "card"}, c, el("b", {}, `${count(m.compounds)} compounds`), ` (${pct(100 * m.compounds / T.sample[D.missing_from], 1)})`, el("br"), el("span", {class: "soft"}, `${D.carbons[m.carbon] || ""} · ${D.classes[m.class]}`))); draw(c, m.drawing, 130, .95); } };
+  main.append(el("div", {class: "controls"}, choose("Not in", [["both", "our assigned spectra or nmrshiftdb2"], ["assigned", "our assigned spectra"]], show).box), cards); show("both");
+}
+main.append(el("h2", {}, "How it was made"), el("p", {}, "Similarity: Tanimoto on Morgan fingerprints (radius 2, 2048 bits). Map: UMAP. Classes and functional groups: our own substructure rules, not ClassyFire or NPClassifier. Known shifts: ¹³C signals assigned by the authors or matched automatically, and nmrshiftdb2. The expected error assumes that atoms with as many known spheres are predicted as well as those tested in nmrshiftdb2, so read it as an estimate. Comparison sets are random samples; from COCONUT only compounds of up to 120 heavy atoms."));
+</script>
+</html>
