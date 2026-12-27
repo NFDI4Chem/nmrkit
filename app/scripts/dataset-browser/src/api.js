@@ -37,6 +37,14 @@ export const predictShifts = (smiles) =>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ smiles }),
     });
+export const loadStatus = () => json('/status');
+export const loadVotes = () => json('/votes');
+export const saveVote = (compound, vote) =>
+    json(`/compounds/${compound}/vote`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ vote }),
+    });
 export const loadMetadata = (id) => json(`/samples/${id}/metadata`);
 export const saveMetadata = (id, revision, fields) =>
     json(`/samples/${id}/metadata`, {

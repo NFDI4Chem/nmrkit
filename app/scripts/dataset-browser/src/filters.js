@@ -79,22 +79,25 @@ export function groupByCompound(links, samples) {
  * names are hidden; samples without a known compound come last.
  *
  * @param {Array<object>} groups from groupByCompound
- * @param {object} filter also `several`: '', 'samples' or 'collections'
+ * @param {object} filter also `several`: '', 'samples' or 'collections', and the names in REVIEW
  * @param {object|null} answers null while compound names are hidden
  * @param {Map<string, number>|null} found compounds that a structure search found, with their
  *   place in the result, which then is the order of the list
+ * @param {{ votes: object, status: object }} review from the server
  */
-export function filterGroups(groups, filter, answers, found = null) {
+export function filterGroups(groups, filter, answers, found = null, review = { votes: {}, status: {} }) {
     const matches = matcher(filter);
     const several = {
         samples: (group) => group.samples.length > 1,
         collections: (group) => new Set(group.samples.map((s) => s.collection)).size > 1,
     }[filter.several];
+    const reviewed = Object.keys(REVIEW).filter((key) => filter[key]);
+    const passes = (group) => reviewed.every((key) => !group.unknown && isReviewed(review, group.id, key, filter[key]));
     const name = (group) => answers?.compounds[group.id]?.name || group.id;
     const label = (group) => (group.unknown ? answers?.samples[group.id] : answers?.compounds[group.id]);
 
     return groups
-        .filter((group) => (!found || found.has(group.id)) && (!several || several(group)))
+        .filter((group) => (!found || found.has(group.id)) && (!several || several(group)) && passes(group))
         .filter((group) => group.samples.some((s) => matches(s, { id: group.id }, label(group))))
         .sort(
             (a, b) =>
@@ -104,6 +107,32 @@ export function filterGroups(groups, filter, answers, found = null) {
                 name(a).localeCompare(name(b)),
         );
 }
+
+/** What is known about a compound besides its spectra, as choices of the side bar: [value, label]. */
+export const REVIEW = {
+    check: { any: 'Any quick check', choices: [['does not fit', 'Does not fit'], ['look at it', 'Look at it'], ['cannot tell', 'Cannot tell'], ['fits', 'Fits']] },
+    assigned: { any: 'Any assignment', choices: [['none', 'Not assigned'], ['automatic', 'Automatic only'], ['authors', 'By authors']] },
+    vote: { any: 'Any vote', choices: [['down', 'Thumbs down'], ['up', 'Thumbs up'], ['none', 'No vote']] },
+};
+
+/**
+ * Whether a known compound has one of the choices in REVIEW.
+ *
+ * @param {{ votes: object, status: object }} review from the server
+ */
+export function isReviewed({ votes, status }, id, name, value) {
+    if (name === 'vote') {
+        return value === 'none' ? !Object.keys(votes[id] ?? {}).length : voters(votes, id, value).length > 0;
+    }
+
+    return (status[id]?.[name] || (name === 'assigned' ? 'none' : 'cannot tell')) === value;
+}
+
+/** Who voted 'up' or 'down' for a compound. */
+export const voters = (votes, id, vote) =>
+    Object.entries(votes?.[id] ?? {})
+        .filter(([, given]) => given.vote === vote)
+        .map(([person]) => person);
 
 /** What to call a sample without a known compound. Its label can be a placeholder. */
 export function unknownName(group, answers) {

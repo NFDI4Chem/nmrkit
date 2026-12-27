@@ -15,7 +15,7 @@
 }
 
 .chip {
-    @apply rounded-md border border-gray-300 bg-white px-2 py-1 text-sm text-gray-800 hover:border-teal-600;
+    @apply rounded-md border border-gray-300 bg-white px-2 py-1 text-sm text-gray-800 enabled:hover:border-teal-600 disabled:opacity-40;
 }
 
 .chip-on {

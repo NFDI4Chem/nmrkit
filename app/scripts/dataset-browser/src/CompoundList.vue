@@ -27,7 +27,11 @@
                 </button>
             </div>
             <StructureSearch v-if="searching" :last="structure" @close="searching = false" @found="structure = $event" />
-            <div v-if="filtering" class="grid grid-cols-2 gap-2">
+            <div v-if="filtering" class="grid grid-cols-2 gap-2 [&>select]:!px-1.5 [&>select]:!text-[13px]">
+                <select v-for="{ key, any, choices: values } in reviews" :key="key" v-model="filter[key]" class="field !mt-0" :aria-label="any.replace('Any ', '')">
+                    <option value="">{{ any }}</option>
+                    <option v-for="c in values" :key="c.value" :value="c.value">{{ c.label }} ({{ c.count }})</option>
+                </select>
                 <select v-model="filter.nuclei" class="field !mt-0" aria-label="Spectrum">
                     <option value="">Any spectrum</option>
                     <option v-for="c in nuclei" :key="c.value" :value="c.value">{{ c.value }} ({{ c.count }})</option>
@@ -51,11 +55,23 @@
                     <option value="yes">With metadata</option>
                 </select>
             </div>
-            <p class="text-xs text-gray-500" aria-live="polite">
-                {{ loading ? 'Loading…' : summary }}
-            </p>
+            <div class="flex items-center justify-between gap-2 text-xs text-gray-500">
+                <p aria-live="polite">{{ loading ? 'Loading…' : summary }}</p>
+                <button
+                    v-if="downs || filter.vote === 'down'"
+                    type="button"
+                    class="chip flex shrink-0 items-center gap-1 !px-1.5 !py-0.5 !text-xs"
+                    :class="{ 'chip-on': filter.vote === 'down' }"
+                    :aria-pressed="filter.vote === 'down'"
+                    :aria-label="`Only thumbs down (${downs})`"
+                    title="Only compounds with thumbs down"
+                    @click="filter.vote = filter.vote === 'down' ? '' : 'down'"
+                >
+                    <ThumbIcon down /> {{ downs }}
+                </button>
+            </div>
         </div>
-        <ul class="min-h-0 flex-1 overflow-y-auto">
+        <ul ref="rows" class="min-h-0 flex-1 overflow-y-auto">
             <li v-for="group in shown.slice(0, limit)" :key="group.id" class="border-b border-gray-100">
                 <button
                     type="button"
@@ -73,6 +89,8 @@
                         <span v-if="similarity(group) !== undefined" class="block text-xs font-medium text-teal-700">{{ Math.round(similarity(group) * 100) }}% similar</span>
                         <span v-if="compoundOf(group)?.review" class="block text-xs text-amber-800" :title="compoundOf(group).review">To check</span>
                     </span>
+                    <ThumbIcon v-if="voters(review.votes, group.id, 'down').length" down class="shrink-0 text-red-700" />
+                    <ThumbIcon v-else-if="voters(review.votes, group.id, 'up').length" class="shrink-0 text-green-700" />
                 </button>
             </li>
             <li v-if="shown.length > limit" class="p-3">
@@ -85,11 +103,12 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue';
 import { formatFormula } from '@viewer/bag/chem.js';
 import { collectionName } from './collections.js';
 import StructureSearch from './StructureSearch.vue';
-import { MODES, choices, filterGroups, unknownName } from './filters.js';
+import ThumbIcon from './ThumbIcon.vue';
+import { MODES, REVIEW, choices, filterGroups, isReviewed, unknownName, voters } from './filters.js';
 import { structureSvg, thumbnail } from './structure.js';
 
 const props = defineProps({
@@ -98,11 +117,13 @@ const props = defineProps({
     answers: { type: Object, default: null },
     selected: { type: String, default: null },
     loading: { type: Boolean, default: false },
+    /** From the server, for each compound: { votes: who gave which, status: { check, assigned } }. */
+    review: { type: Object, required: true },
     /** Whether the list can be folded away. */
     foldable: { type: Boolean, default: false },
 });
 
-defineEmits(['select', 'fold']);
+const emit = defineEmits(['select', 'fold', 'around']);
 
 const button = ref(null);
 defineExpose({ focus: () => button.value?.focus() });
@@ -112,13 +133,23 @@ const limit = ref(PAGE);
 const searching = ref(false);
 const filtering = ref(false);
 const structure = shallowRef(null); // the last structure search: { structure, mode, found }
-const filter = reactive({ text: '', collection: '', nuclei: '', solvent: '', described: '', several: '' });
+const filter = reactive({ text: '', collection: '', nuclei: '', solvent: '', described: '', several: '', check: '', assigned: '', vote: '' });
 const filters = computed(() => Object.entries(filter).filter(([name, value]) => name !== 'text' && value).length);
 const nuclei = computed(() => choices(props.samples, 'nuclei'));
 const solvents = computed(() => choices(props.samples, 'solvent'));
 const collections = computed(() => choices(props.samples, 'collection'));
 const foundCompounds = computed(() => structure.value && new Map(structure.value.found.map((f, index) => [f.compound, index])));
-const shown = computed(() => filterGroups(props.groups, filter, props.answers, foundCompounds.value));
+const shown = computed(() => filterGroups(props.groups, filter, props.answers, foundCompounds.value, props.review));
+const reviews = computed(() => {
+    const known = props.groups.filter((g) => !g.unknown);
+
+    return Object.entries(REVIEW).map(([key, { any, choices: values }]) => ({
+        key,
+        any,
+        choices: values.map(([value, label]) => ({ value, label, count: known.filter((g) => isReviewed(props.review, g.id, key, value)).length })),
+    }));
+});
+const downs = computed(() => reviews.value.find(({ key }) => key === 'vote').choices.find(({ value }) => value === 'down').count);
 const summary = computed(() => {
     const known = (groups) => groups.filter((g) => !g.unknown).length;
     const unknown = shown.value.length - known(shown.value);
@@ -144,5 +175,23 @@ function details(group) {
 
     return [formula && formatFormula(formula), group.unknown && group.id, samples, missing].filter(Boolean).join(' · ');
 }
+// Which compounds come before and after the open one. When a new vote takes it out of the list,
+// its place still counts.
+const rows = ref(null);
+let last = 0;
+watch(
+    [shown, () => props.selected],
+    async ([list, selected], [, before] = []) => {
+        const at = list.findIndex((g) => g.id === selected);
+        last = at < 0 ? Math.min(last, list.length) : at;
+        emit('around', { previous: list[last - 1]?.id, next: list[at < 0 ? last : at + 1]?.id });
+        if (at >= 0 && selected !== before) {
+            limit.value = Math.max(limit.value, at + 1);
+            await nextTick();
+            rows.value?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
+        }
+    },
+    { immediate: true },
+);
 watch([filter, structure], () => (limit.value = PAGE));
 </script>

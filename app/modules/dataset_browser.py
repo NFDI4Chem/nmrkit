@@ -2,8 +2,9 @@
 
 The server keeps the storage keys and hands the browser only what the app needs. It reads
 standardised/, metadata/, the tables in original/ and the peak assignments in quickcheck/ and
-hose/, and writes nothing but metadata/<id>.json.
-It has no login, so it only listens on this computer.
+hose/, and writes nothing but metadata/<id>.json and votes/<person>.json.
+It has no login, so it only listens on this computer. A server in front of it that has one can
+pass on who is logged in, in the header named by --user-header.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import threading
 import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Iterator, Literal, Optional
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Path as PathParam, Request
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
@@ -112,6 +114,10 @@ def read(store, key: str) -> Optional[bytes]:
         return None
 
 
+def votes_key(person: str) -> str:
+    return f"votes/{quote(person, safe='')}.json"
+
+
 def read_table(store, key: str) -> list[dict]:
     data = read(store, key)
     return list(csv.DictReader(io.StringIO(data.decode("utf-8-sig"), newline=""))) if data else []
@@ -180,7 +186,11 @@ class Structure(BaseModel, extra="forbid"):
     smiles: Annotated[str, Field(min_length=1, max_length=5000)]
 
 
-def create_app(store, author: str = "", web: Path = WEB, statistics: str = "") -> FastAPI:
+class Vote(BaseModel, extra="forbid"):
+    vote: Literal["up", "down", ""]  # empty takes it back
+
+
+def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", user_header: str = "") -> FastAPI:
     app = FastAPI(title="NMR dataset browser", docs_url=None, redoc_url=None, openapi_url=None)
     writing = threading.Lock()
     searching = threading.Lock()
@@ -209,6 +219,13 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "") -
     @app.exception_handler(Exception)
     async def failed(request: Request, error: Exception):
         return JSONResponse({"detail": f"The storage did not answer ({type(error).__name__})"}, status_code=502)
+
+    def person(request: Request) -> str:
+        return request.headers.get(user_header, "").strip() if user_header else author
+
+    def votes_of(name: str) -> dict:
+        data = read(store, votes_key(name))
+        return json.loads(data) if data else {"person": name, "votes": {}}
 
     def stored(sid: str) -> dict:
         data = read(store, f"metadata/{sid}.json")
@@ -277,14 +294,31 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "") -
         except UsageError as error:
             raise HTTPException(422, str(error))
 
-    @app.get("/api/compounds/{cid}/assignments")
-    def assignments(cid: CompoundId):
-        """The structure and the peaks of its atoms. Like the answers, not asked for while names are hidden."""
+    def author_shifts() -> dict[str, list[dict]]:
         with reading:
             if "authors" not in index:
                 table = read(store, "hose/shifts.csv.gz")
                 index["authors"] = compound_assignments.read_author_shifts(table) if table else {}
-        return compound_assignments.of_compound(read(store, f"quickcheck/reports/{cid}.json"), index["authors"].get(cid, []))
+        return index["authors"]
+
+    @app.get("/api/status")
+    def status():
+        """For each compound the verdict of the quick check, and who assigned its peaks."""
+        checked = {row["compound_id"]: row for row in read_table(store, "quickcheck/index.csv")}
+        authors = author_shifts()
+
+        def assigned(cid: str) -> str:
+            if cid in authors:
+                return "authors"
+            row = checked.get(cid, {})
+            return "automatic" if any(int(row.get(f"{n}_found") or 0) for n in compound_assignments.NUCLEI) else "none"
+
+        return {cid: {"check": checked.get(cid, {}).get("verdict") or "", "assigned": assigned(cid)} for cid in {*checked, *authors}}
+
+    @app.get("/api/compounds/{cid}/assignments")
+    def assignments(cid: CompoundId):
+        """The structure and the peaks of its atoms. Like the answers, not asked for while names are hidden."""
+        return compound_assignments.of_compound(read(store, f"quickcheck/reports/{cid}.json"), author_shifts().get(cid, []))
 
     @app.get("/api/compounds/{cid}/quickcheck.html")
     def report(cid: CompoundId):
@@ -322,7 +356,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "") -
         return stored(sid)
 
     @app.put("/api/samples/{sid}/metadata")
-    def save(sid: SampleId, edit: Edit):
+    def save(sid: SampleId, edit: Edit, request: Request):
         cas = edit.fields.cas
         m = CAS_RE.fullmatch(cas)
         if cas and not (m and "_" not in cas and valid_cas(m)):
@@ -337,9 +371,33 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "") -
             if old["revision"]:
                 history.append({k: v for k, v in old.items() if k != "id"})
             new = {"id": sid, "revision": edit.revision + 1, "updated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-                   "author": author, "fields": edit.fields.model_dump(), "history": history}
+                   "author": person(request), "fields": edit.fields.model_dump(), "history": history}
             store.write(f"metadata/{sid}.json", json.dumps(new, indent=1, ensure_ascii=False).encode())
         return new
+
+    @app.get("/api/votes")
+    def votes(request: Request):
+        """Everyone's votes: for each compound, who gave which."""
+        found: dict[str, dict] = {}
+        for key in store.list("votes/"):
+            theirs = json.loads(read(store, key) or "{}")
+            for cid, vote in theirs.get("votes", {}).items():
+                found.setdefault(cid, {})[theirs["person"]] = vote
+        return {"me": person(request), "votes": found}
+
+    @app.put("/api/compounds/{cid}/vote")
+    def cast(cid: CompoundId, vote: Vote, request: Request):
+        """Each person has a file of their own, so that nobody overwrites the votes of others."""
+        name = person(request)
+        if not name:
+            raise HTTPException(403, "The server does not know who you are, so it cannot save your vote")
+        with writing:
+            mine = votes_of(name)
+            mine["votes"].pop(cid, None)
+            if vote.vote:
+                mine["votes"][cid] = {"vote": vote.vote, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+            store.write(votes_key(name), json.dumps(mine, indent=1, ensure_ascii=False).encode())
+        return {"me": name, "vote": mine["votes"].get(cid)}
 
     @app.get("/api/{path:path}")
     def unknown(path: str) -> Response:
@@ -363,5 +421,5 @@ def browse(a, rules) -> int:
 
     import uvicorn
     print(f"Open http://localhost:{a.port} in your browser. Press Ctrl+C to stop.")
-    uvicorn.run(create_app(store, a.author, statistics=a.statistics_url), host="127.0.0.1", port=a.port, log_level="warning")
+    uvicorn.run(create_app(store, a.author, statistics=a.statistics_url, user_header=a.user_header), host="127.0.0.1", port=a.port, log_level="warning")
     return 0

@@ -297,6 +297,12 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   remembers the choice.
 - Metadata is saved in `metadata/<id>.json`, next to `original/` and `standardised/`, because
   it can name the compound. Training jobs must not read it. Bags are never changed.
+- **Thumbs up or down** on a compound is your vote. A second click takes it back. The thumbs-down button
+  above the list shows only the compounds that anybody voted down, and ‹ and › step through them.
+  **Filters** also finds thumbs up, compounds without a vote, each verdict of the quick check, and
+  compounds whose peaks nobody assigned or only the program did. All filters can be combined. Votes are saved in `votes/<person>.json`,
+  one file for each person, with the time. The person is `--author`, or your account name on this computer.
+  A server with a login can pass on who it is in a header, named with `--user-header`.
 - Each save keeps the earlier versions in `history`. If someone else saved the sample since
   you opened it, your save is refused instead of replacing theirs.
 - Changes made inside NMRium, such as picked peaks, are not saved.
