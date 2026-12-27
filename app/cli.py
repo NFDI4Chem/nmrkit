@@ -109,14 +109,14 @@ def add_dataset_commands(groups) -> None:
     plan.add_argument("--out", required=True, type=Path)
     plan.set_defaults(func=grouping.plan, rules=RULES)
 
-    match = commands.add_parser("labels", help="find the structures behind the compound numbers of a paper",
+    one = commands.add_parser("labels", help="find the structures behind the compound numbers of a paper",
                                 description=labels.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    match.add_argument("labels", nargs="+", help="as in the folder names, e.g. 3aa or 'Compound 4 (denigrin G)'")
-    match.add_argument("--doi", default="", help="of the paper")
-    match.add_argument("--pdf", nargs="*", type=Path, default=[], help="supporting information")
-    match.add_argument("--structures", nargs="*", type=Path, default=[], help="structure files, or folders with some")
-    match.add_argument("--offline", action="store_true", help="do not look trivial names up in PubChem")
-    match.set_defaults(func=labels.run, rules=RULES)
+    one.add_argument("labels", nargs="+", help="as in the folder names, e.g. 3aa or 'Compound 4 (denigrin G)'")
+    one.add_argument("--doi", default="", help="of the paper")
+    one.add_argument("--pdf", nargs="*", type=Path, default=[], help="supporting information")
+    one.add_argument("--structures", nargs="*", type=Path, default=[], help="structure files, or folders with some")
+    one.add_argument("--offline", action="store_true", help="do not look trivial names up in PubChem")
+    one.set_defaults(func=labels.run, rules=RULES)
 
     table = commands.add_parser("compounds", help="list the compounds in an S3 bucket, each with its samples",
                                 description=compounds.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

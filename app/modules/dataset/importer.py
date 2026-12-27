@@ -22,11 +22,12 @@ from pathlib import Path
 from app.modules.dataset import anonymise, registry
 from app.modules.dataset.common import Blocked, UsageError, load_rules
 from app.modules.dataset.sources import Sample, Source, load_source
-from app.modules.dataset.storage import WORKERS, connect, local_files, md5, remote_files
+from app.modules.dataset.storage import connect, local_files, md5, remote_files
 from app.modules.dataset.tables import merge_table, read_table
 
 ORIGINAL, EVIDENCE, PUBLIC = "original/index.csv", "original/evidence.csv", "anonymised/index.csv"
 MERGE_EVERY = 100  # samples between two updates of the shared tables, if --merge-every does not say otherwise
+UPLOADS = 48  # files sent at the same time, of all samples together; each takes the storage about 0.2 s
 REDO = ("blocked", "held")
 
 
@@ -80,7 +81,7 @@ class Import:
         self.pending = self.root / "pending"  # rows of uploaded samples that are not in the shared tables yet
         self.pending.mkdir(parents=True, exist_ok=True)
         self.counts: dict[str, int] = {}
-        self.uploads = futures.ThreadPoolExecutor(WORKERS)
+        self.uploads = futures.ThreadPoolExecutor(UPLOADS)
         self.stopped = False
 
     def stop(self, *_) -> None:
