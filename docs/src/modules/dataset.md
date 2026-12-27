@@ -72,6 +72,10 @@ rebuild never loses a correction, and a changed entry rebuilds its sample.
 `original/<id>/` itself is never changed. The file names compounds, so keep it with the
 data and out of the repository.
 
+`solvent` is written into the Bruker, JEOL and JCAMP files of the clean copy. Varian files
+keep their own label. When only some spectra carry a wrong label, name them:
+`"solvents": {"2": "DMSO-d6", "jeol/1.jdf": "CDCl3"}`.
+
 ```json
 {
   "samples": {
@@ -124,10 +128,26 @@ standardised/<id>/
 - **Facts** come from the source. What the source does not say, such as an author or a DOI,
   is left out, never guessed. A structure that the source does not give is taken from
   `original/compounds.csv`, where it was found by CAS number.
-- **Peaks** are picked by `nmr-cli` the way nmrXiv does it: `ranges` in 1D and `zones` in 2D
-  spectra. They are automatic, not reviewed, and small signals can be missing. `logs` in the
-  `.nmrium` file names each spectrum they were picked for. If picking
-  takes too long or fails, the bag has no peaks. Integrals come from the original files.
+- **Peaks** are picked by `nmr-cli` and stored where nmrXiv stores them: `ranges` in 1D and
+  `zones` in 2D spectra. nmrXiv's threshold follows the strongest line, which is often the
+  solvent. Here the noise decides: a 13C line must be 7 standard deviations above it, a zone 15,
+  measured for its row and column too. 13C lines below 3 % of the compound's strongest are left
+  out. 1H signals must reach 5 % of the compound's strongest, not of the solvent's or water's, and
+  0.2 hydrogens. The peaks are automatic and not reviewed. `logs` in the `.nmrium` file names each spectrum
+  they were picked for. If picking takes too long or fails, the bag has no peaks.
+- **Solvent**: its signals are kept, with the kind `nmrSolvent`. In 13C they are recognised by
+  their pattern, also when the label is wrong. In 1H, water is marked too, and TMS as `reference`.
+- **Phase**: where a 13C spectrum processed from the raw signal is skewed or upside down, the angles
+  at the tops of its lines give the correction. A 1H spectrum with much signal below zero is
+  corrected the same way, or by the angles that leave the least there. `logs` names these spectra.
+- **1H integrals** of the ranges add up to the hydrogens of the compound if the sample is one known
+  compound, without the marked signals. In D2O and CD3OD the hydrogens on O, N and S don't count.
+- **Shift scales** listed in `review/scales.csv` with `certain` = yes are corrected in the shift
+  filter of the spectrum (`shiftX`, `shift2DX`, `shift2DY`). The files stay as they were received,
+  and `logs` says what was added, so it can be taken back. 2D spectra of the same magnet move with
+  the 1D ones. After a wrong lock they do so only if both the 1H and the 13C spectrum had it.
+  An axis of a 2D spectrum that was never calibrated is moved to the 1D spectra of the same magnet
+  as well, from 0.04 to 1 ppm for 1H and from 0.3 ppm for other nuclei. An axis with a zero of its own stays.
 - **Corrections** in `corrections.json` are applied. A corrected solvent is mentioned in the
   description.
 - **No bag** is made for samples that are `held` or `withheld`, or without a spectrum that opens.
@@ -154,6 +174,12 @@ files or its real part are missing, because it keeps NMRium from opening the raw
 `doubtful_phase` lists 1H spectra for which only the raw signal exists and the automatic phase
 correction left much signal below zero. Do not rely on their peaks.
 
+`doubtful_axis` lists 2D spectra whose files do not say how the second axis was measured (Bruker
+data from before `FnMODE`, and JEOL data with non-uniform sampling). They have no peaks, and the second axis of their picture is a guess.
+
+`moved_scale` lists the spectra whose shift scale was corrected, and `doubtful_scale` those that
+may need it but were left alone.
+
 The previews need a browser and a page that shows NMRium. `BASE_NMRIUM_URL` is the address of
 that page, and `SNAPSHOT_BROWSER=chromium` uses Chromium instead of Firefox.
 
@@ -164,7 +190,9 @@ python -m app.cli dataset bag-bucket my-bucket --source chemotion --root work
 ```
 
 `--root` is only a working folder. Bags that are up to date are skipped, so a run can be
-stopped and started again. An older bag is replaced only when the new one is valid.
+stopped and started again. Samples with a structure come first. An older bag is replaced only when
+the new one is valid. `--jobs` readers stay open during the run, each with a browser of its own;
+count on 1.5 GB of memory for each.
 
 Do not edit a bag: that breaks its checksums. The dataset browser keeps what people add in
 `metadata/`, which `sync` ignores.
@@ -228,6 +256,10 @@ tables from the index in the bucket. Run it again after every import.
 
 - A compound is one full InChIKey, so stereoisomers are separate compounds. `same_skeleton` lists
   the compounds that share the first block of the key.
+- InChI cannot state every kind of stereochemistry, and some sources leave it out. Where the names of
+  samples with one InChIKey state different stereoisomers, such as (Rp), (Sp) and rac, each is a compound
+  of its own. The column `stereo` tells them apart, and samples that do not say stay in a compound
+  without it. So `inchikey` alone is not unique; use `compound_id`.
 - Non-standard InChIKeys are converted to standard ones, which needs RDKit.
 - A sample with several compounds is listed under each of them. `compounds_in_sample` says how many.
 - A sample without a structure joins the compound with its CAS number. If there is none, the CAS
@@ -238,6 +270,11 @@ tables from the index in the bucket. Run it again after every import.
 - Ethane and propane are ignored: nmrXiv samples of extracts and unknown fractions carry them as
   placeholders. The list is `PLACEHOLDERS` in `compounds.py`.
 - Samples without any of this are in `compound-samples.csv` without a compound id.
+
+`review` says where a source's SMILES, InChI and InChIKey do not describe the same structure, for example
+because one is the mirror image of the other. Both stay as the source gives them. If several samples
+give different SMILES, one that fits the InChIKey is shown. This check needs RDKit.
+It also says where stereochemistry comes only from a sample name, or where names and structure disagree.
 
 Compound ids are random and stay the same between runs, so keep `compounds.csv`. They are not
 written to `anonymised/` or `standardised/`.

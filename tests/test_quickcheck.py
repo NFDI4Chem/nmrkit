@@ -217,6 +217,49 @@ class Command(unittest.TestCase):
         self.assertEqual((first["verdict"], first["compound_id"], second["sample_id"]), (UNCLEAR, self.cid, "NBBBBBBBB"))
         self.assertIn("NCCCCCCCC", first["note"])
 
+    def test_peaks_come_from_a_new_bag(self):
+        objects = self.s3.objects("b")
+
+        def viewer(folder, nucleus, deltas, filters=(), file="acqus"):
+            signals = [{"signals": [{"delta": d, "kind": kind}]} for d, kind in deltas]
+            return {"info": {"nucleus": nucleus, "dimension": 1, "isFt": True, "solvent": "CDCl3", "originFrequency": 100.0},
+                    "selector": {"files": [f"anisole/{folder}/{file}"]}, "ranges": {"values": signals},
+                    "filters": [{"name": "shiftX", "value": {"shift": s}} for s in filters]}
+        carbon = [(d, "signal") for d in (159.6, 129.4, 120.6, 113.9, 55.0, 41.0)] + [(77.2, "nmrSolvent"), (90.0, "nmrSolvent")]
+        spectra = [viewer("7_13c", "13C", carbon, [-1.4]), viewer("9_1h", "1H", [(7.0, "signal")]), viewer("10_1h", "1H", [], file="a.jdx")]
+        spectra[0]["ranges"]["values"][0]["signals"][0]["peaks"] = [{"y": 2.0}, {"y": -5.0}]
+        cross = {"x": {"delta": 55.0}, "y": {"delta": 3.8}, "peaks": [{"z": -4.0}]}
+        spectra.append({"info": {"nucleus": ["13C", "1H"], "dimension": 2, "experiment": "hsqc"},
+                        "selector": {"files": ["anisole/8_hsqc/ser"]}, "zones": {"values": [{"signals": [cross]}]}})
+        objects["original/NAAAAAAAA/anonymise-report.json"] = json.dumps({"experiments": {"x.zip: x/7": "1", "x.zip: x/9": "2", "x.zip: x/a.jdx": "jcamp/1.jdx",
+                                                                                          "x.zip: x/8": "left out"}}).encode()
+        objects["standardised/NAAAAAAAA/data/anisole/nmrxiv-meta/NAAAAAAAA.nmrium"] = json.dumps({"nmriumState": {"data": {"spectra": spectra}}}).encode()
+
+        def index(checksum):
+            objects[run.BAGS] = f"id,bag_version,manifest_sha256,doubtful_phase\nNAAAAAAAA,4,{checksum},9_1h\n".encode()
+        index("m")
+        objects[SCALES] = (b"id,experiment,nucleus,add_ppm,certain,reason,evidence,stored_solvent,solvent\n"
+                           b"NAAAAAAAA,1,13C,-1.4,yes,never calibrated,b,CDCl3,DMSO-d6\n")
+        with tempfile.TemporaryDirectory() as self.root:
+            self.assertEqual(self.quickcheck(peaks_only=True), 0)
+            self.assertNotIn(run.RESULTS, objects)
+            stored = json.loads(objects["quickcheck/peaks/NAAAAAAAA.json"])
+            self.assertEqual([(s["name"], s.get("added"), s.get("doubtful_phase")) for s in stored["spectra"]],
+                             [("NAAAAAAAA/1", -1.4, None), ("NAAAAAAAA/2", 0.0, True), ("1", None, None)])
+            self.assertEqual(stored["spectra"][0]["intensities"][:2], [-5.0, None])
+            self.assertEqual([(c["bag_folder"], c["peaks"]) for c in stored["correlations"]], [("8_hsqc", [[3.8, 55.0, -4.0]])])
+            self.assertEqual(self.quickcheck(), 0)
+            result = json.loads(objects[f"quickcheck/reports/{self.cid}.json"])["samples"][0]
+            self.assertEqual((result["13C"]["moved"], result["13C"]["solvent"], result["13C"]["unexplained"]), (-1.4, "DMSO-d6", []))
+            self.assertEqual(set(result["13C"]["solvent_peaks"]), {77.2, 90.0, 41.0})
+            spectra[0]["ranges"]["values"].pop()
+            objects["standardised/NAAAAAAAA/data/anisole/nmrxiv-meta/NAAAAAAAA.nmrium"] = json.dumps({"nmriumState": {"data": {"spectra": spectra}}}).encode()
+            self.quickcheck(peaks_only=True)
+            self.assertEqual(json.loads(objects["quickcheck/peaks/NAAAAAAAA.json"]), stored)
+            index("n")  # the bag was rebuilt
+            self.quickcheck(peaks_only=True)
+            self.assertNotEqual(json.loads(objects["quickcheck/peaks/NAAAAAAAA.json"]), stored)
+
     def test_failed_reading_is_tried_again(self):
         self.picked = {"spectra": [], "problems": ["nmr-cli timed out"]}
         with tempfile.TemporaryDirectory() as self.root:

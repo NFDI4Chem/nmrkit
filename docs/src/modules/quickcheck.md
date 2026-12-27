@@ -29,14 +29,16 @@ nmrshiftdb2 website, and needs assigned shifts.
 | `quickcheck/samples.csv` | One row per sample of each compound, with its own verdict |
 | `quickcheck/reports/<compound>.html` | The report to read: structure, spectra against prediction, all signals |
 | `quickcheck/reports/<compound>.json` | The same as data |
-| `quickcheck/peaks/<sample>.json` | The picked peaks. A new run uses them again unless the sample changed |
+| `quickcheck/peaks/<sample>.json` | The peaks, with the signed height of each and the ¹H,¹³C peaks of HSQC spectra where they come from a bag. A new run uses them again unless the sample or its bag changed. `--peaks-only` writes just these |
 
 The reports name the compounds and contain predicted shifts, which are marked as such. Never copy
 them into `anonymised/` or use the predicted shifts as data.
 
 ## How it works
 
-1. nmr-cli picks the peaks of every 1D ¹³C and ¹H spectrum (`parse-spectra -p -d`, as nmrXiv does).
+1. The peaks of every 1D ¹³C and ¹H spectrum are read from the sample's bag in `standardised/`, if it has version 4
+   or later: they are picked from the noise level, solvent signals are marked, and the review's scale corrections are done.
+   For other samples nmr-cli picks them from the anonymised copy (`parse-spectra -p -d`, as nmrXiv does).
    2D spectra are not used, nor are ¹H spectra that `standardised/index.csv` lists under `doubtful_phase`,
    nor spectra that `dataset review` found under two compounds (`review/disputed.csv`). The report names them.
 2. The richest ¹³C and ¹H spectrum of the sample is taken. DEPT spectra add carbons it does not show.
