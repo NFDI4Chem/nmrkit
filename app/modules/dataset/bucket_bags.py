@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -61,6 +62,14 @@ def upload(s3, pool, bucket: str, root: Path, sid: str, original: dict[str, tupl
     if wrong:
         raise OSError(f"{len(wrong)} files did not arrive intact")
     list(pool.map(lambda key: s3.delete_object(Bucket=bucket, Key=key), set(result) - set(want)))
+
+
+class StorageFull(Exception):
+    """The bag was not uploaded, because the storage refused an earlier one."""
+
+
+def is_full(error: BaseException | None) -> bool:
+    return getattr(error, "response", {}).get("Error", {}).get("Code") == "QuotaExceeded"
 
 
 def choose(a, originals: list[dict]) -> list[dict]:
@@ -123,10 +132,13 @@ def bag_bucket(a, rules, s3=None) -> int:
     merge()
 
     check_viewer()
+    refused = threading.Event()
     with (Readers(reader_command()) as readers, ThreadPoolExecutor(max(WORKERS, 6 * a.jobs)) as transfers,
           ThreadPoolExecutor(max(1, a.jobs)) as pool):
 
         def one(row: dict) -> tuple[dict, list[str]]:
+            if refused.is_set():
+                raise StorageFull
             sid = row["id"]
             with tempfile.TemporaryDirectory(prefix="bag-", dir=a.root) as folder:
                 root = Path(folder)
@@ -139,14 +151,23 @@ def bag_bucket(a, rules, s3=None) -> int:
                 list(transfers.map(fetch, there))
                 made, problems = make_bag(root, row, public.get(sid, {}), fixes.get(sid, {}), stated.get(row["source"], {}),
                                           listed.get(sid, []), readers, rules)
+                if refused.is_set():
+                    raise StorageFull
                 if not problems:
-                    upload(s3, transfers, a.bucket, root, sid, there)
+                    try:
+                        upload(s3, transfers, a.bucket, root, sid, there)
+                    except Exception as error:
+                        if is_full(error):
+                            refused.set()  # each further bag would end as a mix of old and new files
+                        raise
                 return made, problems
 
         jobs = {pool.submit(one, row): row for row in todo}
         try:
             for job in as_completed(jobs):
-                if error := job.exception():
+                if isinstance(error := job.exception(), StorageFull):
+                    continue
+                if error:
                     row, problems = jobs[job], [f"{type(error).__name__}: {error}"]
                 else:
                     row, problems = job.result()
@@ -160,4 +181,6 @@ def bag_bucket(a, rules, s3=None) -> int:
             pool.shutdown(cancel_futures=True)
             merge()
     print(f"{counts['built']} built, {counts['failed']} failed, {counts['current']} already up to date (bag version {BAG_VERSION})")
+    if refused.is_set():
+        print("Stopped: the storage is full. Bags that failed may hold old and new files; build them again with --force when there is room.")
     return 1 if counts["failed"] else 0

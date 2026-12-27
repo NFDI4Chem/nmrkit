@@ -335,6 +335,29 @@ class Bags(unittest.TestCase):
         there["standardised/collections.json"] = b"{}"
         self.assertIn("1 built", build()[1])
 
+        put, asked, listed = s3.put_object, [], there["original/index.csv"]
+
+        def refuse(**what):
+            asked.append(what["Key"])
+            raise ClientError({"Error": {"Code": "QuotaExceeded"}, "ResponseMetadata": {"HTTPStatusCode": 403}}, "PutObject")
+
+        other = sid[:-1] + ("2" if sid[-1] != "2" else "3")  # a second sample, for which nothing may be sent
+        for key in [k for k in there if k.startswith(f"original/{sid}/")]:
+            there[key.replace(sid, other)] = there[key]
+        merge_table(s3, "b", "original/index.csv", [{**original[0], "id": other}], {other}, list(original[0]))
+        there["standardised/collections.json"] = b'{"t": {"licence": "CC-BY-4.0"}}'
+        s3.put_object = refuse
+        code, said = build(jobs=1)
+        s3.put_object = put
+        self.assertEqual((code, len({k.split("/")[1] for k in asked})), (1, 1), said)
+        self.assertIn("0 built, 1 failed", said)
+        self.assertIn("the storage is full", said)
+        for key in [k for k in there if other in k]:
+            there.pop(key)
+        there["original/index.csv"] = listed
+        there["standardised/collections.json"] = b"{}"
+        self.assertIn("1 built", build(force=True)[1])
+
         for key, body in there.items():
             (data / key).parent.mkdir(parents=True, exist_ok=True)
             (data / key).write_bytes(body)
