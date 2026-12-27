@@ -31,6 +31,7 @@ from pathlib import Path
 
 from app.modules.dataset.common import STRUCTURE_EXT, UsageError
 from app.modules.dataset.sources import Sample, Source
+from app.modules.dataset.sources.jnatprod import group_natural
 from app.modules.dataset.sources.sifolders import Place, group, readable, roots_of
 
 try:
@@ -169,7 +170,9 @@ class Paper:
                     if name.lower().endswith(ARCHIVES):
                         self.unread.append(name)
                     # two published zips often have the same folders, but other files
-                    key = name if name not in self.members else f"{Path(outer).stem}-{n}/{name}"
+                    key = name if name not in self.members else f"{Path(outer).stem}/{name}"
+                    if key in self.members:  # twice in the same zip
+                        key = f"{Path(outer).stem}-{n}/{name}"
                     self.members[key], self.outer[key] = (zip_path, info.filename), outer
         except (zipfile.BadZipFile, RuntimeError, NotImplementedError, zlib.error, EOFError) as e:
             self.unread.append(f"{shown or outer} ({type(e).__name__})")
@@ -299,7 +302,7 @@ class Acs(Source):
             for n, file in enumerate(useful):
                 (folder / str(n)).mkdir()
                 paper.open(download(file, folder / str(n) / "data.zip"), re.sub(r"[^\w.-]", "_", file["name"]))
-            groups = group(list(paper.members))
+            groups = self.groups(paper)
             samples = self.describe(doi, items, version, paper, groups)
         except BaseException:
             shutil.rmtree(folder, ignore_errors=True)
@@ -313,8 +316,11 @@ class Acs(Source):
             shutil.rmtree(folder)
         return samples
 
+    def groups(self, paper: Paper) -> dict[Place, list[str]]:
+        return group(list(paper.members))
+
     def describe(self, doi: str, items: list[dict], version: str, paper: Paper, groups: dict[Place, list[str]]) -> list[Sample]:
-        matches = self.structures(doi, paper, groups)
+        matches = self.structures(doi, items, paper, groups)
         people = "; ".join(dict.fromkeys(a["full_name"] for i in items for a in i["authors"]))
         licence = "; ".join(dict.fromkeys((i.get("license") or {}).get("name", "") for i in items))
         samples = []
@@ -325,7 +331,7 @@ class Acs(Source):
                        + ", ".join(i["doi"] for i in items),
                 hold="" if licence.startswith("CC BY") else "no clear licence")
             review = []
-            if match := matches.get(place.label) if place.sure else None:
+            if match := matches.get(place.label or place.key) if place.sure else None:
                 for field in ("name", "smiles", "inchi", "inchikey", "formula"):
                     setattr(sample, field, getattr(match, field, "") or "")
                 review += [getattr(match, "review", "") or ""]
@@ -341,10 +347,13 @@ class Acs(Source):
                 self.places[sample.path] = (paper, files)
         return samples
 
-    def structures(self, doi: str, paper: Paper, groups: dict[Place, list[str]]) -> dict:
-        """What labels.py finds in the supporting information, for every compound number it is sure about."""
-        numbers = list(dict.fromkeys(p.label for p in groups if p.label and p.sure))
-        if not match_paper or not numbers:
+    def structures(self, doi: str, items: list[dict], paper: Paper, groups: dict[Place, list[str]]) -> dict:
+        """What labels.py finds in the supporting information, for every compound number or name it is sure about."""
+        folders: dict[str, list[str]] = {}
+        for place, files in groups.items():
+            if place.sure:
+                folders.setdefault(place.label or place.key, []).extend(files)
+        if not match_paper or not folders:
             return {}
         pdfs = []
         for found in self.search(f":resource_doi: {doi}"):
@@ -352,7 +361,8 @@ class Acs(Source):
                 if file["name"].lower().endswith(".pdf"):
                     pdfs.append(download(file, paper.folder / f"{file['id']}.pdf"))
         try:
-            return match_paper(doi, pdfs, paper.structure_files(), numbers)
+            return match_paper(doi, pdfs, paper.structure_files(), list(folders), folders=folders,
+                               abstract=f"{plain(items[0]['title'])}. {plain(items[0].get('description') or '')}")
         finally:
             for pdf in pdfs:
                 pdf.unlink()
@@ -381,3 +391,6 @@ class OrgLett(Acs):
 
 class JNatProd(Acs):
     name, group_id, journal = "acs-jnatprod", 2547, "J. Nat. Prod."
+
+    def groups(self, paper: Paper) -> dict[Place, list[str]]:
+        return group_natural(list(paper.members), paper.outer.__getitem__)

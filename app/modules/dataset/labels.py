@@ -52,11 +52,14 @@ MEASUREMENT = re.compile(
     r"(?-i:(?:1|2|3|11|13|15|19|29|31)-?[HDCNFP])\d?(?:[ ,_-]*(?:1|13|15)?[HCN])?(?:[ _-]?NMR)?|[HCFP](?:,[HC])?[ _-]?NMR|(?<=\d[ _-])[HC](?=$|[ _.])|NMR|FIDs?|spectr(?:um|a)|data|files?|"
     r"structures?|structural|mol|(?:proton|carbon|g?cosy|g?hsqc|g?hmbc|noesy|roesy|tocsy|dept)(?:ad)?_\d\d(?:\.fid)?|gCOSY|(?:DQF-?)?COSY|HSQC|HMQC|HMBC|NOESY|ROESY|TOCSY|DEPT(?:-?Q|-?\d+)?|APT|JMOD|proton|carbon|"
     r"\d+(?:\.\d+)? ?MHz|CDCl3|CD3OD|DMSO(?:-?d6)?|D2O|C6D6|C5D5N|acetone-?d6|MeOD|CD3CN)(?![A-Za-z0-9])", re.I)
-# Words in front of a compound name in captions and headings
-INTRODUCTION = re.compile(r"^.*(?:\b(?:of|for|with|from|to|compounds?|product|named|afforded|gave|yielded|give|provided?|and|the)\b|[:;.]) ", re.I | re.S)
+RANGE_OF_NAMES = re.compile(r"(?P<name>[A-Za-z][\w,'()\[\]-]*[a-z]{4,}) (?P<first>[A-Z])(?P<dash> ?- ?| and )(?P<last>[A-Z]) ?"
+                            r"\((?P<from>\d{1,2})(?: ?- ?| and |, ?)(?P<to>\d{1,2})\)")
+NAME_AND_NUMBER = re.compile(rf"(?P<name>(?:\([+±-]\)-|\([\dRSEZ,]+\)-)?[\w,'()\[\]αβγδ-]*[A-Za-z]{{4,}}(?: acid| (?:methyl|ethyl) ester)?(?: [A-Z]\d{{0,2}})?) \((?P<number>{NUMBER})\)")
 NOT_A_NAME = re.compile(r"\b(?:compounds?|spectr\w+|nmr|figures?|tables?|schemes?|mhz|data|hrms|hresi\w*|esi|general|procedures?|synthesis|analysis|structures?|"
                         r"using|were|was|is|are|expan\w+|key|correlations?|calcula\w+|experimental|section|equiv|mmol|yield|step|chem|et al|vol|"
-                        r"signals?|crystal\w*|observed|obtained|solution|mixture|ratio|isolated|page|same|above|below|in)\b", re.I)
+                        r"\w*(?:hsqc|hmbc|cosy|noesy|nmr)\w*|\w+(?:ylation|[sz]ation)|mitsunobu|(?:\w+ |\w-)?(?:phenol|aldehyde|ketone|alcohol|lactone|amide|amine|peptide)|"
+                        r"carbazole|indole|other|trans|cis|chiral|setup|instrument|synthetic|natural|our|used|paper|mnova|attr|conditions?|update|zip|revised|raw|not|hplc|supporting|quinone|isolation|isolated|hours?|wavelength|charge|mixture|derivatives?|analogu?e?s?|acids?|extracts?|fractions?|esters?|ethers?|atoms?|position|group|"
+                        r"bond|carbons?|protons?|methods?|hydrogens?|space|volume|intermediates?|known|respectively|signals?|crystal\w*|observed|obtained|solution|mixture|ratio|isolated|page|same|above|below|in)\b", re.I)
 HILL = re.compile(r"(?<![A-Za-z0-9])C(\d{1,3})H(\d{1,3})((?:(?:Br|Cl|Si|Se|Na|Li|Sn|Pd|Fe|Au|Pt|[NOSPFIBKHD])\d{0,3})*)(?![a-z0-9])")
 SPACED = re.compile(r"(?<![A-Za-z0-9])C ?\d{1,3} ?H ?\d{1,3}(?: ?(?:Br|Cl|Si|Se|Na|[NOSPFIBK]) ?\d{0,3})*(?![a-z0-9])")
 ATOM = re.compile(r"([A-Z][a-z]?)(\d*)")
@@ -132,7 +135,14 @@ def tidy_name(text: str) -> str:
     text = FILLER.sub("", text.strip(" _-.,;:")).strip(" _-.,;:")
     while text.startswith("(") and text.endswith(")") and text.count("(") == 1:
         text = text[1:-1].strip()
+    text = re.sub(r"(?<=[a-z]{4})_?([A-Z]\d?)$", r" \1", text)  # KagimminolA
     return text if re.search(r"[A-Za-z]{2}|[A-Za-z]\d", text) else ""
+
+
+def is_name(text: str) -> bool:
+    """Whether a text can be the name of a compound, and not a lab code or a remark."""
+    words = text.replace("_", " ")
+    return bool(re.search(r"[A-Za-z]{5}", words)) and not NOT_A_NAME.search(words) and not re.search(r"_si_\d|\d{5}", text)
 
 
 def with_name(label: Label, paths: list[str]) -> Label:
@@ -327,7 +337,7 @@ def name_starts(before: str) -> list[tuple[str, bool]]:
         text = join_lines(lines[n:])
         clear = not above or above[-1] in ".;:" or above.isdigit()
         found.setdefault(text, clear)
-        for m in re.finditer(r"(?:[.:;]|\b(?:of|for|compound|product|to|afforded|gave)) +(?=[^\s])", text):
+        for m in re.finditer(r"(?:[.:;]|\b(?:of|for|from|with|compound|product|to|afforded|gave)) +(?=[^\s])", text):
             found.setdefault(text[m.end():], True)
     return sorted(((t.strip(" .,:;"), clear) for t, clear in found.items() if len(t) > 3), key=lambda x: -len(x[0]))
 
@@ -395,13 +405,35 @@ def read_names(names: Iterable[str]) -> dict[str, dict[str, str]]:
     return answers
 
 
-def trivial_name(names: list[tuple[str, bool]]) -> str:
-    """The name in front of a number if it looks like one: sumatranin A from 'HMBC spectrum of sumatranin A'."""
-    for text, _ in reversed(names[-3:]):
-        name = INTRODUCTION.sub("", MEASUREMENT.sub(" ", text) + " ").strip(" .,:;")
-        if 4 < len(name) < 80 and len(name.split()) < 6 and re.search(r"[A-Za-z]{5}", name) and not NOT_A_NAME.search(name):
-            return name
-    return ""
+def numbered_names(text: str) -> dict[str, collections.Counter]:
+    """Number to the trivial names printed with it, as in 'denigrins D-G (1-4)', 'A and B (1 and 2)' and 'pestanoid A (1)'."""
+    text = re.sub(r"\s+", " ", text)
+    found: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
+    for m in RANGE_OF_NAMES.finditer(text):
+        letters = [chr(n) for n in range(ord(m["first"]), ord(m["last"]) + 1)]
+        numbers = range(int(m["from"]), int(m["to"]) + 1)
+        two = m["dash"].strip() != "-" and len(letters) != len(numbers)
+        if len(letters) == len(numbers) and not two:
+            for letter, number in zip(letters, numbers):
+                found[str(number)][f"{re.sub('s$', '', m['name'])} {letter}"] += 1
+    for m in NAME_AND_NUMBER.finditer(text):
+        name = re.sub(r"(?<=[a-rt])s(?= [A-Z]\d*$)", "", m["name"].strip(" ,;"))  # nodulisporenones A (2) and B (3)
+        if is_name(name):
+            found[number_key(m["number"])][name] += 1
+    return found
+
+
+def name_of(names: collections.Counter | None, least: int) -> str:
+    """The name that is given most often, if it is given often enough and no other name comes near."""
+    same = collections.Counter()
+    spelled = {}
+    for name, count in (names or {}).items():
+        same[norm(name)] += count
+        spelled.setdefault(norm(name), name)
+    top = same.most_common(2)
+    if not top or top[0][1] < least or len(top) > 1 and top[1][1] * 2 > top[0][1]:
+        return ""
+    return spelled[top[0][0]]
 
 
 @functools.lru_cache(maxsize=None)
@@ -493,13 +525,14 @@ def from_trivial_name(name: str, stated: list[str], look_up: Callable) -> tuple[
 
 
 def match_paper(doi: str, pdfs: list[Path], structure_files: list[Path], labels: Iterable[str],
-                look_up: Callable | None = look_up_name, folders: dict[str, list[str]] | None = None) -> dict[str, Match]:
+                look_up: Callable | None = look_up_name, folders: dict[str, list[str]] | None = None,
+                abstract: str = "") -> dict[str, Match]:
     """What the labels of one paper stand for.
 
     `structure_files` keep their folders in the path, because these often carry the number. The answer has an entry
     for each label with a structure or at least a name; `inchikey` is empty if no structure is certain. `folders`
-    maps labels to the paths of their spectra, which may add a name to a number: 'Compound 4 (denigrin G)/COSY'. Give
-    look_up=None to send no names to PubChem.
+    maps labels to the paths of their spectra, which may add a name to a number: 'Compound 4 (denigrin G)/COSY', and
+    `abstract` often names the main compounds: 'denigrins D-G (1-4)'. Give look_up=None to send no names to PubChem.
     """
     wanted = {text: with_name(read_label(text), (folders or {}).get(text, [])) for text in labels}
     distinct = list(dict.fromkeys(wanted.values()))
@@ -513,12 +546,14 @@ def match_paper(doi: str, pdfs: list[Path], structure_files: list[Path], labels:
     texts = [n for found in places.values() for m in found for n, _ in m.names]
     read = read_names([*texts, *(w.name for w in distinct if w.name)])
 
+    from_abstract = numbered_names(plain(abstract))
+    from_text = numbered_names(text)
+
     answer = {}
     for text_of_label, label in wanted.items():
         mine = places.get(label.number, [])
         near = [f for m in mine for f in m.formulas]
-        trivial = collections.Counter(filter(None, (trivial_name(m.names) for m in mine)))
-        name = label.name or (trivial.most_common(1)[0][0] if trivial else "")
+        name = (label.name if is_name(label.name) or label.name in read else "") or name_of(from_abstract.get(label.number), 1) or name_of(from_text.get(label.number), 2)
         match = Match(text_of_label, name)
         doubts = []
 
@@ -534,7 +569,8 @@ def match_paper(doi: str, pdfs: list[Path], structure_files: list[Path], labels:
             else:
                 match.name = name or systematic
         elif not doubt:
-            if not by_name and label.name in read and (not everywhere or fits(read[label.name]["formula"], near or everywhere)):
+            if not by_name and label.name in read and (fits(read[label.name]["formula"], near or everywhere)
+                                                       or not everywhere and re.search(r"\d", label.name)):
                 by_name, systematic, unsure = read[label.name], label.name, ""
             doubts.append(unsure)
             if by_name:

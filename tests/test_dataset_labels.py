@@ -41,7 +41,7 @@ def paper(tmp_path, monkeypatch):
     ("3aa", Label("3aa")), ("01", Label("1")), ("3aa-13C", Label("3aa")), ("11_13C", Label("11")), ("H,C-NMR-10", Label("10")),
     ("Compound 4 (denigrin G)", Label("4", "", "denigrin G")), ("NMR FID for compound 1", Label("1")),
     ("Violaceotide B (1)", Label("1", "", "Violaceotide B")), ("methyl ester (5）", Label("5", "", "methyl ester")),
-    ("kagimminol_A_1", Label("1", "", "kagimminol_A")), ("Compound3_LinadiacinA", Label("3", "", "LinadiacinA")),
+    ("kagimminol_A_1", Label("1", "", "kagimminol A")), ("Compound3_LinadiacinA", Label("3", "", "Linadiacin A")),
     ("Compound rac-1", Label("1", "rac-")), ("compound (±)-1", Label("1", "(±)-")), ("Raw data of graphiumin K", Label(name="graphiumin K")),
     ("(-)(7R,8R)-amovillosumin A 1a", Label("1a", "", "(-)(7R,8R)-amovillosumin A")),
     ("8-isopentyl-methoxychroman-2-one", Label(name="8-isopentyl-methoxychroman-2-one")), ("1-d-a", Label(code="1-d-a")),
@@ -117,3 +117,15 @@ def test_name_from_the_folders_of_the_spectra(paper):
 def test_ions_fit_their_compound():
     assert labels.fits("C19H16N2O4", ["C19H17N2O4"]) and labels.fits("C19H16N2O4", ["C19H16N2O4Na"])
     assert not labels.fits("C19H16N2O4", ["C19H18N2O4", "C20H16N2O4"])
+
+
+def test_names_in_an_abstract():
+    text = labels.plain("Denigrins D–G (1–4), pemuchiamides A and B (5 and 6), and pestanoid A (7), with four known compounds (8–11).")
+    names = {number: labels.name_of(found, 1) for number, found in labels.numbered_names(text).items()}
+    assert names == {"1": "Denigrin D", "2": "Denigrin E", "3": "Denigrin F", "4": "Denigrin G",
+                     "5": "pemuchiamide A", "6": "pemuchiamide B", "7": "pestanoid A"}
+
+
+def test_name_that_the_abstract_gives(paper):
+    found = paper("", ["2"], known={"Cinnamol B": ["OCC=Cc1ccccc1"]}, abstract="Cinnamols A–C (1–3) were isolated.")
+    assert found["2"].name.lower() == "cinnamol b"
