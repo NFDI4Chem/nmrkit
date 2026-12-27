@@ -256,7 +256,7 @@ class Bags(unittest.TestCase):
 
     def call(self, function, *args, broken=0):
         script, said = self.root / "reader.py", io.StringIO()
-        script.write_text(READER.replace("BROKEN", str(broken)))
+        script.write_text(READER.replace("BROKEN", str(broken)).replace("NOISY", "False"))
         with contextlib.redirect_stdout(said), mock.patch.dict(os.environ, {"NMR_CLI": f"{sys.executable} {script}"}):
             return function(*args), said.getvalue()
 

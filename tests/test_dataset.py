@@ -67,12 +67,15 @@ READER = """
 import base64, json, sys, uuid
 from pathlib import Path
 folder = Path(sys.argv[sys.argv.index("--dir-path") + 1])
-assert "--auto-detection" in sys.argv and "--capture-snapshot" in sys.argv
+picks = "--auto-detection" in sys.argv
+assert "--capture-snapshot" in sys.argv and (picks or NOISY)
+if NOISY and picks:
+    sys.exit(1)
 name = lambda p: p.relative_to(folder.parent).as_posix()
 one = [p for p in folder.rglob("procpar") if "HSQC" not in p.read_text()]  # like nmr-cli, no 2D Varian
 single = [p for p in folder.rglob("*") if p.suffix in {".jdx", ".jdf"} and "BLOCKS" not in p.read_text("latin-1")]
 found = sorted([*folder.rglob("acqus"), *single, *one], reverse=True)[BROKEN:]
-spectra = [{"id": str(uuid.uuid4()), "selector": {"files": [name(p)]}, "ranges": {"values": [{"from": 1, "to": 2}]}, "info": {
+spectra = [{"id": str(uuid.uuid4()), "selector": {"files": [name(p)]}, "ranges": {"values": [{"from": 1, "to": 2}] if picks else []}, "info": {
     "nucleus": "1H", "dimension": 1, "experiment": "1d", "name": "x" if p in single else name(p.parent)}} for p in found]
 print(json.dumps({"nmriumState": {"version": 1, "data": {"spectra": spectra,
     "sources": [{"id": str(uuid.uuid4()), "entries": [{"relativePath": name(p)} for p in folder.rglob("*") if p.is_file()]}],
@@ -452,16 +455,18 @@ class Case(unittest.TestCase):
         self.assertIn("bad axis", text)
         self.assertIn("0 of 1 spectra opened", text)
 
-    def bag(self, *args, broken=0):
+    def bag(self, *args, broken=0, noisy=False):
         """Run bag against a stand-in for nmr-cli that describes each experiment it finds."""
         script = self.src.parent / "reader.py"
-        script.write_text(READER.replace("BROKEN", str(broken)))
+        script.write_text(READER.replace("BROKEN", str(broken)).replace("NOISY", str(noisy)))
         with mock.patch.dict(os.environ, {"NMR_CLI": f"{sys.executable} {script}"}):
             return self.call("bag", *(args or ["--all"]))
 
     def bagged(self):
         self.experiment("2", data=b"\5\6\7\x08")
-        (self.src / "a.jdx").write_text(JDX.format(table="0 1 2 3"))
+        (self.src / ".a.jdx").write_text(JDX.format(table="0 1 2 3"))
+        (self.src / "1/Icon\r").write_bytes(b"")  # a manifest cannot name it
+        (self.src / "1/a\rb").write_bytes(b"")
         _, _, row, _ = self.add_and_run()
         (self.root / "standardised").mkdir()
         (self.root / bags.COLLECTIONS).write_text(json.dumps({"t": {"licence": "CC0-1.0", "publisher": "Unpublished", "authors": [
@@ -541,6 +546,12 @@ class Case(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("opened none of 3 experiments", text)
         self.assertEqual(self.call("validate", "--all")[0], 0)
+
+    def test_bag_without_peaks_if_picking_them_fails(self):
+        sid, payload, _ = self.bagged()
+        self.assertEqual(self.bag("--all", "--force", noisy=True)[0], 0)
+        spectra = json.loads((payload / f"nmrxiv-meta/{sid}.nmrium").read_text())["nmriumState"]["data"]["spectra"]
+        self.assertEqual([s["ranges"]["values"] for s in spectra], [[], [], []])
 
     def test_imaginary_part_alone_is_left_out(self):
         proc = self.src / "1/pdata/1"

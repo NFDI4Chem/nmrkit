@@ -76,6 +76,10 @@ VARIABLES = [
 FILES = re.compile(r"[/\\\x00-\x1f]")  # not in the name of a folder
 TAKEN = re.compile(r"\d+$|jcamp/|jeol/")  # where an experiment of the original went in the anonymised copy
 EXPERIMENT = re.compile(r"cosy|dept|hmbc|hmqc|hsqc|noesy|roesy|tocsy|inadequate|jres", re.I)
+# Spectra are processed, peaks picked and pictures taken as nmrXiv does it. In a few very noisy
+# spectra the picking or the phase correction takes hours or all memory; then it is left out.
+READ_OPTIONS = [("--auto-processing", "--capture-snapshot", "--auto-detection"),
+                ("--auto-processing", "--capture-snapshot"), ("--capture-snapshot",)]
 ONE_D = re.compile(r"noesy\w*pr|tnnoesy|presat", re.I)  # noesypr1d is a 1H spectrum without the water signal
 MAX_NAME = 120  # letters in the name of a folder
 
@@ -302,8 +306,11 @@ def seal(bag: Path) -> None:
 
 def read_bag(bag: Path, command: list[str]) -> tuple[dict, dict[str, dict]]:
     """The viewer file, and the info of the first spectrum of every experiment in it."""
-    output, problems = parse(bag / "data", command, full=True)
-    if not output:
+    for options in READ_OPTIONS:
+        output, problems = parse(bag / "data", command, options)
+        if output:
+            break
+    else:
         raise Blocked("; ".join(problems[:5]))
     nmrium = tidy_nmrium(output)
     seen: dict[str, dict] = {}
@@ -344,9 +351,10 @@ def build_bag(row: dict, home: Path, bag: Path, command: list[str], rules: dict,
         for number, (origin, base, files, info) in zip(numbers([f[0] for f in found]), found):
             name = f"{number}_{short_name(info)}"
             for f in files:
-                if is_tuning_curve(f.parent, rules) or f.name.endswith(".csv.tmp"):
+                if is_tuning_curve(f.parent, rules) or f.name.endswith(".csv.tmp") or f.name == "Icon\r":  # a folder icon of macOS
                     continue
-                target = payload / name / f.relative_to(base)
+                # NMRium does not see names that start with a dot
+                target = payload.joinpath(name, *[FILES.sub("-", part).lstrip(".") or "-" for part in f.relative_to(base).parts])
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(f, target)
             experiments.append((name, origin, info))

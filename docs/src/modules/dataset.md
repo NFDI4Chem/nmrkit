@@ -126,7 +126,8 @@ standardised/<id>/
   `original/compounds.csv`, where it was found by CAS number.
 - **Peaks** are picked by `nmr-cli` the way nmrXiv does it: `ranges` in 1D and `zones` in 2D
   spectra. They are automatic, not reviewed, and small signals can be missing. `logs` in the
-  `.nmrium` file names each spectrum they were picked for. Integrals come from the original files.
+  `.nmrium` file names each spectrum they were picked for. If picking
+  takes too long or fails, the bag has no peaks. Integrals come from the original files.
 - **Corrections** in `corrections.json` are applied. A corrected solvent is mentioned in the
   description.
 - **No bag** is made for samples that are `held` or `withheld`, or without a spectrum that opens.
