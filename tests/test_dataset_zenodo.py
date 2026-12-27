@@ -118,6 +118,15 @@ class Records(unittest.TestCase):
         found = {s.path: s for s in source.samples({"5/3a", "5/3b"})}
         self.assertEqual(self.fetch(source, found["5/3c"]), ["3c/1/acqus", "3c/1/fid"])
 
+    def test_part_of_a_large_archive(self):
+        """Only what is needed is downloaded, and it can be read."""
+        source = self.source({"skip/a.bin": "x" * 5000, **bruker("3a/1"), "film.mov": "y" * 5000, "x/3a.mol": "m" * 9, "z.bin": "z" * 5000})
+        with mock.patch.object(zenodo, "SMALL", 0), mock.patch.object(zenodo, "GAP", 100):
+            samples = list(source.samples())
+        [archive] = [p for p in (self.cache / "archives").rglob("*") if p.is_file()]
+        self.assertEqual([archive.read_bytes().count(c * 5000) for c in (b"x", b"y", b"z")], [0, 0, 0])
+        self.assertEqual(sorted(self.fetch(source, samples[0])), ["3a/1/acqus", "3a/1/fid", "x/3a.mol"])
+
     def test_all_known(self):
         """A record that is in the bucket already is not downloaded."""
         source = self.source(bruker("3a/1", "3b/1"))

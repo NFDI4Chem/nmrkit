@@ -43,12 +43,11 @@ TRIES = 6
 CHUNK = 1 << 20
 DOCUMENT = re.compile(r"support|compound|(?:^|[^a-z])e?si(?:[^a-z]|$)|structure|supplement", re.I)
 BLOCK = 4 << 20
-PART = 32 << 20
-CONNECTIONS = 12
+PART = 48 << 20
+CONNECTIONS = 24
 AHEAD = 20_000_000_000  # bytes of archives fetched before they are needed
-SMALL = 200_000_000  # archives up to this size are always downloaded
-TOO_LARGE = 8_000_000_000  # and larger ones than this never; their parts are read in place
-WORTH_IT = 0.4  # between the two, the part of the archive that has to be needed
+SMALL = 200_000_000  # archives up to this size are downloaded whole
+GAP = 4 << 20  # of larger ones only what is needed, and gaps up to this
 OPEN_LICENCES = {"cc-zero", "cc0-1.0", "cc-by-4.0", "cc-by-sa-4.0", "cc-by-nc-4.0", "mit-license", "mit"}
 SHARING = {"-nd": "no derivatives: internal use only", "-sa": "share alike: pass copies on only under the same licence",
            "-nc": "non-commercial use only"}
@@ -95,13 +94,20 @@ def fetch_part(url: str, target: Path, start: int, end: int) -> None:
     raise OSError(f"{target.name} did not arrive complete")
 
 
-def download(url: str, target: Path, size: int, checksum: str) -> Path:
-    """Fetch a file in parts, several at a time, and compare it with Zenodo's checksum."""
+def download(url: str, target: Path, size: int, checksum: str, ranges: list[tuple[int, int]] | None = None) -> Path:
+    """Fetch a file in parts, several at a time, and compare it with Zenodo's checksum.
+
+    With `ranges` only these bytes are fetched, and the rest of the file stays empty. There is nothing to compare
+    then, but zipfile checks each file it reads from an archive.
+    """
     target.parent.mkdir(parents=True, exist_ok=True)
     part = target.with_name(target.name + ".part")
     with open(part, "wb") as out:
         out.truncate(size)
-    list(_downloads.map(lambda start: fetch_part(url, part, start, min(size, start + PART)), range(0, size, PART)))
+    pieces = [(at, min(end, at + PART)) for start, end in ranges or [(0, size)] for at in range(start, end, PART)]
+    list(_downloads.map(lambda piece: fetch_part(url, part, *piece), pieces))
+    if ranges:
+        return part.replace(target)
     digest = hashlib.md5()
     with open(part, "rb") as f:
         while chunk := f.read(CHUNK):
@@ -112,8 +118,21 @@ def download(url: str, target: Path, size: int, checksum: str) -> Path:
     return part.replace(target)
 
 
+def ranges_of(z: zipfile.ZipFile, size: int, wanted: list[zipfile.ZipInfo]) -> list[tuple[int, int]]:
+    """Where in an archive some of its files are, with its list of contents. Short gaps are included."""
+    starts = sorted([i.header_offset for i in z.infolist()] + [z.start_dir])
+    after = dict(zip(starts, starts[1:]))
+    ranges: list[tuple[int, int]] = []
+    for start, end in sorted((i.header_offset, after[i.header_offset]) for i in wanted) + [(z.start_dir, size)]:
+        if ranges and start - ranges[-1][1] <= GAP:
+            ranges[-1] = ranges[-1][0], end
+        else:
+            ranges.append((start, end))
+    return ranges
+
+
 class RemoteFile(io.RawIOBase):
-    """A file on Zenodo that zipfile can read from without downloading it."""
+    """A file on Zenodo whose list of contents zipfile can read without downloading it."""
 
     def __init__(self, url: str, size: int) -> None:
         self.url, self.size, self.at = url, size, 0
@@ -178,7 +197,7 @@ class Zenodo(Source):
         return json.loads(path.read_text(encoding="utf-8"))
 
     def groups(self, rid: str, file: dict, known: set[str]) -> tuple[str, dict[str, Group]]:
-        """The samples in an archive. It is downloaded only if some are new and they are a good part of it."""
+        """The samples in an archive. It is downloaded only if some are new, and a large one only in part."""
         key = f"{rid}/{file['key']}"
         local = self.cache / "archives" / rid / hashlib.sha256(file["key"].encode()).hexdigest()[:16]
         url = file["links"]["self"]
@@ -196,18 +215,17 @@ class Zenodo(Source):
         if source is not local:
             parts = tuple({f"{e}/" for g in found.values() for e in g.experiments})
             single = {name for g in found.values() for name in (*g.experiments, *g.files)}
-            wanted = sum(i.compress_size for name, i in members.items() if name in single or name.startswith(parts))
-            if file["size"] < SMALL or wanted > file["size"] * WORTH_IT and file["size"] < TOO_LARGE:
-                z.close()
-                z = zipfile.ZipFile(download(url, local, file["size"], file["checksum"]))
+            wanted = [i for name, i in members.items() if name in single or name.startswith(parts) or wanted_document(name, i.file_size)]
+            ranges = None if file["size"] < SMALL else ranges_of(z, file["size"], wanted)
+            z.close()
+            z = zipfile.ZipFile(download(url, local, file["size"], file["checksum"], ranges))
         self.archives[key], self.locks[key] = z, threading.Lock()
         return key, found
 
     def close(self, key: str) -> None:
         z = self.archives.pop(key)
         z.close()
-        if z.filename:
-            Path(z.filename).unlink()
+        Path(z.filename).unlink()
 
     def read_record(self, rid: str, known: set[str]) -> list[Sample]:
         record, options = self.record(rid), self.records[rid]

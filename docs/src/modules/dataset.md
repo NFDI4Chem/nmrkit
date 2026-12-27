@@ -135,7 +135,7 @@ in `review`.
 somebody has to look at a record before it goes into `sources/zenodo.json`. The sample is read from the folder names;
 where that fails, the entry has regular expressions that say what to take (`include`, `exclude`) and what names the
 sample (`sample`). An archive is deleted from the cache when its last sample is done. Small records come
-first. Of very large archives, only the parts needed are read.
+first. Of large archives, only the parts needed are downloaded.
 
 What a compound number stands for comes from the record's structure files and documents (see `dataset labels`). Two
 more things can be put into the cache folder: the supporting information of a paper as `papers/<record>/*.pdf`, and
