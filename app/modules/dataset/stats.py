@@ -302,6 +302,17 @@ def add_new_samples(index: list[dict], compounds: list[dict], links: list[dict])
     return compounds, of_sample, len(new)
 
 
+def group_sources(groups: list[str], *tables: list[dict]) -> None:
+    """Count several small sources as one: "small=x,y" puts x and y under the name small."""
+    name_of = {source: name for name, _, members in (g.partition("=") for g in groups) for source in members.split(",")}
+    for table in tables:
+        for r in table:
+            if "sources" in r:  # a compound
+                r["sources"] = "; ".join(sorted({name_of.get(s, s) for s in r["sources"].split("; ")}))
+            else:
+                r["source"] = name_of.get(r["source"], r["source"])
+
+
 def few(count: int, largest: int) -> str:
     return str(count) if count < largest else f"{largest} or more"
 
@@ -442,6 +453,7 @@ def run(a, rules, s3=None) -> int:
     if not index or not compounds:
         raise UsageError(f"{a.bucket} needs original/index.csv and original/compounds.csv; run import and compounds first")
     spectra = load_spectra(s3, a.bucket, a.root, index)
+    group_sources(a.group, index, spectra, compounds)
     compounds, of_sample, new = add_new_samples(index, compounds, links)
     counted = [r for r in spectra if r["counted"]]
     figures = Figures()

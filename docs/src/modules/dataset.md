@@ -265,6 +265,7 @@ the bucket, and writes two files to `--root`:
 - JCAMP files count only in samples without raw data. `exports` says how many were left out, and how many of
   these have no raw spectrum of the same nuclei beside them.
 - `--licence` names the licence of a source whose samples state none.
+- `--group small=x,y` counts the sources `x` and `y` as one, called `small`, so that a compound in both counts once.
 
 ## Formulas for structure elucidation
 

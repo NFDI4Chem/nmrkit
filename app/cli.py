@@ -129,6 +129,7 @@ def add_dataset_commands(groups) -> None:
     figures.add_argument("--root", required=True, help="folder for spectra.csv and stats.json")
     figures.add_argument("--licence", nargs="+", default=[], metavar="SOURCE=LICENCE",
                          help="the licence of a source whose samples state none, for example my-collection=CC0-1.0")
+    figures.add_argument("--group", nargs="+", default=[], metavar="NAME=SOURCE,SOURCE", help="count several small sources as one")
     figures.set_defaults(func=stats.run, rules=RULES)
 
     known = commands.add_parser("formulas", help="list the molecular formulas of the samples that suit structure elucidation, by sample id",

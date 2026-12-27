@@ -499,9 +499,9 @@ class Statistics(unittest.TestCase):
             "anonymised/N2/1/acqus": b"##$NUC1= <1H>\n##$PULPROG= <zg30>\n##$SOLVENT= <DMSO>\n##$BF1= 400.1\n##$TE= 298.1\n##$NS= 16\n",
             "anonymised/N2/1/fid": b"1", "anonymised/N2/jcamp/1.jdx": spectrum.encode(), "anonymised/N3/jcamp/1.jdx": spectrum.encode()})
         with tempfile.TemporaryDirectory() as root:
-            def run():
+            def run(group=()):
                 with contextlib.redirect_stdout(io.StringIO()):
-                    self.assertEqual(stats.run(argparse.Namespace(bucket="b", root=root, licence=["y=CC0-1.0"]), {}, s3), 0)
+                    self.assertEqual(stats.run(argparse.Namespace(bucket="b", root=root, licence=["y=CC0-1.0"], group=group), {}, s3), 0)
                 rows = json.loads((Path(root) / "stats.json").read_text(encoding="utf-8"))["rows"]
                 return {(r["chart"], r["source"], r["label"]): r["count"] for r in rows}
 
@@ -510,6 +510,9 @@ class Statistics(unittest.TestCase):
             # the second run remembers the spectra, and reads none of them again
             with mock.patch.object(stats, "bruker_facts", side_effect=AssertionError), mock.patch.object(stats, "jcamp_facts", side_effect=AssertionError):
                 self.assertEqual(run(), counts)
+            grouped = run(["both=x,y"])
+            self.assertEqual([grouped["totals", "both", x] for x in ("compounds", "samples", "spectra")], [1, 3, 2])
+            self.assertEqual((grouped["totals", "all", "compounds"], grouped["sources_per_compound", "all", "2"]), (2, 1))
             self.assertEqual(s3.objects("b"), before)
         # the JCAMP file beside raw data is not a second spectrum
         self.assertEqual([counts["totals", s, "spectra"] for s in ("all", "x", "y")], [2, 1, 1])
