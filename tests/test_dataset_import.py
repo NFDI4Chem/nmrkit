@@ -329,6 +329,9 @@ class Bags(unittest.TestCase):
         row = read_table(s3, "b", "standardised/index.csv")[0][0]
         self.assertEqual((row["not_in_viewer"], row["pulse_programs"] != ""), ("2_hsqc", True))
         self.assertIn("1 already up to date", build()[1])
+        merge_table(s3, "b", "standardised/index.csv", [{**row, "pulse_programs": ""}], {sid}, list(row))
+        self.assertIn("1 already up to date", build()[1])  # but the row gets what the clean copy says
+        self.assertEqual(read_table(s3, "b", "standardised/index.csv")[0], [row])
         there["standardised/collections.json"] = b"{}"
         self.assertIn("1 built", build()[1])
 

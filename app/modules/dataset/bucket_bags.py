@@ -13,6 +13,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+from app.modules.dataset.anonymise import PUBLIC_COLUMNS
 from app.modules.dataset.bags import (
     BAG_COLUMNS,
     BAG_VERSION,
@@ -113,6 +114,13 @@ def bag_bucket(a, rules, s3=None) -> int:
             merge_table(s3, a.bucket, BAGS, finished, {r["id"] for r in finished}, BAG_COLUMNS)
             print(f"{len(finished)} rows written to {BAGS}", flush=True)
             finished.clear()
+
+    for sid in {r["id"] for r in chosen} & old.keys() & public.keys():
+        # what the clean copy says can change without the bag, for example when it is released
+        said = {k: public[sid].get(k) or "" for k in PUBLIC_COLUMNS if k != "sharing"}
+        if any(value != (old[sid].get(k) or "") for k, value in said.items()):
+            finished.append({**old[sid], **said})
+    merge()
 
     check_viewer()
     with (Readers(reader_command()) as readers, ThreadPoolExecutor(max(WORKERS, 6 * a.jobs)) as transfers,
