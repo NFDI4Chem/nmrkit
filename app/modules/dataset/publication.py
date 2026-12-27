@@ -22,7 +22,12 @@ LICENCES = {
     "CC-BY-NC-4.0": ("Creative Commons Attribution Non Commercial 4.0 International (CC BY-NC 4.0)",
                      "https://creativecommons.org/licenses/by-nc/4.0/legalcode"),
 }
-SPDX = {"Creative Commons Attribution-NonCommercial 4.0 International License": "CC-BY-NC-4.0"}
+SPDX = {"Creative Commons Attribution-NonCommercial 4.0 International License": "CC-BY-NC-4.0", "CC BY-NC 4.0": "CC-BY-NC-4.0", "CC BY 4.0": "CC-BY-4.0",
+        "CC BY-SA 4.0": "CC-BY-SA-4.0", "CC0": "CC0-1.0"}
+ACS = {"@type": "Organization", "name": "ACS Publications (Figshare)", "url": "https://acs.figshare.com"}
+# 'names; title, J. Nat. Prod. 2024, 10.1021/acs.jnatprod.4c00114.s002', as sources/acs.py writes it
+ACS_CREDIT = re.compile(r"(?P<people>.*); (?P<title>[^;]*), (?:J\. Org\. Chem\.|Org\. Lett\.|J\. Nat\. Prod\.) (?P<year>\d{4}), (?P<items>10\.1021/[^;]+)")
+FAMILY = re.compile(r"(?P<given>.+?) (?P<family>(?:(?:vander|van|von|der|den|de|la|del|da|dos|di|le|el|ter|ten) )*\S+(?: (?:Jr\.?|Sr\.?|I{2,3}))?)", re.I)
 NPMRD = {"@type": "Organization", "name": "NP-MRD", "url": "https://np-mrd.org"}
 NPMRD_PAPER = {"title": "NP-MRD: the Natural Products Magnetic Resonance Database", "doi": "10.1093/nar/gkab1052"}
 
@@ -95,6 +100,20 @@ def from_chemotion(row: dict, metadata: dict) -> dict:
     }
 
 
+def from_acs(row: dict) -> dict:
+    """The supporting information of an ACS article on Figshare: its authors, the article, and the DOI of the data."""
+    study = {"url": f"https://doi.org/{row['doi']}", "publisher": ACS}
+    if not (m := ACS_CREDIT.fullmatch(" ".join(row["credit"].split()))):
+        return study
+    data = m["items"].split(", ")
+    names = m["people"].split("; ")
+    split = [(n, FAMILY.fullmatch(n)) for n in names if n]
+    return study | {
+        # a sample may come from any of several items, so one DOI is given only if there is one
+        "doi": data[0] if len(data) == 1 else "", "authors": [person(f["given"], f["family"]) if f else person(family=n) for n, f in split],
+        "description": f"Raw NMR data published with the article: {m['title']}", "citations": [{"title": m["title"], "doi": row["doi"]}]}
+
+
 def study_of(row: dict, files: Path, collection: dict | None = None) -> dict:
     """The facts about a sample. `collection` holds what a person stated for a whole source."""
     study = {"id": row["id"], "name": row["original_name"], "licence": SPDX.get(row["licence"], row["licence"]), "molecules": molecules(row)}
@@ -102,6 +121,8 @@ def study_of(row: dict, files: Path, collection: dict | None = None) -> dict:
         study |= from_chemotion(row, json.loads(read_text(files / CHEMOTION)))
     elif row["source"] == "npmrd":
         study |= {"url": row["source_path"].split("#")[0], "publisher": NPMRD, "citations": [NPMRD_PAPER]}
+    elif row["source"].startswith("acs-"):
+        study |= from_acs(row)
     if collection:
         study["licence"] = collection.get("licence") or study["licence"]
         study["authors"] = [person(**a) for a in collection.get("authors", [])]

@@ -592,6 +592,16 @@ class Case(unittest.TestCase):
         entry = bags.dataset_entry(study, "1_1h", "data/CRR-1/x.zip: 1", {"nucleus": "1H", "experiment": "1d"})
         self.assertEqual(entry["@id"], "10.1234/a")
 
+    def test_published_facts_of_an_acs_article(self):
+        row = {"id": "N", "source": "acs-jnatprod", "original_name": "4", "licence": "CC BY-NC 4.0", "doi": "10.1021/acs.x", "smiles": "C",
+               "credit": "Ada\nB. Example; Yi-Ming van der Berg; Total, New Synthesis, J. Nat. Prod. 2024, 10.1021/acs.x.s002"}
+        study = publication.study_of(row, Path("."))
+        self.assertEqual([(a["given"], a["family"]) for a in study["authors"]], [("Ada B.", "Example"), ("Yi-Ming", "van der Berg")])
+        self.assertEqual((study["doi"], study["licence"]), ("10.1021/acs.x.s002", "CC-BY-NC-4.0"))
+        self.assertEqual(study["citations"], [{"title": "Total, New Synthesis", "doi": "10.1021/acs.x"}])
+        row["credit"] += ", 10.1021/acs.x.s003"  # nothing says which of the two holds this sample
+        self.assertNotIn("doi", publication.study_of(row, Path(".")))
+
     def test_techniques(self):
         def technique(**info):
             return bags.dataset_entry({"name": "N"}, "1", "1", info)["measurementTechnique"]
