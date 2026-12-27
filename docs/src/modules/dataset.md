@@ -72,6 +72,10 @@ rebuild never loses a correction, and a changed entry rebuilds its sample.
 `original/<id>/` itself is never changed. The file names compounds, so keep it with the
 data and out of the repository.
 
+`solvent` is written into the Bruker, JEOL and JCAMP files of the clean copy. Varian files
+keep their own label. When only some spectra carry a wrong label, name them:
+`"solvents": {"2": "DMSO-d6", "jeol/1.jdf": "CDCl3"}`.
+
 ```json
 {
   "samples": {
@@ -246,6 +250,10 @@ tables from the index in the bucket. Run it again after every import.
 
 - A compound is one full InChIKey, so stereoisomers are separate compounds. `same_skeleton` lists
   the compounds that share the first block of the key.
+- InChI cannot state every kind of stereochemistry, and some sources leave it out. Where the names of
+  samples with one InChIKey state different stereoisomers, such as (Rp), (Sp) and rac, each is a compound
+  of its own. The column `stereo` tells them apart, and samples that do not say stay in a compound
+  without it. So `inchikey` alone is not unique; use `compound_id`.
 - Non-standard InChIKeys are converted to standard ones, which needs RDKit.
 - A sample with several compounds is listed under each of them. `compounds_in_sample` says how many.
 - A sample without a structure joins the compound with its CAS number. If there is none, the CAS
@@ -256,6 +264,11 @@ tables from the index in the bucket. Run it again after every import.
 - Ethane and propane are ignored: nmrXiv samples of extracts and unknown fractions carry them as
   placeholders. The list is `PLACEHOLDERS` in `compounds.py`.
 - Samples without any of this are in `compound-samples.csv` without a compound id.
+
+`review` says where a source's SMILES, InChI and InChIKey do not describe the same structure, for example
+because one is the mirror image of the other. Both stay as the source gives them. If several samples
+give different SMILES, one that fits the InChIKey is shown. This check needs RDKit.
+It also says where stereochemistry comes only from a sample name, or where names and structure disagree.
 
 Compound ids are random and stay the same between runs, so keep `compounds.csv`. They are not
 written to `anonymised/` or `standardised/`.
