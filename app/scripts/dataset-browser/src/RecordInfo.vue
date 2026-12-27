@@ -30,12 +30,6 @@
             <p v-else class="mt-1 text-gray-500">Not recorded</p>
         </div>
 
-        <LicenseInfo v-if="metadata.license || metadata.licenseName" :name="metadata.licenseName" :url="webLink(metadata.license)" />
-        <div v-else>
-            <h4 class="font-bold">License</h4>
-            <p class="mt-1 text-gray-500">Not recorded</p>
-        </div>
-
         <template v-if="showNames">
             <div v-if="doi || webLink(metadata.url)">
                 <h4 class="font-bold">Published record</h4>
@@ -72,7 +66,6 @@
 <script setup>
 import { computed } from 'vue';
 import CitationCard from '@viewer/components/CitationCard.vue';
-import LicenseInfo from '@viewer/components/LicenseInfo.vue';
 import { formatFormula } from '@viewer/bag/chem.js';
 import { normalizeDoi } from '@viewer/bag/citation.js';
 import { webLink } from './bag.js';

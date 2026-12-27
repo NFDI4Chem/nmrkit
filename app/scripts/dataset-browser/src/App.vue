@@ -18,25 +18,27 @@
         </p>
 
         <div class="grid min-h-0 flex-1 lg:grid-cols-[19rem_minmax(0,1fr)]">
-            <SampleList
+            <CompoundList
                 class="max-h-80 border-b border-gray-200 lg:max-h-none lg:border-b-0 lg:border-r"
                 :samples="samples"
                 :groups="groups"
                 :answers="shownAnswers"
-                :selected="selected"
+                :selected="group?.id"
                 :loading="loading"
                 @select="select"
             />
             <main class="min-w-0 lg:overflow-y-auto">
-                <SamplePage
-                    v-if="sample"
-                    :key="sample.id"
-                    :sample="sample"
-                    :compound="shownAnswers?.samples[sample.id] ?? null"
+                <CompoundPage
+                    v-if="group"
+                    :key="group.id"
+                    :group="group"
+                    :groups="groups"
+                    :first="selected"
+                    :answers="shownAnswers"
                     :show-names="showNames"
-                    :relatives="relatives"
+                    :may-leave="mayLeave"
                     @dirty="dirty = $event"
-                    @saved="sample.described = true"
+                    @saved="markDescribed"
                 />
                 <p v-else-if="!loading && !error" class="p-10 text-center text-sm text-gray-500">
                     {{ emptyText }}
@@ -49,8 +51,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import AppLogo from '@viewer/components/AppLogo.vue';
-import SampleList from './SampleList.vue';
-import SamplePage from './SamplePage.vue';
+import CompoundList from './CompoundList.vue';
+import CompoundPage from './CompoundPage.vue';
 import { loadAnswers, loadGroups, loadSamples } from './api.js';
 import { groupByCompound } from './filters.js';
 
@@ -63,25 +65,18 @@ const dirty = ref(false);
 const loading = ref(true);
 const error = ref(null);
 
-const sample = computed(() => samples.value.find((s) => s.id === selected.value));
 const shownAnswers = computed(() => (showNames.value ? answers.value : null));
 const groups = computed(() => groupByCompound(links.value, samples.value));
-/** The other samples of each compound in the open sample. */
-const relatives = computed(() =>
-    groups.value
-        .filter((group) => group.id && group.samples.some((s) => s.id === selected.value))
-        .map((group) => ({
-            id: group.id,
-            name: shownAnswers.value?.compounds[group.id]?.name || group.id,
-            samples: group.samples.filter((s) => s.id !== selected.value),
-        })),
+/** The address names a compound, or one of its samples. */
+const group = computed(
+    () => groups.value.find((g) => g.id === selected.value) ?? groups.value.find((g) => g.samples.some((s) => s.id === selected.value)),
 );
 const emptyText = computed(() => {
     if (!samples.value.length) {
         return 'There are no standardised samples yet. Build them first, then reload this page.';
     }
 
-    return selected.value ? `There is no sample ${selected.value}.` : 'Choose a sample to see its spectra.';
+    return selected.value ? `There is no compound or sample ${selected.value}.` : 'Choose a compound to see its spectra.';
 });
 
 const idInAddress = () => decodeURIComponent(window.location.hash.slice(1)) || null;
@@ -136,6 +131,10 @@ async function loadNames() {
     } catch (e) {
         error.value = e.message;
     }
+}
+
+function markDescribed(id) {
+    samples.value = samples.value.map((s) => (s.id === id ? { ...s, described: true } : s));
 }
 
 function onUnload(event) {

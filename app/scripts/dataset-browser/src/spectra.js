@@ -1,0 +1,125 @@
+/** Opens the samples of a compound and brings their spectra together for NMRium. */
+import { markRaw } from 'vue';
+import { loadBagMetadata } from '@viewer/bag/metadata.js';
+import { prepareLocalNmriumFiles } from '@viewer/nmrium/loadLocal.js';
+import { loadFile, loadFiles } from './api.js';
+import { experimentsOf, onlyExperiment, onlyStored, remoteBag, webLink, withoutPictures, withoutRaw } from './bag.js';
+import { processAsStored } from './processing.js';
+
+const AT_ONCE = 5; // requests or spectra in progress together
+const BUDGET = 300e6; // bytes of spectra that open without asking
+const COLORS = ['#c10020', '#0b5fa5', '#2e7d32', '#e07000', '#6a3d9a', '#00838f', '#ad1457', '#5d4037', '#558b2f', '#283593'];
+
+/** Run `work` for every item, a few at a time. */
+export async function eachOf(items, work) {
+    let next = 0;
+    await Promise.all(
+        Array.from({ length: Math.min(AT_ONCE, items.length) }, async () => {
+            while (next < items.length) {
+                const index = next;
+                next += 1;
+                await work(items[index], index);
+            }
+        }),
+    );
+}
+
+export const sizeOf = (thing) => (thing.files ?? thing).entries.reduce((sum, entry) => sum + entry.size, 0);
+
+/** A sample with its bag and spectra. One that cannot be read must not stop the others. */
+export async function openSample(row) {
+    const { id } = row;
+    try {
+        const bag = remoteBag(id, await loadFiles(id), (path) => loadFile(id, path));
+        const metadata = await loadBagMetadata(withoutPictures(bag));
+        const spectra = experimentsOf(bag, metadata.datasets, row.not_in_viewer, row.doubtful_phase).map((experiment) => ({
+            ...experiment,
+            sample: id,
+            files: onlyExperiment(bag, experiment.path),
+            nmrium: metadata.nmriumParsed,
+        }));
+
+        return { id, row, bag, metadata, spectra };
+    } catch (e) {
+        return { id, row, bag: null, metadata: null, spectra: [], error: e.message };
+    }
+}
+
+/** 1D before 2D, and 1H before 13C before the rest, so that NMRium starts with the 1H spectra. */
+export function inOrder(spectra) {
+    const rank = ({ nuclei }) => (nuclei.includes('-') ? 3 : ['1H', '13C'].indexOf(nuclei) + 1 || 2.5);
+
+    return [...spectra].sort((a, b) => rank(a) - rank(b));
+}
+
+/** Split into what opens at once and what is too much. The first spectrum always opens. */
+export function withinBudget(spectra, budget = BUDGET) {
+    let used = 0;
+    const now = [];
+    const later = [];
+    for (const spectrum of spectra) {
+        const size = sizeOf(withoutRaw(spectrum.files));
+        if (now.length && used + size > budget) {
+            later.push(spectrum);
+        } else {
+            used += size;
+            now.push(spectrum);
+        }
+    }
+
+    return [now, later];
+}
+
+export async function loadSpectrum({ files, nmrium, path, sample, title, place }, withRaw = false) {
+    const result = await prepareLocalNmriumFiles(withRaw ? files : withoutRaw(files), onlyStored(nmrium, path));
+    processAsStored(result.state, nmrium, path);
+    for (const spectrum of result.state?.data?.spectra ?? []) {
+        const name = `${sample} ${title} ${place}`;
+        spectrum.info = { ...spectrum.info, name };
+        spectrum.originalInfo &&= { ...spectrum.originalInfo, name }; // NMRium starts from this one
+    }
+
+    return result;
+}
+
+/**
+ * One NMRium state with the spectra of several results.
+ *
+ * @param {Array<object>} results from prepareLocalNmriumFiles, each with a state
+ */
+export function combine(results) {
+    if (!results.length) {
+        return null;
+    }
+    const [first] = results;
+    const spectra = results.flatMap((r) => r.state.data.spectra);
+    const used = new Map(); // spectra with the same axes lie on top of each other, so number the colours by axes
+    const coloured = spectra.map((spectrum) => {
+        if (spectrum.info.dimension === 2) {
+            return spectrum;
+        }
+        const index = used.get(spectrum.info.nucleus) ?? 0;
+        used.set(spectrum.info.nucleus, index + 1);
+
+        return { ...spectrum, display: { ...spectrum.display, color: COLORS[index % COLORS.length] } };
+    });
+
+    return markRaw({ ...first, state: markRaw({ ...first.state, data: { ...first.state.data, spectra: coloured }, view: { spectra: { activeTab: first.state.data.spectra[0].info.nucleus } } }) });
+}
+
+/** The licences of the samples, each with the samples it covers. */
+export function licencesOf(samples) {
+    const found = new Map();
+    for (const { id, row, metadata } of samples) {
+        const url = webLink(metadata?.license);
+        const name = metadata?.licenseName || metadata?.license || 'Not recorded';
+        const sharing = row?.sharing || '';
+        const key = [name, url, sharing].join('|');
+        if (!found.has(key)) {
+            found.set(key, { name, url, sharing, samples: [] });
+        }
+        found.get(key).samples.push(id);
+    }
+
+    return [...found.values()];
+}

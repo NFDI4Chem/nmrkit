@@ -9,3 +9,11 @@
 .label {
     @apply block text-xs font-semibold text-gray-600;
 }
+
+.chip {
+    @apply rounded-md border border-gray-300 bg-white px-2 py-1 text-sm text-gray-800 hover:border-teal-600;
+}
+
+.chip-on {
+    @apply border-teal-600 bg-teal-600 text-white;
+}

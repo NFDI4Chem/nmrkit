@@ -51,64 +51,56 @@ function matcher(filter) {
 }
 
 /**
- * @param {Array<object>} samples rows of standardised/index.csv
- * @param {object} filter
- * @param {object|null} answers null while compound names are hidden
- * @param {Set<string>|null} found ids of the samples that a structure search found
- */
-export function filterSamples(samples, filter, answers, found = null) {
-    const matches = matcher(filter);
-
-    return samples.filter((sample) => (!found || found.has(sample.id)) && matches(sample, answers?.samples[sample.id]));
-}
-
-/**
- * Compounds with their samples. Samples without a known compound share the id ''.
+ * Compounds with their samples. A sample without a known compound stands alone, marked `unknown`.
  *
  * @param {Array<{ compound: string, sample: string, collection: string }>} links
- * @param {Array<object>} samples
- * @returns {Array<{ id: string, samples: Array<object> }>} a sample without a standardised copy
- *   is marked `missing`
+ * @param {Array<object>} samples rows of standardised/index.csv
+ * @returns {Array<{ id: string, unknown: boolean, samples: Array<object> }>} a sample without a
+ *   standardised copy is marked `missing`
  */
 export function groupByCompound(links, samples) {
     const known = new Map(samples.map((s) => [s.id, s]));
+    const linked = new Set(links.map((l) => l.sample));
+    const rest = samples.filter((s) => !linked.has(s.id)).map((s) => ({ compound: '', sample: s.id }));
     const groups = new Map();
-    for (const { compound, sample, collection } of links) {
-        if (!groups.has(compound)) {
-            groups.set(compound, []);
+    for (const { compound, sample, collection } of [...links, ...rest]) {
+        const id = compound || sample;
+        if (!groups.has(id)) {
+            groups.set(id, { id, unknown: !compound, samples: [] });
         }
-        groups.get(compound).push(known.get(sample) ?? { id: sample, collection, missing: true });
+        groups.get(id).samples.push(known.get(sample) ?? { id: sample, collection, missing: true });
     }
 
-    return [...groups].map(([id, members]) => ({ id, samples: members }));
+    return [...groups.values()];
 }
 
 /**
- * The compounds that have a matching sample, with only those samples. Most samples first, then by
- * name, or by id while names are hidden; samples without a known compound come last.
+ * The compounds that have a matching sample. Most samples first, then by name, or by id while
+ * names are hidden; samples without a known compound come last.
  *
  * @param {Array<object>} groups from groupByCompound
  * @param {object} filter also `several`: '', 'samples' or 'collections'
- * @param {object|null} answers
+ * @param {object|null} answers null while compound names are hidden
  * @param {Map<string, number>|null} found compounds that a structure search found, with their
  *   place in the result, which then is the order of the list
  */
 export function filterGroups(groups, filter, answers, found = null) {
     const matches = matcher(filter);
     const several = {
-        samples: (group) => group.id && group.samples.length > 1,
-        collections: (group) => group.id && new Set(group.samples.map((s) => s.collection)).size > 1,
+        samples: (group) => group.samples.length > 1,
+        collections: (group) => new Set(group.samples.map((s) => s.collection)).size > 1,
     }[filter.several];
     const name = (group) => answers?.compounds[group.id]?.name || group.id;
+    const label = (group) => (group.unknown ? answers?.samples[group.id] : answers?.compounds[group.id]);
 
     return groups
         .filter((group) => (!found || found.has(group.id)) && (!several || several(group)))
-        .map((group) => {
-            const compound = answers?.compounds[group.id];
-
-            // Without a known compound, the label of the sample is all there is.
-            return { ...group, samples: group.samples.filter((s) => matches(s, { id: group.id }, group.id ? compound : answers?.samples[s.id])) };
-        })
-        .filter((group) => group.samples.length)
-        .sort((a, b) => !a.id - !b.id || (found ? found.get(a.id) - found.get(b.id) : 0) || b.samples.length - a.samples.length || name(a).localeCompare(name(b)));
+        .filter((group) => group.samples.some((s) => matches(s, { id: group.id }, label(group))))
+        .sort(
+            (a, b) =>
+                a.unknown - b.unknown ||
+                (found ? found.get(a.id) - found.get(b.id) : 0) ||
+                b.samples.length - a.samples.length ||
+                name(a).localeCompare(name(b)),
+        );
 }
