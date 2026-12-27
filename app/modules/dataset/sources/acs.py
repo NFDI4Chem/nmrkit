@@ -35,6 +35,7 @@ from pathlib import Path
 from app.modules.dataset.common import UsageError
 from app.modules.dataset.labels import STRUCTURE_FILES, match_paper
 from app.modules.dataset.sources import Sample, Source
+from app.modules.dataset.sources.jnatprod import group_natural
 from app.modules.dataset.sources.sifolders import LABEL, Place, group, readable, roots_of
 
 API = "https://api.figshare.com/v2/"
@@ -173,7 +174,9 @@ class Paper:
                     if name.lower().endswith(ARCHIVES):
                         self.unread.append(name)
                     # two published zips often have the same folders, but other files
-                    key = name if name not in self.members else f"{Path(outer).stem}-{n}/{name}"
+                    key = name if name not in self.members else f"{Path(outer).stem}/{name}"
+                    if key in self.members:  # twice in the same zip
+                        key = f"{Path(outer).stem}-{n}/{name}"
                     self.members[key], self.outer[key] = (zip_path, info.filename), outer
         except (zipfile.BadZipFile, RuntimeError, NotImplementedError, zlib.error, EOFError) as e:
             self.unread.append(f"{shown or outer} ({type(e).__name__})")
@@ -214,11 +217,11 @@ def take_structures(z: zipfile.ZipFile, folder: Path, shown: str = "") -> list[P
     return found
 
 
-def match_in(folder: Path, doi: str, pdfs: list[Path], structures: list[Path], labels: list[str], folders: dict) -> dict:
+def match_in(folder: Path, doi: str, pdfs: list[Path], structures: list[Path], labels: list[str], folders: dict, abstract: str) -> dict:
     """match_paper, called from the folder with the structure files, because it reads every folder in their paths."""
     os.chdir(folder)
     try:
-        return match_paper(doi, pdfs, structures, labels, folders=folders)
+        return match_paper(doi, pdfs, structures, labels, folders=folders, abstract=abstract)
     finally:
         os.chdir("/")
 
@@ -331,7 +334,7 @@ class Acs(Source):
             for n, file in enumerate(useful):
                 (folder / str(n)).mkdir()
                 paper.open(download(file, folder / str(n) / "data.zip"), re.sub(r"[^\w.-]", "_", file["name"]))
-            groups = group(list(paper.members))
+            groups = self.groups(paper.outer)
             samples = self.describe(doi, items, version, paper, groups)
         except BaseException:
             shutil.rmtree(folder, ignore_errors=True)
@@ -344,6 +347,10 @@ class Acs(Source):
         if not paper.waiting:
             shutil.rmtree(folder)
         return samples
+
+    def groups(self, zip_of: dict[str, str]) -> dict[Place, list[str]]:
+        """The files of every sample. `zip_of` maps each path to the published zip it is in."""
+        return group(list(zip_of))
 
     def describe(self, doi: str, items: list[dict], version: str, paper: Paper, groups: dict[Place, list[str]]) -> list[Sample]:
         people = "; ".join(dict.fromkeys(a["full_name"] for i in items for a in i["authors"]))
@@ -367,19 +374,21 @@ class Acs(Source):
             with tempfile.TemporaryDirectory(dir=self.work.name) as work:
                 folder = Path(work) / "structures"
                 folder.mkdir()
-                structures, names = [], []
+                structures, zip_of = [], {}
                 for file in (f for i in found for f in self.item(i)["files"] if is_zip(f)):
                     inside = self.noted("contents", f"{file['id']}-{file['computed_md5']}", lambda f=file: names_in(f))
-                    names += inside
+                    zip_of |= {(n if n not in zip_of else f"{Path(file['name']).stem}/{n}"): file["name"] for n in inside}
                     if any(Path(n).suffix.lower() in STRUCTURE_FILES for n in inside):
                         with zipfile.ZipFile(io.BufferedReader(WebFile(file["download_url"], file["size"]), READ_AHEAD)) as z:
                             structures += take_structures(z, folder)
                 pdfs = [download(f, Path(work) / f"{f['id']}.pdf") for i in self.search(f":resource_doi: {doi}")
                         for f in self.item(i)["files"] if f["name"].lower().endswith(".pdf")]
                 folders: dict[str, list[str]] = {}
-                for place, files in group(names).items():
+                for place, files in self.groups(zip_of).items():
                     folders.setdefault(place.label or place.key, []).extend(roots_of(files))
-                answer = self.readers.submit(match_in, folder, doi, pdfs, structures, labels, folders).result()
+                about = self.item(found[0])
+                abstract = f"{plain(about['title'])}. {plain(about.get('description') or '')}"
+                answer = self.readers.submit(match_in, folder, doi, pdfs, structures, labels, folders, abstract).result()
             return {label: {k: v or "" for k, v in dataclasses.asdict(m).items()} for label, m in answer.items()}
 
         key = f"{doi}-{hashlib.md5(chr(10).join(sorted(labels)).encode()).hexdigest()[:8]}"
@@ -411,3 +420,6 @@ class OrgLett(Acs):
 
 class JNatProd(Acs):
     name, group_id, journal = "acs-jnatprod", 2547, "J. Nat. Prod."
+
+    def groups(self, zip_of: dict[str, str]) -> dict[Place, list[str]]:
+        return group_natural(list(zip_of), zip_of.__getitem__)
