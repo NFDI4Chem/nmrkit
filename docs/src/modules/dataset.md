@@ -289,7 +289,8 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   is not sent anywhere, and predictions are never saved. The page also draws ¹H and ¹³C spectra from the
   shifts. Line width (1 Hz) and couplings (7 Hz, 8 Hz in aromatic rings, 12 Hz across a double bond) are assumed.
 - **Statistics** at the top links to the page given with `--statistics-url` or the variable
-  `DATASET_STATISTICS_URL`, and **Diversity** opens `hose/report.html` of the dataset.
+  `DATASET_STATISTICS_URL`, and **Diversity** opens `hose/diversity.html` of the
+  dataset, or `hose/report.html` if there is none.
   Without them the links are not shown.
 - **Structure**, below the search, takes a drawing, a SMILES or a SMARTS and finds compounds that contain
   it, are similar to it, are exactly it, or are a stereoisomer of it. The index is built in

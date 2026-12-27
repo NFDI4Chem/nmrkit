@@ -54,7 +54,10 @@ CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob
 # A stored page must not be able to use this server.
 REPORT_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
 EMPTY = b"{}"
-DIVERSITY = "hose/report.html"  # written by hose build
+# The interactive page has its own scripts. They run without an origin, so they cannot reach this server either.
+INTERACTIVE = "hose/diversity.html"
+INTERACTIVE_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:"
+DIVERSITY = "hose/report.html"  # written by hose build, shown if there is no interactive page
 SHIFTS = "hose/shifts.csv.gz"
 CHECKS = "quickcheck/index.csv"
 PREDICTION = "hose/summary.json"  # stands beside the large table of shifts
@@ -340,11 +343,19 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
     @app.get("/api/settings")
     def settings():
-        diversity, prediction = pool.map(store.version, [DIVERSITY, PREDICTION])
-        return {"statistics": statistics if statistics.startswith("https://") else "", "diversity": bool(diversity), "prediction": bool(prediction)}
+        interactive, diversity, prediction = pool.map(store.version, [INTERACTIVE, DIVERSITY, PREDICTION])
+        return {"statistics": statistics if statistics.startswith("https://") else "", "diversity": bool(interactive or diversity), "prediction": bool(prediction)}
 
     @app.get("/api/diversity.html")
-    def diversity():
+    def diversity(request: Request):
+        def make() -> Optional[bytes]:
+            page = read(store, INTERACTIVE)
+            return gzip.compress(page, 5) if page else None
+
+        if page := kept("interactive", [INTERACTIVE], make):
+            answer = unpacked_for(request, page, "text/html; charset=utf-8")
+            answer.headers["Content-Security-Policy"] = INTERACTIVE_CSP
+            return answer
         return stored_page(DIVERSITY, "There is no diversity analysis in the dataset")
 
     # The large tables are kept ready to send. What people save is read anew each time.
