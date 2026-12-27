@@ -18,7 +18,8 @@ SHARED_TABLES = {"original/index.csv", "original/evidence.csv", "anonymised/inde
                  "standardised/index.csv"}  # rows from every collection
 
 
-def connect():
+def connect(**options):
+    """A client for the bucket. `options` go to botocore's Config, e.g. read_timeout for many small requests."""
     endpoint = os.environ.get("AWS_ENDPOINT")
     if not endpoint:
         raise UsageError("set AWS_ENDPOINT, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY")
@@ -29,7 +30,7 @@ def connect():
         raise UsageError("sync needs boto3: pip install boto3")
     return boto3.client("s3", endpoint_url=endpoint, config=Config(
         s3={"addressing_style": "path"}, max_pool_connections=CONNECTIONS, retries={"max_attempts": 8, "mode": "standard"},
-        request_checksum_calculation="when_required", response_checksum_validation="when_required"))
+        request_checksum_calculation="when_required", response_checksum_validation="when_required", **options))
 
 
 def md5(path: Path) -> str:

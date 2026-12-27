@@ -1,0 +1,194 @@
+"""The review, tested on made-up signals, peaks and structures."""
+import argparse
+import csv
+import io
+import json
+
+import numpy as np
+import pytest
+
+pytest.importorskip("rdkit")
+
+from app import cli
+from app.modules.dataset.tables import table_bytes
+from app.modules.review import run
+from app.modules.review.axes import diagonal, displacement
+from app.modules.review.rules import RULES, check_sample, placeholders, shared_signals
+from app.modules.review.signals import signal_facts
+from app.modules.review.solvents import SOLVENTS, standard_name
+from app.modules.review.structures import Structure, element_counts, structure_problems
+from tests.test_dataset_import import FakeS3
+
+BASE, WIDTH, POINTS = 100.612769, 24000.0, 32768
+RANDOM = np.random.default_rng(1)
+
+
+def carbon(solvent, moved=0.0, others=(150.0, 128.0), spike=False):
+    """Raw signal and parameters of a 13C spectrum in which the solvent is `moved` ppm out of place."""
+    s = SOLVENTS[solvent]
+    time = np.arange(POINTS) / WIDTH
+    centre = 100.0
+    half = len(s.lines) // 2
+    lines = [((s.carbon + moved - centre) * BASE + (n - half) * s.coupling, h * 60) for n, h in enumerate(s.lines)]
+    lines += [((ppm - centre) * BASE, 150) for ppm in others]
+    z = sum(h * np.exp(2j * np.pi * hz * time - time * 3) for hz, h in lines) * 10
+    z = z + RANDOM.normal(0, 100, POINTS) + 1j * RANDOM.normal(0, 100, POINTS)
+    if spike:
+        z[0] = 1e7
+    raw = np.empty(2 * POINTS, "<i4")
+    raw[0::2], raw[1::2] = z.real, z.imag
+    return raw.tobytes(), {"NUC1": "13C", "SFO1": str(BASE + centre * BASE * 1e-6), "BF1": str(BASE), "SW_h": str(WIDTH), "DTYPA": "0", "BYTORDA": "0"}
+
+
+def sample(label, solvent, moved=0.0, **settings):
+    raw, acqus = carbon(solvent, moved)
+    f = {"nucleus": "13C", "program": "zgpg30", "solvent": label, "BF1": BASE, "SFO1": float(acqus["SFO1"]), "SW_h": WIDTH, "NS": 64, "TE": 298.0,
+         "signal": signal_facts(raw, acqus, BASE), "checksum": "a"}
+    return {"id": "N1", "problems": [], "experiments": {"1": {**f, **settings}}}
+
+
+def rules(facts, structure=None):
+    return [x.rule for x in check_sample(facts, structure)]
+
+
+@pytest.mark.parametrize("name", sorted(SOLVENTS))
+def test_every_solvent_is_recognised(name):
+    raw, acqus = carbon(name)
+    ppm, height = signal_facts(raw, acqus, BASE)["solvents"][name]
+    assert ppm == pytest.approx(SOLVENTS[name].carbon, abs=0.03)
+    assert height > 12
+
+
+@pytest.mark.parametrize("label, solvent, moved, expected", [
+    ("CDCl3", "CDCl3", -0.12, []),
+    ("MeOD", "CD3OD", 0.0, []),
+    ("MeOD", "CD3OD", -1.40, ["not-calibrated"]),
+    ("CDCl3", "CDCl3", 2.0, ["scale-off"]),
+    ("CDCl3", "CDCl3", 2.55, ["dss-scale"]),
+    ("CDCl3", "DMSO-d6", 5.24, ["wrong-lock"]),
+    ("DMSO", "CDCl3", -4.86, ["wrong-lock"]),
+    ("Acetone", "CDCl3", -0.12, ["wrong-solvent"]),
+])
+def test_solvent_and_scale(label, solvent, moved, expected):
+    assert rules(sample(label, solvent, moved)) == expected
+
+
+def test_missing_solvent_and_edited_spectra():
+    facts = sample("Acetone", "CDCl3")
+    facts["experiments"]["1"]["signal"]["solvents"] = {}
+    assert rules(facts) == ["solvent-absent"]
+    facts["experiments"]["1"]["program"] = "dept135"  # shows no carbon without hydrogen
+    assert rules(facts) == []
+
+
+def test_first_point_spike_does_not_hide_the_spectrum():
+    raw, acqus = carbon("CDCl3", spike=True)
+    facts = signal_facts(raw, acqus, BASE)
+    assert facts["spike"] > 20 and "CDCl3" in facts["solvents"]
+
+
+def test_empty_signal():
+    assert signal_facts(bytes(8 * 1024), {"NUC1": "13C"}, BASE) == {"empty": True}
+
+
+def test_settings():
+    assert rules(sample("CDCl3", "CDCl3", TE=660.0)) == ["temperature"]
+    assert rules(sample("CDCl3", "CDCl3", nucleus="Carbon13")) == ["nucleus-name"]
+    assert rules(sample("CDCl3", "CDCl3", SF=400.13)) == ["wrong-nucleus-frequency"]
+
+
+@pytest.mark.parametrize("move, expected", [(0.0, []), (-2.66, ["dss-scale"]), (2.0, ["two-scales"])])
+def test_shared_scale(move, expected):
+    facts = sample("D2O", "CDCl3", SF=BASE * (1 + move * 1e-6))
+    facts["experiments"]["1"]["signal"]["solvents"] = {}
+    facts["experiments"]["2"] = {"nucleus": "1H", "program": "zg30", "solvent": "D2O", "BF1": 400.13, "SF": 400.13, "SFO1": 400.132}
+    assert rules(facts) == expected
+
+
+def test_narrow_window_and_element():
+    facts = sample("CDCl3", "CDCl3", SW_h=8000.0)
+    assert rules(facts, Structure("CC(=O)c1ccccc1")) == ["narrow-window"]
+    assert rules(facts, Structure("Cc1ccccc1")) == []
+    fluorine = {"nucleus": "19F", "program": "zg", "solvent": "CDCl3", "SFO1": 376.5}
+    assert rules({"id": "N1", "experiments": {"1": fluorine}}, Structure("Cc1ccccc1")) == ["element"]
+
+
+def test_axes():
+    ranges = [(1.0, 1.1), (2.3, 2.4), (3.6, 3.65), (5.1, 5.2), (7.2, 7.3), (8.0, 8.05)]
+    peaks = [1.05, 2.35, 3.62, 5.15, 7.25, 8.02]
+    assert displacement(peaks, ranges, "1H") is None
+    assert displacement([p - 0.5 for p in peaks], ranges, "1H") == pytest.approx(0.5, abs=0.06)
+    assert diagonal([(p, p) for p in peaks]) is None
+    assert diagonal([(p, p + 5) for p in peaks]) == pytest.approx(5, abs=0.03)
+
+
+def test_structures():
+    assert element_counts("4C3H7O.Ti")["C"] == 12
+    assert structure_problems("CCO", "C2H6O") == []
+    assert structure_problems("[K+].[O-]C=O", "CH2O2.K") == []
+    assert [r for r, _ in structure_problems("C.CCO", "C2H6O.CH4")] == ["stray-fragment"]
+    assert [r for r, _ in structure_problems("CC[O]", "C2H5O")] == ["open-valence"]
+    assert [r for r, _ in structure_problems("CCO", "C3H8O")] == ["formula"]
+    assert structure_problems("C", "CH4") == []
+
+
+def test_shared_signals():
+    def facts(sid):
+        return {"id": sid, "experiments": {"1": {"checksum": "same"}}}
+    three = [facts("N1"), facts("N2"), facts("N3")]
+    found = {x.id: x.rule for x in shared_signals(three, {"N1": {"C1"}, "N2": {"C1"}, "N3": {"C2"}})}
+    assert found == {i: "same-signal-two-compounds" for i in ("N1", "N2", "N3")}
+    found = {x.rule for x in shared_signals(three[:2], {"N1": {"C1"}, "N2": {"C1"}})}
+    assert found == {"same-signal-two-samples"}
+
+
+def test_placeholder():
+    links = [{"sample_id": f"N{n}", "compound_id": c} for n in range(5) for c in ("CX", f"C{n}")]
+    assert list(placeholders(links)) == ["CX"]
+    assert placeholders([*links, {"sample_id": "N9", "compound_id": "CX"}]) == {}
+
+
+def table(rows):
+    return table_bytes(rows, list(rows[0]))
+
+
+def test_command(monkeypatch):
+    s3 = FakeS3()
+    raw, acqus = carbon("DMSO-d6", 5.24)
+    text = "".join(f"##${k}= {v}\n" for k, v in {**acqus, "PULPROG": "<zgpg30>", "SOLVENT": "<CDCl3>", "NS": 64, "TE": 298}.items())
+    bucket = s3.objects("b")
+    bucket["anonymised/N1/1/acqus"], bucket["anonymised/N1/1/fid"] = text.encode(), raw
+    bucket["original/index.csv"] = table([{"id": "N1", "source": "made-up", "anonymised": "clean", "anonymised_sha256": "x"},
+                                          {"id": "N2", "source": "made-up", "anonymised": "held", "anonymised_sha256": ""}])
+    bucket["original/compounds.csv"] = table([{"compound_id": "C1", "smiles": "C.CCO", "formula": "C2H6O"}])
+    bucket["original/compound-samples.csv"] = table([{"compound_id": "C1", "sample_id": "N1", "compounds_in_sample": "1"}])
+    before = dict(bucket)
+    monkeypatch.setattr(run, "connect", lambda **_: s3)
+    monkeypatch.setattr(run, "ProcessPoolExecutor", run.ThreadPoolExecutor)
+    assert cli.main(["dataset", "review", "--bucket", "b", "--all"]) == 0
+    rows = list(csv.DictReader(io.StringIO(bucket["review/findings.csv"].decode("utf-8-sig"))))
+    assert [(r["rule"], r["id"]) for r in rows] == [("wrong-lock", "N1"), ("stray-fragment", "C1"), ("formula", "C1")]
+    assert json.loads(bucket["review/summary.json"])["samples"] == 1
+    assert "wrong-lock" in bucket["review/report.html"].decode()
+    assert {k: v for k, v in bucket.items() if not k.startswith("review/")} == before  # changes nothing else
+
+    monkeypatch.setattr(run, "sample_facts", lambda *_: pytest.fail("read again although nothing changed"))
+    assert run.review(argparse.Namespace(bucket="b", ids=[], source=None, all=True, force=False, jobs=1), None, s3) == 0
+
+
+def test_every_rule_is_explained():
+    assert all(r.why and r.fix and r.level in ("error", "warning", "note") for r in RULES.values())
+    assert standard_name("MeOD") == standard_name("METHANOL-D4") == "CD3OD"
+
+
+def test_stored_peaks_that_miss_carbons():
+    facts = sample("CDCl3", "CDCl3")
+    raw, acqus = carbon("CDCl3", others=(150.0, 140.0, 128.0, 60.0, 30.0, 20.0))
+    facts["experiments"]["1"]["signal"] = signal_facts(raw, acqus, BASE)
+    assert facts["experiments"]["1"]["signal"]["lines"] == 6
+    facts["picked"] = [{"name": "1", "nucleus": "13C", "type": "1d", "program": "zgpg30", "zones": 0, "signals": 2}]
+    six = Structure("CCOc1ccccc1")
+    assert six.carbons == 6
+    assert rules(facts, six) == ["missed-peaks"]
+    facts["picked"][0]["signals"] = 5
+    assert rules(facts, six) == []

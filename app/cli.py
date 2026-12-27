@@ -1,6 +1,6 @@
 """NMRKit command line.
 
-Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,list,compounds,quickcheck} --root ROOT ...
+Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,list,compounds,quickcheck,review} --root ROOT ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
@@ -26,6 +26,17 @@ def run_quickcheck(a, rules) -> int:
     except ImportError as e:
         raise UsageError(f"quickcheck needs RDKit, jpype1 and pystow: {e}") from e
     return quickcheck(a, rules)
+
+
+REVIEW_HELP = "Look for faults a spectroscopist would notice, in signals, scales, solvents, peaks and structures."
+
+
+def run_review(a, rules) -> int:
+    try:
+        from app.modules.review.run import review  # needs RDKit, which the other commands do not
+    except ImportError as e:
+        raise UsageError(f"review needs RDKit: {e}") from e
+    return review(a, rules)
 
 
 def add_dataset_commands(groups) -> None:
@@ -138,6 +149,16 @@ def add_dataset_commands(groups) -> None:
     quick.add_argument("--force", action="store_true", help="pick peaks again that were picked before")
     quick.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="samples to read at the same time")
     quick.set_defaults(func=run_quickcheck, rules=RULES)
+
+    look = commands.add_parser("review", help="look for faults a spectroscopist would notice, and list them with a fix",
+                               description=REVIEW_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    look.add_argument("ids", nargs="*", metavar="SAMPLE_ID")
+    look.add_argument("--bucket", required=True)
+    look.add_argument("--source", nargs="+", metavar="NAME", help="all samples of these collections")
+    look.add_argument("--all", action="store_true")
+    look.add_argument("--force", action="store_true", help="read samples again that have not changed")
+    look.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="processes to use")
+    look.set_defaults(func=run_review, rules=RULES)
 
     table = commands.add_parser("compounds", help="list the compounds in an S3 bucket, each with its samples",
                                 description=compounds.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
