@@ -20,6 +20,7 @@ import {
 } from './data/data2d/nameAcquisitionScheme.js'
 import { detectZones } from './data/data2d/detectZones.js'
 import { isPhaseDoubtful } from './data/data1D/isPhaseDoubtful.js'
+import { correctPhase } from './data/data1D/correctPhase.js'
 import { hintsFor, moveScale, type Hints } from './hints.js'
 import { detectRanges } from './data/data1D/detectRanges.js'
 import { Filters1DManager, Filters2DManager } from 'nmr-processing'
@@ -260,6 +261,12 @@ function processSpectra(
           logger.info(
             { id: inputSpectrum.id, stage: 'processing' },
             `Moved the scale of ${moved.join(' and ')} for spectrum: ${inputSpectrum.id}`
+          )
+        }
+        if (!isSpectrum2D(spectrum) && correctPhase(spectrum)) {
+          logger.info(
+            { id: inputSpectrum.id, stage: 'processing' },
+            `Corrected the phase for spectrum: ${inputSpectrum.id}`
           )
         }
         if (!isSpectrum2D(spectrum) && isPhaseDoubtful(spectrum)) {

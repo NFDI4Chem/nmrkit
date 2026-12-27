@@ -6,6 +6,7 @@ import {
   xyAutoRangesPicking,
 } from 'nmr-processing'
 
+import { flatten, medianSize } from './noise.js'
 import { findSolvent, SOLVENTS, type Solvent } from '../solvents.js'
 
 const LINE_WIDTH = 1.5 // Hz; smoothing by about the width of a line lifts weak lines out of the noise
@@ -276,27 +277,6 @@ function strongestNear(lines: Line[], at: number, slack: number) {
     if (!found || line.height > found.height) found = line
   }
   return found
-}
-
-/** Subtract a baseline: the medians of windows, joined by straight lines. */
-function flatten(values: Float64Array, window: number) {
-  const parts = Math.max(Math.round(values.length / window), 1)
-  const size = values.length / parts
-  const levels = Array.from({ length: parts }, (_, i) => {
-    const part = values.slice(Math.floor(i * size), Math.floor((i + 1) * size))
-    return part.sort()[part.length >> 1]
-  })
-  return values.map((value, i) => {
-    const at = Math.min(Math.max(i / size - 0.5, 0), parts - 1)
-    const left = Math.floor(at)
-    const right = Math.min(left + 1, parts - 1)
-    return value - levels[left] - (levels[right] - levels[left]) * (at - left)
-  })
-}
-
-export function medianSize(values: ArrayLike<number>) {
-  const sizes = Float64Array.from(values, Math.abs).sort()
-  return sizes[sizes.length >> 1]
 }
 
 /** Smooth with a Gaussian that is `width` points wide at half height. */

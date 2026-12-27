@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { detectCarbons } from '../build/parse/data/data1D/detectCarbons.js'
+import { correctPhase } from '../build/parse/data/data1D/correctPhase.js'
+import { detectRanges } from '../build/parse/data/data1D/detectRanges.js'
 import { scaleProtons } from '../build/parse/data/data1D/scaleProtons.js'
 import { dropNoise } from '../build/parse/data/data2d/dropNoise.js'
 import { hintsFor, moveScale } from '../build/parse/hints.js'
@@ -73,6 +75,84 @@ test('integrals add up to the hydrogens that give a signal, without solvent and 
   assert.deepEqual(values.map(r => r.signals[0].kind), ['signal', 'nmrSolvent', 'signal', 'nmrSolvent'])
   assert.equal(options.sum, 5)
   assert.deepEqual([values[0], values[2]].map(r => Math.round(r.integration)), [3, 2])
+})
+
+test('a compound without a signal gets no integrals', () => {
+  const spectrum = proton([[3.31, 80], [4.9, 300]], 'MeOD')
+  scaleProtons(spectrum, { hydrogens: 6 })
+  assert.deepEqual(spectrum.ranges.values.map(r => r.integration), [0, 0])
+  assert.equal(spectrum.ranges.options.sum, 100)
+})
+
+test('weak protons are found beside strong water', () => {
+  const size = 65536
+  const next = noise(5)
+  const x = Float64Array.from({ length: size }, (_, i) => -2 + (14 * i) / (size - 1))
+  const re = Float64Array.from({ length: size }, () => next())
+  for (const [ppm, height] of [[4.87, 100000], [6.2, 1000], [7.4, 2000], [7.9, 20]]) {
+    for (let i = 0; i < size; i++) re[i] += height / (1 + (((x[i] - ppm) * 400) / 0.5) ** 2)
+  }
+  const spectrum = {
+    info: { nucleus: '1H', originFrequency: 400, solvent: 'MeOD', dimension: 1, experiment: '' },
+    data: { x, re },
+    filters: [],
+    ranges: { values: [], options: { sum: 100 } },
+  }
+  detectRanges(spectrum, { hints: { hydrogens: 3 } })
+  const found = spectrum.ranges.values
+    .filter(r => r.signals[0].kind === 'signal')
+    .map(r => [Math.round(r.signals[0].delta * 10) / 10, Math.round(r.integration)])
+  assert.deepEqual(found, [[6.2, 1], [7.4, 2]])
+})
+
+/** A 13C spectrum with a phase error, before the phase correction. */
+function skewed(lines, ph0, ph1, experiment = '1d') {
+  const size = 65536
+  const next = noise(9)
+  const x = Float64Array.from({ length: size }, (_, i) => -10 + (220 * i) / (size - 1))
+  const re = new Float64Array(size)
+  const im = new Float64Array(size)
+  for (let i = 0; i < size; i++) {
+    let [a, b] = [next(), next()]
+    for (const [ppm, height] of lines) {
+      const off = ((x[i] - ppm) * 100) / 0.75
+      a += height / (1 + off * off)
+      b -= (height * off) / (1 + off * off)
+    }
+    const angle = ((ph0 + ph1 * (1 - i / size)) * Math.PI) / 180
+    re[i] = a * Math.cos(angle) - b * Math.sin(angle)
+    im[i] = a * Math.sin(angle) + b * Math.cos(angle)
+  }
+  const info = { nucleus: '13C', originFrequency: 100, dimension: 1, isComplex: true, isFid: false, isFt: true, experiment }
+  const data = { x, re, im }
+  return {
+    info,
+    originalInfo: info,
+    data,
+    originalData: data,
+    filters: [{ id: '1', name: 'phaseCorrection', enabled: true, value: { ph0: 0, ph1: 0, absolute: false } }],
+    ranges: { values: [], options: { sum: 100 } },
+    peaks: { values: [], options: {} },
+    integrals: { values: [], options: { sum: 100 } },
+  }
+}
+
+const LINES = [[20, 300], [45, 200], [77, 3000], [110, 250], [130, 400], [170, 100]]
+
+test('skewed and upside down 13C spectra get their phase right', () => {
+  for (const [ph0, ph1] of [[180, 0], [60, 200], [-100, -300]]) {
+    const spectrum = skewed(LINES, ph0, ph1)
+    assert.ok(correctPhase(spectrum))
+    for (const [ppm, height] of LINES) {
+      const at = Math.round(((ppm + 10) / 220) * 65535)
+      assert.ok(Math.max(...spectrum.data.re.slice(at - 3, at + 4)) > 0.9 * height, `${ppm} ppm with ${ph0}, ${ph1}`)
+    }
+  }
+})
+
+test('a phase that is right stays, and so does the one of a DEPT', () => {
+  assert.equal(correctPhase(skewed(LINES, 5, 10)), false)
+  assert.equal(correctPhase(skewed(LINES, 180, 0, 'dept')), false)
 })
 
 test('zones in the noise and on the ridge of a strong signal are dropped', () => {

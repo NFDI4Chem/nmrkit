@@ -1,6 +1,8 @@
-import { xFindClosestIndex } from 'ml-spectra-processing'
+import { xFindClosestIndex, xMaxValue } from 'ml-spectra-processing'
 import { detectCarbons } from './detectCarbons.js'
-import { scaleProtons } from './scaleProtons.js'
+import { quietNoise } from './noise.js'
+import { compoundHeight, scaleProtons } from './scaleProtons.js'
+import { findSolvent } from '../solvents.js'
 import type { Hints } from '../../hints.js'
 import { isProton } from '../../utility/isProton.js'
 import { Spectrum1D } from '@zakodium/nmrium-core'
@@ -100,13 +102,27 @@ export function detectRanges(
 
   const isProtonic = isProton(nucleus)
 
+  const isPlainProton =
+    isProtonic && String(spectrum.info.experiment || '1d') === '1d'
+  let share = minMaxRatio
+  if (isPlainProton) {
+    const solvent = findSolvent(options.solventName ?? spectrum.info.solvent)
+    const strongest = xMaxValue(re)
+    const limit = Math.max(
+      minMaxRatio * compoundHeight(x, re, solvent),
+      ABOVE_NOISE * quietNoise(re)
+    )
+    share = Math.min(limit / strongest, 1)
+  }
+
   const peakPickingOptions: OptionsXYAutoPeaksPicking = {
     ...defaultPeakPickingOptions,
     smoothY: undefined,
     sensitivity: 100,
     broadWidth: 0.05,
     thresholdFactor: 8,
-    minMaxRatio,
+    minMaxRatio: share,
+    maxAbsoluteRatio: share,
     direction: lookNegative ? 'both' : 'positive',
     frequency: originFrequency,
     sgOptions: undefined,
@@ -118,7 +134,8 @@ export function detectRanges(
     frequency: originFrequency,
     integrationSum: isProtonic ? spectrum.ranges.options.sum : 100,
     frequencyCluster: isProtonic ? 16 : 0,
-    clean: 0.5,
+    // small ranges are dropped later, when the solvent is known
+    clean: isPlainProton ? 0 : 0.5,
     keepPeaks: true,
     joinOverlapRanges: isProtonic,
   }
@@ -140,12 +157,14 @@ export function detectRanges(
     mapRanges(ranges, spectrum)
   )
 
-  if (isProtonic && String(spectrum.info.experiment ?? '1d') === '1d') {
+  if (isPlainProton) {
     scaleProtons(spectrum, options.hints ?? {}, options.solventName)
   } else {
     updateRangesRelativeValues(spectrum)
   }
 }
+
+const ABOVE_NOISE = 10 // standard deviations
 
 const defaultPeakPickingOptions: OptionsXYAutoPeaksPicking = {
   minMaxRatio: 1,

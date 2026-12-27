@@ -132,10 +132,13 @@ standardised/<id>/
   `zones` in 2D spectra. nmrXiv's threshold follows the strongest line, which is often the
   solvent. Here the noise decides: a 13C line must be 7 standard deviations above it, a zone 15,
   measured for its row and column too. 13C lines below 3 % of the compound's strongest are left
-  out. The peaks are automatic and not reviewed. `logs` in the `.nmrium` file names each spectrum
+  out. 1H signals must reach 5 % of the compound's strongest, not of the solvent's or water's, and
+  0.2 hydrogens. The peaks are automatic and not reviewed. `logs` in the `.nmrium` file names each spectrum
   they were picked for. If picking takes too long or fails, the bag has no peaks.
 - **Solvent**: its signals are kept, with the kind `nmrSolvent`. In 13C they are recognised by
   their pattern, also when the label is wrong. In 1H, water is marked too, and TMS as `reference`.
+- **Phase**: where a 13C spectrum processed from the raw signal is skewed or upside down, the angles
+  at the tops of its lines give the correction. `logs` names these spectra.
 - **1H integrals** of the ranges add up to the hydrogens of the compound if the sample is one known
   compound, without the marked signals. In D2O and CD3OD the hydrogens on O, N and S don't count.
 - **Shift scales** listed in `review/scales.csv` with `certain` = yes are corrected in the shift
