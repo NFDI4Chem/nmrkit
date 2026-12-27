@@ -54,9 +54,13 @@ def quality(table: Table, tested: list[tuple], nucleus: str, kinds: tuple[str, .
             "mean_error_with_4_spheres": round(mean(good), 3) if good else None}
 
 
+def sample(signals: list[tuple]) -> list[tuple]:
+    return random.Random(0).sample(signals, min(TESTED, len(signals)))
+
+
 def predictions(tables: dict[str, Table], reference: list[tuple], own: list[tuple]) -> list[dict]:
     """The errors of each table, on assigned signals of nmrshiftdb2 and on those the dataset's authors assigned."""
-    tests = {"nmrshiftdb2": random.Random(0).sample(reference, min(TESTED, len(reference))), "dataset, assigned by authors": own}
+    tests = {"nmrshiftdb2": sample(reference), "dataset, assigned by authors": own}
     return [{"tested_on": test, "table": name, "nucleus": nucleus, "codes": label, **quality(table, signals, nucleus, kinds)}
             for test, signals in tests.items() if signals for name, table in tables.items() for nucleus in NUCLEI
             for label, kinds in (("3D and 2D", KINDS), ("2D", ("2D",)))]

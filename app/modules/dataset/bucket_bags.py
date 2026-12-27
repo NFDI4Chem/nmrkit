@@ -13,7 +13,19 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from app.modules.dataset.bags import BAG_COLUMNS, BAG_VERSION, COLLECTIONS, WITHOUT_BAG, fingerprint, is_current, make_bag, report
+from app.modules.dataset.bags import (
+    BAG_COLUMNS,
+    BAG_VERSION,
+    COLLECTIONS,
+    COMPOUND_SAMPLES,
+    COMPOUNDS,
+    WITHOUT_BAG,
+    add_structures,
+    fingerprint,
+    is_current,
+    make_bag,
+    report,
+)
 from app.modules.dataset.common import UsageError
 from app.modules.dataset.corrections import load_corrections
 from app.modules.dataset.reader import reader_command
@@ -81,6 +93,7 @@ def bag_bucket(a, rules, s3=None) -> int:
     command = reader_command()
     Path(a.root).mkdir(parents=True, exist_ok=True)
     originals = read_table(s3, a.bucket, ORIGINAL)[0]
+    add_structures(originals, read_table(s3, a.bucket, COMPOUNDS)[0], read_table(s3, a.bucket, COMPOUND_SAMPLES)[0])
     public = {r["id"]: r for r in read_table(s3, a.bucket, PUBLIC)[0]}
     old = {r["id"]: r for r in read_table(s3, a.bucket, BAGS)[0]}
     fixes = read_corrections(s3, a.bucket, {r["id"] for r in originals}, rules)

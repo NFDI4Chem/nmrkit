@@ -73,15 +73,20 @@ def _with_stereo(mol: Chem.Mol, atoms: list[int]) -> list[str]:
     return [cut(str(_java["stereo"].getHOSECode(container, container.getAtom(n), SPHERES, True)), SPHERES) for n in atoms]
 
 
+def flat_codes(smiles: str, atoms: list[int]) -> dict[int, str]:
+    """The 2D codes alone."""
+    container = _java["smiles"].parseSmiles(smiles)
+    return {n: cut(str(_java["flat"].getHOSECode(container, container.getAtom(n), SPHERES, True)), SPHERES) for n in atoms}
+
+
 def _codes(smiles: str) -> dict[int, tuple[str, str]]:
     mol = Chem.MolFromSmiles(smiles)
     atoms = [a.GetIdx() for a in mol.GetAtoms() if a.GetAtomicNum() == 6]
     stereo = _with_stereo(mol, atoms)
     if other := mirror(mol):
         stereo = [min(pair) for pair in zip(stereo, _with_stereo(other, atoms))]
-    container = _java["smiles"].parseSmiles(smiles)
-    flat = [cut(str(_java["flat"].getHOSECode(container, container.getAtom(n), SPHERES, True)), SPHERES) for n in atoms]
-    return {n: pair for n, pair in zip(atoms, zip(stereo, flat))}
+    flat = flat_codes(smiles, atoms)
+    return {n: (code, flat[n]) for n, code in zip(atoms, stereo)}
 
 
 def _many(batch: list[tuple[str, str]]) -> list[tuple[str, dict]]:
