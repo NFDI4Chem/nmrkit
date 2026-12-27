@@ -23,8 +23,36 @@ export const loadSamples = () => json('/samples');
 export const loadGroups = () => json('/groups');
 export const loadAnswers = () => json('/answers');
 export const loadAssignments = (compound) => json(`/compounds/${compound}/assignments`);
-export const loadFiles = (id) => json(`/samples/${id}/files`);
+export const loadFileLists = (samples) =>
+    json('/bags', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ samples }),
+    });
 export const loadFile = async (id, path) => (await request(`/samples/${id}/files/${encodePath(path)}`)).blob();
+
+const SIZE_DIGITS = 16; // the same as in the server, app/modules/dataset_browser.py
+
+/** Several files in one request, as blobs in the order of the paths, which are <sample id>/<path in the bag>. */
+export async function loadSeveral(paths) {
+    const response = await request('/files', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paths }),
+    });
+    const all = await response.blob();
+    const sizes = (await all.slice(0, paths.length * SIZE_DIGITS).text()).match(/\d{16}/g)?.map(Number) ?? [];
+    let start = paths.length * SIZE_DIGITS;
+    if (sizes.length !== paths.length || all.size !== sizes.reduce((sum, size) => sum + size, start)) {
+        throw new Error('The files did not arrive completely');
+    }
+
+    return sizes.map((size) => {
+        start += size;
+
+        return all.slice(start - size, start);
+    });
+}
 export const searchStructure = (structure, mode) =>
     json('/search', {
         method: 'POST',

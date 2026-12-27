@@ -12,13 +12,16 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import gzip
 import io
+import itertools
 import json
 import mimetypes
 import threading
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
-from typing import Annotated, Iterator, Literal, Optional
+from typing import Annotated, Any, Callable, Hashable, Iterator, Literal, Optional
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Path as PathParam, Request
@@ -38,6 +41,10 @@ from app.modules.shift_prediction import ShiftPrediction
 WEB = Path(__file__).parents[1] / "scripts" / "dataset-browser" / "dist"
 HOSTS = ["localhost", "127.0.0.1"]
 CHUNK = 1 << 20
+AT_ONCE = 32  # requests to the storage: each takes a while to be answered, whatever its size
+SMALL = 4 << 20  # files up to this size are read together
+SIZE_DIGITS = 16  # see together()
+TEXT = (".json", ".nmrium", ".txt", ".cff")
 LABEL_COLUMNS = ["compound_name", "cas", "formula", "smiles", "inchikey", "credit", "doi"]
 COMPOUND_COLUMNS = ["name", "other_names", "cas", "formula", "smiles", "inchikey", "stereo", "review"]
 # NMRium compiles code at run time, hence unsafe-eval. The page may only talk to this server.
@@ -48,6 +55,8 @@ CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob
 REPORT_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
 EMPTY = b"{}"
 DIVERSITY = "hose/report.html"  # written by hose build
+SHIFTS = "hose/shifts.csv.gz"
+CHECKS = "quickcheck/index.csv"
 PREDICTION = "hose/summary.json"  # stands beside the large table of shifts
 
 SampleId = Annotated[str, PathParam(pattern=ID_RE.pattern)]
@@ -82,6 +91,13 @@ class FolderStore:
                     yield chunk
         return self._path(key).stat().st_size, chunks()
 
+    def version(self, key: str) -> str:
+        try:
+            found = self._path(key).stat()
+        except FileNotFoundError:
+            return ""
+        return f"{found.st_mtime_ns}-{found.st_size}"
+
     def write(self, key: str, data: bytes) -> None:
         path = self._path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -105,6 +121,14 @@ class BucketStore:
             raise KeyError(key)
         return found["ContentLength"], found["Body"].iter_chunks(CHUNK)
 
+    def version(self, key: str) -> str:
+        try:
+            return self.s3.head_object(Bucket=self.bucket, Key=key)["ETag"]
+        except self.s3.exceptions.ClientError as error:
+            if error.response["Error"]["Code"] in {"404", "NoSuchKey"}:
+                return ""
+            raise
+
     def write(self, key: str, data: bytes) -> None:
         self.s3.put_object(Bucket=self.bucket, Key=key, Body=data, ContentType="application/json")
 
@@ -127,6 +151,48 @@ def users_key(cid: str, sid: str, person: str) -> str:
 def read_table(store, key: str) -> list[dict]:
     data = read(store, key)
     return list(csv.DictReader(io.StringIO(data.decode("utf-8-sig"), newline=""))) if data else []
+
+
+class Kept:
+    """What was made from files in the storage, made again as soon as one of them has another version.
+
+    Every use asks the storage for the versions, so a table that was rebuilt shows at once.
+    """
+
+    def __init__(self, store, pool: ThreadPoolExecutor):
+        self.store, self.pool = store, pool
+        self.made: dict[str, tuple[Hashable, Any]] = {}
+        self.making: dict[str, threading.Lock] = {}
+
+    def __call__(self, name: str, keys: list[str], make: Callable[[], Any], also: Hashable = None) -> Any:
+        # The versions come first: a file replaced after that is read again the next time.
+        now = (*self.pool.map(self.store.version, keys), also)
+        with self.making.setdefault(name, threading.Lock()):  # others wait instead of making the same
+            if name not in self.made or self.made[name][0] != now:
+                self.made[name] = (now, make())
+            return self.made[name][1]
+
+
+def packed(value) -> bytes:
+    return gzip.compress(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode(), 5)
+
+
+def unpacked_for(request: Request, data: bytes, media_type: str) -> Response:
+    """An answer from gzipped data, also for a client that cannot unpack it."""
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        return Response(data, media_type=media_type, headers={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"})
+    return Response(gzip.decompress(data), media_type=media_type, headers={"Vary": "Accept-Encoding"})
+
+
+def together(store, pool: ThreadPoolExecutor, keys: list[str]) -> tuple[int, Iterator[bytes]]:
+    """Several files as one: first the size of each in SIZE_DIGITS digits, then their contents."""
+    def fetch(key: str) -> tuple[int, Iterator[bytes]]:
+        size, chunks = store.open(key)
+        return size, iter([b"".join(chunks)]) if size <= SMALL else chunks
+
+    files = list(pool.map(fetch, keys))
+    head = "".join(f"{size:0{SIZE_DIGITS}}" for size, _ in files).encode()
+    return len(head) + sum(size for size, _ in files), itertools.chain([head], *(chunks for _, chunks in files))
 
 
 class Buffer:
@@ -188,6 +254,16 @@ class Query(BaseModel, extra="forbid"):
     mode: Literal["substructure", "similar", "exact", "any-stereo"] = "substructure"
 
 
+class Bags(BaseModel, extra="forbid"):
+    samples: Annotated[list[Annotated[str, Field(pattern=ID_RE.pattern)]], Field(min_length=1, max_length=1000)]
+
+
+class Paths(BaseModel, extra="forbid"):
+    """Files of one or more bags, each as <sample id>/<path in the bag>."""
+
+    paths: Annotated[list[Annotated[str, Field(max_length=2000)]], Field(min_length=1, max_length=2000)]
+
+
 class Structure(BaseModel, extra="forbid"):
     smiles: Annotated[str, Field(min_length=1, max_length=5000)]
 
@@ -215,9 +291,8 @@ class Assignments(BaseModel, extra="forbid"):
 def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", user_header: str = "") -> FastAPI:
     app = FastAPI(title="NMR dataset browser", docs_url=None, redoc_url=None, openapi_url=None)
     writing = threading.Lock()
-    searching = threading.Lock()
-    reading = threading.Lock()
-    index: dict = {}
+    pool = ThreadPoolExecutor(AT_ONCE, "storage")
+    kept = Kept(store, pool)
     prediction = ShiftPrediction(store)
 
     @app.middleware("http")
@@ -233,6 +308,10 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
+        elif request.url.path.startswith("/assets/"):  # their names change with their contents
+            response.headers["Cache-Control"] = "private, max-age=31536000, immutable"
+        else:
+            response.headers["Cache-Control"] = "no-cache"
         return response
 
     # Added last, so it runs first: a foreign host name that resolves to 127.0.0.1 gets nothing.
@@ -261,46 +340,49 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
     @app.get("/api/settings")
     def settings():
-        return {"statistics": statistics if statistics.startswith("https://") else "", "diversity": read(store, DIVERSITY) is not None,
-                "prediction": read(store, PREDICTION) is not None}
+        diversity, prediction = pool.map(store.version, [DIVERSITY, PREDICTION])
+        return {"statistics": statistics if statistics.startswith("https://") else "", "diversity": bool(diversity), "prediction": bool(prediction)}
 
     @app.get("/api/diversity.html")
     def diversity():
         return stored_page(DIVERSITY, "There is no diversity analysis in the dataset")
 
-    @app.get("/api/samples")
-    def samples():
-        described = {PurePosixPath(k).stem for k in store.list("metadata/")}
-        origin = {row["id"]: row for row in read_table(store, "original/index.csv")}
+    # The large tables are kept ready to send. What people save is read anew each time.
+    def samples() -> bytes:
+        listing = pool.submit(store.list, "metadata/")
+        tables = ["original/index.csv", "standardised/index.csv"]
 
-        def of(row: dict, column: str) -> str:
-            return origin.get(row["id"], {}).get(column) or ""
+        def make():
+            origin = {row["id"]: row for row in read_table(store, tables[0])}
 
-        return [{**row, "collection": of(row, "source"), "licence": of(row, "licence"), "described": row["id"] in described}
-                for row in read_table(store, "standardised/index.csv") if ID_RE.match(row["id"])]
+            def of(row: dict, column: str) -> str:
+                return origin.get(row["id"], {}).get(column) or ""
 
-    @app.get("/api/groups")
-    def groups():
+            return [{**row, "collection": of(row, "source"), "licence": of(row, "licence")}
+                    for row in read_table(store, tables[1]) if ID_RE.match(row["id"])]
+
+        rows = kept("sample rows", tables, make)
+        described = frozenset(PurePosixPath(k).stem for k in listing.result())
+        return kept("samples", tables, lambda: packed([{**row, "described": row["id"] in described} for row in rows]), described)
+
+    def groups() -> bytes:
         """Which samples hold the same compound, by neutral ids: nothing here names a compound."""
-        return [{"compound": row["compound_id"], "sample": row["sample_id"], "collection": row["source"]}
-                for row in read_table(store, "original/compound-samples.csv")]
+        table = "original/compound-samples.csv"
+        return kept("groups", [table], lambda: packed(
+            [{"compound": row["compound_id"], "sample": row["sample_id"], "collection": row["source"]} for row in read_table(store, table)]))
 
-    @app.get("/api/answers")
-    def answers():
+    def answers() -> bytes:
         """What the compounds are. The app does not ask for this while names are hidden."""
-        return {
-            "samples": {row["id"]: {c: row.get(c) or "" for c in LABEL_COLUMNS} for row in read_table(store, "original/index.csv")},
-            "compounds": {row["compound_id"]: {c: row.get(c) or "" for c in COMPOUND_COLUMNS}
-                          for row in read_table(store, "original/compounds.csv")},
-        }
+        tables = ["original/index.csv", "original/compounds.csv"]
+        return kept("answers", tables, lambda: packed({
+            "samples": {row["id"]: {c: row.get(c) or "" for c in LABEL_COLUMNS} for row in read_table(store, tables[0])},
+            "compounds": {row["compound_id"]: {c: row.get(c) or "" for c in COMPOUND_COLUMNS} for row in read_table(store, tables[1])},
+        }))
 
     @app.post("/api/search")
     def search(query: Query):
-        table = read(store, "original/compounds.csv")
-        with searching:
-            if index.get("table") != table:  # the table was rebuilt, or this is the first search
-                index.update(table=table, search=CompoundSearch(read_table(store, "original/compounds.csv")))
-            found = index["search"]
+        table = "original/compounds.csv"
+        found = kept("search", [table], lambda: CompoundSearch(read_table(store, table)))
         try:
             return found.find(query.structure.strip(), query.mode)
         except ValueError as error:
@@ -317,33 +399,51 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             raise HTTPException(422, str(error))
 
     def author_shifts() -> dict[str, list[dict]]:
-        with reading:
-            if "authors" not in index:
-                table = read(store, "hose/shifts.csv.gz")
-                index["authors"] = compound_assignments.read_author_shifts(table) if table else {}
-        return index["authors"]
+        def make():
+            table = read(store, SHIFTS)
+            return compound_assignments.read_author_shifts(table) if table else {}
 
-    @app.get("/api/status")
-    def status():
+        return kept("authors", [SHIFTS], make)
+
+    def status() -> bytes:
         """For each compound the verdict of the quick check, who assigned its peaks before, and whether users of the browser did."""
-        checked = {row["compound_id"]: row for row in read_table(store, "quickcheck/index.csv")}
+        listing = pool.submit(store.list, "assignments/")
         authors = author_shifts()
         # A file whose assignments were all taken back holds only {}.
-        users = {PurePosixPath(k).parts[1] for k, size in store.list("assignments/").items() if size > len(EMPTY)}
+        users = frozenset(PurePosixPath(k).parts[1] for k, size in listing.result().items() if size > len(EMPTY))
 
-        def assigned(cid: str) -> str:
-            if cid in authors:
-                return "authors"
-            row = checked.get(cid, {})
-            return "automatic" if any(int(row.get(f"{n}_found") or 0) for n in compound_assignments.NUCLEI) else "none"
+        def make():
+            checked = {row["compound_id"]: row for row in read_table(store, CHECKS)}
 
-        return {cid: {"check": checked.get(cid, {}).get("verdict") or "", "assigned": assigned(cid), "users": cid in users} for cid in {*checked, *authors, *users}}
+            def assigned(cid: str) -> str:
+                if cid in authors:
+                    return "authors"
+                row = checked.get(cid, {})
+                return "automatic" if any(int(row.get(f"{n}_found") or 0) for n in compound_assignments.NUCLEI) else "none"
+
+            return packed({cid: {"check": checked.get(cid, {}).get("verdict") or "", "assigned": assigned(cid), "users": cid in users}
+                           for cid in {*checked, *authors, *users}})
+
+        return kept("status", [CHECKS, SHIFTS], make, users)
+
+    def add_table(make: Callable[[], bytes]) -> None:
+        @app.get(f"/api/{make.__name__}")
+        def table(request: Request):
+            return unpacked_for(request, make(), "application/json")
+
+    app.state.tables = [samples, groups, answers, status]
+    for table in app.state.tables:
+        add_table(table)
 
     @app.get("/api/compounds/{cid}/assignments")
     def assignments(cid: CompoundId):
         """The structure and the peaks of its atoms. Like the answers, not asked for while names are hidden."""
-        given = [json.loads(read(store, key) or EMPTY) for key, size in store.list(f"assignments/{cid}/").items() if size > len(EMPTY)]
-        return compound_assignments.of_compound(read(store, f"quickcheck/reports/{cid}.json"), author_shifts().get(cid, []), given)
+        report = pool.submit(read, store, f"quickcheck/reports/{cid}.json")
+        listing = pool.submit(store.list, f"assignments/{cid}/")
+        authors = author_shifts().get(cid, [])
+        keys = [key for key, size in listing.result().items() if size > len(EMPTY)]
+        given = [json.loads(data or EMPTY) for data in pool.map(lambda key: read(store, key), keys)]
+        return compound_assignments.of_compound(report.result(), authors, given)
 
     @app.put("/api/compounds/{cid}/samples/{sid}/assignments")
     def assign(cid: CompoundId, sid: SampleId, edit: Assignments, request: Request):
@@ -383,20 +483,38 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
     def report(cid: CompoundId):
         return stored_page(f"quickcheck/reports/{cid}.html", "There is no quick check of this compound")
 
-    @app.get("/api/samples/{sid}/files")
-    def files(sid: SampleId):
+    def files_of(sid: str) -> list[dict]:
         prefix = f"standardised/{sid}/"
-        found = [{"path": k[len(prefix):], "size": size} for k, size in store.list(prefix).items()]
-        if not found:
-            raise HTTPException(404, "There is no bag for this sample")
-        return found
+        return [{"path": k[len(prefix):], "size": size} for k, size in store.list(prefix).items()]
+
+    @app.post("/api/bags")
+    def bags(wanted: Bags):
+        """The files of several bags, by sample. The list of a sample without a bag is empty."""
+        return dict(zip(wanted.samples, pool.map(files_of, wanted.samples)))
+
+    def key_in_bag(sid: str, path: str) -> str:
+        if ".." in path.split("/") or "\\" in path:
+            raise HTTPException(404, "No such file")
+        return f"standardised/{sid}/{path}"
+
+    @app.post("/api/files")
+    def several(wanted: Paths, request: Request):
+        """Several files in one answer, because a spectrum consists of many small ones."""
+        parts = [path.partition("/") for path in wanted.paths]
+        if not all(ID_RE.match(sid) for sid, _, _ in parts):
+            raise HTTPException(404, "No such file")
+        try:
+            size, chunks = together(store, pool, [key_in_bag(sid, path) for sid, _, path in parts])
+        except KeyError:
+            raise HTTPException(404, "No such file")
+        if all(path.endswith(TEXT) for path in wanted.paths):
+            return unpacked_for(request, gzip.compress(b"".join(chunks), 1), "application/octet-stream")
+        return StreamingResponse(chunks, media_type="application/octet-stream", headers={"Content-Length": str(size)})
 
     @app.get("/api/samples/{sid}/files/{path:path}")
     def file(sid: SampleId, path: str):
-        if ".." in path.split("/") or "\\" in path:
-            raise HTTPException(404, "No such file")
         try:
-            size, chunks = store.open(f"standardised/{sid}/{path}")
+            size, chunks = store.open(key_in_bag(sid, path))
         except KeyError:
             raise HTTPException(404, "No such file")
         return StreamingResponse(chunks, media_type="application/octet-stream", headers={"Content-Length": str(size)})
@@ -438,8 +556,8 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
     def votes(request: Request):
         """Everyone's votes: for each compound, who gave which."""
         found: dict[str, dict] = {}
-        for key in store.list("votes/"):
-            theirs = json.loads(read(store, key) or "{}")
+        for data in pool.map(lambda key: read(store, key), store.list("votes/")):
+            theirs = json.loads(data or "{}")
             for cid, vote in theirs.get("votes", {}).items():
                 found.setdefault(cid, {})[theirs["person"]] = vote
         return {"me": person(request), "votes": found}
@@ -468,6 +586,15 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
     return app
 
 
+def make_ready(tables: list[Callable[[], bytes]]) -> None:
+    """Make the tables before the first visitor asks for them."""
+    for table in tables:
+        try:
+            table()
+        except Exception:  # the app will ask again, and then says what is wrong
+            return
+
+
 def browse(a, rules) -> int:
     if not (WEB / "index.html").exists():
         raise UsageError(f"build the web app first: cd {WEB.parent} && npm ci && npm run build")
@@ -480,5 +607,7 @@ def browse(a, rules) -> int:
 
     import uvicorn
     print(f"Open http://localhost:{a.port} in your browser. Press Ctrl+C to stop.")
-    uvicorn.run(create_app(store, a.author, statistics=a.statistics_url, user_header=a.user_header), host="127.0.0.1", port=a.port, log_level="warning")
+    app = create_app(store, a.author, statistics=a.statistics_url, user_header=a.user_header)
+    threading.Thread(target=make_ready, args=[app.state.tables], daemon=True).start()
+    uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning")
     return 0

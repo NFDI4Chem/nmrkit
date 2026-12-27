@@ -1,9 +1,11 @@
 """The server behind `dataset browse`, tested on a made-up dataset."""
 import gzip
+import hashlib
 import io
 import json
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 from pathlib import Path
 
@@ -30,10 +32,13 @@ DATASET = {
 
 
 class FakeS3:
-    """The three calls the browser makes, on a dictionary."""
+    """The calls the browser makes, on a dictionary."""
 
     class exceptions:
-        class NoSuchKey(Exception):
+        class ClientError(Exception):
+            response = {"Error": {"Code": "404"}}
+
+        class NoSuchKey(ClientError):
             pass
 
     def __init__(self, files):
@@ -44,6 +49,11 @@ class FakeS3:
 
     def paginate(self, Bucket, Prefix):
         yield {"Contents": [{"Key": k, "Size": len(v), "ETag": '""'} for k, v in self.files.items() if k.startswith(Prefix)]}
+
+    def head_object(self, Bucket, Key):
+        if Key not in self.files:
+            raise self.exceptions.ClientError
+        return {"ETag": hashlib.md5(self.files[Key]).hexdigest()}
 
     def get_object(self, Bucket, Key):
         if Key not in self.files:
@@ -94,13 +104,12 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(self.client.get("/api/answers").json()["compounds"], {})
 
     def test_serves_the_files_of_a_bag_and_nothing_else(self):
-        paths = [f["path"] for f in self.client.get(f"/api/samples/{SID}/files").json()]
-        self.assertEqual(sorted(paths), ["bagit.txt", f"data/{SID}/1/fid"])
+        listed = self.client.post("/api/bags", json={"samples": [SID, OTHER]}, headers=HERE).json()
+        self.assertEqual({sid: sorted(f["path"] for f in files) for sid, files in listed.items()}, {SID: ["bagit.txt", f"data/{SID}/1/fid"], OTHER: []})
+        self.assertEqual(self.client.post("/api/bags", json={"samples": ["index.csv"]}, headers=HERE).status_code, 422)
         self.assertEqual(self.client.get(f"/api/samples/{SID}/files/data/{SID}/1/fid").content, b"signal")
         for path in ("missing", "data", f"%2e%2e/%2e%2e/original/{SID}/source.json", f"..%5c..%5coriginal/{SID}/source.json"):
             self.assertEqual(self.client.get(f"/api/samples/{SID}/files/{path}").status_code, 404, path)
-        self.assertEqual(self.client.get(f"/api/samples/{OTHER}/files").status_code, 404)
-        self.assertEqual(self.client.get("/api/samples/index.csv/files").status_code, 422)
 
     def test_gives_the_peaks_of_the_atoms(self):
         self.assertEqual(self.client.get("/api/compounds/C2345678A/assignments").json(), {"molfile": "", "signals": [], "check": None, "groups": [], "users": []})
@@ -194,7 +203,6 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(client.get("/api/status").json(), {})
         files["quickcheck/index.csv"] = b"compound_id,verdict,13C_found,1H_found\nC2345678A,fits,0,4\nC2345678B,does not fit,0,\nC2345678C,fits,3,3\n"
         files["hose/shifts.csv.gz"] = gzip.compress(b"compound_id,origin\nC2345678C,author\nC2345678A,automatic\n")
-        client = self.serve(BucketStore(FakeS3(files), "b"))
         self.assertEqual(client.get("/api/status").json(), {
             "C2345678A": {"check": "fits", "assigned": "automatic", "users": False},
             "C2345678B": {"check": "does not fit", "assigned": "none", "users": False},
@@ -285,11 +293,47 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(json.loads(files[f"metadata/{SID}.json"])["fields"]["notes"], "x")
         self.assertEqual([x["described"] for x in self.client.get("/api/samples").json()], [True, False])
 
+    def test_shows_a_rebuilt_table_at_once_but_reads_it_only_once(self):
+        files = {k: v.encode() for k, v in DATASET.items()}
+        s3 = FakeS3(files)
+        read = []
+        s3.get_object = lambda Bucket, Key: read.append(Key) or FakeS3.get_object(s3, Bucket, Key)
+        client = self.serve(BucketStore(s3, "b"))
+        for _ in range(2):
+            self.assertEqual(client.get("/api/samples").json()[0]["licence"], "CC0")
+            self.assertEqual(client.get("/api/answers").json()["compounds"]["C2345678A"]["name"], "menthol")
+            self.assertEqual(client.get("/api/groups").json()[0], {"compound": "C2345678A", "sample": SID, "collection": "lab"})
+        self.assertEqual(sorted(set(read)), ["original/compound-samples.csv", "original/compounds.csv", "original/index.csv", "standardised/index.csv"])
+        self.assertEqual(len(read), 5)  # samples and answers each read original/index.csv
+        for name in ("original/index.csv", "original/compounds.csv", "original/compound-samples.csv"):
+            files[name] = files[name].replace(b"CC0", b"CC-BY").replace(b"menthol", b"anethol").replace(b",lab,", b",shop,")
+        self.assertEqual(client.get("/api/samples").json()[0]["licence"], "CC-BY")
+        self.assertEqual(client.get("/api/answers").json()["compounds"]["C2345678A"]["name"], "anethol")
+        self.assertEqual(client.get("/api/groups").json()[0]["collection"], "shop")
+        plain = client.get("/api/groups", headers={"accept-encoding": "identity"})
+        self.assertNotIn("content-encoding", plain.headers)
+        self.assertEqual(plain.json(), client.get("/api/groups").json())
+
+    def test_gives_several_files_of_a_bag_in_one_answer(self):
+        def ask(*paths):
+            return self.client.post("/api/files", json={"paths": paths}, headers=HERE)
+
+        signal, text = f"{SID}/data/{SID}/1/fid", f"{SID}/bagit.txt"
+        self.assertEqual(ask(signal, text).content, b"%016d%016d" % (6, 19) + b"signalBagIt-Version: 1.0\n")
+        self.assertEqual(ask(text).content, b"%016dBagIt-Version: 1.0\n" % 19)
+        (self.root / "standardised" / signal).write_text("rebuilt")
+        self.assertEqual(ask(signal).content, b"%016drebuilt" % 7)
+        with unittest.mock.patch("app.modules.dataset_browser.SMALL", 3):  # read one after the other
+            self.assertEqual(ask(signal, signal).content, b"%016d%016d" % (7, 7) + b"rebuiltrebuilt")
+        for paths in ((signal, f"{SID}/missing"), ("index.csv",), ("../original/index.csv",), (f"{SID}/../../original/{SID}/source.json", text)):
+            self.assertEqual(ask(*paths).status_code, 404, paths)
+        self.assertEqual(ask().status_code, 422)
+
     def test_says_when_the_storage_fails(self):
         class Broken:
             def list(self, prefix):
                 raise OSError("https://storage.example?key=secret")
-            open = list
+            open = version = list
         answer = self.serve(Broken()).get("/api/samples")
         self.assertEqual(answer.status_code, 502)
         self.assertNotIn("secret", answer.text)

@@ -132,10 +132,10 @@ const mayLeave = () => !dirty.value || window.confirm('Discard the metadata you 
 async function load() {
     loading.value = true;
     error.value = null;
+    void loadNames();
     try {
         [samples.value, links.value, votes.value, status.value] = await Promise.all([loadSamples(), loadGroups(), loadVotes(), loadStatus()]);
         selected.value = idInAddress();
-        void loadNames();
     } catch (e) {
         error.value = e.message;
     } finally {
