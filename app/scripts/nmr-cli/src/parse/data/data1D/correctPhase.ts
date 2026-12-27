@@ -113,6 +113,13 @@ function findTops({ data }: Spectrum1D): Top[] {
       })
     )
     .sort((a, b) => b.size - a.size)
+    // a line at the edge of a bin reaches into the next one
+    .filter(
+      ({ index }, i, sorted) =>
+        !sorted
+          .slice(0, i)
+          .some(other => Math.abs(other.index - index) < (BIN / 2) * perPpm)
+    )
     .slice(0, MOST_LINES)
     .map(({ index }) => ({
       at: 1 - index / x.length,
