@@ -35,12 +35,8 @@ def reader_command() -> list[str]:
     return shlex.split(os.environ.get("NMR_CLI", "nmr-cli"))
 
 
-def parse(folder: Path, command: list[str], full: bool = False, peaks: bool = True) -> tuple[dict, list[str]]:
-    """The NMRium state of the folder, without the spectra's points, and the errors met.
-
-    With `full` the spectra are processed, peaks are picked and pictures taken, as nmrXiv does it for its bags.
-    """
-    options = ["--auto-processing", "--capture-snapshot", *(["--auto-detection"] if peaks else [])] if full else []
+def parse(folder: Path, command: list[str], options: tuple[str, ...] = ()) -> tuple[dict, list[str]]:
+    """The NMRium state of the folder, without the spectra's points, and the errors met."""
     try:
         result = subprocess.run([*command, "parse-spectra", "--dir-path", str(folder), *options],
                                 capture_output=True, timeout=TIMEOUT_SECONDS)
