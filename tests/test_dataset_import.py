@@ -483,12 +483,18 @@ class Statistics(unittest.TestCase):
         s3, spectrum = FakeS3(), "##.OBSERVE NUCLEUS= ^13C\n##.SOLVENT NAME= CDCl3\n##END=\n"
         index = [{"id": "N2", "source": "x", "anonymised": "clean", "licence": "CC-BY-4.0"},
                  {"id": "N3", "source": "y", "anonymised": "clean", "licence": "CC-BY-4.0"},
-                 {"id": "N4", "source": "y", "anonymised": "held", "licence": ""}]
+                 {"id": "N4", "source": "y", "anonymised": "held", "licence": ""},
+                 # imported after the compound table was made: one of a known compound, two of a new one, one without a structure
+                 {"id": "N5", "source": "z", "anonymised": "clean", "licence": "cc-zero", "inchikey": "K1", "formula": "C10H20O"},
+                 {"id": "N6", "source": "z", "anonymised": "clean", "licence": "cc-by-4.0", "inchikey": "K2", "formula": "C2H6O"},
+                 {"id": "N7", "source": "z", "anonymised": "clean", "licence": "cc-by-4.0", "inchikey": "K2", "formula": "C2H6O"},
+                 {"id": "N8", "source": "z", "anonymised": "clean", "licence": "cc-by-4.0"}]
         s3.objects("b").update({
             "original/index.csv": table_bytes(index, registry.INDEX_COLUMNS),
-            "original/compounds.csv": table_bytes([{"compound_id": "C1", "formula": "C10H20O", "samples": "2", "sources": "x; y"}],
+            "original/compounds.csv": table_bytes([{"compound_id": "C1", "formula": "C10H20O", "inchikey": "K1", "samples": "2", "sources": "x; y"}],
                                                   compounds.COMPOUND_COLUMNS),
-            "original/compound-samples.csv": table_bytes([{"compound_id": "C1", "sample_id": s, "source": "-"} for s in ("N2", "N3")],
+            "original/compound-samples.csv": table_bytes([{"compound_id": "C1", "sample_id": s, "source": "-"} for s in ("N2", "N3")] + [
+                                                             {"compound_id": "", "sample_id": "N4", "source": "y"}],
                                                          compounds.LINK_COLUMNS),
             "anonymised/N2/1/acqus": b"##$NUC1= <1H>\n##$PULPROG= <zg30>\n##$SOLVENT= <DMSO>\n##$BF1= 400.1\n##$TE= 298.1\n##$NS= 16\n",
             "anonymised/N2/1/fid": b"1", "anonymised/N2/jcamp/1.jdx": spectrum.encode(), "anonymised/N3/jcamp/1.jdx": spectrum.encode()})
@@ -507,10 +513,12 @@ class Statistics(unittest.TestCase):
             self.assertEqual(s3.objects("b"), before)
         # the JCAMP file beside raw data is not a second spectrum
         self.assertEqual([counts["totals", s, "spectra"] for s in ("all", "x", "y")], [2, 1, 1])
-        self.assertEqual([counts["totals", s, "compounds"] for s in ("all", "x", "y")], [1, 1, 1])
-        self.assertEqual((counts["totals", "all", "samples"], counts["totals", "all", "samples with spectra"]), (3, 2))
+        self.assertEqual([counts["totals", s, "compounds"] for s in ("all", "x", "y", "z")], [2, 1, 1, 2])
+        self.assertEqual((counts["totals", "all", "samples"], counts["totals", "all", "samples with spectra"]), (7, 2))
+        self.assertEqual((counts["structure", "all", "With a known structure"], counts["structure", "all", "Without a structure"]), (5, 2))
+        self.assertEqual((counts["totals", "all", "samples not in the compound table"], counts["samples_per_compound", "all", "3"]), (4, 1))
         self.assertEqual((counts["solvent", "x", "DMSO-d6"], counts["temperature", "x", "298 K"], counts["magnet", "x", "400"]), (1, 1, 1))
-        self.assertEqual((counts["weight", "all", "100–200"], counts["licence", "y", "CC0"]), (1, 1))
+        self.assertEqual((counts["weight", "all", "100–200"], counts["licence", "y", "CC0"], counts["licence", "z", "CC0"]), (1, 1, 1))
         self.assertEqual(counts["exports", "x", "without raw data of the same nuclei"], 1)
 
 

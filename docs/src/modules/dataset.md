@@ -259,6 +259,8 @@ the bucket, and writes two files to `--root`:
 | `spectra.csv` | One row per spectrum with its parameters. Keep it: the next run then reads only new spectra |
 
 - Every figure is given for each source and for `all`. Compounds do not add up, because one can be in several sources.
+- Samples that `compounds.csv` does not know yet are counted as compounds by their InChIKey. The numbers of compounds are
+  preliminary then, and the command says so; run `compounds` and count again.
 - Spectra are counted in `anonymised/`, so samples that are `held`, `blocked` or `withheld` add none.
 - JCAMP files count only in samples without raw data. `exports` says how many were left out, and how many of
   these have no raw spectrum of the same nuclei beside them.

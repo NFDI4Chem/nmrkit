@@ -10,6 +10,10 @@ Nothing is written to the bucket. Two files are written to --root:
 Every chart is counted for each source and for "all". The compounds of the sources do not add up to
 "all", because a compound can occur in several of them.
 
+Samples imported since `dataset compounds` last ran are not in its table yet. They are counted as compounds by
+their InChIKey, and the figure "samples not in the compound table" says how many there are. As long as it is
+not zero, the numbers of compounds are preliminary.
+
 A spectrum is one raw data set. A JCAMP file counts only in samples that have no raw data, because
 beside raw data it is mostly an export of the same spectrum.
 """
@@ -65,9 +69,9 @@ WEIGHTS = [100, 200, 300, 400, 500, 600, 700, 800, 1000]
 ELEMENTS = {"N": "Nitrogen", "O": "Oxygen", "S": "Sulfur", "P": "Phosphorus", "F": "Fluorine", "Cl": "Chlorine", "Br": "Bromine",
             "I": "Iodine", "Si": "Silicon", "B": "Boron"}
 NON_METALS = {"H", "D", "T", "C", "Se", "Te", "As", "He", "Ne", "Ar", "Kr", "Xe", "At", "Ge", "Sb", *ELEMENTS}
-LICENCES = [("CDLA-Sharing", r"CDLA-Sharing"), ("CDLA-Permissive", r"CDLA-Permissive"), ("ODC-DbCL", r"DbCL"), ("CC0", r"CC0"),
+LICENCES = [("CDLA-Sharing", r"CDLA-Sharing"), ("CDLA-Permissive", r"CDLA-Permissive"), ("ODC-DbCL", r"DbCL"), ("CC0", r"CC0|CC-zero"),
             ("CC BY-NC-ND", r"BY-NC-ND"), ("CC BY-NC-SA", r"BY-NC-SA"), ("CC BY-NC", r"BY-NC|Attribution-NonCommercial"),
-            ("CC BY-ND", r"BY-ND"), ("CC BY-SA", r"BY-SA"), ("CC BY", r"CC.BY")]
+            ("CC BY-ND", r"BY-ND"), ("CC BY-SA", r"BY-SA"), ("CC BY", r"CC.BY"), ("Public domain", r"public domain")]
 STATES = {"clean": "Ready for training", "held": "On hold: no clear licence", "blocked": "Blocked by the check, or no usable signal",
           "withheld": "Taken out by hand"}
 # What structure elucidation usually asks for; the last one is the full set
@@ -265,7 +269,37 @@ def weight_class(weight: float) -> str:
 
 
 def licence_name(licence: str) -> str:
-    return next((name for name, pattern in LICENCES if re.search(pattern, licence)), "No clear licence")
+    return next((name for name, pattern in LICENCES if re.search(pattern, licence, re.I)), "No clear licence")
+
+
+def add_new_samples(index: list[dict], compounds: list[dict], links: list[dict]) -> tuple[list[dict], dict[str, list[str]], int]:
+    """Compounds, their samples, and the number of samples that the compound table does not know yet.
+
+    The new samples join the compound with their InChIKey, or make a new one. If stereoisomers share that key,
+    they join the first; `dataset compounds` looks closer.
+    """
+    source_of = {r["id"]: r["source"] for r in index}
+    compounds = [dict(c) for c in compounds]
+    of_sample: dict[str, list[str]] = defaultdict(list)
+    for link in links:
+        if link["sample_id"] in source_of:
+            of_sample[link["compound_id"]].append(link["sample_id"])
+    linked = {link["sample_id"] for link in links}
+    by_key: dict[str, dict] = {}
+    for c in compounds:
+        by_key.setdefault(c["inchikey"], c)
+    new = [r for r in index if r["id"] not in linked]
+    for r in new:
+        if not (key := r["inchikey"]):
+            continue
+        if key not in by_key:
+            by_key[key] = {"compound_id": key, "inchikey": key, "formula": r["formula"], "samples": "0", "sources": ""}
+            compounds.append(by_key[key])
+        c = by_key[key]
+        of_sample[c["compound_id"]].append(r["id"])
+        c["samples"] = str(int(c["samples"]) + 1)
+        c["sources"] = "; ".join(sorted({*filter(None, c["sources"].split("; ")), r["source"]}))
+    return compounds, of_sample, len(new)
 
 
 def few(count: int, largest: int) -> str:
@@ -335,8 +369,10 @@ def count_samples(figures: Figures, index: list[dict], spectra: list[dict], of_s
         number[r["id"]] += 1
         measured[r["id"]].add(SAME_USE.get(r["experiment"], r["experiment"]))
     source_of = {r["id"]: r["source"] for r in index}
+    known = {sid for cid, sids in of_sample.items() if cid for sid in sids}
     for r in index:
         figures.add("totals", [r["source"]], "samples")
+        figures.add("structure", [r["source"]], "With a known structure" if r["id"] in known else "Without a structure")
         figures.add("state", [r["source"]], STATES.get(r["anonymised"], r["anonymised"] or "Not processed yet"))
         figures.add("licence", [r["source"]], licence_name(r["licence"] or licences.get(r["source"], "")))
     for sid, count in number.items():
@@ -406,22 +442,22 @@ def run(a, rules, s3=None) -> int:
     if not index or not compounds:
         raise UsageError(f"{a.bucket} needs original/index.csv and original/compounds.csv; run import and compounds first")
     spectra = load_spectra(s3, a.bucket, a.root, index)
-    of_sample = defaultdict(list)
-    known = {r["id"] for r in index}
-    for link in links:
-        if link["sample_id"] in known:
-            of_sample[link["compound_id"]].append(link["sample_id"])
+    compounds, of_sample, new = add_new_samples(index, compounds, links)
     counted = [r for r in spectra if r["counted"]]
     figures = Figures()
     count_spectra(figures, counted)
     count_exports(figures, spectra)
     count_samples(figures, index, counted, of_sample, compounds, dict(x.split("=", 1) for x in a.licence))
     count_compounds(figures, compounds)
+    if new:
+        figures.counts["totals", ALL]["", "samples not in the compound table"] = new
     rows = figures.rows({"solvent", "temperature", "pulse_program", "scans", "probe_model", "nucleus"})
     made = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     (Path(a.root) / "stats.json").write_text(json.dumps({"made": made, "rows": rows}, ensure_ascii=False, indent=0), encoding="utf-8")
     total = figures.counts["totals", ALL]
     print(f"{total['', 'compounds']} compounds, {total['', 'samples']} samples, {total['', 'spectra']} spectra "
           f"in {total['', 'samples with spectra']} samples")
+    if new:
+        print(f"preliminary: {new} samples are not in the compound table yet and were counted by InChIKey; run compounds")
     print(f"{len(spectra) - len(counted)} JCAMP files beside raw data are not counted")
     return 0
