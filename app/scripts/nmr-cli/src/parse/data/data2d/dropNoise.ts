@@ -7,6 +7,7 @@ const SAMPLED = 256 // rows and columns that are enough to measure the noise
 const SAME_LINE = 0.005 // of the width of the axis
 // Where each carbon has few cross peaks of about the same height, one that is
 // this much lower than another in its row or column is a wiggle or t1 noise.
+const EDGE = 0.08 // of the indirect axis
 const LOWEST: Record<string, number> = { hsqc: 0.1, hmqc: 0.1 }
 
 /**
@@ -38,11 +39,20 @@ export function dropNoise(zones: Zone[], spectrum: Spectrum2D): Zone[] {
     return { zone, c, r, height }
   })
   const lowest = LOWEST[String(spectrum.info.experiment).toLowerCase()] ?? 0
+  // Magnetisation that did not evolve appears at both ends of the indirect axis
+  const isAxial = ({ c, r }: { c: number; r: number }) =>
+    lowest > 0 &&
+    Math.min(r, rows - 1 - r) < EDGE * rows &&
+    measured.some(
+      other =>
+        Math.abs(other.c - c) < SAME_LINE * columns &&
+        Math.abs(other.r - r) > (1 - 2 * EDGE) * rows
+    )
 
   return measured
     .filter(({ c, r, height }) => {
       const noise = Math.max(whole, ofRow(r), ofColumn(c))
-      if (height < ABOVE_NOISE * noise) return false
+      if (height < ABOVE_NOISE * noise || isAxial({ c, r })) return false
       return !measured.some(
         other =>
           height < lowest * other.height &&

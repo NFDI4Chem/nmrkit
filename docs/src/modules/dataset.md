@@ -124,10 +124,20 @@ standardised/<id>/
 - **Facts** come from the source. What the source does not say, such as an author or a DOI,
   is left out, never guessed. A structure that the source does not give is taken from
   `original/compounds.csv`, where it was found by CAS number.
-- **Peaks** are picked by `nmr-cli` the way nmrXiv does it: `ranges` in 1D and `zones` in 2D
-  spectra. They are automatic, not reviewed, and small signals can be missing. `logs` in the
-  `.nmrium` file names each spectrum they were picked for. If picking
-  takes too long or fails, the bag has no peaks. Integrals come from the original files.
+- **Peaks** are picked by `nmr-cli` and stored where nmrXiv stores them: `ranges` in 1D and
+  `zones` in 2D spectra. nmrXiv's threshold follows the strongest line, which is often the
+  solvent. Here the noise decides: a 13C line must be 7 standard deviations above it, a zone 15,
+  measured for its row and column too. 13C lines below 3 % of the compound's strongest are left
+  out. The peaks are automatic and not reviewed. `logs` in the `.nmrium` file names each spectrum
+  they were picked for. If picking takes too long or fails, the bag has no peaks.
+- **Solvent**: its signals are kept, with the kind `nmrSolvent`. In 13C they are recognised by
+  their pattern, also when the label is wrong. In 1H, water is marked too, and TMS as `reference`.
+- **1H integrals** of the ranges add up to the hydrogens of the compound if the sample is one known
+  compound, without the marked signals. In D2O and CD3OD the hydrogens on O, N and S don't count.
+- **Shift scales** listed in `review/scales.csv` with `certain` = yes are corrected in the shift
+  filter of the spectrum (`shiftX`, `shift2DX`, `shift2DY`). The files stay as they were received,
+  and `logs` says what was added, so it can be taken back. 2D spectra of the same magnet move with
+  the 1D ones. After a wrong lock they do so only if both the 1H and the 13C spectrum had it.
 - **Corrections** in `corrections.json` are applied. A corrected solvent is mentioned in the
   description.
 - **No bag** is made for samples that are `held` or `withheld`, or without a spectrum that opens.
@@ -157,6 +167,9 @@ correction left much signal below zero. Do not rely on their peaks.
 `doubtful_axis` lists 2D spectra whose files do not say how the second axis was measured (Bruker
 data from before `FnMODE`, and JEOL data with non-uniform sampling). They have no peaks, and the second axis of their picture is a guess.
 
+`moved_scale` lists the spectra whose shift scale was corrected, and `doubtful_scale` those that
+may need it but were left alone.
+
 The previews need a browser and a page that shows NMRium. `BASE_NMRIUM_URL` is the address of
 that page, and `SNAPSHOT_BROWSER=chromium` uses Chromium instead of Firefox.
 
@@ -167,7 +180,9 @@ python -m app.cli dataset bag-bucket my-bucket --source chemotion --root work
 ```
 
 `--root` is only a working folder. Bags that are up to date are skipped, so a run can be
-stopped and started again. An older bag is replaced only when the new one is valid.
+stopped and started again. Samples with a structure come first. An older bag is replaced only when
+the new one is valid. `--jobs` readers stay open during the run, each with a browser of its own;
+count on 1.5 GB of memory for each.
 
 Do not edit a bag: that breaks its checksums. The dataset browser keeps what people add in
 `metadata/`, which `sync` ignores.

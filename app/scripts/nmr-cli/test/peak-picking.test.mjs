@@ -89,6 +89,15 @@ test('zones in the noise and on the ridge of a strong signal are dropped', () =>
   assert.deepEqual(dropNoise(all, spectrum), all.slice(0, 2))
 })
 
+test('signals at both ends of the carbon axis are artefacts', () => {
+  const z = Array.from({ length: 200 }, () => new Float64Array(200).fill(0.1))
+  for (const [r, c] of [[3, 50], [195, 50], [5, 120], [80, 90]]) z[r][c] = 100
+  const zone = (r, c) => ({ signals: [{ x: { delta: c }, y: { delta: r } }] })
+  const all = [zone(3, 50), zone(195, 50), zone(5, 120), zone(80, 90)]
+  const spectrum = { info: { experiment: 'hsqc' }, data: { rr: { z, minX: 0, maxX: 199, minY: 0, maxY: 199 } } }
+  assert.deepEqual(dropNoise(all, spectrum), all.slice(2))
+})
+
 test('a scale is moved by its shift filter', () => {
   const hints = { experiments: { '2_13c': { shift: { '13C': -2 } }, '3_hsqc': { shift: { '13C': -2 } } } }
   const carbons = { selector: { files: ['data/x/2_13c/pdata/1/1r'] }, info: { nucleus: '13C', dimension: 1 }, filters: [] }

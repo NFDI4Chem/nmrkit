@@ -10,7 +10,7 @@ import { findSolvent, SOLVENTS, type Solvent } from '../solvents.js'
 
 const LINE_WIDTH = 1.5 // Hz; smoothing by about the width of a line lifts weak lines out of the noise
 const ABOVE_NOISE = 7 // standard deviations
-const LEAST_HEIGHT = 0.02 // of the compound's strongest line; below are impurities
+const LEAST_HEIGHT = 0.03 // of the compound's strongest line; below are impurities
 const SIDE_RANGE = 1 // ppm; carbon satellites and truncation wiggles lie this near to a strong line
 const SIDE_HEIGHT = 0.01
 const SOLVENT_RANGE = 6 // ppm; scales that were never calibrated are off by up to that

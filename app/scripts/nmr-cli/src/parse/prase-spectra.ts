@@ -69,12 +69,41 @@ async function launchBrowser() {
  * 2D spectrum are three quarters of its data, slow the page down and are not shown.
  */
 function toDraw(spectrum: any) {
-  const { originalData, originalInfo, ...processed } = spectrum
+  const {
+    originalData,
+    originalInfo,
+    processingInfo,
+    originalProcessingInfo,
+    ...processed
+  } = spectrum
   const { data, info } = processed
-  const drawn = { ...processed, filters: [] }
+  const drawn = {
+    ...processed,
+    filters: [],
+    ranges: atHome(processed.ranges),
+    zones: atHome(processed.zones),
+  }
   if (info?.dimension !== 2 || info.isFid || !data?.rr) return drawn
 
   return { ...drawn, data: { rr: data.rr } }
+}
+
+/**
+ * Peaks also hold their position before the shift filters (originalDelta beside
+ * delta, originalX beside x), and the page moves them from there. As it gets no
+ * filters, it would draw them in the old place.
+ */
+function atHome(value: any): any {
+  if (Array.isArray(value)) return value.map(atHome)
+  if (typeof value !== 'object' || value === null) return value
+
+  return Object.fromEntries(
+    Object.entries(value).map(([key, inner]) => {
+      const now = /^original([A-Z])(.*)$/.exec(key)
+      const name = now ? now[1].toLowerCase() + now[2] : ''
+      return [key, name in value ? value[name] : atHome(inner)]
+    })
+  )
 }
 
 const PART_LENGTH = 20_000_000
@@ -111,10 +140,15 @@ async function loadIntoNMRium(page: Page, version: unknown, spectra: any[]) {
 }
 
 /** NMRium in a browser. It stays open, because opening it takes longer than most pictures. */
-let opened: { browser: Browser; page: Page } | null = null
+let opened: { browser: Browser; page: Page; pictures: number } | null = null
+const PICTURES_PER_BROWSER = 60 // its memory grows with each
 
 async function openNMRium() {
-  if (opened?.browser.isConnected()) return opened.page
+  if (opened?.browser.isConnected() && opened.pictures < PICTURES_PER_BROWSER) {
+    opened.pictures++
+    return opened.page
+  }
+  await closeNMRium()
 
   const browser = await launchBrowser()
   try {
@@ -124,7 +158,7 @@ async function openNMRium() {
     const page = await context.newPage()
     await page.goto(generateNMRiumURL())
     await page.locator('text=Loading').waitFor({ state: 'hidden' })
-    opened = { browser, page }
+    opened = { browser, page, pictures: 1 }
     return page
   } catch (e) {
     await browser.close().catch(() => {})
