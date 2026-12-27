@@ -231,13 +231,15 @@ def analyse(a, s3=None) -> dict:
     expected(covered, errors)
     del table
     own_unique = one_per_skeleton(compounds)
-    size = min(sum(len(c.codes) for c in there) for there in (own_unique, *beside.values()))
+    # equivalent carbons count once, as nmrshiftdb2 lists them
+    different = {name: [list(dict.fromkeys(c.codes.values())) for c in there] for name, there in {"This dataset": own_unique, **beside}.items()}
+    size = min(sum(map(len, there)) for there in different.values())
     stops = sorted({round(size * n / 20) for n in range(1, 21)})
     kinds = {}
     for kind, name in ((FLAT, "2D"), (STEREO, "stereo")):
         kinds[name] = {"spread": around.spread(atoms_of(compounds), kind, known["nmrshiftdb2"][kind]), "stops": stops, "errors": errors[kind],
-                       "growth": {n: {name_: around.growth([list(c.codes.values()) for c in there], kind, n, stops)
-                                      for name_, there in {"This dataset": own_unique, **beside}.items()} for n in (2, 3, 4)}}
+                       "growth": {n: {name_: around.growth(different[name_], kind, n, stops)
+                                      for name_ in different} for n in (2, 3, 4)}}
     kinds["stereo"]["effect"] = [around.stereo_effect([(s, pair, value) for _, s, pair, value, *_ in shifts], n) for n in (2, 3, 4)]
     full = known["both"][FLAT]
     familiar = [sum(full.depth(p, c.skeleton) >= RELIABLE for p in c.codes.values()) / len(c.codes) if c.codes else 0 for c in compounds]
