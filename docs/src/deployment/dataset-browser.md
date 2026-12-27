@@ -14,7 +14,7 @@ docker compose up -d --build
 ```
 
 Use a storage key that reaches the dataset's bucket only. The browser reads `standardised/`, `metadata/`, `original/`,
-`quickcheck/` and `hose/`, and writes `metadata/` and `votes/`. With a read-only key everything works except saving.
+`quickcheck/` and `hose/`, and writes `metadata/`, `votes/` and `assignments/`. With a read-only key everything works except saving.
 
 After changing `users`, run `docker compose restart login`.
 
@@ -48,4 +48,4 @@ server {
 git pull && docker compose up -d --build
 ```
 
-Votes and metadata are saved under the login name, so give each person their own.
+Votes, assignments and metadata are saved under the login name, so give each person their own.
