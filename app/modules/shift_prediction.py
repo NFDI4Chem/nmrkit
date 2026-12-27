@@ -18,6 +18,8 @@ from rdkit import Chem
 from rdkit.Chem import rdDepictor
 
 from app.modules.dataset.common import UsageError
+from app.modules.hose.predict import spectrum
+from app.modules.hose.table import StoredTable
 
 DATABASE = "hose/corpus.sqlt.gz"
 SUMMARY = "hose/summary.json"  # written with the database, so it changes when the database does
@@ -64,9 +66,7 @@ class ShiftPrediction:
     def predict(self, smiles: str) -> dict:
         try:
             import jpype
-
-            from app.modules.hose.predict import spectrum
-            from app.modules.hose.table import StoredTable
+            import pystow  # noqa: F401, fetches the generator of the codes
 
             jpype.getDefaultJVMPath()
         except ImportError as e:

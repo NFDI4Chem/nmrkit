@@ -75,11 +75,11 @@ export function withinBudget(spectra, budget = BUDGET) {
     return [now, later];
 }
 
-export async function loadSpectrum({ files, nmrium, path, sample, solvent, title, place }, withRaw = false) {
+export async function loadSpectrum({ files, nmrium, path, sample, solvent, title, label }, withRaw = false) {
     const result = await prepareLocalNmriumFiles(withRaw ? files : withoutRaw(files), onlyStored(nmrium, path));
     processAsStored(result.state, nmrium, path);
     for (const spectrum of result.state?.data?.spectra ?? []) {
-        const name = `${sample} ${title} ${place}`;
+        const name = `${sample} ${title} ${label}`;
         spectrum.info = { ...spectrum.info, name };
         spectrum.originalInfo &&= { ...spectrum.originalInfo, name }; // NMRium starts from this one
     }
