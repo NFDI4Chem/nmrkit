@@ -28,6 +28,9 @@ ENTRY = re.compile(r'href="(bmse\d+)/"')
 SET = re.compile(r"(?:^|/)nmr/([^/]+)")
 TOKEN = re.compile(r"""^;(?P<text>.*?)^;(?=\s|\Z)|'(?P<single>.*?)'(?=\s|\Z)|"(?P<double>.*?)"(?=\s|\Z)|(?P<comment>\#[^\n]*)|(?P<bare>\S+)""",
                    re.M | re.S | re.X)
+# What the entries call a solvent, and its name in rules.json as the spectrometers write it.
+SOLVENTS = {"d2o": "D2O", "cdcl3": "CDCl3", "chloroform-d": "CDCl3", "dmso": "DMSO", "dmso-d6": "DMSO", "methanol": "MeOD", "methanol-d4": "MeOD",
+            "cd3od": "MeOD", "ethanol": "EtOD", "benzene": "C6D6", "acetone": "Acetone", "acetone-d6": "Acetone"}
 EMPTY = {".", "?", "", "na", "n/a"}
 READERS, DOWNLOADS, ATTEMPTS = 8, 3, 5
 
@@ -92,6 +95,31 @@ def sets_of_samples(star: dict[str, list[str]]) -> dict[str, list[str]]:
     return samples
 
 
+def solvents_of_samples(star: dict[str, list[str]]) -> dict[str, str]:
+    """The solvent of every sample. The parameter files often name the one of an earlier measurement."""
+    parts: dict[str, dict[str, float]] = {}
+    columns = [star.get(f"_Sample_component.{c}", []) for c in ("Sample_ID", "Type", "Mol_common_name", "Concentration_val")]
+    if len(set(map(len, columns))) != 1:
+        return {}
+    for sample, kind, name, share in zip(*columns):
+        if kind.lower() == "solvent":
+            parts.setdefault(sample, {})[name.lower()] = float(share) if re.fullmatch(r"\d+(\.\d+)?", share) else 0
+    found = {}
+    for sample, shares in parts.items():
+        main = max(shares, key=shares.get)
+        if main == "h2o":
+            found[f"sample_{sample}"] = "H2O+D2O" if "d2o" in shares else "H2O"
+        elif main in SOLVENTS:
+            found[f"sample_{sample}"] = SOLVENTS[main]
+    return found
+
+
+def shift_reference(star: dict[str, list[str]]) -> str:
+    pairs = zip(star.get("_Chem_shift_ref.Atom_type", []), star.get("_Chem_shift_ref.Mol_common_name", []))
+    stated_ones = list(dict.fromkeys(f"{atom} {name}" for atom, name in pairs if name.lower() not in EMPTY))
+    return f"shift reference stated by BMRB: {', '.join(stated_ones)}" if stated_ones else ""
+
+
 def from_inchi(inchi: str) -> tuple[str, str]:
     """InChIKey and SMILES, if RDKit is installed. Many entries give the InChI only."""
     try:
@@ -131,8 +159,10 @@ def describe(entry: str, star: dict[str, list[str]]) -> list[Sample]:
         formula=first("_Chem_comp.Formula").replace(" ", "") if len(inchis) < 2 else "",
         licence=LICENCE, credit="; ".join(p for p in dict.fromkeys(people) if p), doi=first("_Entry.DOI"),
         version=max(stated(star.get("_Release.Date")) + stated(star.get("_Entry.Last_release_date")), default=""),
-        clues=";".join(dict.fromkeys(w.replace(";", " ") for w in words if w)), review="; ".join(review))
-    return [Sample(path=f"{entry}/{name}", **facts) for name in sets_of_samples(star)]
+        clues=";".join(dict.fromkeys(w.replace(";", " ") for w in words if w)), review="; ".join(review),
+        note=shift_reference(star))
+    solvents = solvents_of_samples(star)
+    return [Sample(path=f"{entry}/{name}", solvent=solvents.get(name, ""), **facts) for name in sets_of_samples(star)]
 
 
 def keep_sets(entry_zip: Path, target: Path, wanted: set[str]) -> None:

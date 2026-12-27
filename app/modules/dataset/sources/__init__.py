@@ -35,6 +35,8 @@ class Sample:
     review: str = ""  # doubts about the labels
     sharing: str = ""  # limits on passing on an anonymised copy
     hold: str = ""  # why no anonymised copy may be made
+    solvent: str = ""  # as a name in rules.json, if the source states it; replaces another one in the files
+    note: str = ""  # anything else to know, such as the shift reference
     kind: str = "measured"  # or predicted, simulated
 
 

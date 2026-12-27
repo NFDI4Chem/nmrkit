@@ -40,6 +40,24 @@ save_chem_comp_1
      '5'-methyl; other name'  synonym
    stop_
 save_
+save_sample
+   loop_
+      _Sample_component.Mol_common_name
+      _Sample_component.Type
+      _Sample_component.Concentration_val
+      _Sample_component.Sample_ID
+     menthol        Solute   5   1
+     Chloroform-d   Solvent  100 1
+     D2O            Solvent  10  2
+     H2O            Solvent  90  2
+   stop_
+   loop_
+      _Chem_shift_ref.Atom_type
+      _Chem_shift_ref.Mol_common_name
+     H  TMS
+     C  DSS
+   stop_
+save_
 save_experiments
    loop_
       _Experiment.ID
@@ -97,6 +115,11 @@ class BmrbTests(unittest.TestCase):
         self.assertEqual((sample.credit, sample.version), ("Ann O'Hara; Bo", "2017-12-19"))
         self.assertIn("5'-methyl  other name", sample.clues.split(";"))
         self.assertEqual(sample.review, "")
+
+    def test_solvent_and_reference(self):
+        self.assertEqual({p.split("/")[1]: s.solvent for p, s in self.samples.items()},
+                         {"sample_1": "CDCl3", "sample_2": "H2O+D2O", "set05": ""})
+        self.assertEqual(self.samples["bmse000001/sample_1"].note, "shift reference stated by BMRB: H TMS, C DSS")
 
     def test_fetch_keeps_only_the_spectra_of_the_sample(self):
         with tempfile.TemporaryDirectory() as folder:
