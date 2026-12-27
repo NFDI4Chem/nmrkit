@@ -127,7 +127,7 @@ def matched(s3, bucket: str, members: dict[str, list[str]], structures: dict[str
     shifts = []
     with ThreadPoolExecutor(sources.READERS) as pool:
         for (sid, cid), picked in zip(todo, pool.map(lambda x: read_json(s3, bucket, f"{PEAKS}{x[0]}.json"), todo)):
-            for atom, nucleus, ppm, solvent in match_sample(structures[cid], codes[cid], scales.apply(sid, picked.get("spectra", [])), reference):
+            for atom, nucleus, ppm, solvent in match_sample(structures[cid], codes[cid], scales.apply(sid, picked), reference):
                 shifts.append({"compound_id": cid, "sample_id": sid, "origin": AUTOMATIC, "nucleus": nucleus,
                                "atom": structures[cid].groups.index(structures[cid].groups[atom]), "shift": ppm, "solvent": solvent})
     print("; ".join(f"{n} spectra {what}" for what, n in scales.counts.items()), flush=True)

@@ -61,9 +61,10 @@ about as good.
 Before matching, every spectrum is brought onto the TMS scale, and moved only once:
 
 - Spectra in `review/scales.csv` with `certain` = `yes` are moved by `add_ppm`. Those with `no` are left out.
-- Other ¹³C spectra are moved by their own solvent signal, if that is more than 0.3 ppm off.
+- ¹³C spectra that the review does not read (JCAMP-DX, Varian) are moved by their own solvent signal, if that is at
+  least 0.3 ppm off.
 - Other ¹³C spectra in water are left out, because nothing in them shows whether the scale is right.
-- Spectra in `review/disputed.csv` are left out, because they sit under two compounds. So are the author's
+- Spectra in `review/disputed.csv` and their JCAMP-DX copies are left out, because they sit under two compounds. So are the author's
   assignments of such samples.
 
 [`dataset review`](./review) writes both lists. Each build reads them again, and changes no spectrum. Assignments made

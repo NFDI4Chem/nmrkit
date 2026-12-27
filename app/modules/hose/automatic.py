@@ -44,21 +44,21 @@ def is_clear(signal: Signal, others: list[Signal], unexplained: list[float], nuc
 def match_sample(structure: Numbered, codes: dict[int, tuple[str, str]], spectra: list[dict], table: Table) -> list[tuple]:
     """(atom, nucleus, ppm, solvent) for each signal that can be matched with some confidence. Atoms count from 0.
 
-    The scale of the spectra must have been corrected, see scales.py.
+    `spectra` come from Scales.apply, so that the review's corrections are in them.
     """
     comparable = structure.for_comparison()
     carriers = {atom for atom in comparable.parents.values()}
     found = []
     for nucleus in NUCLEI:
-        measured, solvent, frequency = merge_peaks(spectra, nucleus)
-        if not measured:
+        measured = merge_peaks(spectra, nucleus)
+        if not measured.peaks:
             continue
         shifts = {atom: {"shift": p.shift, "low": p.low, "high": p.high, "spheres": p.spheres}
                   for atom, pair in codes.items() if nucleus == "13C" or atom in carriers
                   if (p := table.predict(nucleus, pair, without=structure.skeleton))}
         if nucleus == "1H":
             shifts = {hydrogen: shifts[carrier] for hydrogen, carrier in comparable.parents.items() if carrier in shifts}
-        result = compare(predicted_signals(comparable, shifts, nucleus), [], measured, solvent, nucleus, frequency,
+        result = compare(predicted_signals(comparable, shifts, nucleus), [], measured, nucleus,
                          comparable.exchangeable() if nucleus == "1H" else 0)
         if result.verdict != FITS:
             continue
@@ -66,5 +66,5 @@ def match_sample(structure: Numbered, codes: dict[int, tuple[str, str]], spectra
         for s in result.signals:
             if s.status == "good" and s.spheres >= SPHERES_NEEDED and claimed[s.observed] == 1 \
                     and is_clear(s, result.signals, result.unexplained, nucleus):
-                found.append((s.atoms[0] - 1, nucleus, round(s.observed - result.moved, 3), solvent))  # one correction is enough
+                found.append((s.atoms[0] - 1, nucleus, s.observed, measured.solvent))
     return found
