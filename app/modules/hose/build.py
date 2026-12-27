@@ -9,6 +9,7 @@ Results in the bucket, all below hose/. They name compounds, so nothing of them 
   hose/compounds.csv    one row per compound: registry number, assigned shifts, diversity
   hose/shifts.csv.gz    one row per assigned signal of the dataset, with compound, sample and atom
   hose/corpus.sqlt.gz   SQLite: lwreg's registry with the compounds, the atoms with their codes, all shifts, the lookup table
+  hose/contradictions.csv  shifts that differ from what else is known; they are not in the lookup table
   hose/summary.json     the numbers of this build
   hose/report.html      the same to read
 """
@@ -32,7 +33,7 @@ from app.modules.dataset.common import UsageError
 from app.modules.dataset.compounds import COMPOUNDS, INDEX, LINKS
 from app.modules.dataset.storage import connect
 from app.modules.dataset.tables import read_table, table_bytes
-from app.modules.hose import diversity, evaluate, registry, report, sources, table
+from app.modules.hose import contradictions, diversity, evaluate, registry, report, sources, table
 from app.modules.hose.automatic import match_sample
 from app.modules.hose.codes import KINDS, MAX_ATOMS, hybridisation, make_codes
 from app.modules.hose.evaluate import RELIABLE
@@ -50,13 +51,14 @@ MIXED_UP = 0.1  # share of such shifts above which an author's assignment is not
 COMPOUND_COLUMNS = ["compound_id", "molregno", "name", "formula", "inchikey", "stereo", "smiles", "sources", "samples", "carbons",
                     "author_13C", "author_1H", "automatic_13C", "automatic_1H", "scaffold", "group", "group_size",
                     "nearest_compound", "nearest_similarity", "environments", "own_environments", "review"]
-SHIFT_COLUMNS = ["compound_id", "sample_id", "origin", "nucleus", "atom", "equivalent_atoms", "hybridisation", "shift", "solvent", "file",
+SHIFT_COLUMNS = ["compound_id", "sample_id", "origin", "nucleus", "atom", "equivalent_atoms", "hybridisation", "shift", "solvent", "file", "flag",
                  "code_3D", "code_2D"]
+CONTRADICTION_COLUMNS = ["origin", "compound_id", "reference", "nucleus", "atom", "shift", "expected", "flag", "code_2D"]
 SCHEMA = """
 create table atoms (compound_id text, atom integer, equivalents integer, hydrogens integer, hybridisation text, code_3d text, code_2d text,
     primary key (compound_id, atom)) without rowid;
 create table shifts (origin text, compound_id text, reference text, skeleton text, nucleus text, atom integer,
-    shift real, solvent text, hybridisation text, code_3d text, code_2d text);
+    shift real, solvent text, hybridisation text, code_3d text, code_2d text, flag text);
 """
 
 
@@ -141,6 +143,10 @@ def without_contradictions(shifts: list[dict], structures: dict[str, Numbered], 
     if dropped:
         print(f"left out the assignments of {len(dropped)} samples that contradict nmrshiftdb2", flush=True)
     return kept
+
+
+def agreeing(signals: list[tuple]) -> list[tuple]:
+    return [s for s, (doubt, _) in zip(signals, contradictions.flags(signals, table.of(signals))) if not doubt]
 
 
 def matched(s3, bucket: str, members: dict[str, list[str]], structures: dict[str, Numbered], codes: dict[str, dict],
@@ -249,19 +255,21 @@ def build(a, rules, s3=None) -> int:
     scales = Scales.read(s3, a.bucket)
     by_author = [s for s in by_author if s["compound_id"] in codes and s["sample_id"] not in scales.disputed]
     reference = [(REFERENCE, e["skeleton"], by_smiles[e["smiles"]][atom], nucleus, ppm) for e in entries for atom, nucleus, ppm, _ in e["shifts"]]
-    from_reference = table.of(reference)
-    by_author = without_contradictions(by_author, structures, codes, from_reference)
+    by_author = without_contradictions(by_author, structures, codes, table.of(reference))
     print(f"authors assigned {len(by_author)} signals in {len({s['sample_id'] for s in by_author})} samples", flush=True)
 
     # the parts of the lookup table: (origin, skeleton, codes of the atom, nucleus, shift)
     def of_dataset(shifts: list[dict]) -> list[tuple]:
         return [(s["origin"], structures[s["compound_id"]].skeleton, codes[s["compound_id"]][s["atom"]], s["nucleus"], s["shift"]) for s in shifts]
 
-    people = reference + of_dataset(by_author)
+    people = agreeing(reference + of_dataset(by_author))
     by_match = matched(s3, a.bucket, members, structures, codes, table.of(people), scales)
     shifts = by_author + by_match
-    own = of_dataset(shifts)
-    tables = {"nmrshiftdb2": from_reference, "dataset": table.of(own), "all": table.of(people + of_dataset(by_match))}
+    everything = reference + of_dataset(shifts)
+    doubts = contradictions.flags(everything, table.of(everything))
+    sure = [s for s, (doubt, _) in zip(everything, doubts) if not doubt]
+    tables = {"nmrshiftdb2": table.of(s for s in sure if s[0] == REFERENCE), "dataset": table.of(s for s in sure if s[0] != REFERENCE), "all": table.of(sure)}
+    doubts_of_reference, doubts_of_dataset = doubts[:len(reference)], doubts[len(reference):]
 
     db.executescript(SCHEMA)
     for cid, found in codes.items():
@@ -269,12 +277,20 @@ def build(a, rules, s3=None) -> int:
         sizes = Counter(s.groups)
         db.executemany("insert into atoms values (?, ?, ?, ?, ?, ?, ?)",
                        [(cid, atom, sizes[s.groups[atom]], s.mol.GetAtomWithIdx(atom).GetTotalNumHs(), of_pair(pair), *pair) for atom, pair in found.items()])
-    db.executemany("insert into shifts values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    db.executemany("insert into shifts values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                    [(s["origin"], s["compound_id"], s["sample_id"], structures[s["compound_id"]].skeleton, s["nucleus"], s["atom"], s["shift"],
-                     s["solvent"], of_pair(pair), *pair) for s in shifts for pair in [codes[s["compound_id"]][s["atom"]]]])
-    db.executemany("insert into shifts values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                   [(REFERENCE, "", e["id"], e["skeleton"], nucleus, atom, ppm, solvent, of_pair(pair), *pair)
-                    for e in entries for atom, nucleus, ppm, solvent in e["shifts"] for pair in [by_smiles[e["smiles"]][atom]]])
+                     s["solvent"], of_pair(pair), *pair, doubt) for s, (doubt, _) in zip(shifts, doubts_of_dataset)
+                    for pair in [codes[s["compound_id"]][s["atom"]]]])
+    entry_signals = [(e, *signal) for e in entries for signal in e["shifts"]]  # in the order of `reference`
+    db.executemany("insert into shifts values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                   [(REFERENCE, "", e["id"], e["skeleton"], nucleus, atom, ppm, solvent, of_pair(pair), *pair, doubt)
+                    for (e, atom, nucleus, ppm, solvent), (doubt, _) in zip(entry_signals, doubts_of_reference) for pair in [by_smiles[e["smiles"]][atom]]])
+    listed = [{"origin": REFERENCE, "reference": e["id"], "nucleus": nucleus, "atom": atom, "shift": ppm, "expected": expected, "flag": doubt,
+               "code_2D": by_smiles[e["smiles"]][atom][1]}
+              for (e, atom, nucleus, ppm, _), (doubt, expected) in zip(entry_signals, doubts_of_reference) if doubt]
+    listed += [{**s, "reference": s["sample_id"], "expected": expected, "flag": doubt, "code_2D": codes[s["compound_id"]][s["atom"]][1]}
+               for s, (doubt, expected) in zip(shifts, doubts_of_dataset) if doubt]
+    print(f"{len(listed)} shifts contradict others and stay out of the lookup table", flush=True)
     size = write_lookup(db, tables)
     print(f"lookup table: {size} rows", flush=True)
 
@@ -284,9 +300,9 @@ def build(a, rules, s3=None) -> int:
         "version": VERSION, "compounds": len(compounds), "registered": len(numbers), "refused": refused,
         "unreadable": [c["compound_id"] for c in compounds if c["compound_id"] not in structures],
         "without_codes": [cid for cid in structures if cid not in codes], "drawing_fits_no_compound": unmatched,
-        "signals": {f"{o} {n}": c for (o, n), c in sorted(Counter((x[0], x[3]) for x in people + of_dataset(by_match)).items())},
+        "signals": {f"{o} {n}": c for (o, n), c in sorted(Counter((x[0], x[3]) for x in everything).items())},
         "samples": {o: len({s["sample_id"] for s in shifts if s["origin"] == o}) for o in (AUTHOR, AUTOMATIC)},
-        "scales": dict(scales.counts), "compounds_with_shifts": len({s["compound_id"] for s in shifts}), "nmrshiftdb2_entries": len(entries), "lookup_rows": size,
+        "scales": dict(scales.counts), "contradictions": dict(Counter(f"{x['origin']} {x['nucleus']}: {x['flag']}" for x in listed)), "compounds_with_shifts": len({s["compound_id"] for s in shifts}), "nmrshiftdb2_entries": len(entries), "lookup_rows": size,
         "compound_diversity": alike,
         "environments": diversity.environments(codes, skeletons, tables["nmrshiftdb2"].known() if entries else None),
         "growth": diversity.growth(codes),
@@ -301,8 +317,9 @@ def build(a, rules, s3=None) -> int:
     part.replace(root / DATABASE)
 
     extended = [{**s, "equivalent_atoms": structures[s["compound_id"]].groups.count(structures[s["compound_id"]].groups[s["atom"]]),
-                 "hybridisation": of_pair(codes[s["compound_id"]][s["atom"]]), "code_3D": codes[s["compound_id"]][s["atom"]][0], "code_2D": codes[s["compound_id"]][s["atom"]][1]} for s in shifts]
+                 "hybridisation": of_pair(codes[s["compound_id"]][s["atom"]]), "code_3D": codes[s["compound_id"]][s["atom"]][0], "code_2D": codes[s["compound_id"]][s["atom"]][1], "flag": doubt} for s, (doubt, _) in zip(shifts, doubts_of_dataset)]
     outputs = {"compounds.csv": table_bytes(rows, COMPOUND_COLUMNS), "shifts.csv.gz": csv_gz(extended, SHIFT_COLUMNS),
+               "contradictions.csv": table_bytes(listed, CONTRADICTION_COLUMNS),
                "summary.json": json.dumps(summary, indent=1).encode(),
                "report.html": report.page(summary).encode()}
     for name, body in outputs.items():

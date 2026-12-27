@@ -137,10 +137,13 @@ def without_own(tests: list[tuple], signals: Path, folder: Path, least: int = 3)
 def compare(corpus: Path, signals: Path, folder: Path) -> list[dict]:
     """13C errors with and without COCONUT, for signals whose own constitution is left out everywhere."""
     with sqlite3.connect(f"file:{corpus}?mode=ro", uri=True) as db:
-        known = [(o, s, (a, b), "13C", ppm) for o, s, a, b, ppm in
-                 db.execute("select origin, skeleton, code_3d, code_2d, shift from shifts where nucleus = '13C'")]
+        flagged = [((o, s, (a, b), "13C", ppm), flag) for o, s, a, b, ppm, flag in
+                   db.execute("select origin, skeleton, code_3d, code_2d, shift, flag from shifts where nucleus = '13C'")]
+    known = [signal for signal, _ in flagged]  # all are tested, also those that contradict others
     measured = Table()
-    for _, skeleton, pair, nucleus, ppm in known:
+    for (_, skeleton, pair, nucleus, ppm), flag in flagged:
+        if flag:
+            continue
         measured.add(nucleus, pair, skeleton, ppm)
     measured.close()
     seen = {s for o, s, *_ in known if o == "nmrshiftdb2"}

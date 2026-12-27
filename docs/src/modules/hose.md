@@ -25,6 +25,7 @@ Nothing is sent to a service: all structures stay on your computer and in the bu
 | `compounds.csv` | One row per compound: registry number, how many shifts are assigned, similarity group, scaffold, closest compound, its atom surroundings |
 | `shifts.csv.gz` | One row per assigned signal: compound, sample, atom, shift, solvent, origin, 3D and 2D code |
 | `corpus.sqlt.gz` | SQLite file with the registry, atoms, shifts and lookup table |
+| `contradictions.csv` | Shifts that contradict others, of the dataset and of nmrshiftdb2 |
 | `report.html`, `summary.json` | The numbers of the build |
 
 They name the compounds. Never copy them into `anonymised/`.
@@ -61,8 +62,24 @@ All are measured shifts; predicted ones never enter this table. The lookup is ma
 from `nmrshiftdb2`, from the `dataset`, and from `all`. Use `--without-nmrshiftdb2` to leave nmrshiftdb2 out.
 
 An automatic match is only used if the sample fits its structure, the peak is close to the prediction,
-the atom has at least 4 spheres in common with a known one, and no other pairing of peaks and atoms is
-about as good.
+the atom has at least 3 spheres in common with a known one, and no other pairing of peaks and atoms is
+about as good. Besides the shifts, the pairing uses:
+
+- **The number of hydrogens** on the carbon, from DEPT-90, DEPT-135 and edited HSQC. The stored DEPT peaks are the positive ones only, so
+  CH₂ is missing in a DEPT-135. A plain HSQC tells carbons with hydrogens from those without.
+- **The ¹H shift at the other end of an HSQC peak**, compared with the one expected for the carbon. Once the carbon is matched,
+  its ¹H peak is found the same way.
+
+No such observation is certain, so each counts by how often it was seen for CH₃, CH₂, CH and C in samples whose authors assigned
+the spectra. On 1,280 samples with authors' assignments:
+
+| | Matches ¹³C | Same as the author | Matches ¹H | Same as the author |
+|---|---|---|---|---|
+| Shifts only | 2,758 | 89% | 1,453 | 82% |
+| With DEPT and HSQC | 3,292 | 93% | 2,133 | 90% |
+
+Same means within 0.5 ppm (¹³C) or 0.05 ppm (¹H), after removing a constant difference in scale. Part of the rest are mistakes of
+the authors.
 
 Before matching, every spectrum is brought onto the TMS scale, and moved only once:
 
@@ -84,6 +101,16 @@ Automatic matching favours what the reference already knows. Filter by `origin` 
 
 Assignments inside `.mnova` files are not read, because the format is closed. Export the
 spectrum from MestReNova as NMReData or SD file.
+
+## Contradictions
+
+A shift is flagged if it is at least 15 ppm (¹³C) or 2 ppm (¹H) from what other compounds have for the same surroundings, to 4 spheres
+or more, and these agree among themselves. If only one other compound is known, less similar ones decide which of the two is
+flagged; if they cannot, both are. A ¹³C shift outside the usual range of its hybridisation is flagged too, if the table expects one
+inside. nmrshiftdb2's entries are checked in the same way.
+
+Flagged shifts stay in `shifts` with the reason in the column `flag`, and are listed in `contradictions.csv` with the shift that was
+expected. They are not in the lookup table. The errors below are still measured on them.
 
 ## 2D and 3D codes
 

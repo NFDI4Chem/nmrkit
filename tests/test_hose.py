@@ -17,7 +17,7 @@ from rdkit.Chem import AllChem
 
 from app.modules.dataset import compounds, registry as dataset_registry
 from app.modules.dataset.tables import read_table, table_bytes
-from app.modules.hose import assignments, bmrb, build, codes, cumulative, diversity, multiplicity, predict, scales, table
+from app.modules.hose import assignments, bmrb, build, codes, contradictions, cumulative, diversity, multiplicity, predict, scales, table
 from app.modules.quickcheck.review import Review
 from app.modules.hose.automatic import match_sample
 from app.modules.hose.structures import number, overlay
@@ -212,6 +212,30 @@ class Build(unittest.TestCase):
             self.assertEqual([(s["shift"], s["multiplicity"], s["spheres"]) for s in result["signals"]["13C"]], [(57.8, "t", 6), (18.1, "q", 6)])
             self.assertEqual(json.loads((Path(root) / "summary.json").read_text())["compounds_with_shifts"], 1)
             db.close()
+
+
+class Contradictions(unittest.TestCase):
+    AROMATIC, ALKYL = ("C-3-6;*C*C/*C,*C/*C/",) * 2, ("C-4;CO/C/",) * 2
+
+    def flagged(self, *signals):
+        given = [("x", skeleton, pair, "13C", ppm) for skeleton, pair, ppm in signals]
+        return [reason for reason, _ in contradictions.flags(given, table.of(given))]
+
+    def test_the_odd_one_out_is_flagged(self):
+        others = [(s, self.AROMATIC, p) for s, p in (("A", 128.0), ("B", 129.0), ("C", 127.0))]
+        self.assertEqual(self.flagged(*others, ("D", self.AROMATIC, 28.0)), ["", "", "", contradictions.SURROUNDINGS])
+        self.assertEqual(self.flagged(*others, ("D", self.AROMATIC, 137.0)), [""] * 4)
+
+    def test_one_word_against_the_other(self):
+        pair = [("A", self.ALKYL, 65.0), ("B", self.ALKYL, 25.0)]
+        self.assertEqual(self.flagged(*pair), [contradictions.SURROUNDINGS] * 2)  # nobody knows which
+        near = ("C-4;CO/C/X",) * 2  # the same up to the second sphere
+        self.assertEqual(self.flagged(*pair, *[(s, near, 64.0) for s in "CDEF"])[:2], ["", contradictions.SURROUNDINGS])
+
+    def test_hybridisation(self):
+        rough = ("C-3-6;*C*C/*N,*C/*C/",) * 2  # shares one sphere only
+        found = self.flagged(*[(s, self.AROMATIC, 128.0) for s in "ABCDE"], ("F", rough, 20.0))
+        self.assertEqual(found[-1], contradictions.HYBRIDISATION)
 
 
 class Multiplicity(unittest.TestCase):
