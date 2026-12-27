@@ -13,6 +13,7 @@ SOURCES = {
     "acs-jnatprod": "app.modules.dataset.sources.acs:JNatProd",
     "acs-joc": "app.modules.dataset.sources.acs:Joc",
     "acs-orglett": "app.modules.dataset.sources.acs:OrgLett",
+    "angewandte": "app.modules.dataset.sources.angewandte:Angewandte",
     "nmrxiv": "app.modules.dataset.sources.nmrxiv:NmrXiv",
     "npmrd": "app.modules.dataset.sources.npmrd:NpMrd",
     "zenodo": "app.modules.dataset.sources.zenodo:Zenodo",

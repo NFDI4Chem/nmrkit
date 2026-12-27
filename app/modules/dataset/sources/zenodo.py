@@ -30,7 +30,7 @@ from pathlib import Path, PurePosixPath
 from app.modules.dataset import labels
 from app.modules.dataset.common import JCAMP_EXT, Blocked, UsageError, is_junk
 from app.modules.dataset.registry import EVIDENCE_COLUMNS, INDEX_COLUMNS
-from app.modules.dataset.sources import Sample, Source
+from app.modules.dataset.sources import Sample, Source, load_source
 from app.modules.dataset.sources.zenodo_groups import Group, group, readable
 from app.modules.dataset.storage import connect
 from app.modules.dataset.tables import merge_table, read_table
@@ -77,6 +77,11 @@ def request(url: str, start: int = 0, end: int | None = None):
             time.sleep(2 ** attempt)
 
 
+def get_json(url: str) -> dict:
+    with request(url) as answer:
+        return json.loads(answer.read())
+
+
 def fetch_part(url: str, target: Path, start: int, end: int) -> None:
     for attempt in range(TRIES):
         try:
@@ -114,7 +119,7 @@ def download(url: str, target: Path, size: int, checksum: str, ranges: list[tupl
             digest.update(chunk)
     if f"md5:{digest.hexdigest()}" != checksum:
         part.unlink()
-        raise OSError(f"{target.name} does not have the checksum that Zenodo states")
+        raise OSError(f"{target.name} does not have the checksum that its repository states")
     return part.replace(target)
 
 
@@ -129,6 +134,20 @@ def ranges_of(z: zipfile.ZipFile, size: int, wanted: list[zipfile.ZipInfo]) -> l
         else:
             ranges.append((start, end))
     return ranges
+
+
+def walk(z: zipfile.ZipFile, folder: str = "") -> Iterator[tuple[str, zipfile.ZipInfo, bytes]]:
+    """Every file of an archive and of the zip files in it."""
+    for info in z.infolist():
+        name = folder + readable(info.filename)
+        if info.is_dir() or any(is_junk(part) for part in PurePosixPath(name).parts):
+            continue
+        data = z.read(info)
+        if name.lower().endswith(".zip") and zipfile.is_zipfile(io.BytesIO(data)):
+            with zipfile.ZipFile(io.BytesIO(data)) as inner:
+                yield from walk(inner, name[:-4] + "/")
+        else:
+            yield name, info, data
 
 
 class RemoteFile(io.RawIOBase):
@@ -173,12 +192,13 @@ def is_nmr_jcamp(head: bytes) -> bool:
 
 class Zenodo(Source):
     name = "zenodo"
+    listed = RECORDS
 
     def __init__(self, cache: Path | None = None) -> None:
         super().__init__(cache)
         if cache is None:
-            raise UsageError("zenodo needs --cache DIR for its archives and structures.csv")
-        self.records: dict[str, dict] = json.loads(RECORDS.read_text(encoding="utf-8"))["records"]
+            raise UsageError(f"{self.name} needs --cache DIR for its archives and structures.csv")
+        self.records: dict[str, dict] = json.loads(self.listed.read_text(encoding="utf-8"))["records"]
         self.parts: dict[str, list[tuple[str, Group]]] = {}
         self.archives: dict[str, zipfile.ZipFile] = {}
         self.locks: dict[str, threading.Lock] = {}
@@ -191,10 +211,14 @@ class Zenodo(Source):
     def record(self, rid: str) -> dict:
         path = self.cache / "records" / f"{rid}.json"
         if not path.is_file():
+            record = self.look_up(rid)
             path.parent.mkdir(parents=True, exist_ok=True)
-            with request(API + rid) as answer:
-                path.write_bytes(answer.read())
+            path.write_text(json.dumps(record), encoding="utf-8")
         return json.loads(path.read_text(encoding="utf-8"))
+
+    def look_up(self, rid: str) -> dict:
+        """What Zenodo says about a record. Another repository has to give the same fields."""
+        return get_json(API + rid)
 
     def groups(self, rid: str, file: dict, known: set[str]) -> tuple[str, dict[str, Group]]:
         """The samples in an archive. It is downloaded only if some are new, and a large one only in part."""
@@ -208,19 +232,32 @@ class Zenodo(Source):
             print(f"{self.name}: {rid}: {file['key']} is not a readable zip file", flush=True)
             return key, {}
         members = {readable(i.filename): i for i in z.infolist() if not i.is_dir()}
-        found = group(list(members), self.records[rid], file["key"][:-4])
-        if all(f"{rid}/{label}" in known for label in found):
+        nested = self.records[rid].get("nested")  # what is in it shows only after the download
+        found = {} if nested else group(list(members), self.records[rid], file["key"][:-4])
+        if not nested and all(f"{rid}/{label}" in known for label in found):
             z.close()
             return key, found
         if source is not local:
             parts = tuple({f"{e}/" for g in found.values() for e in g.experiments})
             single = {name for g in found.values() for name in (*g.experiments, *g.files)}
             wanted = [i for name, i in members.items() if name in single or name.startswith(parts) or wanted_document(name, i.file_size)]
-            ranges = None if file["size"] < SMALL else ranges_of(z, file["size"], wanted)
+            ranges = None if nested or file["size"] < SMALL else ranges_of(z, file["size"], wanted)
             z.close()
             z = zipfile.ZipFile(download(url, local, file["size"], file["checksum"], ranges))
+        if self.records[rid].get("nested"):
+            z, found = self.unpacked(rid, file, z, local)
         self.archives[key], self.locks[key] = z, threading.Lock()
         return key, found
+
+    def unpacked(self, rid: str, file: dict, z: zipfile.ZipFile, local: Path) -> tuple[zipfile.ZipFile, dict[str, Group]]:
+        """The same archive with the zip files in it turned into folders."""
+        flat = local.with_name(local.name + ".flat")
+        with z, zipfile.ZipFile(flat, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as out:
+            for name, info, data in walk(z):
+                out.writestr(zipfile.ZipInfo(name, info.date_time), data, zipfile.ZIP_DEFLATED)
+        flat.replace(local)
+        z = zipfile.ZipFile(local)
+        return z, group(z.namelist(), self.records[rid], file["key"][:-4])
 
     def close(self, key: str) -> None:
         z = self.archives.pop(key)
@@ -418,7 +455,9 @@ def fill_in(a, rules, s3=None) -> int:
     touched, and a structure that a sample already has is never changed.
     """
     s3 = s3 or connect()
-    source = Zenodo(a.cache)
+    source = load_source(a.source, a.cache)
+    if not isinstance(source, Zenodo):
+        raise UsageError(f"{a.source} does not take its structures from here")
     rows: dict[str, list[dict]] = {}
     for row in read_table(s3, a.bucket, ORIGINAL)[0]:
         if row["source"] == source.name and not row["inchikey"]:
