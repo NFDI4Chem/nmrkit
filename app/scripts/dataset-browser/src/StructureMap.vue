@@ -1,10 +1,12 @@
 <template>
     <figure class="w-[25rem] max-w-full rounded-lg border border-gray-200 bg-white p-1">
         <div class="relative">
-            <AtomDrawing :structure="structure" :signals="signals" :focus="focus" :width="390" :height="240" @point="$emit('point', $event)" @keep="$emit('keep', $event)" />
+            <AtomDrawing :structure="structure" :signals="signals" :focus="focus" :arrows="arrows" :width="390" :height="240" @point="$emit('point', $event)" @keep="$emit('keep', $event)" />
             <button type="button" class="absolute right-1 top-1 rounded border border-gray-300 bg-white px-1.5 py-0.5 text-xs text-gray-700 hover:border-teal-600" @click="large = true">Enlarge</button>
         </div>
-        <StructureDialog v-if="large" :structure="structure" :signals="signals" :focus="focus" @point="$emit('point', $event)" @keep="$emit('keep', $event)" @close="large = false" />
+        <StructureDialog v-if="large" :structure="structure" :signals="signals" :focus="focus" :arrows="arrows" @point="$emit('point', $event)" @keep="$emit('keep', $event)" @close="large = false">
+            <template v-if="$slots.default" #default><slot></slot></template>
+        </StructureDialog>
         <figcaption class="space-y-0.5 px-1 pb-0.5 text-xs text-gray-600">
             <p v-if="!assigned">Loading peak assignments…</p>
             <p v-else-if="assigned.error" class="text-red-700">{{ assigned.error }}</p>
@@ -36,7 +38,10 @@ const props = defineProps({
     assigned: { type: Object, default: null },
     /** What is lit up: { key, atoms, signals }. */
     focus: { type: Object, default: null },
+    /** From arrowsOf. */
+    arrows: { type: Array, default: () => [] },
 });
+/** The slot takes what stands beside the enlarged drawing, instead of the peaks of the atoms. */
 defineEmits(['point', 'keep']);
 
 const large = ref(false);

@@ -1,12 +1,17 @@
 <template>
     <div class="space-y-4 p-4">
         <div class="flex flex-wrap items-start gap-4 lg:flex-nowrap">
-            <StructureMap v-if="compound?.smiles" class="shrink-0" :smiles="compound.smiles" :assigned="assigned && { ...assigned, signals }" :focus="focus" @point="pointed = $event" @keep="keep" />
+            <StructureMap v-if="compound?.smiles" class="shrink-0" :smiles="compound.smiles" :assigned="assigned && { ...assigned, signals }" :focus="focus" :arrows="arrows" @point="pointed = $event" @keep="keep">
+                <template v-if="tab === 'correlations'" #default>
+                    <CorrelationPanel v-model:filter="filter" v-model:as="as" class="flex-1" v-bind="panel" @point="pointed = $event" @keep="keep" />
+                </template>
+            </StructureMap>
             <div class="min-w-0 flex-1 space-y-2">
                 <header>
                     <h2 class="text-xl font-bold [overflow-wrap:anywhere]" :class="{ 'font-mono': !compound?.name }">{{ title }}</h2>
                     <p class="text-sm text-gray-600">{{ facts }}</p>
                     <p v-if="compound?.inchikey" class="break-all font-mono text-xs text-gray-500">{{ compound.inchikey }}</p>
+                    <p v-if="compound?.stereo" class="text-sm">Stereoisomer: <b>{{ compound.stereo }}</b> <span class="text-gray-600">(as the source names it; the structure does not show it)</span></p>
                     <p v-if="compound?.review" class="text-sm text-amber-800">To check: {{ compound.review }}</p>
                 </header>
                 <SolventBar v-if="all.length" :solvents="solvents" :total="samples.length" :chosen="solvent" @choose="chooseSolvent" />
@@ -19,6 +24,7 @@
                     </div>
                     <PeakTable v-if="tab === 'peaks'" class="h-64" :signals="signals" :focus="focus" @point="pointed = $event" @keep="keep" />
                     <QuickCheck v-else-if="tab === 'check'" :id="group.id" class="h-64" :check="assigned.check" @point="pointed = $event" @keep="keep" />
+                    <CorrelationPanel v-else-if="tab === 'correlations'" v-model:filter="filter" v-model:as="as" class="h-80" v-bind="panel" @point="pointed = $event" @keep="keep" />
                     <SpectrumTable v-else-if="tab === 'spectra'" :samples="listed" :names="names" :shown="shown" @show="show" />
                 </div>
             </div>
@@ -85,6 +91,7 @@ import { computed, markRaw, onBeforeUnmount, onMounted, ref, shallowRef, watch }
 import { formatFormula } from '@viewer/bag/chem.js';
 import { buildSpectrumInfoRows } from '@viewer/bag/spectrumInfo.js';
 import BagCheck from './BagCheck.vue';
+import CorrelationPanel from './CorrelationPanel.vue';
 import MetadataForm from './MetadataForm.vue';
 import PeakTable from './PeakTable.vue';
 import QuickCheck from './QuickCheck.vue';
@@ -93,6 +100,8 @@ import SolventBar from './SolventBar.vue';
 import SpectrumTable from './SpectrumTable.vue';
 import SpectrumViewer from './SpectrumViewer.vue';
 import Verdict from './Verdict.vue';
+import { peakRows } from './assignments.js';
+import { arrowsOf, chosen as chosenOf, correlate, hasCorrelations, peaksOf } from './correlations.js';
 import { hasBoth } from './bag.js';
 import { unknownName } from './filters.js';
 import { canJoin, combine, eachOf, inOrder, loadSpectrum, openSample, sampleFacts, sizeOf, withinBudget } from './spectra.js';
@@ -127,6 +136,7 @@ const assigned = shallowRef(null); // null: not loaded
 const tabs = computed(() => [
     { key: 'spectra', name: 'Samples and spectra' },
     ...(assigned.value?.signals.length ? [{ key: 'peaks', name: 'Peaks of the atoms' }] : []),
+    ...(assigned.value?.signals.length && hasCorrelations(all.value) ? [{ key: 'correlations', name: 'Correlations' }] : []),
     ...(assigned.value?.check ? [{ key: 'check', name: 'Quick check' }] : []),
 ]);
 const chosen = ref(null); // folded at first, so that the spectra are in view
@@ -145,6 +155,15 @@ const moved = (sample, nucleus) => assigned.value?.check?.samples.find((s) => s.
 const pointed = shallowRef(null);
 const kept = shallowRef(null);
 const focus = computed(() => pointed.value ?? kept.value);
+const filter = ref('all');
+const as = ref('list');
+const correlations = computed(() => {
+    const peaks = tab.value === 'correlations' ? peaksOf(listed.value) : [];
+
+    return { picked: peaks.length > 0, found: correlate(peaks, signals.value, assigned.value?.molfile ?? '') };
+});
+const panel = computed(() => ({ ...correlations.value, rows: peakRows(signals.value), focus: focus.value }));
+const arrows = computed(() => (tab.value === 'correlations' ? arrowsOf(chosenOf(correlations.value.found, filter.value), focus.value) : []));
 const waiting = shallowRef([]);
 const notes = ref([]);
 const progress = ref('');

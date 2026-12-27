@@ -32,7 +32,7 @@ WEB = Path(__file__).parents[1] / "scripts" / "dataset-browser" / "dist"
 HOSTS = ["localhost", "127.0.0.1"]
 CHUNK = 1 << 20
 LABEL_COLUMNS = ["compound_name", "cas", "formula", "smiles", "inchikey", "credit", "doi"]
-COMPOUND_COLUMNS = ["name", "other_names", "cas", "formula", "smiles", "inchikey", "review"]
+COMPOUND_COLUMNS = ["name", "other_names", "cas", "formula", "smiles", "inchikey", "stereo", "review"]
 # NMRium compiles code at run time, hence unsafe-eval. The page may only talk to this server.
 CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; worker-src 'self' blob:; "

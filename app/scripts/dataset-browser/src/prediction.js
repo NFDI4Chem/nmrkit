@@ -1,12 +1,14 @@
 /** Brings predicted shifts into the form that the drawing of a structure takes. */
 
+export const PREDICTION = 'prediction'; // where a measured signal names its sample
+
 /** @param {object} found the server's answer to /predict */
 export function predictedRows(found) {
     return ['13C', '1H'].flatMap((nucleus) =>
         found.signals[nucleus].map((signal, index) => {
             const row = { ...signal, key: `${nucleus} ${index}`, nucleus };
 
-            return { ...row, signals: [{ nucleus, atoms: signal.atoms, shift: signal.shift, sample: '', origin: 'predicted', status: 'good' }] };
+            return { ...row, signals: [{ nucleus, atoms: signal.atoms, shift: signal.shift, sample: PREDICTION, origin: 'predicted', status: 'good' }] };
         }),
     );
 }

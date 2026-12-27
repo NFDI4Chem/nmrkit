@@ -1,7 +1,7 @@
 <template>
     <main class="min-w-0 flex-1 space-y-4 p-4 lg:overflow-y-auto">
         <div>
-            <h2 class="text-xl font-bold">Predict shifts</h2>
+            <h2 class="text-xl font-bold">Predict shifts and spectra</h2>
             <p class="text-sm text-gray-600">
                 Draw a structure to get its ¹³C and ¹H shifts from the measured shifts of similar atoms, in our dataset and in nmrshiftdb2. The prediction runs on your computer and is not saved.
             </p>
@@ -20,14 +20,14 @@
                     <h3 class="font-bold">Predicted shifts</h3>
                     <span class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">predicted, not measured</span>
                 </div>
-                <AtomDrawing class="mx-auto max-w-lg p-2" :structure="found.molfile" :signals="signals" :focus="focus" :width="480" :height="280" @point="pointed = $event" @keep="keep" />
-                <div class="max-h-96 overflow-auto border-t border-gray-200" @pointerleave="pointed = null">
+                <AtomDrawing class="mx-auto max-w-lg p-2" :structure="found.molfile" :signals="signals" :focus="focus" :width="480" :height="210" @point="pointed = $event" @keep="keep" />
+                <div class="max-h-64 overflow-auto border-t border-gray-200" @pointerleave="pointed = null">
                     <table class="w-full text-sm tabular-nums">
                         <thead class="sticky top-0 bg-gray-50 text-left text-xs text-gray-600">
                             <tr>
                                 <th scope="col" class="px-3 py-1 font-semibold">Atoms</th>
                                 <th scope="col" class="px-2 py-1 text-right font-semibold">Shift (ppm)</th>
-                                <th scope="col" class="px-2 py-1 text-right font-semibold" title="From the lowest to the highest value in the table">Range</th>
+                                <th scope="col" class="px-2 py-1 text-right font-semibold" title="Half of the values in the table lie in it">Usual range</th>
                                 <th scope="col" class="px-2 py-1 font-semibold" title="How many bonds around the atom are the same in the compounds it rests on, 6 at most">Spheres</th>
                                 <th scope="col" class="px-3 py-1 font-semibold">Rests on</th>
                             </tr>
@@ -43,7 +43,7 @@
                             >
                                 <td class="px-3 py-1">{{ row.nucleus === '1H' ? 'H on' : 'C' }} {{ row.atoms.map((n) => n + 1).join(', ') }}</td>
                                 <td class="px-2 py-1 text-right font-semibold">{{ ppm(row.shift, row) }}</td>
-                                <td class="whitespace-nowrap px-2 py-1 text-right text-gray-500">{{ row.compounds > 1 ? `${ppm(row.low, row)} to ${ppm(row.high, row)}` : '' }}</td>
+                                <td class="whitespace-nowrap px-2 py-1 text-right text-gray-500" :title="`All values: ${ppm(row.low, row)} to ${ppm(row.high, row)} ppm`">{{ row.compounds > 1 ? `${ppm(row.q1, row)} to ${ppm(row.q3, row)}` : '' }}</td>
                                 <td class="whitespace-nowrap px-2 py-1">
                                     {{ row.spheres }}
                                     <span v-if="row.rough" class="ml-1 rounded bg-amber-100 px-1 text-xs text-amber-900">rough</span>
@@ -58,18 +58,40 @@
                 </p>
             </section>
         </div>
+        <section v-if="found && prepared" class="space-y-2" aria-label="Predicted spectra">
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <h3 class="text-base font-bold">Predicted spectra</h3>
+                <span class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">predicted, not measured</span>
+                <label class="flex items-center gap-2 text-sm text-gray-700">
+                    ¹H frequency
+                    <select v-model.number="frequency" class="field !mt-0 !w-auto !py-1"><option v-for="mhz in FREQUENCIES" :key="mhz" :value="mhz">{{ mhz }} MHz</option></select>
+                </label>
+            </div>
+            <p class="text-xs text-gray-600">
+                Only the shifts come from the table. Assumed are lines 1 Hz wide, heights by the number of atoms, no solvent, and for ¹H first-order couplings to hydrogens on neighbouring carbons:
+                {{ COUPLINGS.single }} Hz, {{ COUPLINGS.aromatic }} Hz in aromatic rings, {{ COUPLINGS.double }} Hz across a double bond. ¹³C is decoupled. Real multiplets can look different.
+            </p>
+            <SpectrumViewer :key="turn" :prepared="prepared" :signals="focus?.signals" list />
+        </section>
     </main>
 </template>
 
 <script setup>
-import { computed, ref, shallowRef } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import AtomDrawing from './AtomDrawing.vue';
 import StructureInput from './StructureInput.vue';
+import SpectrumViewer from './SpectrumViewer.vue';
 import { predictShifts } from './api.js';
+import { COUPLINGS, predictedState } from './predictedSpectra.js';
 import { predictedRows, supportOf } from './prediction.js';
 
 const smiles = ref('');
+const FREQUENCIES = [300, 400, 500, 600, 800];
+
 const found = shallowRef(null);
+const frequency = ref(400);
+const prepared = shallowRef(null);
+const turn = ref(0);
 const busy = ref(false);
 const error = ref(null);
 const pointed = shallowRef(null);
@@ -80,6 +102,11 @@ const signals = computed(() => rows.value.flatMap((row) => row.signals));
 const focus = computed(() => pointed.value ?? kept.value);
 const isLit = (row) => focus.value?.key === row.key || Boolean(focus.value?.key.startsWith('atom') && focus.value.signals.some((s) => row.signals.includes(s)));
 const ppm = (value, { nucleus }) => value.toFixed(nucleus === '1H' ? 2 : 1);
+
+watch([found, frequency], () => {
+    prepared.value = found.value && predictedState(found.value, frequency.value);
+    turn.value += 1;
+});
 
 function keep(choice) {
     kept.value = choice && choice.key !== kept.value?.key ? choice : null;

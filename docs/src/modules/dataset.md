@@ -268,12 +268,18 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   Blue dashed lines come from the quick check, from `quickcheck/reports/`: a program matched them with
   predicted shifts, and nobody checked them. Yellow to red discs show 13C shifts that are 3, 6 or 10 ppm
   off the prediction.
+- **Correlations** shows which atoms the COSY, HSQC and HMBC peaks connect: as arrows on the structure,
+  and as a list or a matrix of carbons against hydrogens. The peaks are the 2D peaks stored in the bag,
+  picked by a program. Each is matched with the shifts assigned in the same sample, within 0.05 ppm for ¹H
+  and 0.8 ppm for ¹³C. A peak that fits several atoms is shown with all of them, a peak that fits none is
+  only counted, and nothing is drawn that has no measured peak. Matches over more than 3 bonds are often wrong.
 - **Quick check** shows its verdict for each sample and nucleus, and the peaks it could not explain.
 - **Prediction** at the top gives the ¹³C and ¹H shifts of a structure you draw, from the table that
   [`hose build`](./hose.md) stored in `hose/`. For each shift it says how many spheres and compounds it
   rests on. This needs Java, `jpype1` and `pystow`. The first prediction downloads the table (112 MB) and
   keeps it unpacked (670 MB) in `~/.cache/nmrkit`, or in the folder named by `NMRKIT_CACHE`. The structure
-  is not sent anywhere, and predictions are never saved.
+  is not sent anywhere, and predictions are never saved. The page also draws ¹H and ¹³C spectra from the
+  shifts. Line width (1 Hz) and couplings (7 Hz, 8 Hz in aromatic rings, 12 Hz across a double bond) are assumed.
 - **Statistics** at the top links to the page given with `--statistics-url` or the variable
   `DATASET_STATISTICS_URL`, and **Diversity analysis** opens `hose/report.html` of the dataset.
   Without them the links are not shown.
