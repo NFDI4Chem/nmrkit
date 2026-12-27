@@ -17,7 +17,7 @@ from rdkit.Chem import AllChem
 
 from app.modules.dataset import compounds, registry as dataset_registry
 from app.modules.dataset.tables import read_table, table_bytes
-from app.modules.hose import assignments, build, codes, diversity, predict, table
+from app.modules.hose import assignments, build, codes, cumulative, diversity, predict, table
 from app.modules.hose.automatic import match_sample
 from app.modules.hose.structures import number, overlay
 from tests.test_dataset_import import FakeS3
@@ -160,6 +160,20 @@ class Diversity(unittest.TestCase):
         self.assertEqual((first["atoms"], first["codes"], first["in_one_compound"], first["not_in_reference"]), (3, 2, 1, 1))
 
 
+class Registry(unittest.TestCase):
+    def test_large_compounds_are_kept(self):
+        self.assertEqual(build.of_compound({"smiles": "C" * 150, "inchi": "", "inchikey": ""}).mol.GetNumAtoms(), 150)
+
+    def test_isomers_with_one_structure_keep_their_own_number(self):
+        pytest.importorskip("lwreg")
+        rows = [{"compound_id": c, "name": c, "inchikey": "K", "inchi": "", "smiles": ETHANOL, "stereo": s} for c, s in (("C1", "Rp"), ("C2", "Sp"), ("C3", "rac"))]
+        with tempfile.TemporaryDirectory() as root:
+            db, numbers, refused = build.registry.register(Path(root) / "r.sqlt", [(r, build.of_compound(r)) for r in rows])
+            self.assertEqual((len(set(numbers.values())), refused), (3, []))
+            self.assertEqual(db.execute("select stereo from compounds order by compound_id").fetchall(), [("Rp",), ("Sp",), ("rac",)])
+            db.close()
+
+
 class Build(unittest.TestCase):
     def setUp(self):
         pytest.importorskip("lwreg")
@@ -199,6 +213,49 @@ class Build(unittest.TestCase):
                 self.assertEqual(db.execute("select shift from lookup where nucleus = '13C' and basis = 'dataset' and kind = ? and spheres = ? and code = ?",
                                             (signal["code"], signal["spheres"], signal["hose"])).fetchall(), [(signal["shift"],)])
             self.assertEqual(json.loads((Path(root) / "summary.json").read_text())["compounds_with_shifts"], 1)
+            db.close()
+
+
+class Cumulative(unittest.TestCase):
+    A, B = "C-4;CO/C/N//,/", "C-4;CO/C/F//,/"  # the same for two spheres
+
+    def test_sql_cuts_codes_as_python_does(self):
+        duckdb = pytest.importorskip("duckdb")
+        code = codes.cut("C-4;C,O(,C/=O,,)N/", 6)
+        for n in range(1, 7):
+            self.assertEqual(duckdb.execute(f"select {cumulative.CUT.format(n)} from (select ? as code)", [code]).fetchone()[0], codes.cut(code, n))
+
+    def test_coconut_is_used_only_where_it_knows_more(self):
+        def made(spheres, origin):
+            return table.Prediction(1.0, 1.0, 1.0, spheres, "2D", 1, 1.0, 1.0, origin)
+
+        for measured, predicted, winner in ((3, 5, "coconut"), (3, 3, "measured"), (4, 6, "measured"), (None, 1, "coconut"), (2, None, "measured")):
+            found = cumulative.choose(made(measured, "measured") if measured else None, made(predicted, "coconut") if predicted else None)
+            self.assertEqual(found.origin, winner)
+
+    def test_table(self):
+        duckdb = pytest.importorskip("duckdb")
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            db = sqlite3.connect(root / "corpus.sqlt")
+            build.write_lookup(db, {b: table.of([("x", "S1", (self.A, self.A), "13C", 20.0)]) for b in ("all", "dataset")})
+            duckdb.execute(f"copy (select * from (values ('S1', '{self.A}', 30.0::float), ('S1', '{self.A}', 32.0::float), ('S2', '{self.B}', 40.0::float)) "
+                           f"v(skeleton, code, shift)) to '{root / 'c.parquet'}' (format parquet)")
+            rows = [dict(zip(cumulative.COLUMNS, r)) for r in cumulative.rows(root / "corpus.sqlt", root / "c.parquet", root)]
+            found = {(r["kind"], r["spheres"], r["code"]): r for r in rows}
+            both = found["2D", 1, "C-4;CO"]
+            self.assertEqual((both["measured_shift"], both["dataset_compounds"], both["nmrshiftdb2_compounds"]), (20.0, 1, 0))
+            self.assertEqual((both["coconut_compounds"], both["coconut_shift"]), (2, 35.5))  # each constitution once
+            self.assertEqual(found["2D", 6, self.B]["measured_compounds"], 0)
+            self.assertEqual(found["3D", 1, "C-4;CO"]["coconut_compounds"], 0)
+            stored = sqlite3.connect(":memory:")
+            stored.execute(cumulative.SCHEMA)
+            stored.executemany(f"insert into cumulative values ({', '.join('?' * len(cumulative.COLUMNS))})", [tuple(r.values()) for r in rows])
+            lookup = cumulative.CumulativeTable(stored)
+            self.assertEqual([(p.shift, p.origin, p.spheres) for p in (lookup.predict("13C", (c, c)) for c in (self.A, self.B))],
+                             [(20.0, "measured", 6), (40.0, "coconut", 6)])
+            left_out = cumulative.without_own([("x", "S1", (self.A, self.A), "13C", 20.0)], root / "c.parquet", root, least=1)
+            self.assertEqual((left_out[0].shift, left_out[0].spheres), (40.0, 2))
             db.close()
 
 

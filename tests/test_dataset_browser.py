@@ -152,6 +152,14 @@ class BrowserTest(unittest.TestCase):
         (self.root / "hose").mkdir()
         (self.root / "hose/report.html").write_text("<p>diverse</p>")
         self.assertEqual(self.client.get("/api/diversity.html").text, "<p>diverse</p>")
+        (self.root / "hose/diversity.html").write_text("<script>1</script>")
+        page = self.client.get("/api/diversity.html")
+        self.assertEqual(page.text, "<script>1</script>")
+        self.assertTrue(page.headers["content-security-policy"].startswith("sandbox allow-scripts; default-src 'none';"))
+        self.assertNotIn("allow-same-origin", page.headers["content-security-policy"])
+        self.assertTrue(page.headers["content-type"].startswith("text/html"))
+        (self.root / "hose/diversity.html").unlink()
+        self.assertEqual(self.client.get("/api/diversity.html").text, "<p>diverse</p>")
         for url, shown in (("https://example.org/stats", "https://example.org/stats"), ("javascript:alert(1)", "")):
             client = TestClient(create_app(FolderStore(self.root), "", self.web, url), base_url="http://localhost:8765")
             self.assertEqual(client.get("/api/settings").json(), {"statistics": shown, "diversity": True, "prediction": False})
@@ -402,16 +410,19 @@ class Prediction(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             root, cache = Path(work) / "root", Path(work) / "cache"
             (root / "hose").mkdir(parents=True)
-            (root / "hose/corpus.sqlt.gz").write_bytes(gzip.compress(b"first"))
-            (root / "hose/summary.json").write_text("1")
             prediction = ShiftPrediction(FolderStore(root), cache)
+            with self.assertRaises(KeyError):
+                prediction.database()
+            (root / "hose/corpus.sqlt.gz").write_bytes(gzip.compress(b"first"))
             first = prediction.database()
             self.assertEqual(first.read_bytes(), b"first")
-            (root / "hose/corpus.sqlt.gz").write_bytes(gzip.compress(b"second"))
-            self.assertEqual(prediction.database().read_bytes(), b"first")
-            (root / "hose/summary.json").write_text("2")
-            self.assertEqual(prediction.database().read_bytes(), b"second")
-            self.assertFalse(first.exists())
+            self.assertEqual(prediction.database(), first)
+            (root / "hose/corpus.sqlt.gz").write_bytes(gzip.compress(b"the second"))
+            second = prediction.database()
+            self.assertEqual(second.read_bytes(), b"the second")
+            (root / "hose/cumulative.sqlt.gz").write_bytes(gzip.compress(b"better"))
+            self.assertEqual(prediction.database().read_bytes(), b"better")
+            self.assertEqual(len(list(cache.iterdir())), 1)
 
 
 if __name__ == "__main__":

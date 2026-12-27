@@ -43,7 +43,7 @@ OUT = "hose/"
 DATABASE = "corpus.sqlt"
 CODES_VERSION = "1"  # raise it when codes.py gives other codes
 AUTHOR, AUTOMATIC, REFERENCE = "author", "automatic", "nmrshiftdb2"
-COMPOUND_COLUMNS = ["compound_id", "molregno", "name", "formula", "inchikey", "smiles", "sources", "samples", "carbons",
+COMPOUND_COLUMNS = ["compound_id", "molregno", "name", "formula", "inchikey", "stereo", "smiles", "sources", "samples", "carbons",
                     "author_13C", "author_1H", "automatic_13C", "automatic_1H", "scaffold", "group", "group_size",
                     "nearest_compound", "nearest_similarity", "environments", "own_environments", "review"]
 SHIFT_COLUMNS = ["compound_id", "sample_id", "origin", "nucleus", "atom", "equivalent_atoms", "shift", "solvent", "file",

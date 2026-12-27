@@ -123,10 +123,12 @@ standardised/<id>/
 
 - **nmrXiv samples** keep the bag nmrXiv published, unchanged.
 - **Facts** come from the source. What the source does not say, such as an author or a DOI,
-  is left out, never guessed.
+  is left out, never guessed. A structure that the source does not give is taken from
+  `original/compounds.csv`, where it was found by CAS number.
 - **Peaks** are picked by `nmr-cli` the way nmrXiv does it: `ranges` in 1D and `zones` in 2D
   spectra. They are automatic, not reviewed, and small signals can be missing. `logs` in the
-  `.nmrium` file names each spectrum they were picked for. Integrals come from the original files.
+  `.nmrium` file names each spectrum they were picked for. If picking
+  takes too long or fails, the bag has no peaks. Integrals come from the original files.
 - **Corrections** in `corrections.json` are applied. A corrected solvent is mentioned in the
   description.
 - **No bag** is made for samples that are `held` or `withheld`, or without a spectrum that opens.
@@ -149,6 +151,9 @@ For data that was never published, state author and licence in `standardised/col
 open, mainly 2D Varian data. If NMRium does not open a JCAMP file, a simpler copy with the same
 points is put beside it (`-readable-1.jdx`). A processed spectrum is left out when its parameter
 files or its real part are missing, because it keeps NMRium from opening the raw signal.
+
+`doubtful_phase` lists 1H spectra for which only the raw signal exists and the automatic phase
+correction left much signal below zero. Do not rely on their peaks.
 
 The previews need a browser and a page that shows NMRium. `BASE_NMRIUM_URL` is the address of
 that page, and `SNAPSHOT_BROWSER=chromium` uses Chromium instead of Firefox.
@@ -281,15 +286,18 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   and 0.8 ppm for ¹³C. A peak that fits several atoms is shown with all of them, a peak that fits none is
   only counted, and nothing is drawn that has no measured peak. Matches over more than 3 bonds are often wrong.
 - **Quick check** shows its verdict for each sample and nucleus, and the peaks it could not explain.
-- **Prediction** at the top gives the ¹³C and ¹H shifts of a structure you draw, from the table that
-  [`hose build`](./hose.md) stored in `hose/`. For each shift it says how many spheres and compounds it
-  rests on, and the HOSE code that was found in the table. The structure is
-  drawn with all its hydrogens. This needs Java, `jpype1` and `pystow`. The first prediction downloads the table (112 MB) and
-  keeps it unpacked (670 MB) in `~/.cache/nmrkit`, or in the folder named by `NMRKIT_CACHE`. The structure
+- **Prediction** at the top gives the ¹³C and ¹H shifts of a structure you draw. It uses the
+  [cumulative table](./hose.md#the-cumulative-table), `hose/cumulative.sqlt.gz`, or `hose/corpus.sqlt.gz` if
+  there is none. For each shift it says how many spheres and compounds it rests on, and the HOSE code that
+  was found in the table. **COCONUT** marks shifts that rest on natural products whose shifts were predicted
+  themselves. The structure is drawn with all its hydrogens. This needs Java, `jpype1` and `pystow`. The server
+  downloads the table (212 MB) when it starts and keeps it unpacked (1.4 GB) in `~/.cache/nmrkit`, or in the
+  folder named by `NMRKIT_CACHE`. The structure
   is not sent anywhere, and predictions are never saved. The page also draws ¹H and ¹³C spectra from the
   shifts. Line width (1 Hz) and couplings (7 Hz, 8 Hz in aromatic rings, 12 Hz across a double bond) are assumed.
 - **Statistics** at the top links to the page given with `--statistics-url` or the variable
-  `DATASET_STATISTICS_URL`, and **Diversity** opens `hose/report.html` of the dataset.
+  `DATASET_STATISTICS_URL`, and **Diversity** opens `hose/diversity.html` of the
+  dataset, or `hose/report.html` if there is none.
   Without them the links are not shown.
 - **Structure**, below the search, takes a drawing, a SMILES or a SMARTS and finds compounds that contain
   it, are similar to it, are exactly it, or are a stereoisomer of it. The index is built in

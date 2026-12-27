@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from rdkit import Chem
 
-from app.modules.quickcheck.structure import Structure, amides, read_structure
+from app.modules.quickcheck.structure import MAX_ATOMS, Structure, amides, read_structure
 
 
 @dataclass
@@ -47,7 +47,7 @@ def number(mol: Chem.Mol) -> tuple[Numbered, dict[int, int]] | None:
 
 def of_compound(row: dict) -> Numbered | None:
     """The structure of a row of the compound table."""
-    found = read_structure(row["smiles"], row["inchi"], row["inchikey"])
+    found = read_structure(row["smiles"], row["inchi"], row["inchikey"], heavy_atoms=MAX_ATOMS)  # the quick check stops at smaller ones
     numbered = number(found.mol) if found else None
     return numbered[0] if numbered else None
 
