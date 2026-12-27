@@ -53,6 +53,7 @@ SHARING = {"-nd": "no derivatives: internal use only", "-sa": "share alike: pass
            "-nc": "non-commercial use only"}
 LOST_COMMA = re.compile(r"(?<=[-(\[])(\d+'?) (?=\d+'?-)")  # 1 3-dioxolane: a comma that a file system did not take
 NO_NAME = re.compile(r"(?:\d+ )?(?:additional|complex|compound|figure|references|method|anti|syn|noe)(?: \w)?", re.I)
+LETTERS = str.maketrans("0123456789", "abcdefghij")
 _lock = threading.Lock()
 _downloads = ThreadPoolExecutor(CONNECTIONS)
 _next = [0.0]
@@ -302,7 +303,8 @@ class Zenodo(Source):
                 for info in z.infolist():
                     name = readable(info.filename)
                     if not info.is_dir() and wanted_document(name, info.file_size):
-                        target = home / str(n) / safe(name)
+                        # a letter code, because a folder called 7 would be taken for compound 7
+                        target = home / f"archive-{str(n).translate(LETTERS)}" / safe(name)
                         target.parent.mkdir(parents=True, exist_ok=True)
                         with self.locks[key]:
                             target.write_bytes(z.read(info))

@@ -99,6 +99,24 @@ class Angewandte(unittest.TestCase):
                 self.assertEqual(sorted(n.rpartition("/")[2] for n in zipfile.ZipFile(file).namelist()), ["acqus", "fid"])
         self.assertEqual(self.source.archives, {})
 
+    def test_structure_from_the_right_archive(self):
+        """The eighth archive is number 7 when counted from 0, and must not be taken for the folder of compound 7."""
+        def molecule(symbol: str) -> bytes:
+            atoms = "".join(f"{i:10.4f}{0:10.4f}{0:10.4f} {'C' if i < 6 else symbol:<3} 0  0\n" for i in range(7))
+            bonds = "".join(f"{i:3d}{i + 1:3d}  1  0\n" for i in range(1, 7))
+            return f"\n\n\n  7  6  0  0  0  0  0  0  0  0999 V2000\n{atoms}{bonds}M  END\n".encode()
+
+        files = []
+        for n in range(1, 10):
+            symbol = {7: "O", 8: "N"}.get(n, "S")
+            archive = packed({**experiment(f"compound_{n}/1"), f"compound_{n}/drawing.mol": molecule(symbol)})
+            self.answers[f"http://x/{n}"] = archive
+            files.append({"name": f"compound_{n}.zip", "size": len(archive), "computed_md5": hashlib.md5(archive).hexdigest(), "download_url": f"http://x/{n}"})
+        self.look_up("10.17035_d.3", {"figshare": 9}, {angewandte.FIGSHARE + "9": {
+            "modified_date": "2024", "authors": [], "license": {"name": "CC BY 4.0"}, "files": files}})
+        found = {s.path.rpartition("/")[2]: s.smiles for s in self.source.samples()}
+        self.assertEqual((found["7"], found["8"]), ("CCCCCCO", "CCCCCCN"))
+
 
 if __name__ == "__main__":
     unittest.main()
