@@ -39,6 +39,7 @@ class Prediction:
     compounds: int  # different constitutions behind the shift
     q1: float
     q3: float
+    origin: str = "measured"  # or coconut: from shifts that were predicted themselves
 
 
 class Table:

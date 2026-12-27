@@ -7,7 +7,8 @@ connects measured shifts with the atoms, and builds the table from HOSE code to 
 ```bash
 python -m app.cli dataset compounds --bucket my-bucket                  # first, lists the compounds
 python -m app.cli hose build --bucket my-bucket --root work             # add --upload to store it in the bucket
-python -m app.cli hose predict "CC(=O)Oc1ccccc1C(O)=O" --database work/corpus.sqlt
+python -m app.cli hose cumulative --bucket my-bucket --root work        # adds the COCONUT natural products
+python -m app.cli hose predict "CC(=O)Oc1ccccc1C(O)=O" --database work/cumulative.sqlt
 ```
 
 It needs RDKit, Java, `jpype1`, `pystow`, [lwreg](https://github.com/rinikerlab/lightweight-registration)
@@ -50,7 +51,7 @@ The registry is written anew by each build, so registry numbers can change. Refe
 | `automatic` | Peaks from the [quick check](./quickcheck), matched with the atoms by this program. No person checked them |
 | `nmrshiftdb2` | Assigned spectra of nmrshiftdb2. Calculated spectra and automatic assignments are left out |
 
-All are measured shifts; predicted ones never enter the table. The lookup is made three times (`basis`):
+All are measured shifts; predicted ones never enter this table. The lookup is made three times (`basis`):
 from `nmrshiftdb2`, from the `dataset`, and from `all`. Use `--without-nmrshiftdb2` to leave nmrshiftdb2 out.
 
 An automatic match is only used if the sample fits its structure, the peak is close to the prediction,
@@ -71,10 +72,51 @@ spectrum from MestReNova as NMReData or SD file.
 ¹H shifts are stored with the code of the carbon that carries the hydrogen. The two hydrogens of a CH₂
 are not told apart, and OH, NH and SH are left out.
 
+## The cumulative table
+
+`hose cumulative` joins the measured shifts with those of
+[1,075,213 COCONUT natural products](https://doi.org/10.5281/zenodo.24872451), and writes `cumulative.sqlt`
+(`hose/cumulative.sqlt.gz` in the bucket). It needs `duckdb`, the `corpus.sqlt` of `hose build` in the `--root` folder,
+and the first time about 40 minutes on 4 cores for the codes.
+
+::: warning The COCONUT shifts are predicted
+They come from [shiftpred](https://github.com/steinbeck/shiftpred), a neural network trained on nmrshiftdb2 and NMRexp.
+They are for ¹³C only. Use them to predict, never as data: they do not belong into `original/`, `standardised/` or `anonymised/`.
+:::
+
+The table `cumulative` has one row for each code of 1 to 6 spheres, and the numbers of each origin side by side:
+
+| Columns | From |
+|---------|------|
+| `nmrshiftdb2_compounds`, `nmrshiftdb2_shift` | nmrshiftdb2, measured |
+| `dataset_compounds`, `dataset_shift` | The dataset, measured |
+| `measured_…` | Both together, with quartiles and range |
+| `coconut_…` | COCONUT, predicted, with quartiles and range |
+
+COCONUT has 2D codes only, because 3D codes of a million compounds take days. Entries written as imidic acids instead of
+amides are left out.
+
+A prediction uses the measured shifts if they know at least 4 spheres of the atom's surroundings. Otherwise it uses
+COCONUT where that knows more spheres. `origin` in the output says which it was.
+
+¹³C errors in ppm, on signals whose own compound (and its stereoisomers) was left out of every origin:
+
+| Tested on | Measured only | Cumulative |
+|---|---|---|
+| nmrshiftdb2, 40,000 signals | mean 2.33, median 0.83 | mean 2.02, median 0.74 |
+| Dataset, assigned by authors, 2,783 signals | 2.43, 0.79 | 2.07, 0.72 |
+| The same, compounds that nmrshiftdb2 does not have, 276 signals | 3.13, 0.91 | 2.84, 0.90 |
+
+shiftpred has learned from nmrshiftdb2, so it may have seen the tested spectra, and the first row looks better than it is.
+The last row is the fairest, but small, and NMRexp may still hold some of those compounds.
+
+The codes and shifts of COCONUT alone are in `coconut-codes.parquet`: skeleton (first block of the InChIKey), 2D code with
+six spheres, shift.
+
 ## How a shift is predicted
 
 The table is asked for the 3D code with 6 spheres, then the 2D code with 6, then both with 5, and so on,
-until there is a value. The prediction is the median, with every constitution counted once. nmrshiftdb2 and Sherlock
+until there is a value. With the cumulative table, the origin is chosen as described above. The prediction is the median, with every constitution counted once. nmrshiftdb2 and Sherlock
 work the same way; nmrshiftdb2 uses the mean, Sherlock the median.
 With 3 spheres or fewer the shift is marked as rough. `--json` gives the result as data, marked `"predicted": true`.
 Do not store it among the measured spectra.
