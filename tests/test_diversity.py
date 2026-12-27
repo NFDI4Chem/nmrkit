@@ -95,3 +95,12 @@ def test_growth_counts_carbons():
     compounds = [[("", "C-4;C/O/"), ("", "C-4;C/N/")], [("", "C-4;C/O/"), ("", "C-4;C/O/")]]
     assert growth(compounds, FLAT, 2, [4]) == [2]
     assert growth(compounds, FLAT, 1, [2, 4]) == [1, 1]
+
+
+def test_the_map_gives_the_middle_more_room():
+    points = np.array([[0, 0], [1, 0], [-1, 0], [0, 2], [0, -2], [100, 0]], float)
+    placed = space.spread(points)
+    away = np.linalg.norm(placed - 0.5, axis=1)
+    assert away[0] == 0 and away[1] < away[3] < away[5] <= 0.5  # the order of the distances stays
+    assert placed[1, 0] > 0.5 > placed[2, 0]
+    assert away[5] / away[1] < 4

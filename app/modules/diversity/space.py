@@ -30,29 +30,27 @@ def tanimoto(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 def closest(a: np.ndarray, b: np.ndarray, a_names: list[str], b_names: list[str]) -> np.ndarray:
     """For each of `a` its similarity to the closest of `b` with another name (constitution)."""
     best = np.zeros(len(a), np.float32)
-    names = np.array(b_names)
+    numbers = np.unique([*a_names, *b_names], return_inverse=True)[1]
+    ours, theirs = numbers[:len(a)], numbers[len(a):]
     for start in range(0, len(a), PART):
         values = tanimoto(a[start:start + PART], b)
-        for n, row in enumerate(values, start):
-            row[names == a_names[n]] = -1
-            best[n] = max(row.max(), 0)
+        values[ours[start:start + PART, None] == theirs[None]] = 0
+        best[start:start + PART] = values.max(1)
     return best
 
 
 def between_classes(prints: np.ndarray, skeletons: list[str], classes: np.ndarray, count: int) -> np.ndarray:
     """Mean similarity of the compounds of one class (row) to their closest compound in another (column)."""
     best = np.full((len(prints), count), np.nan, np.float32)
-    names = np.array(skeletons)
+    numbers = np.unique(skeletons, return_inverse=True)[1]
     members = [np.flatnonzero(classes == c) for c in range(count)]
     for start in range(0, len(prints), PART):
         values = tanimoto(prints[start:start + PART], prints)
-        for n, row in enumerate(values, start):
-            row[names == names[n]] = np.nan  # neither itself nor its stereoisomers
+        values[numbers[start:start + PART, None] == numbers[None]] = -1  # neither itself nor its stereoisomers
         for c, there in enumerate(members):
             if len(there):
-                part = values[:, there]
-                some = ~np.isnan(part).all(1)
-                best[start:start + PART][some, c] = np.nanmax(part[some], 1)
+                top = values[:, there].max(1)
+                best[start:start + PART, c] = np.where(top < 0, np.nan, top)
     result = np.full((count, count), np.nan)
     for c, there in enumerate(members):
         for d in range(count):
@@ -67,8 +65,17 @@ def flat_map(prints: np.ndarray, seed: int = 0) -> np.ndarray:
     import umap
 
     points = umap.UMAP(n_neighbors=NEIGHBOURS, min_dist=0.15, metric="jaccard", random_state=seed, low_memory=True).fit_transform(prints.astype(bool))
-    low, high = np.nanpercentile(points, 0.2, 0), np.nanpercentile(points, 99.8, 0)
-    return np.clip(np.nan_to_num((points - low) / (high - low), nan=0.5), -0.02, 1.02)
+    return spread(points)
+
+
+def spread(points: np.ndarray) -> np.ndarray:
+    """Give the crowded middle more room and the scattered small groups less, so that both can be seen at once.
+
+    Only the distance from the middle changes: order and direction stay, half of the points fill the inner half.
+    """
+    away = points - np.nanmedian(points, 0)
+    distance = np.linalg.norm(away, axis=1, keepdims=True)
+    return np.nan_to_num(0.5 + 0.5 * away / np.maximum(distance + np.nanmedian(distance), 1e-9), nan=0.5)
 
 
 PROPERTIES = {

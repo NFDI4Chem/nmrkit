@@ -20,40 +20,58 @@ import numpy as np
 from rdkit import Chem
 
 from app.modules.dataset.common import UsageError
+from app.modules.dataset.compounds import COMPOUNDS
 from app.modules.dataset.storage import connect
 from app.modules.dataset.tables import read_table
 from app.modules.diversity import background, groups, page, shapes, space
 from app.modules.diversity import surroundings as around
 from app.modules.diversity.background import Compound
 from app.modules.diversity.conformers import KEEP_WITHIN, Store
+from app.modules.hose.build import CodeStore, number_all
 from app.modules.hose.codes import SPHERES, cut
 from app.modules.hose.table import Table
 
 PAGE, NUMBERS, GEOMETRIES = "hose/diversity.html", "hose/diversity.json", "calculated/geometries/mmff94.sdf.gz"
-SOURCES = ("chemotion", "npmrd", "nmrxiv", "johannes")
-SOURCE_NAMES = {"chemotion": "Chemotion", "npmrd": "NP-MRD", "nmrxiv": "nmrXiv", "johannes": "Johannes"}
+SOURCES = {"chemotion": "Chemotion", "npmrd": "NP-MRD", "nmrxiv": "nmrXiv", "johannes": "Johannes", "bmrb": "BMRB", "zenodo": "Zenodo",
+           "acs-orglett": "Org. Lett.", "acs-joc": "J. Org. Chem.", "acs-jacs": "JACS", "angewandte": "Angewandte"}
+OTHER_JOURNALS, OTHER_SOURCES = "Other ACS journals", "Other sources"
 CLASSES = [*groups.CLASSES, groups.OTHER]
 ON_MAP = 5000  # compounds of each background on the map
 TESTED = 20_000  # signals whose shift is predicted
 RELIABLE = 4  # spheres
+LARGEST = background.LARGEST
 MISSING_SPHERES, MISSING = 3, 48
 STEREO, FLAT = around.STEREO, around.FLAT
 
 
-def load(database: Path) -> tuple[list[dict], dict[str, Compound], list[tuple]]:
-    """The compounds, their structures with codes, and the 13C shifts: (origin, skeleton, codes, ppm, reference, atom, compound)."""
+def source_names(value: str) -> list[str]:
+    """The collections of a compound as the page names them, from the column `sources`."""
+    names = [SOURCES.get(x, OTHER_JOURNALS if x.startswith("acs-") else OTHER_SOURCES) for x in value.split("; ") if x]
+    return list(dict.fromkeys(names))
+
+
+def load(database: Path) -> tuple[dict[str, dict], list[tuple]]:
+    """The compounds that `hose build` saw, id to SMILES and codes, and the 13C shifts: (origin, skeleton, codes, ppm, reference, atom, compound)."""
     if not database.exists():
         raise UsageError(f"{database} does not exist: run hose build, or unpack hose/corpus.sqlt.gz from the bucket")
     db = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
     db.row_factory = sqlite3.Row
-    rows = [dict(r) for r in db.execute("select compound_id, name, skeleton, smiles from compounds order by compound_id")]
-    found = {r["compound_id"]: Compound(r["compound_id"], r["skeleton"], r["smiles"]) for r in rows}
+    built = {cid: {"smiles": smiles, "codes": {}} for cid, smiles in db.execute("select compound_id, smiles from compounds")}
     for cid, atom, stereo, flat in db.execute("select compound_id, atom, code_3d, code_2d from atoms"):
-        found[cid].codes[atom] = (stereo, flat)
+        built[cid]["codes"][atom] = (stereo, flat)
     shifts = [(r["origin"], r["skeleton"], (r["code_3d"], r["code_2d"]), r["shift"], r["reference"], r["atom"], r["compound_id"])
               for r in db.execute("select * from shifts where nucleus = '13C'")]
     db.close()
-    return rows, found, shifts
+    return built, shifts
+
+
+def current(rows: list[dict], built: dict[str, dict], root: Path, jobs: int) -> list[Compound]:
+    """All compounds of the compound table with their codes; those that `hose build` has not seen yet get them here."""
+    numbered = number_all(rows, jobs)
+    codes = {b["smiles"]: b["codes"] for b in built.values() if b["codes"]}
+    small = [s.smiles for s in numbered.values() if s.smiles not in codes and s.mol.GetNumAtoms() <= LARGEST]
+    codes.update(CodeStore(root / "codes.sqlt").get(small, jobs))
+    return [Compound(cid, s.skeleton, s.smiles, codes.get(s.smiles, {}), s.mol) for cid, s in sorted(numbered.items())]
 
 
 def atoms_of(compounds: list[Compound]) -> list[tuple[str, tuple[str, str]]]:
@@ -178,10 +196,12 @@ def geometries(path: Path, store: Store, compounds: list[Compound]) -> None:
 def analyse(a, s3=None) -> dict:
     root = Path(a.root)
     root.mkdir(parents=True, exist_ok=True)
-    rows, own, shifts = load(Path(a.database))
-    compounds = [own[r["compound_id"]] for r in rows]
-    listed = {r["compound_id"]: r for r in read_table(s3, a.bucket, "hose/compounds.csv")[0]}
-    of_source = [[s for s in SOURCES if s in listed.get(c.key, {}).get("sources", "").split("; ")] for c in compounds]
+    built, shifts = load(Path(a.database))
+    listed = {r["compound_id"]: r for r in read_table(s3, a.bucket, COMPOUNDS)[0]}
+    compounds = current(list(listed.values()), built, root, a.jobs)
+    of_source = [source_names(listed[c.key]["sources"]) for c in compounds]
+    sources = [n for n in dict.fromkeys([*SOURCES.values(), OTHER_JOURNALS, OTHER_SOURCES]) if any(n in there for there in of_source)]
+    waiting = [n for n in sources if not any(c.key in built for c, there in zip(compounds, of_source) if there == [n])]
 
     print("reading the background", flush=True)
     entries = background.nmrshiftdb2(a.nmrshiftdb2, root)
@@ -198,10 +218,10 @@ def analyse(a, s3=None) -> dict:
     beside = {"nmrshiftdb2": some_reference, **({"COCONUT": natural} if natural else {})}
     beside_classes = {name: [CLASSES.index(groups.class_of(c.mol)) for c in there] for name, there in beside.items()}
     group_sets = {"This dataset": own_groups,
-                  **{SOURCE_NAMES[s]: [g for g, there in zip(own_groups, of_source) if s in there] for s in SOURCES},
+                  **{s: [g for g, there in zip(own_groups, of_source) if s in there] for s in sources},
                   **{name: [groups.groups_of(c.mol) for c in there] for name, there in beside.items()}}
     class_sets = {"This dataset": [[c] for c in own_classes],
-                  **{SOURCE_NAMES[s]: [[c] for c, there in zip(own_classes, of_source) if s in there] for s in SOURCES},
+                  **{s: [[c] for c, there in zip(own_classes, of_source) if s in there] for s in sources},
                   **{name: [[c] for c in found] for name, found in beside_classes.items()}}
 
     print("fingerprints and map", flush=True)
@@ -248,21 +268,23 @@ def analyse(a, s3=None) -> dict:
     if a.geometries:
         print("3D structures", flush=True)
         store = Store(root / "conformers.sqlt")
-        store.fill([c.smiles for c in compounds], a.jobs)
+        if a.geometries == "all":
+            store.fill([c.smiles for c in compounds], a.jobs)
         solid, per_compound = three_d(store, compounds, shifts)
         solid["within"] = KEEP_WITHIN
         geometries(root / "mmff94.sdf.gz", store, compounds)
 
-    at = iter(np.round(placed * 1000).astype(int).tolist())
+    at = iter(np.round(placed * 4000).astype(int).tolist())
     points = [next(at) for _ in compounds]
     return {
-        "made": date.today().isoformat(), "sources": list(SOURCE_NAMES.values()), "classes": CLASSES, "groups": list(groups.GROUPS),
+        "made": date.today().isoformat(), "sources": sources, "classes": CLASSES, "groups": list(groups.GROUPS),
         "carbons": list(groups.CARBONS), "properties": list(space.PROPERTIES),
         "totals": {"compounds": len(compounds), "constitutions": len(own_unique), "carbons": sum(len(c.codes) for c in compounds),
-                   "assigned_compounds": len({s for s, _ in assigned}), "sample": {n: len(t) for n, t in beside.items()}, "nmrshiftdb2": len(reference)},
-        "compounds": [[c.key, r["name"], [SOURCES.index(s) for s in there], cls, grp, *point, space.properties(c.mol), round(100 * float(sim)),
+                   "listed": len(listed), "assigned_compounds": len({s for s, _ in assigned}),
+                   "in_shifts": sum(c.key in built for c in compounds), "waiting": waiting, "sample": {n: len(t) for n, t in beside.items()}, "nmrshiftdb2": len(reference)},
+        "compounds": [[c.key, listed[c.key]["name"], [sources.index(s) for s in there], cls, grp, *point, space.properties(c.mol), round(100 * float(sim)),
                        round(100 * fam), per_compound.get(c.key, {}).get("npr"), per_compound.get(c.key, {}).get("guessed", 0), space.drawing(c.mol)]
-                      for c, r, there, cls, grp, point, sim, fam in zip(compounds, rows, of_source, own_classes, own_groups, points, near["This dataset"], familiar)],
+                      for c, there, cls, grp, point, sim, fam in zip(compounds, of_source, own_classes, own_groups, points, near["This dataset"], familiar)],
         "beside": {name: [next(at) for _ in p[:ON_MAP]] for name, p in beside_prints.items()},
         "group_shares": shares(group_sets, len(groups.GROUPS)), "group_pairs": together(own_groups, len(groups.GROUPS)),
         "class_shares": shares(class_sets, len(CLASSES)), "class_similarity": [[None if np.isnan(v) else round(float(v), 3) for v in row] for row in alike],

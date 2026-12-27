@@ -9,6 +9,10 @@ python -m app.cli hose diversity --bucket my-bucket --database work/corpus.sqlt 
     --coconut coconut-2026-12-shiftpred-1.2.0.parquet --geometries      # add --upload to store it in the bucket
 ```
 
+The compounds come from the compound table (`original/compounds.csv`), so new ones are included even if `hose build` has not
+run since. Their HOSE codes are made here and kept in `codes.sqlt` in the `--root` folder; copy that file into the folder of the next
+`hose build` to save it the time. Shifts only come from `corpus.sqlt`: the page names the collections whose spectra are missing in it.
+
 It needs what `hose build` needs, `umap-learn`, and `duckdb` for `--coconut`. Structures are only compared on your
 computer; nothing is sent to a service.
 
@@ -56,5 +60,5 @@ Each record of the SD file has the fields `compound_id`, `smiles`, `method`, `co
 `guessed_stereo` and `atoms`. The heavy atoms are in the order of `smiles`; `atoms` lists their numbers in it, which
 matters for salts. The hydrogens follow. The first record of a compound is its lowest conformer.
 
-The first run takes hours. The conformers are kept in `conformers.sqlt` in the `--root` folder, so an interrupted run
+The first run takes hours; `--geometries ready` only uses the structures calculated before. The conformers are kept in `conformers.sqlt` in the `--root` folder, so an interrupted run
 continues where it stopped.
