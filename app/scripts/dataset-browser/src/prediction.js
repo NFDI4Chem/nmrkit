@@ -20,7 +20,10 @@ export function predictedRows(found) {
 }
 
 /** What a prediction rests on, such as "26 compounds: 2 of ours, 25 in nmrshiftdb2". */
-export function supportOf({ compounds, origins }) {
+export function supportOf({ compounds, origins, origin }) {
+    if (origin === 'coconut') {
+        return `${compounds} ${compounds === 1 ? 'natural product' : 'natural products'} in COCONUT, whose shifts are predicted`;
+    }
     const known = [origins.dataset && `${origins.dataset} of ours`, origins.nmrshiftdb2 && `${origins.nmrshiftdb2} in nmrshiftdb2`].filter(Boolean);
 
     return `${compounds} ${compounds === 1 ? 'compound' : 'compounds'}${known.length ? `: ${known.join(', ')}` : ''}`;

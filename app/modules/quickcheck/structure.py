@@ -47,12 +47,12 @@ def amides(mol: Chem.Mol) -> Chem.Mol:
     return new
 
 
-def read_structure(smiles: str, inchi: str, inchikey: str) -> Structure | None:
+def read_structure(smiles: str, inchi: str, inchikey: str, heavy_atoms: int = MAX_HEAVY_ATOMS) -> Structure | None:
     """The SMILES, unless it is unreadable or another compound than the InChIKey says; then the InChI."""
     mol = Chem.MolFromSmiles(smiles) if smiles else None
     if mol is None or (inchikey and Chem.MolToInchiKey(mol)[:14] != inchikey[:14]):
         mol = (Chem.MolFromInchi(inchi) if inchi else None) or mol
-    if mol is None or not 0 < mol.GetNumAtoms() <= MAX_HEAVY_ATOMS:
+    if mol is None or not 0 < mol.GetNumAtoms() <= heavy_atoms:
         return None
     mol = amides(Chem.RemoveHs(mol))
     for atom in mol.GetAtoms():

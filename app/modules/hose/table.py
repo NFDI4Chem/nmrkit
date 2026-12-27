@@ -39,7 +39,8 @@ class Prediction:
     compounds: int  # different constitutions behind the shift
     q1: float
     q3: float
-    # Compounds behind the shift in our dataset and in nmrshiftdb2, which can both have the same one.
+    origin: str = "measured"  # or coconut: from shifts that were predicted themselves
+    # Compounds behind a measured shift in our dataset and in nmrshiftdb2, which can both have the same one.
     origins: dict[str, int] = field(default_factory=dict, compare=False)
 
 
@@ -123,7 +124,7 @@ class StoredTable:
                                       "and spheres = ? and code = ? and basis = ?",
                                       (nucleus, kind, spheres, cut(code, spheres), self.basis)).fetchone()
                 if row:
-                    return Prediction(*row[:3], spheres, kind, *row[3:], self._origins(nucleus, kind, spheres, cut(code, spheres)))
+                    return Prediction(*row[:3], spheres, kind, *row[3:], origins=self._origins(nucleus, kind, spheres, cut(code, spheres)))
         return None
 
     def _origins(self, *key) -> dict[str, int]:

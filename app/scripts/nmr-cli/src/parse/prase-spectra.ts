@@ -6,13 +6,15 @@ import {
   type NmriumState,
 } from '@zakodium/nmrium-core'
 import init from '@zakodium/nmrium-core-plugins'
-import playwright from 'playwright'
+import playwright, { type Page } from 'playwright'
 import { FileCollection } from 'file-collection'
 import { FileOptionsArgs } from '../index.js'
 import { isSpectrum2D } from './data/data2d/isSpectrum2D.js'
 import { initiateDatum2D } from './data/data2d/initiateDatum2D.js'
 import { initiateDatum1D } from './data/data1D/initiateDatum1D.js'
+import { correctStripShift } from './data/data2d/correctStripShift.js'
 import { detectZones } from './data/data2d/detectZones.js'
+import { isPhaseDoubtful } from './data/data1D/isPhaseDoubtful.js'
 import { detectRanges } from './data/data1D/detectRanges.js'
 import { Filters1DManager, Filters2DManager } from 'nmr-processing'
 import { type ArgumentsCamelCase } from 'yargs'
@@ -53,14 +55,48 @@ async function launchBrowser() {
 }
 
 /**
- * The spectrum without what the picture does not show. The imaginary quadrants of
- * a 2D spectrum are three quarters of its data and slow the page down.
+ * The spectrum as the picture needs it. Its filters are applied already; the page
+ * would apply them again and turn the phase twice. The data before the filters
+ * can go for the same reason. The imaginary quadrants of a
+ * 2D spectrum are three quarters of its data, slow the page down and are not shown.
  */
 function toDraw(spectrum: any) {
-  const { data, info } = spectrum
-  if (info?.dimension !== 2 || info.isFid || !data?.rr) return { ...spectrum }
+  const { originalData, originalInfo, ...processed } = spectrum
+  const { data, info } = processed
+  const drawn = { ...processed, filters: [] }
+  if (info?.dimension !== 2 || info.isFid || !data?.rr) return drawn
 
-  return { ...spectrum, data: { rr: data.rr } }
+  return { ...drawn, data: { rr: data.rr } }
+}
+
+const PART_LENGTH = 20_000_000
+
+async function loadIntoNMRium(page: Page, version: unknown, spectra: any[]) {
+  const nmrium = JSON.stringify(
+    { version, data: { spectra } },
+    (key, value: unknown) =>
+      ArrayBuffer.isView(value)
+        ? Array.from(value as unknown as Iterable<unknown>)
+        : value
+  )
+
+  // in parts and as text: the browser gives up on one message with a large 2D spectrum
+  for (let start = 0; start < nmrium.length; start += PART_LENGTH) {
+    await page.evaluate(part => {
+      const state = window as unknown as { parts?: string[] }
+      state.parts = [...(state.parts ?? []), part]
+    }, nmrium.slice(start, start + PART_LENGTH))
+  }
+  await page.evaluate(() => {
+    const state = window as unknown as { parts?: string[] }
+    const data = JSON.parse((state.parts ?? []).join(''))
+    delete state.parts
+    window.postMessage(
+      { type: 'nmr-wrapper:load', data: { data, type: 'nmrium' } },
+      '*'
+    )
+  })
+  await page.locator('text=Loading').waitFor({ state: 'hidden' })
 }
 
 async function captureSpectraViewAsBase64(
@@ -74,40 +110,33 @@ async function captureSpectraViewAsBase64(
   const url = generateNMRiumURL()
   const snapshots: Snapshot[] = []
   let browser = await launchBrowser()
+  let page: Page | null = null
 
   for (const spectrum of spectra) {
-    let context = null
-
     try {
       // recreate browser if it has crashed
       if (!browser.isConnected()) {
         browser = await launchBrowser()
+        page = null
       }
 
-      context = await browser.newContext(
-        playwright.devices['Desktop Chrome HiDPI']
-      )
-      const page = await context.newPage()
+      if (!page) {
+        const context = await browser.newContext(
+          playwright.devices['Desktop Chrome HiDPI']
+        )
+        page = await context.newPage()
+        await page.goto(url)
+        await page.locator('text=Loading').waitFor({ state: 'hidden' })
+      }
 
-      await page.goto(url)
-      await page.locator('text=Loading').waitFor({ state: 'hidden' })
-
-      const stringObject = JSON.stringify(
-        { version, data: { spectra: [toDraw(spectrum)] } },
-        (key, value: unknown) =>
-          ArrayBuffer.isView(value)
-            ? Array.from(value as unknown as Iterable<unknown>)
-            : value
-      )
-
-      await page.evaluate(`
-        window.postMessage({ type: "nmr-wrapper:load", data: { data: ${stringObject}, type: "nmrium" } }, '*');
-      `)
-
-      await page.locator('text=Loading').waitFor({ state: 'hidden' })
-
-      const snapshot = await page.locator('#nmrSVG .container').screenshot()
+      const view = page.locator('#nmrSVG .container')
+      await loadIntoNMRium(page, version, [toDraw(spectrum)])
+      const snapshot = await view.screenshot()
       snapshots.push({ id: spectrum.id, image: snapshot.toString('base64') })
+
+      // empty the page, so that the next picture cannot show this spectrum
+      await loadIntoNMRium(page, version, [])
+      await view.waitFor({ state: 'detached' })
     } catch (e) {
       logger.error(
         { id: spectrum.id, stage: 'snapshot', details: toMessage(e) },
@@ -116,8 +145,7 @@ async function captureSpectraViewAsBase64(
       // browser crashed — close and recreate for next spectrum
       await browser.close().catch(() => {})
       browser = await launchBrowser()
-    } finally {
-      await context?.close().catch(() => {})
+      page = null
     }
   }
 
@@ -155,6 +183,7 @@ function processSpectra(
 
     if (autoProcessing) {
       try {
+        if (isSpectrum2D(spectrum)) correctStripShift(spectrum)
         isSpectrum2D(spectrum)
           ? Filters2DManager.reapplyFilters(spectrum)
           : Filters1DManager.reapplyFilters(spectrum)
@@ -162,6 +191,12 @@ function processSpectra(
           { id: inputSpectrum.id, stage: 'processing' },
           `Processed spectrum: ${inputSpectrum.id}`
         )
+        if (!isSpectrum2D(spectrum) && isPhaseDoubtful(spectrum)) {
+          logger.warn(
+            { id: inputSpectrum.id, stage: 'processing' },
+            `Phase is doubtful for spectrum: ${inputSpectrum.id}`
+          )
+        }
       } catch (e) {
         logger.error(
           { id: inputSpectrum.id, stage: 'processing', details: toMessage(e) },

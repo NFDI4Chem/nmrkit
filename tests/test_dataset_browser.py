@@ -410,16 +410,19 @@ class Prediction(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             root, cache = Path(work) / "root", Path(work) / "cache"
             (root / "hose").mkdir(parents=True)
-            (root / "hose/corpus.sqlt.gz").write_bytes(gzip.compress(b"first"))
-            (root / "hose/summary.json").write_text("1")
             prediction = ShiftPrediction(FolderStore(root), cache)
+            with self.assertRaises(KeyError):
+                prediction.database()
+            (root / "hose/corpus.sqlt.gz").write_bytes(gzip.compress(b"first"))
             first = prediction.database()
             self.assertEqual(first.read_bytes(), b"first")
-            (root / "hose/corpus.sqlt.gz").write_bytes(gzip.compress(b"second"))
-            self.assertEqual(prediction.database().read_bytes(), b"first")
-            (root / "hose/summary.json").write_text("2")
-            self.assertEqual(prediction.database().read_bytes(), b"second")
-            self.assertFalse(first.exists())
+            self.assertEqual(prediction.database(), first)
+            (root / "hose/corpus.sqlt.gz").write_bytes(gzip.compress(b"the second"))
+            second = prediction.database()
+            self.assertEqual(second.read_bytes(), b"the second")
+            (root / "hose/cumulative.sqlt.gz").write_bytes(gzip.compress(b"better"))
+            self.assertEqual(prediction.database().read_bytes(), b"better")
+            self.assertEqual(len(list(cache.iterdir())), 1)
 
 
 if __name__ == "__main__":

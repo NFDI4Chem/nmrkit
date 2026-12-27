@@ -2,7 +2,7 @@
 
 Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,list,compounds,
                                   quickcheck,browse} --root ROOT ...
-       python -m app.cli hose {build,predict} ...
+       python -m app.cli hose {build,cumulative,predict} ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
@@ -197,10 +197,19 @@ def add_hose_commands(groups) -> None:
     build.add_argument("--without-nmrshiftdb2", action="store_true", help="use the dataset's own spectra only")
     build.set_defaults(func=run_hose("build"), rules=RULES)
 
+    cumulative = commands.add_parser("cumulative", help="one table of the measured shifts and the predicted ones of the COCONUT natural products")
+    cumulative.add_argument("--root", required=True, help="the folder that hose build used; its corpus.sqlt is read")
+    cumulative.add_argument("--bucket", help="where --upload stores cumulative.sqlt.gz")
+    cumulative.add_argument("--upload", action="store_true", help="store the result in hose/ in the bucket")
+    cumulative.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    cumulative.add_argument("--coconut", type=Path, metavar="FILE", help="the Parquet file with the shifts; downloaded if not given")
+    cumulative.set_defaults(func=run_hose("cumulative"), rules=RULES)
+
     predict = commands.add_parser("predict", help="predict the 13C and 1H shifts of a structure")
     predict.add_argument("smiles")
-    predict.add_argument("--database", required=True, help="corpus.sqlt, written by hose build")
-    predict.add_argument("--table", choices=("all", "dataset", "nmrshiftdb2"), default="all", help="the shifts to predict from")
+    predict.add_argument("--database", required=True, help="cumulative.sqlt, written by hose cumulative, or corpus.sqlt, written by hose build")
+    predict.add_argument("--table", choices=("cumulative", "all", "dataset", "nmrshiftdb2"),
+                         help="the shifts to predict from; if not given, all that the file has")
     predict.add_argument("--json", action="store_true")
     predict.set_defaults(func=run_hose("predict"), rules=RULES)
 

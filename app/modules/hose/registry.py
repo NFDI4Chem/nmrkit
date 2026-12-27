@@ -2,7 +2,8 @@
 
 The registry is one SQLite file, so it needs no database server and can be built again from the compound table.
 lwreg's standardisation is limited to "sanitize": its usual one joins tautomers and some stereoisomers, which are
-separate compounds here. Where lwreg still sees one structure in two compounds, the InChIKey keeps them apart.
+separate compounds here. Where lwreg still sees one structure in two compounds, the compound id keeps them apart. Some isomers have
+the same SMILES and InChIKey, and only the column `stereo` tells how they differ.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from app.modules.dataset.common import UsageError
 from app.modules.hose.structures import Numbered
 
 SCHEMA = """create table compounds (compound_id text primary key, molregno integer unique, inchikey text, skeleton text,
-    name text, smiles text, review text)"""
+    stereo text, name text, smiles text, review text)"""
 
 
 def configuration(path: Path) -> dict:
@@ -41,14 +42,14 @@ def register(path: Path, compounds: list[tuple[dict, Numbered]]) -> tuple[sqlite
         try:
             number = utils.register(config=config, smiles=structure.smiles)
         except sqlite3.IntegrityError:
-            number = utils.register(config=config, smiles=structure.smiles, escape=row["inchikey"] or row["compound_id"])
+            number = utils.register(config=config, smiles=structure.smiles, escape=row["compound_id"])
         if isinstance(number, int):
             numbers[row["compound_id"]] = number
         else:
             refused.append(row["compound_id"])
     db.execute(SCHEMA)
-    db.executemany("insert into compounds values (?, ?, ?, ?, ?, ?, ?)",
-                   [(r["compound_id"], numbers[r["compound_id"]], r["inchikey"], s.skeleton, r["name"], s.smiles, r.get("review", ""))
+    db.executemany("insert into compounds values (?, ?, ?, ?, ?, ?, ?, ?)",
+                   [(r["compound_id"], numbers[r["compound_id"]], r["inchikey"], s.skeleton, r.get("stereo", ""), r["name"], s.smiles, r.get("review", ""))
                     for r, s in compounds if r["compound_id"] in numbers])
     db.commit()
     return db, numbers, refused

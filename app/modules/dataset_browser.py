@@ -448,7 +448,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
     tables = [samples, groups, answers, status]
     for table in tables:
         add_table(table)
-    app.state.prepare = [*tables, searchable]  # the search last: it takes the longest
+    app.state.prepare = [*tables, searchable, prediction.database]  # the slow ones last
 
     @app.get("/api/compounds/{cid}/assignments")
     def assignments(cid: CompoundId):
@@ -602,7 +602,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
 
 def make_ready(prepare: list[Callable[[], Any]]) -> None:
-    """Make the tables and the search before the first visitor asks for them."""
+    """Make the tables and the search, and fetch the table of shifts, before the first visitor asks for them."""
     for make in prepare:
         try:
             make()

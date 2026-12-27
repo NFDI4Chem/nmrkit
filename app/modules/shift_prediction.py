@@ -18,11 +18,11 @@ from rdkit import Chem
 from rdkit.Chem import rdDepictor
 
 from app.modules.dataset.common import UsageError
+from app.modules.hose.cumulative import CUMULATIVE, CumulativeTable
 from app.modules.hose.predict import spectrum
 from app.modules.hose.table import StoredTable
 
-DATABASE = "hose/corpus.sqlt.gz"
-SUMMARY = "hose/summary.json"  # written with the database, so it changes when the database does
+DATABASES = ("hose/cumulative.sqlt.gz", "hose/corpus.sqlt.gz")  # the first one that is there
 CACHE = Path(os.environ.get("NMRKIT_CACHE") or Path.home() / ".cache" / "nmrkit")
 
 
@@ -56,17 +56,19 @@ class ShiftPrediction:
         self.store, self.cache, self.lock = store, cache, threading.Lock()
 
     def database(self) -> Path:
-        """The unpacked table. It is fetched once, and again after `hose build` has made a new one."""
+        """The unpacked table. It is fetched once, and again when there is a new one."""
         with self.lock:
-            version = hashlib.sha256(b"".join(self.store.open(SUMMARY)[1])).hexdigest()[:12]
-            path = self.cache / f"corpus-{version}.sqlt"
+            key, version = next(((k, v) for k in DATABASES if (v := self.store.version(k))), ("", ""))
+            if not key:
+                raise KeyError(DATABASES[0])
+            path = self.cache / f"{Path(key).name.split('.')[0]}-{hashlib.sha256(version.encode()).hexdigest()[:12]}.sqlt"
             if not path.exists():
                 self.cache.mkdir(parents=True, exist_ok=True)
                 unfinished = path.with_suffix(".part")
-                with gzip.open(Chunks(self.store.open(DATABASE)[1])) as source, open(unfinished, "wb") as target:
+                with gzip.open(Chunks(self.store.open(key)[1])) as source, open(unfinished, "wb") as target:
                     shutil.copyfileobj(source, target, 1 << 20)
                 unfinished.replace(path)
-                for old in self.cache.glob("corpus-*.sqlt"):
+                for old in (*self.cache.glob("corpus-*.sqlt"), *self.cache.glob("cumulative-*.sqlt")):
                     if old != path:
                         old.unlink()
             return path
@@ -81,9 +83,10 @@ class ShiftPrediction:
             raise UsageError(f"Predictions need {e.name}: pip install jpype1 pystow") from e
         except jpype.JVMNotFoundException as e:
             raise UsageError("Predictions need Java on the computer that runs the browser") from e
-        db = sqlite3.connect(f"{self.database().as_uri()}?mode=ro", uri=True)
+        path = self.database()
+        db = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
         try:
-            found = spectrum(smiles, StoredTable(db))
+            found = spectrum(smiles, CumulativeTable(db) if path.name.startswith(CUMULATIVE) else StoredTable(db))
         finally:
             db.close()
         drawn = Chem.MolFromSmiles(found["smiles"])  # keeps the order of the atoms
