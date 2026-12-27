@@ -8,11 +8,12 @@ import {
 
 const SIZE = 64
 
-/** One signal at the carrier, measured as States-TPPI: the sign changes with every pair of increments. */
+/** One signal, on the indirect axis at the carrier, measured as States-TPPI: the sign changes with every pair of increments. */
 function statesTppi() {
-  const row = value => new Float64Array(SIZE).fill(value)
-  const zeros = () => Array.from({ length: SIZE }, () => row(0))
-  const re = zeros().map((r, i) => (i % 2 ? r : row(i % 4 ? -1 : 1)))
+  const wave = (sign, turn) =>
+    Float64Array.from({ length: SIZE }, (_, i) => sign * turn((2 * Math.PI * 8 * i) / SIZE))
+  const increments = turn =>
+    Array.from({ length: SIZE }, (_, i) => wave(i % 2 ? 0 : i % 4 ? -1 : 1, turn))
   const plane = z => ({ z, minX: 0, maxX: 1, minY: 0, maxY: 1 })
   return {
     info: {
@@ -22,7 +23,7 @@ function statesTppi() {
     },
     meta: {},
     zones: { values: [] },
-    data: { re: plane(re), im: plane(zeros()) },
+    data: { re: plane(increments(Math.cos)), im: plane(increments(Math.sin)) },
     filters: [
       { name: 'fftDimension1', value: {}, enabled: true },
       { name: 'fftDimension2', value: {}, enabled: true },
