@@ -437,6 +437,57 @@ async function loadFileCollection(
   return collection
 }
 
+/**
+ * One Bruker experiment that the reader cannot open keeps it from opening any
+ * other in the folder. Then read them one by one, and leave out only those.
+ * Returns also the files without them, so that a viewer can open the result.
+ */
+async function readExperiments(collection: FileCollection, logger: FifoLogger) {
+  const read = (files: FileCollection) =>
+    core.read(files, { ...parsingOptions, logger })
+
+  const { state } = await read(collection)
+  const folders = brukerFolders(collection)
+  const isComplete = state.data?.spectra.some(({ selector }) =>
+    folders.some(folder => selector?.files?.[0]?.startsWith(folder))
+  )
+  if (isComplete || folders.length < 2) return { state, readable: collection }
+
+  const found = state.data?.spectra ?? []
+  const closed: string[] = []
+  for (const folder of folders) {
+    try {
+      const { state: one } = await read(
+        collection.filter(({ relativePath }) => relativePath.startsWith(folder))
+      )
+      const spectra = one.data?.spectra ?? []
+      found.push(...spectra)
+      if (spectra.length === 0) closed.push(folder)
+    } catch (e) {
+      closed.push(folder)
+      logger.error(
+        { stage: 'parsing', details: toMessage(e) },
+        `Failed to read experiment: ${folder}`
+      )
+    }
+  }
+  if (!state.data) throw new Error('no spectrum could be read')
+
+  state.data.spectra = found
+  const readable = collection.filter(
+    ({ relativePath }) =>
+      !closed.some(folder => relativePath.startsWith(folder))
+  )
+  return { state, readable }
+}
+
+/** The folders that hold a Bruker experiment, with a slash at the end. */
+function brukerFolders({ files }: FileCollection) {
+  return files
+    .filter(({ name }) => name === 'acqus')
+    .map(({ relativePath }) => relativePath.slice(0, -'acqus'.length))
+}
+
 async function loadSpectrumFromFilePath(
   options: RequiredKey<FileOptionsArgs, 'dir'>,
   logger: FifoLogger
@@ -445,13 +496,10 @@ async function loadSpectrumFromFilePath(
 
   const fileCollection = await loadFileCollection(path, include, exclude)
 
-  const { state } = await core.read(fileCollection, {
-    ...parsingOptions,
-    logger,
-  })
+  const { state, readable } = await readExperiments(fileCollection, logger)
 
   if (state.data && !options.r) {
-    linkToFiles(state.data, fileCollection)
+    linkToFiles(state.data, readable)
   }
 
   await processAndSerialize(state, options, logger)
