@@ -5,17 +5,20 @@ raw data of all compounds of a paper; sifolders.py tells which spectra belong to
 carries one compound number in one paper, whichever file it is in. Its files are stored in a zip under their
 original paths; zips within zips become folders.
 
-The structure behind a number comes from the paper's supporting information (labels.py), and only if that is sure.
-Otherwise the sample has no compound, which `review` says.
+The import leaves the samples without a compound. `dataset match` then finds the structures behind the numbers in the
+papers' supporting information, which can be repeated without touching the spectra.
 """
 
 from __future__ import annotations
 
 import collections
 import contextlib
+import dataclasses
 import hashlib
 import io
 import json
+import multiprocessing
+import os
 import re
 import shutil
 import tempfile
@@ -26,29 +29,30 @@ import urllib.request
 import zipfile
 import zlib
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
-from app.modules.dataset.common import STRUCTURE_EXT, UsageError
+from app.modules.dataset.common import UsageError
+from app.modules.dataset.labels import STRUCTURE_FILES, match_paper
 from app.modules.dataset.sources import Sample, Source
 from app.modules.dataset.sources.jnatprod import group_natural
-from app.modules.dataset.sources.sifolders import Place, group, readable, roots_of
-
-try:
-    from app.modules.dataset.labels import match_paper
-except ImportError:  # without it, samples have no compound
-    match_paper = None
+from app.modules.dataset.sources.sifolders import LABEL, Place, group, readable, roots_of
 
 API = "https://api.figshare.com/v2/"
 AGENT = {"User-Agent": "nmrkit-dataset-import (https://github.com/NFDI4Chem/nmrkit)"}
 PAGE = 1000
 TRIES = 6
 AHEAD = 4  # papers that are downloaded while others are imported
+READERS = 4  # papers whose supporting information is read at the same time
 READ_AHEAD = 1 << 17
 CHUNK = 1 << 20
 MAX_INNER = 4 * 1024**3  # bytes that the zips within one zip may unpack to
 ARCHIVES = (".zip", ".rar", ".7z")
 PLAN_VERSION = 2  # raise it when sifolders.py changes which spectra belong together
+# What `review` says of a sample without a structure. match.py reads the number from it.
+NO_STRUCTURE = "no structure found for compound {} of the paper"
+NO_NUMBER = "no compound number in the folder names"
+DISAGREE = "not matched to a structure: the folder names say '{}'"
 SHARING = "non-commercial use only, with credit to the authors"
 
 
@@ -197,18 +201,43 @@ class Paper:
                             made.writestr(zipfile.ZipInfo(path, info.date_time), data, zipfile.ZIP_DEFLATED)
         return broken
 
-    def structure_files(self) -> list[Path]:
-        """The structure files in the zips, under their own paths, for labels.py."""
-        found = []
-        for n, (path, (zip_path, name)) in enumerate(self.members.items()):
-            if Path(path).suffix.lower() in STRUCTURE_EXT - {".cif", ".xyz"}:
-                target = self.folder / "structures" / re.sub(r"[^\w/. ()+',-]", "_", path.replace("..", "_").lstrip("/"))
-                with contextlib.suppress(OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError, zlib.error):
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    with zipfile.ZipFile(zip_path) as z:
-                        target.write_bytes(z.read(name))
-                    found.append(target)
-        return found
+
+def take_structures(z: zipfile.ZipFile, folder: Path, shown: str = "") -> list[Path]:
+    """Unpack the structure files of a zip under their own paths, which often carry the compound's number."""
+    found = []
+    for info in z.infolist():
+        name = shown + readable(info.filename)
+        if info.is_dir() or "__MACOSX/" in name or Path(name).suffix.lower() not in STRUCTURE_FILES:
+            continue
+        target = folder / name.replace("..", "_").lstrip("/")
+        with contextlib.suppress(OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError, zlib.error):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(z.read(info))
+            found.append(target.relative_to(folder))
+    return found
+
+
+def match_in(folder: Path, doi: str, pdfs: list[Path], structures: list[Path], labels: list[str], folders: dict, abstract: str) -> dict:
+    """match_paper, called from the folder with the structure files, because it reads every folder in their paths."""
+    os.chdir(folder)
+    try:
+        return match_paper(doi, pdfs, structures, labels, folders=folders, abstract=abstract)
+    finally:
+        os.chdir("/")
+
+
+def label_of(row: dict, again: bool = False) -> str:
+    """What to look for in the paper for a sample in the index; nothing if it has a compound or must not get one."""
+    if DISAGREE.partition("{")[0] in row["review"]:
+        return ""
+    if m := re.search(re.escape(NO_STRUCTURE).replace(r"\{\}", "(.+?)"), row["review"]):
+        return m[1]
+    if NO_NUMBER in row["review"]:
+        return row["original_name"]
+    if not again:
+        return ""
+    m = re.match(rf"(?:{LABEL}|\d{{1,3}})(?=$| )", row["original_name"])
+    return m[0] if m else row["original_name"]
 
 
 class Acs(Source):
@@ -223,8 +252,9 @@ class Acs(Source):
             Path(cache).mkdir(parents=True, exist_ok=True)
         self.work = tempfile.TemporaryDirectory(prefix=f"{self.name}-", dir=cache)
         self.notes = Path(cache or self.work.name) / self.name  # lists and plans, which a restart reads again
-        for sub in ("items", "contents", "plans"):
+        for sub in ("items", "contents", "plans", "matches"):
             (self.notes / sub).mkdir(parents=True, exist_ok=True)
+        self.readers = ProcessPoolExecutor(READERS, multiprocessing.get_context("spawn"))  # it starts a process only when used
         self.lock = threading.Lock()
         self.places: dict[str, tuple[Paper, list[str]]] = {}  # files of the samples that wait to be imported
         self.left: collections.Counter = collections.Counter()
@@ -302,7 +332,7 @@ class Acs(Source):
             for n, file in enumerate(useful):
                 (folder / str(n)).mkdir()
                 paper.open(download(file, folder / str(n) / "data.zip"), re.sub(r"[^\w.-]", "_", file["name"]))
-            groups = self.groups(paper)
+            groups = self.groups(paper.outer)
             samples = self.describe(doi, items, version, paper, groups)
         except BaseException:
             shutil.rmtree(folder, ignore_errors=True)
@@ -316,11 +346,11 @@ class Acs(Source):
             shutil.rmtree(folder)
         return samples
 
-    def groups(self, paper: Paper) -> dict[Place, list[str]]:
-        return group(list(paper.members))
+    def groups(self, zip_of: dict[str, str]) -> dict[Place, list[str]]:
+        """The files of every sample. `zip_of` maps each path to the published zip it is in."""
+        return group(list(zip_of))
 
     def describe(self, doi: str, items: list[dict], version: str, paper: Paper, groups: dict[Place, list[str]]) -> list[Sample]:
-        matches = self.structures(doi, items, paper, groups)
         people = "; ".join(dict.fromkeys(a["full_name"] for i in items for a in i["authors"]))
         licence = "; ".join(dict.fromkeys((i.get("license") or {}).get("name", "") for i in items))
         samples = []
@@ -330,42 +360,39 @@ class Acs(Source):
                 credit=f"{people}; {plain(items[0]['title'])}, {self.journal} {items[0]['published_date'][:4]}, "
                        + ", ".join(i["doi"] for i in items),
                 hold="" if licence.startswith("CC BY") else "no clear licence")
-            review = []
-            if match := matches.get(place.label or place.key) if place.sure else None:
-                for field in ("name", "smiles", "inchi", "inchikey", "formula"):
-                    setattr(sample, field, getattr(match, field, "") or "")
-                review += [getattr(match, "review", "") or ""]
-                if place.qualifier:
-                    review.append(f"the folder says '{place.qualifier}', the structure is the one of {place.label}")
-            else:
-                review.append(f"not matched to a structure: the folder names say '{place.key}'" if not place.sure
-                              else f"no structure found for compound {place.label} of the paper" if place.label
-                              else "no compound number in the folder names")
-            sample.review = "; ".join(r for r in review if r)
+            sample.review = (DISAGREE.format(place.key) if not place.sure else NO_STRUCTURE.format(place.label) if place.label else NO_NUMBER)
             samples.append(sample)
             with self.lock:
                 self.places[sample.path] = (paper, files)
         return samples
 
-    def structures(self, doi: str, items: list[dict], paper: Paper, groups: dict[Place, list[str]]) -> dict:
-        """What labels.py finds in the supporting information, for every compound number or name it is sure about."""
-        folders: dict[str, list[str]] = {}
-        for place, files in groups.items():
-            if place.sure:
-                folders.setdefault(place.label or place.key, []).extend(files)
-        if not match_paper or not folders:
-            return {}
-        pdfs = []
-        for found in self.search(f":resource_doi: {doi}"):
-            for file in self.item(found)["files"]:
-                if file["name"].lower().endswith(".pdf"):
-                    pdfs.append(download(file, paper.folder / f"{file['id']}.pdf"))
-        try:
-            return match_paper(doi, pdfs, paper.structure_files(), list(folders), folders=folders,
-                               abstract=f"{plain(items[0]['title'])}. {plain(items[0].get('description') or '')}")
-        finally:
-            for pdf in pdfs:
-                pdf.unlink()
+    def matches(self, doi: str, found: list[dict], labels: list[str], again: bool = False) -> dict[str, dict]:
+        """What the supporting information says about compound numbers and names of a paper, as labels.py finds it."""
+        def look() -> dict[str, dict]:
+            with tempfile.TemporaryDirectory(dir=self.work.name) as work:
+                folder = Path(work) / "structures"
+                folder.mkdir()
+                structures, zip_of = [], {}
+                for file in (f for i in found for f in self.item(i)["files"] if is_zip(f)):
+                    inside = self.noted("contents", f"{file['id']}-{file['computed_md5']}", lambda f=file: names_in(f))
+                    zip_of |= {(n if n not in zip_of else f"{Path(file['name']).stem}/{n}"): file["name"] for n in inside}
+                    if any(Path(n).suffix.lower() in STRUCTURE_FILES for n in inside):
+                        with zipfile.ZipFile(io.BufferedReader(WebFile(file["download_url"], file["size"]), READ_AHEAD)) as z:
+                            structures += take_structures(z, folder)
+                pdfs = [download(f, Path(work) / f"{f['id']}.pdf") for i in self.search(f":resource_doi: {doi}")
+                        for f in self.item(i)["files"] if f["name"].lower().endswith(".pdf")]
+                folders: dict[str, list[str]] = {}
+                for place, files in self.groups(zip_of).items():
+                    folders.setdefault(place.label or place.key, []).extend(roots_of(files))
+                about = self.item(found[0])
+                abstract = f"{plain(about['title'])}. {plain(about.get('description') or '')}"
+                answer = self.readers.submit(match_in, folder, doi, pdfs, structures, labels, folders, abstract).result()
+            return {label: {k: v or "" for k, v in dataclasses.asdict(m).items()} for label, m in answer.items()}
+
+        key = f"{doi}-{hashlib.md5(chr(10).join(sorted(labels)).encode()).hexdigest()[:8]}"
+        if again:
+            (self.notes / "matches" / (re.sub(r"[^\w.-]", "_", key) + ".json")).unlink(missing_ok=True)
+        return self.noted("matches", key, look)
 
     def fetch(self, sample: Sample, folder: Path) -> None:
         with self.lock:
@@ -392,5 +419,5 @@ class OrgLett(Acs):
 class JNatProd(Acs):
     name, group_id, journal = "acs-jnatprod", 2547, "J. Nat. Prod."
 
-    def groups(self, paper: Paper) -> dict[Place, list[str]]:
-        return group_natural(list(paper.members), paper.outer.__getitem__)
+    def groups(self, zip_of: dict[str, str]) -> dict[Place, list[str]]:
+        return group_natural(list(zip_of), zip_of.__getitem__)

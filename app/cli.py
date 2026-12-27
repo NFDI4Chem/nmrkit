@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from app.modules import dataset
-from app.modules.dataset import anonymise, compounds, grouping, importer, labels, reader, registry, storage
+from app.modules.dataset import anonymise, compounds, grouping, importer, labels, match, reader, registry, storage
 from app.modules.dataset.sources import SOURCES
 from app.modules.dataset.common import RULES, UsageError, load_rules
 
@@ -91,6 +91,17 @@ def add_dataset_commands(groups) -> None:
         command.add_argument("--root", required=True, help="folder laid out like the dataset bucket")
         command.add_argument("--rules", default=RULES, type=Path, help="allow-list to use")
 
+    pair = commands.add_parser("match", help="find the compounds of a journal's samples in the papers' supporting information",
+                               description=match.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    pair.add_argument("source", help="acs-jnatprod, acs-joc or acs-orglett")
+    pair.add_argument("--papers", nargs="+", metavar="DOI", help="only these papers")
+    pair.add_argument("--again", action="store_true", help="replace the compounds that an earlier run found, too")
+    pair.add_argument("--cache", type=Path, help="folder where lists and answers are kept, the same as for import")
+    pair.add_argument("--bucket", required=True)
+    pair.add_argument("--workers", type=int, default=6)
+    pair.add_argument("--merge-every", type=int, default=1000, metavar="N", help="samples between two updates of the bucket's tables")
+    pair.set_defaults(func=match.run, rules=RULES)
+
     plan = commands.add_parser("plan", help="write grouping.csv: which folders belong to one sample, and why",
                                description=grouping.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     plan.add_argument("data", help="the collection as received")
@@ -98,14 +109,14 @@ def add_dataset_commands(groups) -> None:
     plan.add_argument("--out", required=True, type=Path)
     plan.set_defaults(func=grouping.plan, rules=RULES)
 
-    match = commands.add_parser("labels", help="find the structures behind the compound numbers of a paper",
+    one = commands.add_parser("labels", help="find the structures behind the compound numbers of a paper",
                                 description=labels.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    match.add_argument("labels", nargs="+", help="as in the folder names, e.g. 3aa or 'Compound 4 (denigrin G)'")
-    match.add_argument("--doi", default="", help="of the paper")
-    match.add_argument("--pdf", nargs="*", type=Path, default=[], help="supporting information")
-    match.add_argument("--structures", nargs="*", type=Path, default=[], help="structure files, or folders with some")
-    match.add_argument("--offline", action="store_true", help="do not look trivial names up in PubChem")
-    match.set_defaults(func=labels.run, rules=RULES)
+    one.add_argument("labels", nargs="+", help="as in the folder names, e.g. 3aa or 'Compound 4 (denigrin G)'")
+    one.add_argument("--doi", default="", help="of the paper")
+    one.add_argument("--pdf", nargs="*", type=Path, default=[], help="supporting information")
+    one.add_argument("--structures", nargs="*", type=Path, default=[], help="structure files, or folders with some")
+    one.add_argument("--offline", action="store_true", help="do not look trivial names up in PubChem")
+    one.set_defaults(func=labels.run, rules=RULES)
 
     table = commands.add_parser("compounds", help="list the compounds in an S3 bucket, each with its samples",
                                 description=compounds.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

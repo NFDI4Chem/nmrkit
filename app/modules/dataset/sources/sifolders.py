@@ -120,6 +120,12 @@ def rest_of(part: str, label: str) -> str:
     return " ".join(w for w in words if not SPARE.match(w) and not QUALIFIER.fullmatch(w)).lower()
 
 
+def marked(part: str, label: str) -> str:
+    """The single letter of a variant: 'd' in '6a-D' is the deuterated compound, although 6a-d can be a range."""
+    m = re.match(rf"{re.escape(label)}(?:-|[-_ ]?[\[(])([DdRSreEZI])(?:[\])]|(?=$|[-_ ]))", PREFIX.sub("", part.translate(PRIME)).strip())
+    return m[1].lower() if m else ""
+
+
 def is_range(part: str) -> bool:
     text = SUFFIX.sub("", part.translate(PRIME))
     return bool(RANGE.search(re.sub(r"(?<=[a-z0-9'])[-_ ](?:H|C|F|P|B|N)(?![A-Za-z0-9])", " ", text)))
@@ -267,7 +273,8 @@ def group(paths: list[str]) -> dict[Place, list[str]]:
     after = {}
     for root, place in places.items():
         if place.label:
-            found = [x for p in grouping.joined(root).split("/") if not is_range(p) and len(labels_in(p)) < 2 and (x := rest_of(p, place.label))]
+            found = [x for p in grouping.joined(root).split("/") if len(labels_in(p)) < 2
+                     and (x := marked(p, place.label) or (not is_range(p) and rest_of(p, place.label)))]
             after[root] = found[-1] if found else ""
             rests[place.key.lower()][after[root]].add(root)
     for root, rest in after.items():
