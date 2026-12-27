@@ -482,3 +482,15 @@ class BioconjChem(Selected):
 
 class InfecDis(Selected):
     name, group_id, journal = "acs-infecdis", 2451, "ACS Infect. Dis."
+
+
+class CentSci(Selected):
+    name, group_id, journal = "acs-centsci", 2466, "ACS Cent. Sci."
+
+
+class MedChemLett(Selected):
+    name, group_id, journal = "acs-medchemlett", 2439, "ACS Med. Chem. Lett."
+
+
+class SusChemEng(Selected):
+    name, group_id, journal = "acs-suschemeng", 2475, "ACS Sustainable Chem. Eng."

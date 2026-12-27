@@ -126,7 +126,7 @@ word for word, `credit`, `doi` and the record's `version`. Two columns limit its
 |--------|---------|
 | `nmrxiv` | The BagIt archives in nmrXiv's public bucket, stored as they are. Only samples that nmrXiv lists as public, and whose release date is not in the future |
 | `acs-jnatprod`, `acs-joc`, `acs-orglett` | Raw data published with papers of J. Nat. Prod., J. Org. Chem. and Org. Lett., from Figshare. See below |
-| `acs-acscatal`, `acs-bioconjchem`, `acs-infecdis`, `acs-inorgchem`, `acs-jacs`, `acs-jacsau`, `acs-jafc`, `acs-jmedchem`, `acs-omega`, `acs-oprd`, `acs-organomet`, `acs-orginorgau` | The same for ACS Catal., Bioconjugate Chem., ACS Infect. Dis., Inorg. Chem., JACS, JACS Au, J. Agric. Food Chem., J. Med. Chem., ACS Omega, Org. Process Res. Dev., Organometallics and ACS Org. Inorg. Au. Solids, polymers, proteins, mixtures and reactions followed over time are left out |
+| `acs-acscatal`, `acs-bioconjchem`, `acs-centsci`, `acs-infecdis`, `acs-inorgchem`, `acs-jacs`, `acs-jacsau`, `acs-jafc`, `acs-jmedchem`, `acs-medchemlett`, `acs-omega`, `acs-oprd`, `acs-organomet`, `acs-orginorgau`, `acs-suschemeng` | The same for ACS Catal., Bioconjugate Chem., ACS Cent. Sci., ACS Infect. Dis., Inorg. Chem., JACS, JACS Au, J. Agric. Food Chem., J. Med. Chem., ACS Med. Chem. Lett., ACS Omega, Org. Process Res. Dev., Organometallics, ACS Org. Inorg. Au and ACS Sustainable Chem. Eng. Solids, polymers, proteins, mixtures and reactions followed over time are left out |
 
 ### Journals
 

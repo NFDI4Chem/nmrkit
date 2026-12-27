@@ -156,6 +156,14 @@ class Case(unittest.TestCase):
         self.experiment("2", data=b"xxIsoborneolxx")
         self.assertEqual(self.add_and_run()[0], 1)
 
+    def test_probe_head_in_a_title_is_not_a_clue(self):
+        self.experiment("2", data=b"5678")
+        acqus = self.src / "2/acqus"
+        acqus.write_text(acqus.read_text().replace("##END=", "##$PROBHD= <Z109742_0036 (CPQCI 600S3)>\n##END="))
+        (self.src / "1/pdata/1/title").write_text("CPQCI\n")
+        self.assertEqual(self.add_and_run()[0], 0)
+        self.assertIn("CPQCI", next(self.root.glob("anonymised/N*/2/acqus")).read_text())
+
     def test_pulse_program_name_in_a_title_is_not_a_clue(self):
         self.experiment("2", pulprog="hmbcgplpndqf", data=b"5678")
         (self.src / "2/pdata/1/title").write_text("Code menthol\nhmbcgp_short.x CDCl3 hmbcgp\n")

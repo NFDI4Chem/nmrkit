@@ -297,7 +297,11 @@ def describe(sid: str, dst: Path, n_exp: int, n_jcamp: int, n_jeol: int = 0) -> 
 
 
 def values_only(text: str) -> str:
-    """The text without parameter names: those come from rules.json, but may look like a compound (ALPHA, DELTAX)."""
+    """The text without parameter names: those come from rules.json, but may look like a compound (ALPHA, DELTAX).
+
+    The probe head is left out too. The spectrometer writes it, and some titles name the probe (CPQCI).
+    """
+    text = re.sub(r"(?m)^##\$PROBHD=.*$", "", text)
     return re.sub(r"(?m)^##[^=\n]*=", "", text)
 
 

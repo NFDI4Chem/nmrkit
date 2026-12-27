@@ -12,6 +12,7 @@ from app.modules.dataset.common import UsageError
 SOURCES = {
     "acs-acscatal": "app.modules.dataset.sources.acs:AcsCatal",
     "acs-bioconjchem": "app.modules.dataset.sources.acs:BioconjChem",
+    "acs-centsci": "app.modules.dataset.sources.acs:CentSci",
     "acs-infecdis": "app.modules.dataset.sources.acs:InfecDis",
     "acs-inorgchem": "app.modules.dataset.sources.acs:InorgChem",
     "acs-jacs": "app.modules.dataset.sources.acs:Jacs",
@@ -20,11 +21,13 @@ SOURCES = {
     "acs-jmedchem": "app.modules.dataset.sources.acs:JMedChem",
     "acs-jnatprod": "app.modules.dataset.sources.acs:JNatProd",
     "acs-joc": "app.modules.dataset.sources.acs:Joc",
+    "acs-medchemlett": "app.modules.dataset.sources.acs:MedChemLett",
     "acs-omega": "app.modules.dataset.sources.acs:AcsOmega",
     "acs-oprd": "app.modules.dataset.sources.acs:Oprd",
     "acs-organomet": "app.modules.dataset.sources.acs:Organometallics",
     "acs-orginorgau": "app.modules.dataset.sources.acs:OrgInorgAu",
     "acs-orglett": "app.modules.dataset.sources.acs:OrgLett",
+    "acs-suschemeng": "app.modules.dataset.sources.acs:SusChemEng",
     "nmrxiv": "app.modules.dataset.sources.nmrxiv:NmrXiv",
 }
 

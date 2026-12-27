@@ -16,6 +16,7 @@ OTHER_PAPERS = {
     "10.1021/acs.inorgchem.6b02694": "solids",
     "10.1021/acs.jafc.4c04368": "a protein",
     "10.1021/acscatal.5c05698": "mixtures of aluminium alkyls",
+    "10.1021/acschembio.5c00957": "a large peptide",
     "10.1021/acsomega.0c01634": "extracts of aerosols",
     "10.1021/acsomega.2c02708": "dendrimers",
     "10.1021/acsomega.6c04605": "coal tar",
@@ -34,7 +35,7 @@ OTHER_FOLDERS = re.compile(
     r"spe(?:n)?t[ _]?media|crude nmr|nmr yield|stability stud|hours in the|days in the|isolated mixture|scoutfids|"
     r"(?<![a-z])(?:cp|dp)?[ _-]?mas(?![a-z])|"
     # reactions and series of single papers
-    r"77Se with 4 and|Acetophenone\+HBpin| \+ diimine|L4-VT|/DOSY/|& 32min isomerization|H2 detection", re.I)
+    r"77Se with 4 and|Acetophenone\+HBpin| \+ diimine|L4-VT|/DOSY/|& 32min isomerization|H2 detection|acid degradation", re.I)
 # Words for experiments that sifolders.py takes for names. That module must stay as it is, or its journals come in anew.
 WORDS = ((re.compile(r"/Primary(?:_NMR_Data)?_files(?=/)", re.I), ""), (re.compile(r"[_ ]?CarbonNMR"), "_13C"),
          (re.compile(r"[_ ]?Proto?n?NMR"), "_1H"), (re.compile(r"[_ ]?Fluor(?:ine|o)NMR"), "_19F"), (re.compile(r"[_ ]?AllNMR"), "_NMR"),
@@ -61,6 +62,8 @@ COMPOUND = {
     "ja4c05288": r".*?/(\(rac\)-3af')(?=/)",
     "ja4c12510": r".*?/NMR/(\d[EZ])",
     "ja9b13786": r"(?:[^/]+/)*?\d+_(SymplocolideA)_",
+    "oc5c01046": r".*?/Comp(S?\d+)-",
+    "oc5c02343": r".*?/(\d+'?[a-z]?)/NMR/",
 }
 ONE_ZIP_EACH = ("jf6b01005", "om4008339")
 
