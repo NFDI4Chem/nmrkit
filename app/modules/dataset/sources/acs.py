@@ -494,3 +494,7 @@ class MedChemLett(Selected):
 
 class SusChemEng(Selected):
     name, group_id, journal = "acs-suschemeng", 2475, "ACS Sustainable Chem. Eng."
+
+
+class AnalChem(Selected):
+    name, group_id, journal = "acs-analchem", 2496, "Anal. Chem."

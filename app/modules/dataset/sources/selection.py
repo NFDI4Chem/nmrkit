@@ -13,6 +13,11 @@ from collections.abc import Callable
 from app.modules.dataset.sources.sifolders import OTHER_LABEL, Place, group, labels_in, roots_of
 
 OTHER_PAPERS = {
+    "10.1021/ac202123k": "body fluids",
+    "10.1021/ac4033966": "mixtures of metabolites",
+    "10.1021/acs.analchem.1c02549": "infrared spectra",
+    "10.1021/acs.analchem.1c04565": "isotope ratios of a few standards, measured over and over",
+    "10.1021/acs.analchem.2c03276": "neat liquids on a benchtop instrument, together with calculated spectra",
     "10.1021/acs.inorgchem.6b02694": "solids",
     "10.1021/acs.jafc.4c04368": "a protein",
     "10.1021/acscatal.5c05698": "mixtures of aluminium alkyls",
@@ -43,6 +48,7 @@ WORDS = ((re.compile(r"/Primary(?:_NMR_Data)?_files(?=/)", re.I), ""), (re.compi
          (re.compile(r"_C135(?=[./])"), "_13C"), (re.compile(r"(?<![a-z])(?:z|1D)(?=(?:TOCSY|NOESY)(?![a-z]))", re.I), ""))
 # Papers whose folders have to be read in their own way. By the start of the zip's name: how a path begins; the group is the compound
 COMPOUND = {
+    "ac2c00599": r"Database/([^/]+)(?=/)",
     "ao2c07920": r"[^/]+/(\d+)C?(?=/)",
     "ao6c08064": r"[^/]*\((\d)\)-NMR Data",
     "ao4c05909": r"(amantamide \w)_1/",

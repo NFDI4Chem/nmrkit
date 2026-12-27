@@ -11,6 +11,7 @@ from app.modules.dataset.common import UsageError
 
 SOURCES = {
     "acs-acscatal": "app.modules.dataset.sources.acs:AcsCatal",
+    "acs-analchem": "app.modules.dataset.sources.acs:AnalChem",
     "acs-bioconjchem": "app.modules.dataset.sources.acs:BioconjChem",
     "acs-centsci": "app.modules.dataset.sources.acs:CentSci",
     "acs-infecdis": "app.modules.dataset.sources.acs:InfecDis",
