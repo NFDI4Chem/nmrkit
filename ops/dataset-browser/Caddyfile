@@ -4,23 +4,28 @@
 }
 
 :8080 {
-	encode gzip
+	route {
+		# Checked first, so that others don't even get to try a password.
+		@outside not remote_ip {$ALLOWED_FROM}
+		abort @outside
 
-	basic_auth {
-		import /etc/caddy/users
-	}
+		basic_auth {
+			import /etc/caddy/users
+		}
 
-	# Other web pages open in the same browser must not be able to write here. The app checks this
-	# too, but only sees the local address that is set below.
-	@foreign {
-		not method GET HEAD
-		not header Origin {$SITE}
-	}
-	respond @foreign "request from another site" 403
+		# Other web pages open in the same browser must not be able to write here. The app checks
+		# this too, but only sees the local address that is set below.
+		@foreign {
+			not method GET HEAD
+			not header Origin {$SITE}
+		}
+		respond @foreign "request from another site" 403
 
-	reverse_proxy 127.0.0.1:8765 {
-		header_up Host localhost:8765
-		header_up Origin http://localhost:8765
-		header_up -Authorization
+		encode gzip
+		reverse_proxy 127.0.0.1:8765 {
+			header_up Host localhost:8765
+			header_up Origin http://localhost:8765
+			header_up -Authorization
+		}
 	}
 }

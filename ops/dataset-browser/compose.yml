@@ -39,6 +39,7 @@ services:
     network_mode: service:browser
     environment:
       SITE: ${SITE:?the address people open, e.g. https://dataset.example.org}
+      ALLOWED_FROM: ${ALLOWED_FROM:-0.0.0.0/0 ::/0}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./users:/etc/caddy/users:ro

@@ -20,7 +20,9 @@ After changing `users`, run `docker compose restart login`.
 
 ## Address and certificate
 
-The login speaks plain HTTP on port 8770, so put a web server with a certificate in front of it. For nginx:
+The login speaks plain HTTP on port 8770, so put a web server with a certificate in front of it,
+and set `ALLOWED_FROM` in `.env` to that server's address. A firewall such as ufw does not cover ports that Docker opens.
+For nginx:
 
 ```nginx
 server {
