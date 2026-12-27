@@ -356,11 +356,13 @@ async function showMany(spectra, evenLarge = false) {
     const closed = spectra.filter((s) => s.closed || !s.path);
     const unsplit = spectra.filter((s) => s.path && s.unsplit);
     const doubtful = now.filter((s) => s.doubtful);
+    const unknownAxis = now.filter((s) => s.unknownAxis);
     const names = (list) => list.map((s) => `${s.sample} ${s.label}`).join(', ');
     notes.value = [
         ...(closed.length ? [`NMRium cannot open ${names(closed)}.`] : []),
         ...(unsplit.length ? [`Not shown, because it is a combined measurement (NOAH): ${names(unsplit)}.`] : []),
         ...(doubtful.length ? [`Phasing looks wrong, peaks are unreliable: ${names(doubtful)}.`] : []),
+        ...(unknownAxis.length ? [`The second axis may be wrong: ${names(unknownAxis)}.`] : []),
         ...problems,
     ];
     waiting.value = later;
@@ -387,6 +389,7 @@ async function showOne(spectrum) {
                 notes.value = [
                     ...(spectrum.unsplit ? ['This is a combined measurement (NOAH), so it shows no usable peaks.'] : []),
                     ...(spectrum.doubtful ? ['Phasing looks wrong, peaks are unreliable.'] : []),
+                    ...(spectrum.unknownAxis ? ['The second axis may be wrong.'] : []),
                     ...result.warnings,
                 ];
                 progress.value = '';

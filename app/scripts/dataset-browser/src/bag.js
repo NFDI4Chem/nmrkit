@@ -157,11 +157,13 @@ const TECHNIQUES = [
  * @param {string} [notInViewer] not_in_viewer of standardised/index.csv: the experiments that
  *   NMRium cannot open, for example "2;3"
  * @param {string} [doubtfulPhase] doubtful_phase of the same table, in the same form
+ * @param {string} [doubtfulAxis] doubtful_axis: the 2D spectra whose second axis is not known
  */
-export function experimentsOf(bag, datasets, notInViewer = '', doubtfulPhase = '') {
+export function experimentsOf(bag, datasets, notInViewer = '', doubtfulPhase = '', doubtfulAxis = '') {
     const listed = (value) => new Set(String(value).split(';').filter(Boolean));
     const closed = listed(notInViewer);
     const doubtful = listed(doubtfulPhase);
+    const unknownAxis = listed(doubtfulAxis);
 
     return datasets.map((dataset, index) => {
         const value = (name) => {
@@ -188,6 +190,7 @@ export function experimentsOf(bag, datasets, notInViewer = '', doubtfulPhase = '
             label: isNeutral(place) ? place : `no. ${index + 1}`,
             closed: closed.has(place),
             doubtful: doubtful.has(place),
+            unknownAxis: unknownAxis.has(place),
             // Several experiments in one signal. Without its processed parts it shows only stripes.
             unsplit: /noah/i.test(pulse) && !bag.entries.some((e) => PROCESSED.test(e.path) && isIn(normalizePath(e.path), `data/${path}`)),
             variables: dataset.variables,
