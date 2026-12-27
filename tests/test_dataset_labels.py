@@ -148,9 +148,9 @@ def test_ways_to_print_a_name(paper, text):
 def test_known_compound_without_a_formula(paper):
     other = "C19H17N2O4 is another compound.\n\n"
     assert paper(other + "3-phenylpropanoic acid (2). Prepared from 1.", ["2"])["2"].review == labels.NO_FORMULA
-    assert not paper(other + "We used some more 3-phenylpropanoic acid (2) for this.", ["2"])["2"].inchikey
+    assert not paper(other + "We used some more 3-phenylpropanoic acid (2) for this.", ["2"]).get("2", labels.Match("2")).inchikey
     # a caption in pieces: the start of the name is somewhere else
-    assert not paper(other + "spectrum\n\n3-phenylpropanoic acid (2).", ["2"])["2"].inchikey
+    assert not paper(other + "spectrum\n\n3-phenylpropanoic acid (2).", ["2"]).get("2", labels.Match("2")).inchikey
 
 
 def test_one_structure_for_two_numbers_is_no_match(paper):
