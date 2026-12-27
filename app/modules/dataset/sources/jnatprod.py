@@ -31,8 +31,12 @@ COUNTED = re.compile(r"^\d{1,2}-\s*(?=[A-Z][a-z]{4})")  # 'FID for publication 2
 ONE_COMPOUND = {
     "np1c01014": r"[^/]+(?=/)",
     "np3c00174": r"(ent-clavilactone J)[^/]*(?=/)",
+    "np3c00664": r".*?/(Cmpd\d) ",
     "np3c01075": r"Compound \w+(?=/)",
+    "np3c01157": r"(\w+)_NMR(?=/)",
+    "np3c01161": r"[^/]+(?=/)",
     "np3c01285": r"[^/]+/(Akedanone \w)(?=/)",
+    "np3c01289": r"(?:[^/]*/)*?([^/]+\(\d\))_",
     "np4c00158": r"(Neopetromin)\d*(?=/)",
     "np4c00483": r"(Triorsellinaldehyde)[^/]*(?=/)",
     "np4c00733": r"[^/]+(?=/)",
@@ -40,12 +44,14 @@ ONE_COMPOUND = {
     "np5c00322": r"\d+(?=-)",
     "np5c00423": r"(Terreuside \w)/(?!3[35]-13C)",  # the 13C spectra of C and E carry the code of the other compound
     "np5c00770": r"FID for publication \d+-\s*([^/]+?)(?: in [^/]*)?(?=/)",
+    "np5c00870": r"(?:[^/]*/)*?([^/]+\(\d\))(?=/)",
     "np5c00926": r"[^/]+(?=/)",
     "np5c01252": r"[^/]+/NMR-(\d+)",
     "np5c01579": r"\d+_[^/]+(?=/)",
     "np6c00068": r"Lyngbyabellin\w+(?=/)",
     "np6c00128": r"[^/]+/([^/]+?)(?:_1H|_600MHz)?(?=/)",
     "np6c00195": r"Raw NMR for (compound [^/]+)(?=/)",
+    "np6c00589": r"(?:[^/]*/)*?([^/]+)(?=/[^/]+$)",
     "np9b01111": r"[^/]+/(\d+)_",
 }
 MOST_IN_ZIP = 14  # experiments in a zip that has only one compound
@@ -76,6 +82,8 @@ def of_one_compound(path: str, zip_name: str) -> Place | None:
     if not pattern or not (m := re.match(pattern, path.removeprefix(zip_name.rsplit(".", 1)[0] + "/"), re.I)):
         return None
     text = m[m.lastindex or 0]
+    if at_end := re.search(r"[a-z]{4}.*\((\d{1,3}[a-z]?)\)$", text):  # (10Z)-axinyssene (4)
+        return Place(at_end[1], at_end[1])
     label = read_label(text)
     if not label.number:
         return Place(label.name or label.code or text)
