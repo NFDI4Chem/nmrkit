@@ -11,11 +11,12 @@ import json
 import re
 from pathlib import Path
 
-from app.modules.dataset.common import UsageError, norm, read_text
+from app.modules.dataset import jeol
+from app.modules.dataset.common import Blocked, UsageError, norm, read_text
 from app.modules.dataset.spectra import move_scale, solvent_offsets
 
 INDEX_KEYS = {"compound_name", "cas", "smiles", "note", "review"}
-BUILD_KEYS = {"exclude", "solvent", "rereference", "withhold"}
+BUILD_KEYS = {"exclude", "solvent", "solvents", "rereference", "withhold"}
 
 
 def load_corrections(root: Path, known: set[str], rules: dict) -> dict[str, dict]:
@@ -36,6 +37,9 @@ def load_corrections(root: Path, known: set[str], rules: dict) -> dict[str, dict
                 raise UsageError(f"{where}: {sid}: exclude must be a list of paths")
             if "solvent" in fix and norm(fix["solvent"]) not in rules["_solvents"]:
                 raise UsageError(f"{where}: {sid}: solvent is not in rules.json")
+            single = fix.get("solvents", {})
+            if not isinstance(single, dict) or any(norm(s) not in rules["_solvents"] for s in single.values()):
+                raise UsageError(f"{where}: {sid}: solvents must be {{experiment: solvent of rules.json}}")
             if fix.get("rereference") and norm(fix.get("solvent", "")) != "cdcl3":
                 raise UsageError(f"{where}: {sid}: rereference needs solvent CDCl3")
             found[sid] = fix
@@ -87,22 +91,43 @@ class Exclusions:
         return len(set(self.paths) - self.used)
 
 
-def correct_solvent(folder: Path, fix: dict, rules: dict, notes: list[str]) -> dict[str, float]:
-    """Write the real solvent into a finished copy, and move its shift scale if asked. Returns the ppm added."""
-    if "solvent" not in fix:
-        return {}
-    name = rules["_solvents"][norm(fix["solvent"])]
-    offsets = solvent_offsets(folder) if fix.get("rereference") else {}
-    for acqus in folder.glob("*/acqus"):
-        text, found = re.subn(r"(?m)^##\$SOLVENT= .*$", f"##$SOLVENT= <{name}>", read_text(acqus))
+def label_solvent(path: Path, name: str) -> None:
+    """Write the solvent into one file of a clean copy: acqus, .jdf or .jdx."""
+    if path.suffix == ".jdf":
+        path.write_bytes(jeol.with_solvent(path.read_bytes(), name))
+        return
+    text = read_text(path)
+    if path.suffix == ".jdx":
+        text = re.sub(r"(?m)^##\.SOLVENT NAME= .*$", f"##.SOLVENT NAME= {name}", text)
+    else:
+        text, found = re.subn(r"(?m)^##\$SOLVENT= .*$", f"##$SOLVENT= <{name}>", text)
         if not found:  # an unknown solvent was left out
             text = text.replace("##END=", f"##$SOLVENT= <{name}>\n##END=")
-        acqus.write_text(text, encoding="utf-8")
-        if offsets:
-            move_scale(acqus.parent, offsets)
-    for path in folder.glob("jcamp/*.jdx"):
-        text = re.sub(r"(?m)^##\.SOLVENT NAME= .*$", f"##.SOLVENT NAME= {name}", read_text(path))
-        path.write_text(text, encoding="utf-8")
-        if offsets:
-            notes.append("JCAMP files keep their own shift scale")
+    path.write_text(text, encoding="utf-8")
+
+
+def correct_solvent(folder: Path, fix: dict, rules: dict, notes: list[str]) -> dict[str, float]:
+    """Write the real solvent into a finished copy, and move its shift scale if asked. Returns the ppm added.
+
+    `solvent` counts for the whole sample, `solvents` for single experiments ({"2": ..., "jeol/1.jdf": ...}),
+    because the spectra of one sample are not always measured in the same solvent.
+    """
+    offsets = {}
+    if "solvent" in fix:
+        name = rules["_solvents"][norm(fix["solvent"])]
+        offsets = solvent_offsets(folder) if fix.get("rereference") else {}
+        for path in [*folder.glob("*/acqus"), *folder.glob("jcamp/*.jdx"), *folder.glob("jeol/*.jdf")]:
+            label_solvent(path, name)
+            if offsets and path.name == "acqus":
+                move_scale(path.parent, offsets)
+            elif offsets:
+                notes.append("JCAMP and JEOL files keep their own shift scale")
+        if any(folder.glob("*/procpar")):
+            notes.append("Varian files keep their own solvent label")
+    for experiment, solvent in fix.get("solvents", {}).items():
+        path = folder / experiment
+        path = path / "acqus" if path.is_dir() else path
+        if not path.is_file():
+            raise Blocked(f"no experiment {experiment} whose solvent could be corrected")
+        label_solvent(path, rules["_solvents"][norm(solvent)])
     return {k: round(v, 4) for k, v in offsets.items()}
