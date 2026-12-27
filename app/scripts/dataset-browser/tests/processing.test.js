@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { Filters2DManager } from 'nmr-processing';
 import { peaksOf } from '../src/correlations.js';
-import { isMisplaced, placeSecondAxis } from '../src/processing.js';
+import { isMisplaced, keepNoise, placeSecondAxis } from '../src/processing.js';
 
 vi.mock('nmr-processing', async (original) => ({ ...(await original()), Filters2DManager: { reapplyFilters: vi.fn() } }));
 
@@ -29,4 +29,29 @@ it('takes no correlations from peaks that were stored in the wrong place', () =>
     const sample = (spectrum) => ({ id: 'N1', spectra: [{ technique: 'COSY', path: 'a/1', nmrium: { nmriumState: { data: { spectra: [{ ...spectrum, zones, selector: { files: ['a/1/ser'] } }] } } } }] });
     expect(peaksOf([sample(raw('States-TPPI'))])).toEqual([]);
     expect(peaksOf([sample(raw('States-TPPI', { acquisitionScheme: 'states-tppi' }))])).toEqual([{ type: 'COSY', sample: 'N1', at: [1, 2] }]);
+});
+
+const jeol = (pulseSequence, sampling) => ({ ...raw('', {}), info: { dimension: 2, pulseSequence, reverse: [true, true], nucleus: ['1H', '1H'] }, originalInfo: { reverse: [true, true] }, meta: { y_points: 256, sampling } });
+
+it('processes raw JEOL 2D spectra the way they were measured', () => {
+    const spectra = ['cosy_pfg.jxp', 'hmbc.jxp', 'hsqc_dec_en.jxp', 'ghmbcad.jxp', 'noesy.jxp', 'hsqc_edit_dec_ph'].map((name) => jeol(name));
+    expect(spectra.map(isMisplaced)).toEqual([true, true, true, true, false, false]);
+    expect(placeSecondAxis({ data: { spectra } })).toEqual([]);
+    expect(spectra.map(({ originalInfo }) => originalInfo.acquisitionScheme)).toEqual(['notPhaseSensitive', 'notPhaseSensitive', 'Echo-antiecho', 'Echo-antiecho', undefined, undefined]);
+    expect(spectra[2].info.reverse).toEqual([true, false]);
+    expect(spectra.some(isMisplaced)).toBe(false);
+});
+
+it('says when points along the second axis are missing', () => {
+    const spectrum = jeol('hsqcad_auto.jxp', 'NonUniform');
+    expect(placeSecondAxis({ data: { spectra: [spectrum] } })).toHaveLength(1);
+    expect(isMisplaced(spectrum)).toBe(true);
+});
+
+it('keeps the noise of processed 2D spectra where NMRium looks for it', () => {
+    const noise = { positive: 1e-6, negative: 1e-6 };
+    const spectra = [[], [{ name: 'fftDimension2' }]].map((filters) => ({ info: { dimension: 2, noise }, originalInfo: {}, filters }));
+    keepNoise({ data: { spectra } });
+    expect(spectra.map(({ originalInfo }) => originalInfo.noise)).toEqual([noise, undefined]);
+    keepNoise(null);
 });
