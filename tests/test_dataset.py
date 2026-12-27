@@ -606,6 +606,13 @@ class Case(unittest.TestCase):
         row["credit"] += ", 10.1021/acs.x.s003"  # nothing says which of the two holds this sample
         self.assertNotIn("doi", publication.study_of(row, Path(".")))
 
+    def test_every_acs_journal_is_recognised(self):
+        for journal in ("J. Am. Chem. Soc.", "ACS Omega", "Org. Process Res. Dev."):
+            row = {"id": "N", "source": "acs-x", "original_name": "x", "doi": "10.1021/x", "licence": "CC BY-NC 4.0", "smiles": "C",
+                   "credit": f"Ada Example; Making a, b and 2,3-c, {journal} 2024, 10.1021/x.s002"}
+            study = publication.study_of(row, Path("."))
+            self.assertEqual((study["citations"][0]["title"], study["authors"][0]["family"]), ("Making a, b and 2,3-c", "Example"))
+
     def test_published_facts_of_a_bmrb_entry(self):
         row = {"id": "N", "source": "bmrb", "source_path": "bmse000001/sample_1", "original_name": "x", "doi": "10.13018/BMSE000001", "smiles": "C",
                "licence": 'public domain (bmrb.io: "...")', "credit": "Ada Example; Rebecca Del Conte", "version": "2017-12-19",

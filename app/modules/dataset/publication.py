@@ -28,7 +28,7 @@ SPDX = {"Creative Commons Attribution-NonCommercial 4.0 International License": 
         "CC BY-SA 4.0": "CC-BY-SA-4.0", "CC0": "CC0-1.0"}
 ACS = {"@type": "Organization", "name": "ACS Publications (Figshare)", "url": "https://acs.figshare.com"}
 # 'names; title, J. Nat. Prod. 2024, 10.1021/acs.jnatprod.4c00114.s002', as sources/acs.py writes it
-ACS_CREDIT = re.compile(r"(?P<people>.*); (?P<title>[^;]*), (?:J\. Org\. Chem\.|Org\. Lett\.|J\. Nat\. Prod\.) (?P<year>\d{4}), (?P<items>10\.1021/[^;]+)")
+ACS_CREDIT = re.compile(r"(?P<people>.*); (?P<title>[^;]*), [A-Z][^,;\d]* (?P<year>\d{4}), (?P<items>10\.1021/[^;]+)")
 FAMILY = re.compile(r"(?P<given>.+?) (?P<family>(?:(?:vander|van|von|der|den|de|la|del|da|dos|di|le|el|ter|ten) )*\S+(?: (?:Jr\.?|Sr\.?|I{2,3}))?)", re.I)
 BMRB = {"@type": "Organization", "name": "Biological Magnetic Resonance Data Bank (BMRB)", "url": "https://bmrb.io"}
 BMRB_PAPER = {"title": "Biological Magnetic Resonance Data Bank", "doi": "10.1093/nar/gkac1050"}
