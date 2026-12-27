@@ -40,8 +40,8 @@ RULES = {
         "The software's default scale is off by a fixed amount for each solvent. A spectroscopist calibrates on the solvent or TMS first.",
         "Move the 13C scale onto the solvent signal. For solvents without a visible signal use the 1H scale and the IUPAC ratio."),
     "scale-off": Rule(
-        ERROR, "13C scale off for no known reason",
-        "The solvent signal is in the wrong place, and neither a missing calibration nor a wrong lock explains by how much.",
+        ERROR, "13C scale calibrated to a wrong value",
+        "Somebody or some routine set the scale, but the solvent signal is not where it belongs.",
         "Calibrate on the solvent signal, after a look at the spectrum."),
     "dss-scale": Rule(
         NOTE, "13C on the DSS scale",
@@ -166,6 +166,11 @@ def recognised(fact: dict) -> tuple[str, float] | None:
     return (name, off) if name == label or reasons < CALIBRATED else None
 
 
+def calibrated(fact: dict) -> bool:
+    """Whether anybody moved the scale: the reference frequency is then no longer the spectrometer's own."""
+    return bool(fact.get("SF")) and abs(fact["SF"] / fact["BF1"] - 1) > 1e-8
+
+
 def carbon_scale(name: str, fact: dict) -> tuple[Finding | None, str]:
     """What the solvent signal of one 13C spectrum says, and the solvent to believe."""
     label = standard_name(fact.get("solvent"))
@@ -182,7 +187,7 @@ def carbon_scale(name: str, fact: dict) -> tuple[Finding | None, str]:
     where = f"{solvent} at {s.carbon + off:.2f} ppm instead of {s.carbon:.2f}"
     if label and solvent != label:
         moved = lock_shift(label) - s.lock
-        if abs(moved) > 0.7 and abs(off - s.default - moved) < CLOSE:
+        if abs(moved) > 0.7 and abs(off) > CALIBRATED and abs(off - s.default - moved) < CLOSE:
             return Finding("", "wrong-lock", f"labelled {fact['solvent']}, but shows {where}", name, round(off, 2)), solvent
         return Finding("", "wrong-solvent", f"labelled {fact['solvent']}, but shows {where}", name, round(off, 2)), solvent
     if abs(off) > CALIBRATED:
@@ -190,6 +195,8 @@ def carbon_scale(name: str, fact: dict) -> tuple[Finding | None, str]:
             return Finding("", "not-calibrated", where, name, round(off, 2)), solvent
         if min(abs(off + DSS), abs(off - s.default + DSS)) < CLOSE:
             return Finding("", "dss-scale", where, name, round(off, 2)), solvent
+        if not calibrated(fact):
+            return Finding("", "not-calibrated", where, name, round(off, 2)), solvent
         return Finding("", "scale-off", where, name, round(off, 2)), solvent
     return None, solvent
 
@@ -204,7 +211,8 @@ def shared_scale(experiments: dict) -> Finding | None:
         return None
     (_, proton), (name, carbon) = first["1H"], first["13C"]
     ratio = GAMMA["13C"]
-    if abs(carbon["BF1"] / proton["BF1"] / ratio - 1) > 3e-7:  # another instrument: the fields may differ
+    fields = (carbon["BF1"] / proton["BF1"] / ratio - 1) * 1e6
+    if min(abs(fields), abs(fields - DSS)) > 0.4:  # another instrument, so the fields may differ
         return None
     off = (carbon["SF"] / proton["SF"] / ratio - 1) * 1e6
     if abs(off - DSS) < CLOSE:
@@ -219,7 +227,7 @@ def check_settings(name: str, f: dict) -> list[Finding]:
     nucleus = f.get("nucleus") or ""
     if nucleus not in GAMMA and f.get("SFO1"):
         found.append(Finding("", "nucleus-name", f"nucleus given as '{nucleus}' at {f['SFO1']:.1f} MHz", name))
-    if f.get("SF") and f.get("BF1") and abs(f["SF"] / f["BF1"] - 1) > 5e-5:
+    if f.get("SF") and f.get("BF1") and abs(f["SF"] / f["BF1"] - 1) > 1e-3:
         found.append(Finding("", "wrong-nucleus-frequency", f"{nucleus} at {f['BF1']:.2f} MHz, but referenced to {f['SF']:.2f} MHz", name))
     if f.get("TE") is not None and not 150 <= f["TE"] <= 450:
         found.append(Finding("", "temperature", f"{f['TE']:.0f} K", name, f["TE"]))
@@ -285,7 +293,7 @@ def check_sample(facts: dict, structure=None) -> list[Finding]:
             if top < need[1]:
                 found.append(Finding("", "narrow-window", f"ends at {top:.0f} ppm, but the compound has a {need[0]} carbon", name, round(top)))
     scale = shared_scale(facts["experiments"])
-    if scale and not any(x.rule in ("wrong-lock", "scale-off", "dss-scale", "not-calibrated") for x in found):
+    if scale and not any(recognised(f) for f in facts["experiments"].values()):  # the solvent signal is the better judge
         found.append(scale)
     relabelled = {x.experiment: solvents[x.experiment] for x in found if x.rule in ("wrong-lock", "wrong-solvent")}
     if len(set(relabelled.values())) == 1:  # the other spectra of the tube carry the same wrong label
@@ -301,7 +309,8 @@ def check_sample(facts: dict, structure=None) -> list[Finding]:
 
 
 def shared_signals(samples: list[dict], compounds: dict[str, set[str]]) -> list[Finding]:
-    """Raw signals that more than one sample has."""
+    """Raw signals that more than one sample has. `compounds` gives the constitutions in each sample; stereochemistry
+    does not count, because sources often leave it out."""
     where: dict[str, list[tuple[str, str]]] = {}
     for facts in samples:
         for name, f in facts["experiments"].items():

@@ -63,7 +63,8 @@ def test_every_solvent_is_recognised(name):
     ("CDCl3", "CDCl3", -0.12, []),
     ("MeOD", "CD3OD", 0.0, []),
     ("MeOD", "CD3OD", -1.40, ["not-calibrated"]),
-    ("CDCl3", "CDCl3", 2.0, ["scale-off"]),
+    ("CDCl3", "CDCl3", 2.0, ["not-calibrated"]),
+    ("D2O", "CD3OD", -0.01, ["wrong-solvent"]),
     ("CDCl3", "CDCl3", 2.55, ["dss-scale"]),
     ("CDCl3", "DMSO-d6", 5.24, ["wrong-lock"]),
     ("DMSO", "CDCl3", -4.86, ["wrong-lock"]),
@@ -71,6 +72,10 @@ def test_every_solvent_is_recognised(name):
 ])
 def test_solvent_and_scale(label, solvent, moved, expected):
     assert rules(sample(label, solvent, moved)) == expected
+
+
+def test_wrong_calibration():
+    assert rules(sample("CDCl3", "CDCl3", -1.15, SF=BASE * (1 + 1e-7))) == ["scale-off"]
 
 
 def test_missing_solvent_and_edited_spectra():
@@ -97,7 +102,7 @@ def test_settings():
     assert rules(sample("CDCl3", "CDCl3", SF=400.13)) == ["wrong-nucleus-frequency"]
 
 
-@pytest.mark.parametrize("move, expected", [(0.0, []), (-2.66, ["dss-scale"]), (2.0, ["two-scales"])])
+@pytest.mark.parametrize("move, expected", [(0.001, []), (-2.66, ["dss-scale"]), (2.0, ["two-scales"])])
 def test_shared_scale(move, expected):
     facts = sample("D2O", "CDCl3", SF=BASE * (1 + move * 1e-6))
     facts["experiments"]["1"]["signal"]["solvents"] = {}

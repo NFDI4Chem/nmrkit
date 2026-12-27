@@ -45,7 +45,7 @@ without a bag are not checked for that. A finding is a reason to look, not a pro
 |------|---------------|-----|
 | `wrong-lock` | **Locked on another solvent than the one chosen.** The spectrometer sets 0 ppm from the solvent the user picks. If another one is in the tube, every shift is off by the difference of the two lock signals, about 5 ppm between CDCl3 and DMSO, in 1H and 13C alike. | Correct the solvent and move the scale of all spectra of the sample onto the solvent's 13C signal, as done for the first source. |
 | `wrong-solvent` | **Another solvent than the label says.** Shifts depend on the solvent, and the solvent's own signals are taken for signals of the compound. | Correct the solvent. The scale is right. |
-| `scale-off` | **13C scale off for no known reason.** The solvent signal is in the wrong place, and neither a missing calibration nor a wrong lock explains by how much. | Calibrate on the solvent signal, after a look at the spectrum. |
+| `scale-off` | **13C scale calibrated to a wrong value.** Somebody or some routine set the scale, but the solvent signal is not where it belongs. | Calibrate on the solvent signal, after a look at the spectrum. |
 | `wrong-nucleus-frequency` | **Reference frequency belongs to another nucleus.** The ppm scale is then meaningless. | Take the reference frequency from the acquisition parameters. |
 | `empty-signal` | **Signal file without a signal.** There is nothing to process. | Leave the spectrum out. |
 | `second-axis` | **2D spectrum with a displaced second axis.** The diagonal of a 1H,1H spectrum must join equal shifts. All its cross peaks are assigned to wrong protons. | Process again with the right quadrature method (States-TPPI and TPPI need the half-width shift). |

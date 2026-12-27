@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import re
 import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 
@@ -44,6 +45,9 @@ def collect(bucket: str, chunk: list[tuple[str, bool, str]]) -> list[dict]:
         return list(pool.map(one, chunk))
 
 
+COMPOUND_NUMBER = re.compile(r"[A-Z]{0,2}\d{1,2}[a-z]{0,2}'?")  # 4d, S5, 12a'; not a folder of the spectrometer such as 380
+
+
 def load_facts(s3, bucket: str) -> dict[str, dict]:
     try:
         raw = s3.get_object(Bucket=bucket, Key=FACTS)["Body"].read()
@@ -63,12 +67,12 @@ def judge(facts: dict[str, dict], index: dict[str, dict], compounds: list[dict],
     sole = {}
     for x in links:
         if x["compound_id"]:
-            compounds_of.setdefault(x["sample_id"], set()).add(x["compound_id"])
+            compounds_of.setdefault(x["sample_id"], set()).add(by_id[x["compound_id"]].get("skeleton") or x["compound_id"])
             if x["compounds_in_sample"] == "1":
                 sole[x["sample_id"]] = x["compound_id"]
     for sid in facts:  # numbers of one paper are different compounds, also before their structures are known
         paper, mark, number = index[sid].get("source_path", "").partition("#")
-        if sid not in compounds_of and mark and paper.startswith("10."):
+        if sid not in compounds_of and mark and paper.startswith("10.") and COMPOUND_NUMBER.fullmatch(number):
             compounds_of[sid] = {f"{paper}#{number}"}
     structures: dict[str, Structure] = {}
     found = []
