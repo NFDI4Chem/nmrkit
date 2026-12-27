@@ -33,7 +33,7 @@ services:
     read_only: true
     tmpfs: [/tmp]
     volumes:
-      - cache:/cache  # the prediction table (641 MB) and programs, downloaded at the first prediction
+      - cache:/cache  # the prediction table (1.4 GB) and programs
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped

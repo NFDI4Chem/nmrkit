@@ -18,8 +18,9 @@ Use a storage key that reaches the dataset's bucket only. The browser reads `sta
 
 After changing `users`, run `docker compose restart login`.
 
-The first prediction is slow: it downloads the table of shifts from the bucket and two programs from SourceForge and
-GitHub. They are kept in the `cache` volume.
+At its first start the browser downloads the table of shifts from the bucket (1.4 GB unpacked). Predictions wait for it.
+The first one also downloads two programs from SourceForge and
+GitHub. All are kept in the `cache` volume.
 
 ## Address and certificate
 
