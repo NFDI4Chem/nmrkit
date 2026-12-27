@@ -33,8 +33,9 @@ from app.modules.dataset.compounds import COMPOUNDS, INDEX, LINKS
 from app.modules.dataset.storage import connect
 from app.modules.dataset.tables import read_table, table_bytes
 from app.modules.hose import diversity, evaluate, registry, report, sources, table
-from app.modules.hose.automatic import SPHERES_NEEDED, match_sample
+from app.modules.hose.automatic import match_sample
 from app.modules.hose.codes import KINDS, MAX_ATOMS, hybridisation, make_codes
+from app.modules.hose.evaluate import RELIABLE
 from app.modules.hose.scales import Scales
 from app.modules.hose.structures import Numbered, number, of_compound, overlay
 from app.modules.quickcheck.bucket_peaks import PEAKS, read_json
@@ -132,7 +133,7 @@ def without_contradictions(shifts: list[dict], structures: dict[str, Numbered], 
     for (sid, _), signals in files.items():
         known = [abs(p.shift - s["shift"]) > IMPOSSIBLE[s["nucleus"]] for s in signals
                  if (p := reference.predict(s["nucleus"], codes[s["compound_id"]][s["atom"]], without=structures[s["compound_id"]].skeleton))
-                 and p.spheres >= SPHERES_NEEDED]
+                 and p.spheres >= RELIABLE]
         if sum(known) > MIXED_UP * len(known):
             dropped.append(sid)
         else:
@@ -152,7 +153,7 @@ def matched(s3, bucket: str, members: dict[str, list[str]], structures: dict[str
     shifts = []
     with ThreadPoolExecutor(sources.READERS) as pool:
         for (sid, cid), picked in zip(todo, pool.map(lambda x: read_json(s3, bucket, f"{PEAKS}{x[0]}.json"), todo)):
-            for atom, nucleus, ppm, solvent in match_sample(structures[cid], codes[cid], scales.apply(sid, picked), reference):
+            for atom, nucleus, ppm, solvent in match_sample(structures[cid], codes[cid], scales.apply(sid, picked), picked.get("correlations", []), reference):
                 shifts.append({"compound_id": cid, "sample_id": sid, "origin": AUTOMATIC, "nucleus": nucleus,
                                "atom": structures[cid].groups.index(structures[cid].groups[atom]), "shift": ppm, "solvent": solvent})
     print("; ".join(f"{n} spectra {what}" for what, n in scales.counts.items()), flush=True)

@@ -17,7 +17,7 @@ from rdkit.Chem import AllChem
 
 from app.modules.dataset import compounds, registry as dataset_registry
 from app.modules.dataset.tables import read_table, table_bytes
-from app.modules.hose import assignments, bmrb, build, codes, cumulative, diversity, predict, scales, table
+from app.modules.hose import assignments, bmrb, build, codes, cumulative, diversity, multiplicity, predict, scales, table
 from app.modules.quickcheck.review import Review
 from app.modules.hose.automatic import match_sample
 from app.modules.hose.structures import number, overlay
@@ -143,9 +143,9 @@ class Automatic(unittest.TestCase):
         known = table.of([("x", "other", found[a], "13C", ppm) for a, ppm in shifts.items()])
         spectrum = {"nucleus": "13C", "solvent": "CDCl3", "experiment": "1d", "pulse_sequence": "", "frequency": 100.0,
                     "peaks": [171.0, 77.16, 60.3, 21.1, 14.1]}
-        matched = match_sample(structure, found, [spectrum], known)
+        matched = match_sample(structure, found, [spectrum], [], known)
         self.assertEqual({a: ppm for a, _, ppm, _ in matched}, dict(zip(sorted(found), (14.1, 60.3, 171.0, 21.1))))
-        self.assertEqual(match_sample(structure, found, [{**spectrum, "peaks": [210.0, 130.0, 120.0, 110.0]}], known), [])
+        self.assertEqual(match_sample(structure, found, [{**spectrum, "peaks": [210.0, 130.0, 120.0, 110.0]}], [], known), [])
 
 
 class Diversity(unittest.TestCase):
@@ -212,6 +212,49 @@ class Build(unittest.TestCase):
             self.assertEqual([(s["shift"], s["multiplicity"], s["spheres"]) for s in result["signals"]["13C"]], [(57.8, "t", 6), (18.1, "q", 6)])
             self.assertEqual(json.loads((Path(root) / "summary.json").read_text())["compounds_with_shifts"], 1)
             db.close()
+
+
+class Multiplicity(unittest.TestCase):
+    def spectrum(self, program, peaks, nucleus="13C", **more):
+        return {"nucleus": nucleus, "experiment": "dept" if "dept" in program else "1d", "pulse_sequence": program, "solvent": "CDCl3",
+                "frequency": 100.0 if nucleus == "13C" else 400.0, "peaks": peaks, "added": 0.0, **more}
+
+    def hsqc(self, *peaks, program="hsqcedetgpsisp2.3"):
+        return {"pulse_sequence": program, "doubtful_axis": False, "peaks": [list(p) for p in peaks]}
+
+    def likely(self, peak, spectra, correlations=()):
+        return multiplicity.evidence([20.0, 50.0], spectra, list(correlations))[peak].against.index(0.0)
+
+    def test_dept_and_edited_hsqc_tell_the_hydrogens(self):
+        plain, dept = self.spectrum("zgpg30", [50.0, 20.0]), self.spectrum("dept135", [20.0, 30.0])
+        edited = self.hsqc((3.5, 50.2, -5.0), (1.2, 20.1, 9.0))
+        self.assertEqual(self.likely(50.0, [plain], [edited]), 2)
+        self.assertIn(self.likely(20.0, [plain, dept], [edited]), (1, 3))
+        self.assertEqual(self.likely(50.0, [plain, dept], [self.hsqc((1.2, 20.1, 9.0), (1.0, 30.0, 9.0))]), 0)
+        self.assertEqual(multiplicity.evidence([20.0], [dept], [])[20.0].against, [0.0] * 4)  # without the plain spectrum it says nothing
+
+    def test_close_signals_are_told_apart(self):
+        """Two carbons with nearly the same expected shift, one CH2 and one CH."""
+        structure = number(Chem.MolFromSmiles("CC(C)OCC"))[0]
+        by_hydrogens = {(a.GetTotalNumHs(), a.GetIdx()): a.GetIdx() for a in structure.mol.GetAtoms() if a.GetSymbol() == "C"}
+        ch2, = [i for (h, i) in by_hydrogens if h == 2]
+        ch, = [i for (h, i) in by_hydrogens if h == 1]
+        shifts = {i: 66.0 if i == ch2 else 67.0 if i == ch else 20.0 for i in by_hydrogens.values()}
+        methyls = sorted((i for (h, i) in by_hydrogens if h == 3), key=lambda i: structure.groups.count(structure.groups[i]))
+        shifts[methyls[0]] = 10.0
+
+        pairs = {i: (str(shifts[i]),) * 2 for i in shifts}  # the shift itself stands in for the code
+
+        class Known:
+            def predict(self, nucleus, pair, without=""):
+                return table.Prediction(float(pair[0]), 0, 200, 4, "2D", 5, 0, 200) if nucleus == "13C" else None
+        plain = self.spectrum("zgpg30", [67.5, 66.6, 20.0, 10.0])
+
+        def matched(*correlations):
+            return {atom: ppm for atom, _, ppm, _ in match_sample(structure, pairs, [plain], list(correlations), Known())}
+        self.assertNotIn(ch, matched())
+        crossed = matched(self.hsqc((3.5, 67.5, -5.0), (3.9, 66.6, 5.0), (1.0, 20.0, 9.0), (1.2, 10.0, 9.0)))
+        self.assertEqual((crossed[ch2], crossed[ch]), (67.5, 66.6))
 
 
 class Bmrb(unittest.TestCase):
