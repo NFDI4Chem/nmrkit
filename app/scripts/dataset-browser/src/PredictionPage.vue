@@ -3,7 +3,7 @@
         <div>
             <h2 class="text-xl font-bold">Predict shifts and spectra</h2>
             <p class="text-sm text-gray-600">
-                Draw a structure to get its ¹³C and ¹H shifts from the measured shifts of similar atoms, in our dataset and in nmrshiftdb2. The prediction runs on your computer and is not saved.
+                Draw a structure to get its ¹³C and ¹H shifts from the measured shifts of similar atoms, in our dataset and in nmrshiftdb2. The prediction runs on the computer that hosts this browser. It is not saved, and the structure is not sent to any other service.
             </p>
         </div>
         <div class="grid items-start gap-4 xl:grid-cols-2">

@@ -1,7 +1,7 @@
 """Shift predictions for the dataset browser, from the table in hose/ of the dataset.
 
 Predictions are only shown. They are never stored, because the dataset holds measured spectra only.
-Everything runs on this computer: a drawn structure is not sent anywhere.
+Everything runs on the computer that hosts the browser: a drawn structure is not sent to any other service.
 """
 
 from __future__ import annotations
