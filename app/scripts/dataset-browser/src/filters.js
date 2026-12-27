@@ -1,9 +1,9 @@
 /** The structure searches of the server, as their results are described. */
 export const MODES = {
-    substructure: 'contain this structure',
-    similar: 'are similar to it',
-    exact: 'are exactly this compound',
-    'any-stereo': 'are this compound or a stereoisomer',
+    substructure: 'Contains it',
+    similar: 'Similar',
+    exact: 'Exactly this',
+    'any-stereo': 'Any stereoisomer',
 };
 
 const split = (value) => String(value || '').split(';').filter(Boolean);

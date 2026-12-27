@@ -13,7 +13,7 @@
             </svg>
             <p v-if="hint && !signals.length" class="absolute left-10 top-10 max-w-sm rounded bg-white/95 px-2 py-1 text-xs text-green-900 shadow">{{ hint }}</p>
             <div v-if="signals.length" class="absolute left-10 top-10 max-w-md rounded-md border border-gray-300 bg-white/95 px-3 py-2 text-xs shadow">
-                <p v-if="!lines.length">This atom has no assigned peak in the spectra on the screen.</p>
+                <p v-if="!lines.length">No assigned peak here</p>
                 <p v-for="line in lines" :key="line.key">
                     <span class="font-semibold" :style="{ color: COLORS[line.origin] }">{{ line.nucleus }} {{ LABELS[line.origin] }}:</span> {{ line.text }}
                 </p>
@@ -44,7 +44,7 @@ const areas = ref([]);
 const hint = computed(() => {
     const off = [...new Set(props.bands.filter((b) => b.off).map((b) => Math.abs(b.off).toFixed(1)))];
 
-    return off.length ? `The solvent shows that the ppm scale is off by ${off.join(' and ')} ppm. Its band is moved along.` : '';
+    return off.length ? `Scale off by ${off.join(' and ')} ppm, solvent moved along` : '';
 });
 const shown = computed(() => props.signals.filter((s) => props.view.nuclei.includes(s.nucleus) && props.view.samples.has(s.sample)));
 const lines = computed(() => describe(shown.value));

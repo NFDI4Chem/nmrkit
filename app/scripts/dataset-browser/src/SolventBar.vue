@@ -16,9 +16,9 @@
             </button>
         </div>
         <span v-else class="text-gray-700"><b>Solvent</b> {{ solvents[0]?.name }}</span>
-        <label class="flex items-center gap-2 text-gray-700">
+        <label class="flex items-center gap-2 text-gray-700" title="Mark the peaks of the solvent and its water">
             <input v-model="highlighting" type="checkbox" class="h-4 w-4 accent-teal-600" />
-            Highlight solvent peaks
+            Highlight solvent
         </label>
     </div>
 </template>

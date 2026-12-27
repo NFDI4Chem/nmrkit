@@ -5,7 +5,13 @@
                 <span v-if="TYPES[choice.key]" :style="{ color: filter === choice.key ? undefined : TYPES[choice.key].color }" aria-hidden="true">{{ TYPES[choice.key].mark }}</span>
                 {{ choice.name }} ({{ choice.count }})
             </button>
-            <span class="ml-auto inline-flex overflow-hidden rounded-md border border-gray-300 text-sm" role="group" aria-label="Show as">
+            <span class="ml-auto text-xs font-semibold" :style="{ color: COLORS['quick check'] }">Automatic</span>
+            <InfoTip about="the correlations">
+                <p>A program picked these 2D peaks and matched them with the assigned shifts. Nobody checked them. Matches over more than 3 bonds are often wrong.</p>
+                <p>Ambiguous peaks fit several atoms. They are hollow in the matrix.</p>
+                <p v-if="unmatched">Left out, because they fit no assigned shift: {{ unmatched }}.</p>
+            </InfoTip>
+            <span class="inline-flex overflow-hidden rounded-md border border-gray-300 text-sm" role="group" aria-label="Show as">
                 <button v-for="(name, key) in { list: 'List', matrix: 'Matrix' }" :key="key" type="button" class="px-2 py-0.5" :class="as === key ? 'bg-teal-600 text-white' : 'bg-white hover:text-teal-700'" :aria-pressed="as === key" @click="$emit('update:as', key)">{{ name }}</button>
             </span>
         </div>
@@ -19,7 +25,7 @@
                         <th scope="col" class="px-2 py-1 font-semibold">To</th>
                         <th scope="col" class="px-2 py-1 font-semibold">Peak (ppm)</th>
                         <th scope="col" class="px-2 py-1 font-semibold" title="Between the atoms, counted from the hydrogen">Bonds</th>
-                        <th scope="col" class="px-3 py-1 font-semibold" title="Who assigned the shifts that the peak was matched with">Shifts from</th>
+                        <th scope="col" class="px-3 py-1 font-semibold" title="Who assigned the shifts that the peak was matched with">Shifts by</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -39,7 +45,7 @@
                         <td class="px-2 py-1">
                             <span class="rounded px-1" :class="{ 'bg-amber-100 text-amber-900': c.type !== 'HSQC' && isBeyond(c) }">{{ either(c, ({ bonds }) => bonds ?? 'no path') }}</span>
                         </td>
-                        <td class="px-3 py-1 text-xs"><span v-for="(origin, index) in [...c.origins].sort()" :key="origin" :style="{ color: COLORS[origin] }">{{ index ? ', ' : '' }}{{ origin === 'author' ? 'authors' : origin }}</span></td>
+                        <td class="px-3 py-1 text-xs"><span v-for="(origin, index) in [...c.origins].sort()" :key="origin" :style="{ color: COLORS[origin] }">{{ index ? ', ' : '' }}{{ LABELS[origin] }}</span></td>
                     </tr>
                 </tbody>
             </table>
@@ -76,19 +82,15 @@
                 </tbody>
             </table>
         </div>
-        <p class="border-t border-gray-100 px-3 py-1.5 text-xs text-gray-600">
-            A program picked these 2D peaks and matched them with the assigned shifts. Nobody checked them, so a match can be wrong, above all over more than 3 bonds.
-            <template v-if="as === 'matrix'"> Hollow marks fit several atoms.</template>
-            <template v-if="unmatched"> Left out, because they fit no assigned shift: {{ unmatched }}.</template>
-        </p>
     </section>
 </template>
 
 <script setup>
 /** What the 2D peaks connect, as a list like the AILSA benchmark explorer's or as a matrix like Sherlock's. */
 import { computed, nextTick, ref, watch } from 'vue';
+import InfoTip from './InfoTip.vue';
 import { chosen, FILTERS, focusOf, isBeyond, isLit, matrixOf, TYPES } from './correlations.js';
-import { COLORS } from './origins.js';
+import { COLORS, LABELS } from './origins.js';
 
 const props = defineProps({
     /** From correlate. */
@@ -110,7 +112,7 @@ const filters = computed(() => FILTERS.map((f) => ({ ...f, count: chosen(props.f
 const shown = computed(() => chosen(props.found, props.filter));
 const matrix = computed(() => matrixOf(shown.value, props.rows));
 const empty = computed(() =>
-    props.picked ? 'None of the 2D peaks fits the shifts that are assigned to atoms in the same sample.' : 'There are 2D spectra, but their stored copies hold no picked peaks yet.',
+    props.picked ? 'No 2D peak fits the assigned shifts.' : 'No 2D peaks picked yet.',
 );
 const unmatched = computed(() => {
     const counts = new Map();

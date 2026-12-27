@@ -1,10 +1,5 @@
 <template>
     <form class="space-y-3" @submit.prevent="save">
-        <div>
-            <h4 class="text-sm font-bold">Your metadata</h4>
-            <p class="mt-1 text-xs text-gray-500">Saved next to the bag, which stays as it is.</p>
-        </div>
-
         <p v-if="!fields && !error" class="text-sm text-gray-500">Loading…</p>
         <template v-if="fields">
             <div class="grid gap-3 sm:grid-cols-2">
@@ -48,8 +43,8 @@
                 </label>
             </div>
             <label class="label">
-                Tags, separated by commas
-                <input v-model="tags" class="field" />
+                Tags
+                <input v-model="tags" class="field" placeholder="separated by commas" />
             </label>
             <label class="label">
                 Notes
@@ -57,7 +52,7 @@
             </label>
 
             <fieldset>
-                <legend class="label">More fields</legend>
+                <legend class="sr-only">More fields</legend>
                 <div v-for="(row, index) in custom" :key="index" class="mt-1 flex items-center gap-1.5">
                     <input v-model="row.name" class="field !mt-0" placeholder="Name" :aria-label="`Name of field ${index + 1}`" maxlength="500" />
                     <input v-model="row.value" class="field !mt-0" placeholder="Value" :aria-label="`Value of field ${index + 1}`" maxlength="5000" />
@@ -75,7 +70,7 @@
                 class="rounded-md bg-teal-600 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-500 disabled:bg-gray-200 disabled:text-gray-500"
                 :disabled="!dirty || saving"
             >
-                {{ saving ? 'Saving…' : 'Save metadata' }}
+                {{ saving ? 'Saving…' : 'Save' }}
             </button>
         </template>
 

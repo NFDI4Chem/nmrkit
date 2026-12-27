@@ -12,11 +12,11 @@
                     <a :href="`#${PREDICTION}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': predicting }">Prediction</a>
                 </template>
                 <a v-if="settings.statistics" :href="settings.statistics" class="hover:text-teal-700" target="_blank" rel="noopener noreferrer">Statistics ↗</a>
-                <a v-if="settings.diversity" href="/api/diversity.html" class="hover:text-teal-700" target="_blank" rel="noopener">Diversity analysis ↗</a>
+                <a v-if="settings.diversity" href="/api/diversity.html" class="hover:text-teal-700" target="_blank" rel="noopener">Diversity ↗</a>
             </nav>
-            <label class="flex items-center gap-2 text-sm text-gray-700">
+            <label class="flex items-center gap-2 text-sm text-gray-700" title="Show what the compounds are">
                 <input type="checkbox" class="h-4 w-4 accent-teal-600" :checked="showNames" @change="toggleNames" />
-                Show compound names
+                Names
             </label>
         </header>
 
@@ -26,8 +26,15 @@
         </p>
 
         <PredictionPage v-if="visited" v-show="predicting" />
-        <div v-show="!predicting" class="grid min-h-0 flex-1 lg:grid-cols-[22rem_minmax(0,1fr)]">
+        <div v-show="!predicting" class="grid min-h-0 flex-1" :class="folded ? 'lg:grid-cols-[2.75rem_minmax(0,1fr)]' : 'lg:grid-cols-[20rem_minmax(0,1fr)]'">
+            <div v-if="folded" class="border-b border-gray-200 bg-white p-1.5 lg:border-b-0 lg:border-r">
+                <button ref="unfold" type="button" class="fold" aria-label="Show the list of compounds" title="Show the list of compounds" aria-expanded="false" data-collapse @click="fold(false)">»</button>
+            </div>
             <CompoundList
+                v-show="!folded"
+                ref="list"
+                :foldable="Boolean(group)"
+                @fold="fold(true)"
                 class="max-h-80 border-b border-gray-200 lg:max-h-none lg:border-b-0 lg:border-r"
                 :samples="samples"
                 :groups="groups"
@@ -58,7 +65,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import AppLogo from '@viewer/components/AppLogo.vue';
 import CompoundList from './CompoundList.vue';
 import CompoundPage from './CompoundPage.vue';
@@ -89,12 +96,23 @@ const visited = ref(false); // then the page stays, with the structure drawn on 
 const lastGroup = ref(null);
 watch(predicting, (now) => (visited.value ||= now));
 watch(group, (now) => (lastGroup.value = now?.id ?? lastGroup.value));
+/** The list can be folded away beside a compound; without one it is needed to choose. */
+const wantsFolded = ref(localStorage.getItem('fold-list') === 'yes');
+const folded = computed(() => wantsFolded.value && Boolean(group.value));
+const unfold = ref(null);
+const list = ref(null);
+async function fold(value) {
+    wantsFolded.value = value;
+    localStorage.setItem('fold-list', value ? 'yes' : 'no');
+    await nextTick();
+    (value ? unfold.value : list.value)?.focus(); // the button that was clicked is gone
+}
 const emptyText = computed(() => {
     if (!samples.value.length) {
         return 'There are no standardised samples yet. Build them first, then reload this page.';
     }
 
-    return selected.value ? `There is no compound or sample ${selected.value}.` : 'Choose a compound to see its spectra.';
+    return selected.value ? `There is no compound or sample ${selected.value}.` : 'Choose a compound.';
 });
 
 const idInAddress = () => decodeURIComponent(window.location.hash.slice(1)) || null;

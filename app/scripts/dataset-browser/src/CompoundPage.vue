@@ -9,17 +9,26 @@
             <div class="min-w-0 flex-1 space-y-2">
                 <header>
                     <h2 class="text-xl font-bold [overflow-wrap:anywhere]" :class="{ 'font-mono': !compound?.name }">{{ title }}</h2>
-                    <p class="text-sm text-gray-600">{{ facts }}</p>
-                    <p v-if="compound?.inchikey" class="break-all font-mono text-xs text-gray-500">{{ compound.inchikey }}</p>
-                    <p v-if="compound?.stereo" class="text-sm">Stereoisomer: <b>{{ compound.stereo }}</b> <span class="text-gray-600">(as the source names it; the structure does not show it)</span></p>
-                    <p v-if="compound?.review" class="text-sm text-amber-800">To check: {{ compound.review }}</p>
+                    <div class="flex flex-wrap items-center gap-x-1.5 text-sm text-gray-600">
+                        <span>{{ facts }}</span>
+                        <InfoTip v-if="compound?.inchikey" about="the compound"><p>InChIKey <span class="font-mono">{{ compound.inchikey }}</span></p></InfoTip>
+                    </div>
+                    <div v-if="compound?.stereo" class="flex items-center gap-1.5 text-sm">
+                        <span>Stereoisomer <b>{{ compound.stereo }}</b></span>
+                        <InfoTip about="the stereoisomer">This is what the source calls it. The structure does not show it.</InfoTip>
+                    </div>
+                    <div v-if="compound?.review" class="flex items-center gap-1.5 text-sm font-semibold text-amber-800">
+                        To check
+                        <InfoTip about="what to check">{{ compound.review }}</InfoTip>
+                    </div>
                 </header>
                 <SolventBar v-if="all.length" :solvents="solvents" :total="samples.length" :chosen="solvent" @choose="chooseSolvent" />
                 <div v-if="all.length" class="rounded-lg border border-gray-200 bg-white">
                     <div class="flex flex-wrap gap-1 px-2 pt-1.5" :class="tab ? 'border-b border-gray-200' : 'pb-1.5'">
                         <button v-for="{ key, name } in tabs" :key="key" type="button" class="tab" :class="{ 'tab-on': tab === key }" :aria-expanded="tab === key" @click="chosen = tab === key ? null : key">
-                            <span class="text-xs text-gray-500" aria-hidden="true">{{ tab === key ? '▾' : '▸' }}</span> {{ name }}
+                            {{ name }}
                             <Verdict v-if="key === 'check'" :verdict="assigned.check.verdict" />
+                            <span v-if="tab === key" class="text-xs text-gray-500" aria-hidden="true">▴</span>
                         </button>
                     </div>
                     <PeakTable v-if="tab === 'peaks'" class="h-64" :signals="signals" :focus="focus" @point="pointed = $event" @keep="keep" />
@@ -32,20 +41,20 @@
 
         <p v-if="error" role="alert" class="text-sm text-red-700">{{ error }}</p>
         <p v-if="!samples" class="text-sm text-gray-500">Opening {{ count(available.length, 'sample') }}…</p>
-        <p v-else-if="!available.length" class="text-sm text-gray-600">None of these samples has a standardised copy, so there are no spectra to open.</p>
+        <p v-else-if="!available.length" class="text-sm text-gray-600">No spectra to open.</p>
         <template v-else>
             <p v-for="note in notes" :key="note" class="text-sm text-amber-700">{{ note }}</p>
             <p v-if="waiting.length" class="text-sm text-gray-700">
-                {{ count(waiting.length, 'large spectrum', 'large spectra') }} not loaded yet.
-                <button type="button" class="font-semibold text-teal-700 underline" @click="showMany(asked, true)">Load {{ waiting.length === 1 ? 'it' : 'them' }} too ({{ megabytes(waiting) }})</button>
+                {{ count(waiting.length, 'large spectrum', 'large spectra') }} not loaded.
+                <button type="button" class="font-semibold text-teal-700 underline" @click="showMany(asked, true)">Load ({{ megabytes(waiting) }})</button>
             </p>
             <label v-if="active && hasBoth(active.files)" class="flex items-center gap-2 text-sm text-gray-700">
                 <input v-model="withRaw" type="checkbox" class="h-4 w-4 accent-teal-600" @change="showOne(active)" />
-                Also show the raw signal, processed by NMRium
+                Show the raw signal too
             </label>
             <SpectrumViewer v-if="prepared" :key="turn" :prepared="prepared" :list="severalKinds" :signals="focus?.signals" :moved="moved" />
             <div v-else class="nmrium-host flex items-center justify-center rounded-lg border border-gray-200 bg-white p-6 text-center text-sm text-gray-600">
-                {{ progress || 'There is no spectrum to show.' }}
+                {{ progress || 'No spectrum to show.' }}
             </div>
 
             <details v-if="rows.length" class="rounded-lg border border-gray-200 bg-white px-4 py-3">
@@ -73,13 +82,16 @@
                 <div class="grid divide-y divide-gray-200 lg:grid-cols-2 lg:divide-x lg:divide-y-0">
                     <div class="min-w-0 space-y-4 p-4">
                         <p v-if="others.length" class="text-sm text-gray-700">
-                            This sample is a mixture. It also holds
-                            <template v-for="(other, index) in others" :key="other.id">{{ index ? ', ' : '' }}<a :href="`#${other.id}`" class="text-teal-700 underline">{{ other.name }}</a></template>.
+                            Mixture with
+                            <template v-for="(other, index) in others" :key="other.id">{{ index ? ', ' : '' }}<a :href="`#${other.id}`" class="text-teal-700 underline">{{ other.name }}</a></template>
                         </p>
                         <RecordInfo v-if="current.metadata" :metadata="current.metadata" :known="{ ...label, ...current.row }" :unknown="group.unknown" :show-names="showNames" />
                         <BagCheck v-if="current.bag" :key="current.id" :bag="current.bag" :size="megabytes([current.bag])" />
                     </div>
-                    <MetadataForm :id="current.id" :key="current.id" class="min-w-0 p-4" :compound="label" @dirty="setDirty" @saved="$emit('saved', current.id)" />
+                    <details class="min-w-0 p-4">
+                        <summary class="cursor-pointer text-sm font-bold" title="Saved next to the bag, which stays as it is">Your metadata</summary>
+                        <MetadataForm :id="current.id" :key="current.id" class="mt-3" :compound="label" @dirty="setDirty" @saved="$emit('saved', current.id)" />
+                    </details>
                 </div>
             </section>
         </template>
@@ -92,6 +104,7 @@ import { formatFormula } from '@viewer/bag/chem.js';
 import { buildSpectrumInfoRows } from '@viewer/bag/spectrumInfo.js';
 import BagCheck from './BagCheck.vue';
 import CorrelationPanel from './CorrelationPanel.vue';
+import InfoTip from './InfoTip.vue';
 import MetadataForm from './MetadataForm.vue';
 import PeakTable from './PeakTable.vue';
 import QuickCheck from './QuickCheck.vue';
@@ -134,8 +147,8 @@ const asked = shallowRef([]); // what the person chose, also what is too large t
 const prepared = shallowRef(null);
 const assigned = shallowRef(null); // null: not loaded
 const tabs = computed(() => [
-    { key: 'spectra', name: 'Samples and spectra' },
-    ...(assigned.value?.signals.length ? [{ key: 'peaks', name: 'Peaks of the atoms' }] : []),
+    { key: 'spectra', name: 'Samples' },
+    ...(assigned.value?.signals.length ? [{ key: 'peaks', name: 'Peaks' }] : []),
     ...(assigned.value?.signals.length && hasCorrelations(all.value) ? [{ key: 'correlations', name: 'Correlations' }] : []),
     ...(assigned.value?.check ? [{ key: 'check', name: 'Quick check' }] : []),
 ]);
@@ -281,8 +294,8 @@ async function showMany(spectra, evenLarge = false) {
     const names = (list) => list.map((s) => `${s.sample} ${s.label}`).join(', ');
     notes.value = [
         ...(closed.length ? [`NMRium cannot open ${names(closed)}.`] : []),
-        ...(unsplit.length ? [`Left out, because it is a combined measurement (NOAH) that was not separated into its spectra: ${names(unsplit)}.`] : []),
-        ...(doubtful.length ? [`The automatic phasing looks wrong, so peaks are unreliable: ${names(doubtful)}.`] : []),
+        ...(unsplit.length ? [`Not shown, because it is a combined measurement (NOAH): ${names(unsplit)}.`] : []),
+        ...(doubtful.length ? [`Phasing looks wrong, peaks are unreliable: ${names(doubtful)}.`] : []),
         ...problems,
     ];
     waiting.value = later;
@@ -302,8 +315,8 @@ async function showOne(spectrum) {
             const result = await loadSpectrum(spectrum, withRaw.value);
             if (mine === turn.value) {
                 notes.value = [
-                    ...(spectrum.unsplit ? ['This is a combined measurement (NOAH) that was not separated into its spectra, so it shows no usable peaks.'] : []),
-                    ...(spectrum.doubtful ? ['The automatic phasing of this spectrum looks wrong, so its peaks are unreliable.'] : []),
+                    ...(spectrum.unsplit ? ['This is a combined measurement (NOAH), so it shows no usable peaks.'] : []),
+                    ...(spectrum.doubtful ? ['Phasing looks wrong, peaks are unreliable.'] : []),
                     ...result.warnings,
                 ];
                 progress.value = '';

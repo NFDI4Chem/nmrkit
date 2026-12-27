@@ -252,17 +252,19 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
 `--port` changes the port.
 
 - Choose a compound to load the spectra of all its samples together. Above 300 MB, the rest
-  loads on request. **Samples and spectra** has a row for each sample and a column for each type
+  loads on request. **Samples** has a row for each sample and a column for each type
   of spectrum: click a mark, a row or a column to see only those spectra. The details of a sample,
-  with its authors, licence, bag check and your metadata, are below the spectra. Samples without
+  with its authors, licence, bag check and your metadata, are below the spectra. The arrows beside
+  the search hide the list of compounds and bring it back; your browser remembers the choice. A small
+  **i** in a circle explains what stands next to it. Samples without
   a known compound stand at the end of the list. This needs `original/compounds.csv` and
   `original/compound-samples.csv`.
 - If the spectra are in several **solvents**, choose one to load only the samples measured in it.
   Different spellings count as one solvent, and "DMSO" or "MeOD" as the deuterated one. Spectra
-  without a solvent are under "Not recorded". **Highlight solvent peaks** marks where the solvent
+  without a solvent are under "Not recorded". **Highlight solvent** marks where the solvent
   and its water are expected. Where the quick check found the 13C scale to be off, the mark moves along.
 - **Hover over an atom** in the structure to mark its peaks, and click it to keep them marked.
-  **Peaks of the atoms** lists them all; pointing at a row marks the atoms. **Enlarge** shows both
+  **Peaks** lists them all; pointing at a row marks the atoms. **Enlarge** shows both
   side by side. Purple solid lines are the authors' assignments, from `hose/shifts.csv.gz`. They stand
   at the shift the authors gave, which can differ from the spectrum if it was referenced differently.
   Blue dashed lines come from the quick check, from `quickcheck/reports/`: a program matched them with
@@ -281,16 +283,17 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   is not sent anywhere, and predictions are never saved. The page also draws ¹H and ¹³C spectra from the
   shifts. Line width (1 Hz) and couplings (7 Hz, 8 Hz in aromatic rings, 12 Hz across a double bond) are assumed.
 - **Statistics** at the top links to the page given with `--statistics-url` or the variable
-  `DATASET_STATISTICS_URL`, and **Diversity analysis** opens `hose/report.html` of the dataset.
+  `DATASET_STATISTICS_URL`, and **Diversity** opens `hose/report.html` of the dataset.
   Without them the links are not shown.
-- **Search by structure** takes a drawing, a SMILES or a SMARTS and finds compounds that contain
+- **Structure**, below the search, takes a drawing, a SMILES or a SMARTS and finds compounds that contain
   it, are similar to it, are exactly it, or are a stereoisomer of it. The index is built in
   memory from `original/compounds.csv` at the first search, so it needs no database. The text
   search covers names, CAS numbers and formulas.
-- **To check** marks compounds whose SMILES and InChI do not agree, from the column `review`.
+- **To check** marks compounds with an open question in the column `review`, such as a SMILES
+  and an InChI that do not agree.
   Structure searches follow the InChI for them.
 - **Download bag** gives the bag as one zip file, which nmrXiv's own viewer opens too.
-- Untick **Show compound names** to look at spectra without knowing the compound. Your browser
+- Untick **Names** to look at spectra without knowing the compound. Your browser
   remembers the choice.
 - Metadata is saved in `metadata/<id>.json`, next to `original/` and `standardised/`, because
   it can name the compound. Training jobs must not read it. Bags are never changed.

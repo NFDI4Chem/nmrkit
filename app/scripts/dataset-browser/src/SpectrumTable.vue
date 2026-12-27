@@ -1,24 +1,22 @@
 <template>
     <section aria-label="Spectra">
-        <div class="flex items-center justify-between gap-2 px-3 py-1.5">
-            <p class="text-xs text-gray-500">Click a mark to see one spectrum, or a sample or type to see all of its spectra.</p>
-            <button type="button" class="chip shrink-0 !py-0.5" :class="{ 'chip-on': shown.size === all.filter(canJoin).length }" @click="$emit('show', all)">Show all {{ all.length }}</button>
-        </div>
-        <div class="max-h-52 overflow-auto">
+        <div class="max-h-64 overflow-auto">
             <table class="w-full text-sm">
                 <thead class="sticky top-0 z-10 bg-gray-50 text-xs text-gray-700">
                     <tr>
-                        <th scope="col" class="px-3 py-1 text-left font-semibold">Sample</th>
+                        <th scope="col" class="px-3 py-1.5 text-left font-semibold">
+                            <button type="button" class="chip !py-0.5 !text-xs" :class="{ 'chip-on': shown.size === all.filter(canJoin).length }" @click="$emit('show', all)">Show all {{ all.length }}</button>
+                        </th>
                         <th v-for="type in types" :key="type.title" scope="col" class="px-1 py-1 font-semibold">
                             <button type="button" class="rounded px-1.5 py-0.5 leading-tight hover:bg-teal-50 hover:text-teal-700" :title="`Show the ${type.title} spectra of all samples`" @click="$emit('show', type.spectra)">
-                                {{ type.name }}<span v-if="type.nuclei" class="block font-normal text-gray-500">{{ type.nuclei }}</span>
+                                {{ type.name }}<span v-if="type.nuclei && repeats(type)" class="block font-normal text-gray-500">{{ type.nuclei }}</span>
                             </button>
                         </th>
                     </tr>
                 </thead>
                 <tbody>
                     <tr v-for="sample in samples" :key="sample.id" class="border-t border-gray-100">
-                        <th scope="row" class="px-3 py-1 text-left font-normal">
+                        <th scope="row" class="min-w-[8.5rem] max-w-[10rem] px-3 py-1 text-left font-normal">
                             <button type="button" class="group text-left leading-tight disabled:opacity-60" :disabled="!sample.spectra.length" :title="`Show the spectra of ${sample.id}`" @click="$emit('show', sample.spectra)">
                                 <span class="font-mono text-xs font-semibold group-hover:text-teal-700 group-hover:underline">{{ sample.id }}</span>
                                 <span v-if="names[sample.id]" class="block text-xs text-gray-800 [overflow-wrap:anywhere]">{{ names[sample.id] }}</span>
@@ -72,4 +70,6 @@ defineEmits(['show']);
 
 const all = computed(() => props.samples.flatMap((s) => s.spectra));
 const types = computed(() => typesOf(all.value));
+/** Whether only the nuclei tell a type from another one, such as HMBC to 13C and to 15N. */
+const repeats = ({ name }) => types.value.filter((t) => t.name === name).length > 1;
 </script>

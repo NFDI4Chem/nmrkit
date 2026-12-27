@@ -146,8 +146,8 @@ export const isBeyond = ({ type, pairs }) => pairs.every(({ bonds }) => bonds ==
 export const FILTERS = [
     { key: 'all', name: 'All', keep: () => true },
     ...Object.keys(TYPES).map((type) => ({ key: type, name: type, keep: (c) => c.type === type })),
-    { key: 'beyond', name: 'More than 3 bonds', keep: (c) => c.type !== 'HSQC' && isBeyond(c) },
-    { key: 'ambiguous', name: 'Fits several atoms', keep: (c) => c.pairs.length > 1 },
+    { key: 'beyond', name: '> 3 bonds', keep: (c) => c.type !== 'HSQC' && isBeyond(c) },
+    { key: 'ambiguous', name: 'Ambiguous', keep: (c) => c.pairs.length > 1 },
 ];
 export const chosen = ({ sure, ambiguous }, filter) => [...sure, ...ambiguous].filter(FILTERS.find(({ key }) => key === filter).keep);
 

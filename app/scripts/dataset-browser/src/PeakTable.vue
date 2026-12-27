@@ -12,8 +12,8 @@
                         <th scope="col" class="px-3 py-1 text-left font-semibold">Atoms</th>
                         <th scope="col" class="px-2 py-1 text-right font-semibold" title="By nmrshiftdb2, not measured">Predicted</th>
                         <th scope="col" class="px-2 py-1 text-right font-semibold" :style="{ color: COLORS.author }">Authors</th>
-                        <th scope="col" class="px-2 py-1 text-right font-semibold" :style="{ color: COLORS['quick check'] }">Quick check</th>
-                        <th scope="col" class="px-3 py-1 text-right font-semibold">Off by</th>
+                        <th scope="col" class="px-2 py-1 text-right font-semibold" :style="{ color: COLORS['quick check'] }">Automatic</th>
+                        <th scope="col" class="px-3 py-1 text-right font-semibold" title="Between the measured and the predicted shift, in ppm">Off by</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -62,8 +62,8 @@ const choices = computed(() =>
         { key: 'all', name: 'All', rows: all.value },
         { key: '13C', name: '¹³C', rows: all.value.filter((r) => r.nucleus === '13C') },
         { key: '1H', name: '¹H', rows: all.value.filter((r) => r.nucleus === '1H') },
-        { key: 'off', name: '¹³C off by 3 ppm or more', rows: all.value.filter((r) => r.nucleus === '13C' && missOf(r.off)) },
-        { key: 'missing', name: 'No peak found', rows: all.value.filter((r) => r.author.shift === null && r.check.shift === null) },
+        { key: 'off', name: '¹³C off by ≥ 3 ppm', rows: all.value.filter((r) => r.nucleus === '13C' && missOf(r.off)) },
+        { key: 'missing', name: 'No peak', rows: all.value.filter((r) => r.author.shift === null && r.check.shift === null) },
     ].filter((choice) => choice.key === 'all' || choice.rows.length),
 );
 const rows = computed(() => (choices.value.find((c) => c.key === show.value) ?? choices.value[0]).rows);

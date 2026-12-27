@@ -8,19 +8,25 @@
             <template v-if="$slots.default" #default><slot></slot></template>
         </StructureDialog>
         <figcaption class="space-y-0.5 px-1 pb-0.5 text-xs text-gray-600">
-            <p v-if="!assigned">Loading peak assignments…</p>
+            <p v-if="!assigned">Loading…</p>
             <p v-else-if="assigned.error" class="text-red-700">{{ assigned.error }}</p>
-            <p v-else-if="!origins.length">No peaks are assigned to the atoms of this compound. {{ note }}</p>
-            <template v-else>
-                <p>
-                    Point at an atom to see its peaks, click to keep them. Assigned
-                    <template v-for="(origin, index) in origins" :key="origin">{{ index ? ' or ' : '' }}<b :style="{ color: COLORS[origin] }">{{ LABELS[origin] }}</b></template>.
-                </p>
-                <p v-if="misses.length" class="flex flex-wrap items-center gap-x-2.5">
-                    ¹³C off the prediction by
+            <p v-else-if="!origins.length" class="flex items-center gap-1">No assigned peaks <InfoTip v-if="note" about="the missing peaks">{{ note }}</InfoTip></p>
+            <div v-else class="flex flex-wrap items-center gap-x-2.5">
+                <b v-for="origin in origins" :key="origin" class="inline-flex items-center gap-1 capitalize" :style="{ color: COLORS[origin] }">
+                    <!-- as PeakMarks draws them -->
+                    <span class="w-4 border-t-2 border-current" :class="{ 'border-dashed': origin !== 'author' }" aria-hidden="true"></span>{{ LABELS[origin] }}
+                </b>
+                <template v-if="misses.length">
+                    <span class="ml-1">¹³C off by</span>
                     <span v-for="miss in misses" :key="miss.from" class="whitespace-nowrap"><span class="inline-block h-2.5 w-2.5 rounded-full" :style="{ background: miss.color }"></span> {{ miss.label }}</span>
-                </p>
-            </template>
+                </template>
+                <InfoTip class="ml-auto" about="the structure">
+                    <p>Point at an atom to mark its peaks in the spectrum. Click to keep them marked.</p>
+                    <p><b :style="{ color: COLORS.author }">Authors</b>: assigned by the people who published the data.</p>
+                    <p><b :style="{ color: COLORS['quick check'] }">Automatic</b>: matched with predicted shifts by a program, checked by nobody.</p>
+                    <p v-if="misses.length">The discs show how far a measured ¹³C shift is from the predicted one.</p>
+                </InfoTip>
+            </div>
         </figcaption>
     </figure>
 </template>
@@ -28,6 +34,7 @@
 <script setup>
 import { computed, ref } from 'vue';
 import AtomDrawing from './AtomDrawing.vue';
+import InfoTip from './InfoTip.vue';
 import StructureDialog from './StructureDialog.vue';
 import { peakRows } from './assignments.js';
 import { COLORS, LABELS, MISSES, missOf } from './origins.js';
