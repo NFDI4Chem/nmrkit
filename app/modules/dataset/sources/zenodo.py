@@ -253,7 +253,8 @@ class Zenodo(Source):
     def samples(self, known: set[str] = frozenset()) -> Iterator[Sample]:
         finished = self.cache / "finished.txt"  # records whose samples were all in the bucket when last read
         skip = set(finished.read_text().split()) if finished.is_file() else set()
-        with ThreadPoolExecutor(4) as pool:  # the next records are fetched while these are worked on
+        pool = ThreadPoolExecutor(4)  # the next records are fetched while these are worked on
+        try:
             records = pool.map(self.record, [r for r in self.records if r not in skip])
             todo = sorted((sum(f["size"] for f in r["files"]), str(r["id"])) for r in records)
             ahead: list = []
@@ -271,6 +272,8 @@ class Zenodo(Source):
                     with open(finished, "a") as f:
                         f.write(rid + "\n")
                 yield from samples
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
     def done(self, path: str) -> None:
         """Forget a sample, and an archive with its last one."""
