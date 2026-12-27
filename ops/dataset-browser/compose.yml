@@ -15,6 +15,9 @@ services:
       AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
       DATASET_USER_HEADER: X-Dataset-User  # the login name, set by the Caddyfile
       DATASET_STATISTICS_URL: ${STATISTICS_URL:-}
+      NUTMEG_URL: ${NUTMEG_URL:-}
+      NUTMEG_TOKEN: ${NUTMEG_TOKEN:-}
+      NUTMEG_TARGET: ${NUTMEG_TARGET:-}
       # Docker may set a proxy of its own in every container, in both spellings, so both are set here.
       HTTPS_PROXY: ${STORAGE_PROXY:-}
       https_proxy: ${STORAGE_PROXY:-}

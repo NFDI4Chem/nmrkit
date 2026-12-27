@@ -20,6 +20,9 @@ const LETTERS = ['', 'd', 't', 'q'];
 function splitting(molecule, atoms) {
     const [atom] = atoms;
     const js = [];
+    if (molecule.getAtomicNo(atom) !== 6) {
+        return js; // hydrogens on O and N exchange
+    }
     for (let i = 0; i < molecule.getConnAtoms(atom); i++) {
         const next = molecule.getConnAtom(atom, i);
         const hydrogens = molecule.getAtomicNo(next) === 6 ? molecule.getAllHydrogens(next) : 0;
@@ -45,7 +48,7 @@ export function predictedSignals(found, nucleus) {
     });
 }
 
-function spectrumOf(found, nucleus, proton) {
+function spectrumOf(found, nucleus, proton, word) {
     const signals = predictedSignals(found, nucleus);
     if (!signals.length) {
         return [];
@@ -55,7 +58,7 @@ function spectrumOf(found, nucleus, proton) {
     const window = { from: Math.min(from, ...shifts.map((s) => s - spare)), to: Math.max(to, ...shifts.map((s) => s + spare)) };
     const frequency = getRelativeFrequency(nucleus, { frequency: proton, nucleus: '1H' });
     const { x, y } = signalsToXY(signals, { ...window, frequency, nbPoints: POINTS, lineWidth: LINE_WIDTH });
-    const name = `Predicted ${nucleus}, ${Math.round(frequency)} MHz`;
+    const name = `${word} ${nucleus}, ${Math.round(frequency)} MHz`;
     const data = { x: Float64Array.from(x), re: Float64Array.from(y), im: null };
     const info = {
         nucleus, dimension: 1, isFid: false, isFt: true, isComplex: false, name, title: name, solvent: '', experiment: '1d', pulseSequence: 'prediction',
@@ -76,9 +79,9 @@ function spectrumOf(found, nucleus, proton) {
     return [spectrum];
 }
 
-/** What SpectrumViewer needs to show the predicted 1H and 13C spectra, with the one of `nucleus` in front. */
-export function predictedState(found, proton, nucleus = '1H') {
-    const spectra = ['1H', '13C'].flatMap((each) => spectrumOf(found, each, proton));
+/** What SpectrumViewer needs to show the predicted 1H and 13C spectra, with the one of `nucleus` in front. `word` and `sample` say where they come from. */
+export function predictedState(found, proton, nucleus = '1H', { word = 'Predicted', sample = PREDICTION } = {}) {
+    const spectra = ['1H', '13C'].flatMap((each) => spectrumOf(found, each, proton, word));
     if (!spectra.length) {
         return null;
     }
@@ -88,7 +91,7 @@ export function predictedState(found, proton, nucleus = '1H') {
     return markRaw({
         core,
         aggregator: markRaw(new FileCollection()), // NMRium ignores a state without one
-        owners: new Map(spectra.map(({ id }) => [id, { sample: PREDICTION, solvent: '' }])),
+        owners: new Map(spectra.map(({ id }) => [id, { sample, solvent: '' }])),
         state: markRaw({ version: core.version, data: { spectra }, view: { spectra: { activeTab: (spectra.find((s) => s.info.nucleus === nucleus) ?? spectra[0]).info.nucleus } } }),
     });
 }

@@ -1,6 +1,6 @@
 /** How to tell the authors' assignments from the ones a program made. */
-export const COLORS = { user: '#c2410c', author: '#7e22ce', 'quick check': '#1c5cab', unexplained: '#b45309', predicted: '#0f766e', correlation: '#be185d' };
-export const LABELS = { user: 'users', author: 'authors', 'quick check': 'automatic', unexplained: 'unexplained', predicted: 'predicted', correlation: '2D peak' };
+export const COLORS = { user: '#c2410c', author: '#7e22ce', 'quick check': '#1c5cab', unexplained: '#b45309', predicted: '#0f766e', calculated: '#0f766e', correlation: '#be185d' };
+export const LABELS = { user: 'users', author: 'authors', 'quick check': 'automatic', unexplained: 'unexplained', predicted: 'predicted', calculated: 'calculated', correlation: '2D peak' };
 
 export const SOLVENT = '#15803d';
 

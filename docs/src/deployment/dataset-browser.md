@@ -14,12 +14,15 @@ docker compose up -d --build
 ```
 
 Use a storage key that reaches the dataset's bucket only. The browser reads `standardised/`, `metadata/`, `original/`,
-`quickcheck/` and `hose/`, and writes `metadata/`, `votes/` and `assignments/`. With a read-only key everything works except saving.
+`quickcheck/` and `hose/`, and writes `metadata/`, `votes/`, `assignments/` and `calculated/`. With a read-only key everything works except saving.
 
 After changing `users`, run `docker compose restart login`.
 
 The first prediction is slow: it downloads the table of shifts from the bucket and two programs from SourceForge and
 GitHub. They are kept in the `cache` volume.
+
+To let people submit calculations, set `NUTMEG_TOKEN` in `.env`. Everyone with a login can then use the cluster account
+of the token's owner. See [Calculations with Nutmeg](../modules/dataset.md#calculations-with-nutmeg).
 
 ## Address and certificate
 

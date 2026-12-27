@@ -281,6 +281,10 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   and 0.8 ppm for ¹³C. A peak that fits several atoms is shown with all of them, a peak that fits none is
   only counted, and nothing is drawn that has no measured peak. Matches over more than 3 bonds are often wrong.
 - **Quick check** shows its verdict for each sample and nucleus, and the peaks it could not explain.
+- **Calculated** submits a compound to [Nutmeg](https://github.com/steinbeck/qm-nmr-calc), which optimises its geometry and
+  calculates its ¹H and ¹³C shifts with density functional theory on a cluster, in the solvent you choose. The results are fetched when
+  someone opens the compound after the job has finished. The tab then lists them beside the measured shifts, shows the geometry
+  in 3D, and puts the calculated spectra above the measured ones. See [Calculations](#calculations-with-nutmeg).
 - **Prediction** at the top gives the ¹³C and ¹H shifts of a structure you draw, from the table that
   [`hose build`](./hose.md) stored in `hose/`. For each shift it says how many spheres and compounds it
   rests on, and the HOSE code that was found in the table. The structure is
@@ -317,6 +321,28 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
 - Each save keeps the earlier versions in `history`. If someone else saved the sample since
   you opened it, your save is refused instead of replacing theirs.
 - Changes made inside NMRium, such as picked peaks, are not saved.
+
+### Calculations with Nutmeg
+
+Set these variables for `dataset browse`:
+
+| Variable | Meaning |
+|---|---|
+| `NUTMEG_TOKEN` | API token of a Nutmeg user. Without it nothing can be submitted, and stored results are still shown. |
+| `NUTMEG_URL` | Address of Nutmeg, `https://nutmeg.nmrxiv.org` if not set |
+| `NUTMEG_TARGET` | Name of the cluster to use, if the user has several |
+
+- Nutmeg needs API tokens and `execution_target` in its API for this (`API_TOKENS` in its settings).
+- All jobs run on the cluster account of the token's owner, whoever submits them. If no cluster is available the
+  submission is refused; jobs never run on Nutmeg's own server.
+- The structure and the compound id are sent to Nutmeg, not the name. The jobs belong to the token's owner and are not
+  listed publicly there, but anyone who has the link of a job can open it.
+- Results are saved in `calculated/nutmeg/<compound id>/<solvent>-<method>.json`, apart from the measured data. Each
+  file has the shift of every atom, the optimised geometry as a molfile with all hydrogens, the method, and who submitted it.
+  Atoms count from 0: those of its `smiles` as written, then the hydrogens as RDKit's `AddHs` adds them.
+  Training jobs must not read this folder.
+- `pbe0` optimises the geometry in the solvent, `b3lyp` in the gas phase. One conformer is calculated. Salts, ions, radicals and elements
+  beyond krypton are refused. If the structure leaves stereocentres open, one isomer is calculated and the page says so.
 
 The server keeps the large tables in memory and asks the storage each time whether they have changed,
 so a rebuilt table shows after reloading the page. Bags, votes, assignments and metadata are always read anew.
