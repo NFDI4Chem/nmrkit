@@ -57,6 +57,9 @@ class Scales(unittest.TestCase):
         self.assertEqual(self.shifts(row("2", "13C", -0.5, certain="no")), ({}, ["2_13c"]))
         (folder / "procs").write_text("##$SF= 400.10004\n")
         self.assertEqual(self.shifts()[0]["3_hsqc"], {"shift": {"1H": -0.1, "13C": -2.7}})
+        (folder / "procs").write_text("##$SF= 400.1008\n")  # 2 ppm: hardly the same tube
+        self.assertEqual(self.shifts()[0]["3_hsqc"], {"shift": {"13C": -2.7}})
+        (folder / "procs").write_text("##$SF= 400.10004\n")
         # a zero that somebody set stays
         (self.payload / "3_hsqc/acqu2s").write_text("##$BF1= 100.611\n")
         self.assertEqual(self.shifts()[0]["3_hsqc"], {"shift": {"1H": -0.1}})

@@ -18,6 +18,7 @@ SAME_MAGNET = 5  # ppm; the frequencies at 0 ppm of spectra from one magnet diff
 LEAST = 0.1  # ppm; not worth moving a 2D spectrum for
 LEAST_UNLISTED = {"1H": 0.04}  # ppm; if the list says nothing about the 1D spectra
 LEAST_UNLISTED_OTHER = 0.3
+MOST_UNLISTED_1H = 1  # ppm; beyond that one of the two was measured in another tube or calibrated on the wrong line
 
 
 def by_sample(rows: list[dict]) -> dict[str, list[dict]]:
@@ -122,6 +123,8 @@ def shifts_for(rows: list[dict], folders: dict[str, str], twod: dict[str, list[s
                 fitting = [as_measured(payload / name, nucleus) for name, n in oned.items() if n == nucleus]
                 least = LEAST_UNLISTED.get(nucleus, LEAST_UNLISTED_OTHER)
             add = shift_of(zero, fitting)
+            if nucleus == "1H" and nucleus not in listed and add and abs(add) > MOST_UNLISTED_1H:
+                add = None
             if add is None and nucleus in listed and fitting:
                 doubtful.add(folder)
             moves[axis] = round(add, 3) if add is not None and abs(add) >= least else 0
