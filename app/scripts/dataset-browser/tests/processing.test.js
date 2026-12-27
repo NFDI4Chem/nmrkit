@@ -3,10 +3,11 @@ import { Filters2DManager } from 'nmr-processing';
 import { peaksOf } from '../src/correlations.js';
 import { isMisplaced, placeSecondAxis } from '../src/processing.js';
 
+vi.mock('nmr-processing', async (original) => ({ ...(await original()), Filters2DManager: { reapplyFilters: vi.fn() } }));
+
 const raw = (acquisitionScheme, value) => ({ info: { dimension: 2, acquisitionScheme, nucleus: ['1H', '1H'] }, filters: [{ name: 'fftDimension1' }, { name: 'fftDimension2', value }] });
 
 it('names the scheme of a raw 2D spectrum so that its second axis is right', () => {
-    const again = vi.spyOn(Filters2DManager, 'reapplyFilters').mockImplementation(() => {});
     const spectra = [
         raw('States-TPPI', { mode: 'x' }),
         raw('TPPI'),
@@ -16,12 +17,11 @@ it('names the scheme of a raw 2D spectrum so that its second axis is right', () 
     ];
     expect(spectra.map(isMisplaced)).toEqual([true, true, false, false, false]);
     placeSecondAxis({ data: { spectra } });
-    expect(again).toHaveBeenCalledTimes(2);
+    expect(Filters2DManager.reapplyFilters).toHaveBeenCalledTimes(2);
     expect(spectra[0].filters[1].value).toEqual({ mode: 'x', acquisitionScheme: 'states-tppi' });
     expect(spectra[1].filters[1].value).toEqual({ acquisitionScheme: 'tppi' });
     expect(spectra.some(isMisplaced)).toBe(false);
     placeSecondAxis(null);
-    again.mockRestore();
 });
 
 it('takes no correlations from peaks that were stored in the wrong place', () => {
