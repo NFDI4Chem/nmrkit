@@ -1,7 +1,8 @@
 """A local web app to browse standardised samples and add metadata to them.
 
 The server keeps the storage keys and hands the browser only what the app needs. It reads
-standardised/, metadata/ and the tables in original/, and writes nothing but metadata/<id>.json.
+standardised/, metadata/, the tables in original/ and the peak assignments in quickcheck/ and
+hose/, and writes nothing but metadata/<id>.json.
 It has no login, so it only listens on this computer.
 """
 
@@ -38,6 +39,7 @@ CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob
        "frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 SampleId = Annotated[str, PathParam(pattern=ID_RE.pattern)]
+CompoundId = Annotated[str, PathParam(pattern=r"^C[0-9A-Z]{8}$")]
 
 
 class FolderStore:
@@ -169,6 +171,7 @@ def create_app(store, author: str = "", web: Path = WEB) -> FastAPI:
     app = FastAPI(title="NMR dataset browser", docs_url=None, redoc_url=None, openapi_url=None)
     writing = threading.Lock()
     searching = threading.Lock()
+    reading = threading.Lock()
     index: dict = {}
 
     @app.middleware("http")
@@ -232,6 +235,17 @@ def create_app(store, author: str = "", web: Path = WEB) -> FastAPI:
             return found.find(query.structure.strip(), query.mode)
         except ValueError as error:
             raise HTTPException(422, str(error))
+
+    @app.get("/api/compounds/{cid}/assignments")
+    def assignments(cid: CompoundId):
+        """The structure and the peaks of its atoms. Like the answers, not asked for while names are hidden."""
+        from app.modules import compound_assignments
+
+        with reading:
+            if "authors" not in index:
+                table = read(store, "hose/shifts.csv.gz")
+                index["authors"] = compound_assignments.read_author_shifts(table) if table else {}
+        return compound_assignments.of_compound(read(store, f"quickcheck/reports/{cid}.json"), index["authors"].get(cid, []))
 
     @app.get("/api/samples/{sid}/files")
     def files(sid: SampleId):

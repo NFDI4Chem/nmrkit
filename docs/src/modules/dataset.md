@@ -116,7 +116,7 @@ person or job upload at a time.
 
 ## Browsing and adding metadata
 
-`browse` starts a web app on your computer. It lists the samples in `standardised/`, shows
+`browse` starts a web app on your computer. It lists the compounds in `standardised/`, shows
 their spectra in **NMRium**, checks the bags, and lets you add metadata.
 
 ```bash
@@ -127,16 +127,23 @@ python -m app.cli dataset browse --bucket my-bucket --author Ada     # or --root
 Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `sync`, and
 `--port` changes the port.
 
-- **Compounds** lists each compound with its samples underneath. It needs
-  `original/compounds.csv` and `original/compound-samples.csv`.
+- Choose a compound to load the spectra of all its samples together. Above 300 MB, the rest
+  loads on request. Click a spectrum to see it alone, or a sample id to see the details of that
+  sample below the spectra. Samples without a known compound stand at the end of the list. This
+  needs `original/compounds.csv` and `original/compound-samples.csv`.
+- **Hover over an atom** in the structure to mark its peaks, and click it to keep them marked.
+  Purple solid lines are the authors' assignments, from `hose/shifts.csv.gz`. They stand at the shift
+  the authors gave, which can differ from the spectrum if it was referenced differently. Orange
+  dashed lines come from the quick check, from `quickcheck/reports/`: a program
+  matched them with predicted shifts, and nobody checked them.
 - **Search by structure** takes a drawing, a SMILES or a SMARTS and finds compounds that contain
   it, are similar to it, are exactly it, or are a stereoisomer of it. The index is built in
   memory from `original/compounds.csv` at the first search, so it needs no database. The text
   search covers names, CAS numbers and formulas.
 - **To check** marks compounds whose SMILES and InChI do not agree, from the column `review`.
   Structure searches follow the InChI for them.
-- **About this sample** shows the compound, authors, licence, DOI and publications recorded in
-  the bag. **Download bag** gives the bag as one zip file, which nmrXiv's own viewer opens too.
+- **About this sample** shows the compound, authors, DOI and publications recorded in the bag.
+  **Licence**, above the bag check, says which samples have which licence. **Download bag** gives the bag as one zip file, which nmrXiv's own viewer opens too.
 - Untick **Show compound names** to look at spectra without knowing the compound. Your browser
   remembers the choice.
 - Metadata is saved in `metadata/<id>.json`, next to `original/` and `standardised/`, because

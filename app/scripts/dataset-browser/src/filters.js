@@ -104,3 +104,10 @@ export function filterGroups(groups, filter, answers, found = null) {
                 name(a).localeCompare(name(b)),
         );
 }
+
+/** What to call a sample without a known compound. Its label can be a placeholder. */
+export function unknownName(group, answers) {
+    const label = answers?.samples[group.id]?.compound_name;
+
+    return label ? `Unknown, labelled ${label}` : 'No known compound';
+}

@@ -3,11 +3,37 @@ import { Molecule } from 'openchemlib';
 // The viewer's moleculeSvg writes notes such as "this enantiomer" and "S abs" into the picture.
 const PLAIN = { suppressChiralText: true, suppressCIPParity: true, suppressESR: true };
 
-/** The structure as SVG, or '' if there is none that can be drawn, as with a SMARTS. */
-export function structureSvg(smiles, width, height) {
+// RDKit marks double bonds without E or Z this way, also where there is none, as in =C(CH3)2. They would be drawn crossed.
+const CROSSED = /^((?: *\d+){2}  2)  3/gm;
+
+/** The structure (SMILES or molfile) as SVG, or '' if it cannot be drawn, as with a SMARTS. */
+export function structureSvg(structure, width, height) {
     try {
-        return smiles ? Molecule.fromSmiles(smiles).toSVG(width, height, undefined, PLAIN) : '';
+        if (!structure) {
+            return '';
+        }
+        const molecule = structure.includes('\n') ? Molecule.fromMolfile(structure.replace(CROSSED, '$1  0')) : Molecule.fromSmiles(structure);
+
+        return molecule.toSVG(width, height, undefined, PLAIN);
     } catch {
         return '';
     }
+}
+
+/** Where the atoms lie in such a picture. */
+export const atomPlaces = (svg) =>
+    [...svg.matchAll(/:Atom:(\d+)" class="event" cx="([\d.-]+)" cy="([\d.-]+)"/g)].map(([, n, x, y]) => ({ n: Number(n), x: Number(x), y: Number(y) }));
+
+/** The viewBox that shows the atoms as large as they fit, but at most twice as large as drawn. */
+export function closeUp(places, width, height) {
+    if (!places.length) {
+        return `0 0 ${width} ${height}`;
+    }
+    const range = (values) => [Math.min(...values), Math.max(...values)];
+    const [left, right] = range(places.map((p) => p.x));
+    const [top, bottom] = range(places.map((p) => p.y));
+    const room = 32; // for the letters and rings at the edge
+    const scale = Math.min(1, Math.max(0.5, (right - left + room) / width, (bottom - top + room) / height));
+
+    return [(left + right - width * scale) / 2, (top + bottom - height * scale) / 2, width * scale, height * scale].map((v) => Math.round(v * 10) / 10).join(' ');
 }

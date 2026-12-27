@@ -79,13 +79,14 @@ export async function loadSpectrum({ files, nmrium, path, sample, title, place }
         spectrum.originalInfo &&= { ...spectrum.originalInfo, name }; // NMRium starts from this one
     }
 
-    return result;
+    return { ...result, sample };
 }
 
 /**
  * One NMRium state with the spectra of several results.
  *
- * @param {Array<object>} results from prepareLocalNmriumFiles, each with a state
+ * @param {Array<object>} results from loadSpectrum, each with a state
+ * @returns {object|null} also `owners`, from the id of a spectrum to its sample
  */
 export function combine(results) {
     if (!results.length) {
@@ -104,7 +105,9 @@ export function combine(results) {
         return { ...spectrum, display: { ...spectrum.display, color: COLORS[index % COLORS.length] } };
     });
 
-    return markRaw({ ...first, state: markRaw({ ...first.state, data: { ...first.state.data, spectra: coloured }, view: { spectra: { activeTab: first.state.data.spectra[0].info.nucleus } } }) });
+    const owners = new Map(results.flatMap((r) => r.state.data.spectra.map(({ id }) => [id, r.sample])));
+
+    return markRaw({ ...first, owners, state: markRaw({ ...first.state, data: { ...first.state.data, spectra: coloured }, view: { spectra: { activeTab: first.state.data.spectra[0].info.nucleus } } }) });
 }
 
 /** The licences of the samples, each with the samples it covers. */

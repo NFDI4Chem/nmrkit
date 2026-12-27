@@ -1,4 +1,5 @@
 """The server behind `dataset browse`, tested on a made-up dataset."""
+import gzip
 import io
 import json
 import tempfile
@@ -7,6 +8,8 @@ import zipfile
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from rdkit import Chem
+from rdkit.Chem import rdDepictor
 
 from app.modules.compound_search import CompoundSearch
 from app.modules.dataset_browser import BucketStore, FolderStore, create_app
@@ -95,6 +98,28 @@ class BrowserTest(unittest.TestCase):
             self.assertEqual(self.client.get(f"/api/samples/{SID}/files/{path}").status_code, 404, path)
         self.assertEqual(self.client.get(f"/api/samples/{OTHER}/files").status_code, 404)
         self.assertEqual(self.client.get("/api/samples/index.csv/files").status_code, 422)
+
+    def test_gives_the_peaks_of_the_atoms(self):
+        self.assertEqual(self.client.get("/api/compounds/C2345678A/assignments").json(), {"molfile": "", "signals": []})
+        self.assertEqual(self.client.get("/api/compounds/index/assignments").status_code, 422)
+        mol = Chem.MolFromSmiles("COc1ccccc1")
+        rdDepictor.Compute2DCoords(mol)
+        report = {"smiles": "", "inchikey": Chem.MolToInchiKey(mol), "molfile": Chem.MolToMolBlock(mol),
+                  "samples": [{"sample_id": SID, "13C": {"moved": 1.5, "signals": [
+                      {"atoms": [3], "observed": 161.1, "status": "good"},
+                      {"atoms": [1], "observed": None, "status": "not found"}]}}]}
+        path = self.root / "quickcheck/reports/C2345678A.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(report))
+        (self.root / "hose").mkdir()
+        (self.root / "hose/shifts.csv.gz").write_bytes(gzip.compress(
+            f"compound_id,sample_id,origin,nucleus,atom,shift\nC2345678A,{SID},author,13C,3,113.9\n"
+            f"C2345678A,{SID},automatic,13C,0,55.1\n".encode()))
+        found = self.serve(FolderStore(self.root)).get("/api/compounds/C2345678A/assignments").json()
+        self.assertEqual(found["molfile"], report["molfile"])
+        self.assertEqual([(s["origin"], s["atoms"], s["shift"], s["status"]) for s in found["signals"]],
+                         [("quick check", [2], 159.6, "good"), ("quick check", [0], None, "not found"),
+                          ("author", [3, 7], 113.9, "good")])
 
     def test_searches_the_current_table(self):
         def ask(structure):

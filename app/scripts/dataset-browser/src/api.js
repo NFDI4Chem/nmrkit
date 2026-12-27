@@ -21,6 +21,7 @@ const encodePath = (path) => path.split('/').map(encodeURIComponent).join('/');
 export const loadSamples = () => json('/samples');
 export const loadGroups = () => json('/groups');
 export const loadAnswers = () => json('/answers');
+export const loadAssignments = (compound) => json(`/compounds/${compound}/assignments`);
 export const loadFiles = (id) => json(`/samples/${id}/files`);
 export const loadFile = async (id, path) => (await request(`/samples/${id}/files/${encodePath(path)}`)).blob();
 export const searchStructure = (structure, mode) =>

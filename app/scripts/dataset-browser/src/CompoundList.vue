@@ -81,7 +81,7 @@
 import { computed, reactive, ref, shallowRef, watch } from 'vue';
 import { collectionName } from './collections.js';
 import StructureSearch from './StructureSearch.vue';
-import { MODES, choices, filterGroups } from './filters.js';
+import { MODES, choices, filterGroups, unknownName } from './filters.js';
 import { structureSvg } from './structure.js';
 
 const props = defineProps({
@@ -114,7 +114,7 @@ const compoundOf = (group) => props.answers?.compounds[group.id];
 const similarity = (group) => structure.value?.found[foundCompounds.value.get(group.id)]?.similarity;
 function nameOf(group) {
     if (group.unknown) {
-        return props.answers?.samples[group.id]?.compound_name || 'No known compound';
+        return unknownName(group, props.answers);
     }
 
     return compoundOf(group)?.name || group.id;

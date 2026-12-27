@@ -1,53 +1,54 @@
 <template>
     <div class="space-y-4 p-4">
-        <header class="flex flex-wrap items-center gap-x-5 gap-y-2">
-            <div v-if="compound?.smiles" class="rounded-md border border-gray-200 bg-white" v-html="structureSvg(compound.smiles, 170, 110)"></div>
-            <div class="min-w-0 flex-1">
-                <h2 class="text-xl font-bold [overflow-wrap:anywhere]" :class="{ 'font-mono': !compound?.name }">{{ title }}</h2>
-                <p class="text-sm text-gray-700">
-                    {{ [compound?.formula && formatFormula(compound.formula), compound?.cas, group.id].filter(Boolean).join(' · ') }}
-                </p>
-                <p class="text-sm text-gray-500">{{ count(group.samples.length, 'sample') }}{{ samples ? `, ${count(all.length, 'spectrum', 'spectra')}` : '' }}</p>
-                <p v-if="compound?.review" class="text-sm text-amber-800">To check: {{ compound.review }}</p>
+        <div class="flex flex-wrap items-start gap-4 lg:flex-nowrap">
+            <StructureMap v-if="compound?.smiles" class="shrink-0" :smiles="compound.smiles" :assigned="assigned" @pick="atom = $event" />
+            <div class="min-w-0 flex-1 space-y-2">
+                <header>
+                    <h2 class="text-xl font-bold [overflow-wrap:anywhere]" :class="{ 'font-mono': !compound?.name }">{{ title }}</h2>
+                    <p class="text-sm text-gray-700">
+                        {{ [compound?.formula && formatFormula(compound.formula), compound?.cas, group.id].filter(Boolean).join(' · ') }}
+                    </p>
+                    <p class="text-sm text-gray-500">{{ count(group.samples.length, 'sample') }}{{ samples ? `, ${count(all.length, 'spectrum', 'spectra')}` : '' }}</p>
+                    <p v-if="compound?.review" class="text-sm text-amber-800">To check: {{ compound.review }}</p>
+                </header>
+                <section v-if="all.length" class="space-y-2 rounded-lg border border-gray-200 bg-white p-3" aria-label="Spectra">
+                    <button v-if="all.length > 1" type="button" class="chip font-semibold" :class="{ 'chip-on': !active }" :aria-pressed="!active" @click="showAll()">
+                        All spectra ({{ all.length }})
+                    </button>
+                    <ul class="max-h-28 space-y-1.5 overflow-y-auto">
+                        <li v-for="sample in samples" :key="sample.id" class="flex flex-wrap items-center gap-1.5">
+                            <button
+                                type="button"
+                                class="mr-1 font-mono text-sm hover:underline"
+                                :class="sample.id === current.id ? 'font-bold text-teal-700' : 'text-gray-600'"
+                                :aria-pressed="sample.id === current.id"
+                                title="Show the details of this sample"
+                                @click="choose(sample)"
+                            >
+                                {{ sample.id }}
+                            </button>
+                            <button
+                                v-for="spectrum in sample.spectra"
+                                :key="spectrum.key"
+                                type="button"
+                                class="chip"
+                                :class="{ 'chip-on': spectrum === active, 'opacity-60': spectrum.closed || !spectrum.path }"
+                                :aria-pressed="spectrum === active"
+                                @click="showOne(sample, spectrum)"
+                            >
+                                {{ spectrum.title }} <span class="text-xs opacity-80">{{ spectrum.place }}</span>
+                            </button>
+                            <span v-if="sample.error" class="text-sm text-red-700">{{ sample.error }}</span>
+                        </li>
+                    </ul>
+                </section>
             </div>
-        </header>
+        </div>
 
         <p v-if="error" role="alert" class="text-sm text-red-700">{{ error }}</p>
         <p v-if="!samples" class="text-sm text-gray-500">Opening {{ count(available.length, 'sample') }}…</p>
         <p v-else-if="!available.length" class="text-sm text-gray-600">None of these samples has a standardised copy, so there are no spectra to open.</p>
         <template v-else>
-            <section class="space-y-2 rounded-lg border border-gray-200 bg-white p-3" aria-label="Spectra">
-                <button v-if="all.length > 1" type="button" class="chip font-semibold" :class="{ 'chip-on': !active }" :aria-pressed="!active" @click="showAll()">
-                    All spectra ({{ all.length }})
-                </button>
-                <ul class="max-h-36 space-y-1.5 overflow-y-auto">
-                    <li v-for="sample in samples" :key="sample.id" class="flex flex-wrap items-center gap-1.5">
-                        <button
-                            type="button"
-                            class="mr-1 font-mono text-sm hover:underline"
-                            :class="sample.id === current.id ? 'font-bold text-teal-700' : 'text-gray-600'"
-                            :aria-pressed="sample.id === current.id"
-                            title="Show the details of this sample"
-                            @click="choose(sample)"
-                        >
-                            {{ sample.id }}
-                        </button>
-                        <button
-                            v-for="spectrum in sample.spectra"
-                            :key="spectrum.key"
-                            type="button"
-                            class="chip"
-                            :class="{ 'chip-on': spectrum === active, 'opacity-60': spectrum.closed || !spectrum.path }"
-                            :aria-pressed="spectrum === active"
-                            @click="showOne(sample, spectrum)"
-                        >
-                            {{ spectrum.title }} <span class="text-xs opacity-80">{{ spectrum.place }}</span>
-                        </button>
-                        <span v-if="sample.error" class="text-sm text-red-700">{{ sample.error }}</span>
-                    </li>
-                </ul>
-            </section>
-
             <p v-for="note in notes" :key="note" class="text-sm text-amber-700">{{ note }}</p>
             <p v-if="waiting.length" class="text-sm text-gray-700">
                 {{ count(waiting.length, 'large spectrum', 'large spectra') }} not loaded yet.
@@ -57,7 +58,7 @@
                 <input v-model="withRaw" type="checkbox" class="h-4 w-4 accent-teal-600" @change="showOne(current, active)" />
                 Also show the raw signal, processed by NMRium
             </label>
-            <SpectrumViewer v-if="prepared" :key="turn" :prepared="prepared" :list="!active" />
+            <SpectrumViewer v-if="prepared" :key="turn" :prepared="prepared" :list="!active" :signals="signals" />
             <div v-else class="nmrium-host flex items-center justify-center rounded-lg border border-gray-200 bg-white p-6 text-center text-sm text-gray-600">
                 {{ progress || 'There is no spectrum to show.' }}
             </div>
@@ -96,7 +97,7 @@
 </template>
 
 <script setup>
-import { computed, markRaw, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import { computed, markRaw, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { formatFormula } from '@viewer/bag/chem.js';
 import { buildSpectrumInfoRows } from '@viewer/bag/spectrumInfo.js';
 import BagCheck from './BagCheck.vue';
@@ -106,8 +107,11 @@ import RecordInfo from './RecordInfo.vue';
 import SpectrumViewer from './SpectrumViewer.vue';
 import { hasBoth } from './bag.js';
 import { collectionName } from './collections.js';
+import { unknownName } from './filters.js';
 import { combine, eachOf, inOrder, loadSpectrum, openSample, sizeOf, withinBudget } from './spectra.js';
-import { structureSvg } from './structure.js';
+import StructureMap from './StructureMap.vue';
+import { loadAssignments } from './api.js';
+import { signalsAt } from './assignments.js';
 
 const props = defineProps({
     /** A compound with its samples, from groupByCompound. */
@@ -128,6 +132,8 @@ const samples = shallowRef(null);
 const current = shallowRef(null);
 const active = shallowRef(null); // null: all spectra
 const prepared = shallowRef(null);
+const assigned = shallowRef(null); // null: not loaded
+const atom = ref(null); // the atom under the pointer
 const waiting = shallowRef([]);
 const notes = ref([]);
 const progress = ref('');
@@ -142,7 +148,7 @@ const compound = computed(() => props.answers?.compounds[props.group.id]);
 const label = computed(() => props.answers?.samples[current.value.id] ?? null);
 const title = computed(() => {
     if (props.group.unknown) {
-        return props.answers?.samples[props.group.id]?.compound_name || 'No known compound';
+        return unknownName(props.group, props.answers);
     }
 
     return compound.value?.name || props.group.id;
@@ -153,6 +159,8 @@ const others = computed(() =>
         .map((g) => ({ id: g.id, name: props.answers?.compounds[g.id]?.name || g.id })),
 );
 const rows = computed(() => (active.value ? buildSpectrumInfoRows(prepared.value?.state.data.spectra[0] ?? null, active.value.variables) : []));
+
+const signals = computed(() => signalsAt(assigned.value?.signals, atom.value));
 
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const megabytes = (things) => {
@@ -264,6 +272,17 @@ function pick(event) {
 
 const setDirty = (value) => emit('dirty', value);
 
+// The peaks of the atoms tell the structure, so they wait until names are shown.
+watch(
+    () => Boolean(compound.value?.smiles),
+    async (known) => {
+        atom.value = null;
+        if (known && !assigned.value) {
+            assigned.value = await loadAssignments(props.group.id).catch((e) => ({ molfile: '', signals: [], error: e.message }));
+        }
+    },
+    { immediate: true },
+);
 onMounted(async () => {
     try {
         const opened = [];
