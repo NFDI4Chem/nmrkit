@@ -264,7 +264,7 @@ def roots_of(paths: list[str]) -> list[str]:
 
 def group(paths: list[str]) -> dict[Place, list[str]]:
     """The files of every sample. Files outside an experiment join the sample whose number they carry."""
-    paths = [p for p in paths if not any(is_junk(x) for x in p.split("/"))]
+    paths = [p for p in paths if not any(is_junk(x) or x == "PaxHeader" for x in p.split("/"))]
     roots = roots_of(paths)
     grouping = Grouping(roots)
     places = {root: grouping.place(root) for root in roots}

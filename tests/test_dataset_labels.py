@@ -45,6 +45,7 @@ def paper(tmp_path, monkeypatch):
     ("Compound rac-1", Label("1", "rac-")), ("compound (±)-1", Label("1", "(±)-")), ("Raw data of graphiumin K", Label(name="graphiumin K")),
     ("(-)(7R,8R)-amovillosumin A 1a", Label("1a", "", "(-)(7R,8R)-amovillosumin A")),
     ("8-isopentyl-methoxychroman-2-one", Label(name="8-isopentyl-methoxychroman-2-one")), ("1-d-a", Label(code="1-d-a")),
+    ("FID for publication 10-Trichodimerol (7)", Label("7", "", "Trichodimerol")),
     ("NMR Data", Label()), ("1H", Label()), ("PROTON_01.fid", Label()), ("5a and 5b", Label(code="5a and 5b")),
 ])
 def test_what_a_folder_name_says(text, label):

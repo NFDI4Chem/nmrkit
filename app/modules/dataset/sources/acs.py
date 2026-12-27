@@ -108,7 +108,6 @@ class WebFile(io.RawIOBase):
 
 
 def download(file: dict, target: Path) -> Path:
-    expected = file["computed_md5"] or file["supplied_md5"]  # Figshare has not computed one for every file
     for attempt in range(TRIES):
         digest = hashlib.md5()
         try:
@@ -120,9 +119,9 @@ def download(file: dict, target: Path) -> Path:
             if attempt == TRIES - 1:
                 raise
         else:
-            if digest.hexdigest() == expected:
+            if digest.hexdigest() == (file["computed_md5"] or file.get("supplied_md5")):  # Figshare has not computed all
                 return target
-        time.sleep(2 * 2**attempt)  # Figshare sometimes cuts a file short, several times in a row
+        time.sleep(2 * 2**attempt)
     raise OSError(f"{file['name']} did not arrive intact")
 
 
@@ -161,7 +160,7 @@ class Paper:
             with zipfile.ZipFile(zip_path) as z:
                 for n, info in enumerate(z.infolist()):
                     name = shown + readable(info.filename)
-                    if info.is_dir() or "__MACOSX/" in name:
+                    if info.is_dir() or "__MACOSX/" in name or "PaxHeader" in name.split("/"):  # left by packing programs
                         continue
                     if name.lower().endswith(".zip"):
                         inner_bytes += info.file_size
@@ -354,7 +353,7 @@ class Acs(Source):
         return group(list(zip_of))
 
     def describe(self, doi: str, items: list[dict], version: str, paper: Paper, groups: dict[Place, list[str]]) -> list[Sample]:
-        people = "; ".join(dict.fromkeys(a["full_name"] for i in items for a in i["authors"]))
+        people = "; ".join(dict.fromkeys(plain(a["full_name"]) for i in items for a in i["authors"]))
         licence = "; ".join(dict.fromkeys((i.get("license") or {}).get("name", "") for i in items))
         samples = []
         for place, files in groups.items():
