@@ -81,6 +81,8 @@ def add_dataset_commands(groups) -> None:
     for command in (fetch, again):
         command.add_argument("--bucket", required=True)
         command.add_argument("--workers", type=int, default=4)
+        command.add_argument("--merge-every", type=int, metavar="N",
+                             help="samples between two updates of the bucket's tables (100); more when several imports run at once")
 
     show = commands.add_parser("list", help="show ids and the compounds behind them")
     show.set_defaults(func=registry.show)

@@ -47,7 +47,7 @@ READ_AHEAD = 1 << 17
 CHUNK = 1 << 20
 MAX_INNER = 4 * 1024**3  # bytes that the zips within one zip may unpack to
 ARCHIVES = (".zip", ".rar", ".7z")
-PLAN_VERSION = 1  # raise it when sifolders.py changes which spectra belong together
+PLAN_VERSION = 2  # raise it when sifolders.py changes which spectra belong together
 SHARING = "non-commercial use only, with credit to the authors"
 
 
@@ -113,9 +113,10 @@ def download(file: dict, target: Path) -> Path:
         except OSError:
             if attempt == TRIES - 1:
                 raise
-            continue
-        if digest.hexdigest() == file["computed_md5"]:
-            return target
+        else:
+            if digest.hexdigest() == file["computed_md5"]:
+                return target
+        time.sleep(2 * 2**attempt)  # Figshare sometimes cuts a file short, several times in a row
     raise OSError(f"{file['name']} did not arrive intact")
 
 
@@ -324,14 +325,15 @@ class Acs(Source):
                        + ", ".join(i["doi"] for i in items),
                 hold="" if licence.startswith("CC BY") else "no clear licence")
             review = []
-            if match := matches.get(place.label):
+            if match := matches.get(place.label) if place.sure else None:
                 for field in ("name", "smiles", "inchi", "inchikey", "formula"):
                     setattr(sample, field, getattr(match, field, "") or "")
                 review += [getattr(match, "review", "") or ""]
                 if place.qualifier:
                     review.append(f"the folder says '{place.qualifier}', the structure is the one of {place.label}")
             else:
-                review.append(f"no structure found for compound {place.label} of the paper" if place.label
+                review.append(f"not matched to a structure: the folder names say '{place.key}'" if not place.sure
+                              else f"no structure found for compound {place.label} of the paper" if place.label
                               else "no compound number in the folder names")
             sample.review = "; ".join(r for r in review if r)
             samples.append(sample)
@@ -341,7 +343,7 @@ class Acs(Source):
 
     def structures(self, doi: str, paper: Paper, groups: dict[Place, list[str]]) -> dict:
         """What labels.py finds in the supporting information, for every compound number it is sure about."""
-        numbers = list(dict.fromkeys(p.label for p in groups if p.label))
+        numbers = list(dict.fromkeys(p.label for p in groups if p.label and p.sure))
         if not match_paper or not numbers:
             return {}
         pdfs = []
