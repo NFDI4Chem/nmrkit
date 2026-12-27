@@ -379,10 +379,13 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             "compounds": {row["compound_id"]: {c: row.get(c) or "" for c in COMPOUND_COLUMNS} for row in read_table(store, tables[1])},
         }))
 
+    def searchable() -> CompoundSearch:
+        table = "original/compounds.csv"
+        return kept("search", [table], lambda: CompoundSearch(read_table(store, table)))
+
     @app.post("/api/search")
     def search(query: Query):
-        table = "original/compounds.csv"
-        found = kept("search", [table], lambda: CompoundSearch(read_table(store, table)))
+        found = searchable()
         try:
             return found.find(query.structure.strip(), query.mode)
         except ValueError as error:
@@ -431,9 +434,10 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         def table(request: Request):
             return unpacked_for(request, make(), "application/json")
 
-    app.state.tables = [samples, groups, answers, status]
-    for table in app.state.tables:
+    tables = [samples, groups, answers, status]
+    for table in tables:
         add_table(table)
+    app.state.prepare = [*tables, searchable]  # the search last: it takes the longest
 
     @app.get("/api/compounds/{cid}/assignments")
     def assignments(cid: CompoundId):
@@ -586,11 +590,11 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
     return app
 
 
-def make_ready(tables: list[Callable[[], bytes]]) -> None:
-    """Make the tables before the first visitor asks for them."""
-    for table in tables:
+def make_ready(prepare: list[Callable[[], Any]]) -> None:
+    """Make the tables and the search before the first visitor asks for them."""
+    for make in prepare:
         try:
-            table()
+            make()
         except Exception:  # the app will ask again, and then says what is wrong
             return
 
@@ -608,6 +612,6 @@ def browse(a, rules) -> int:
     import uvicorn
     print(f"Open http://localhost:{a.port} in your browser. Press Ctrl+C to stop.")
     app = create_app(store, a.author, statistics=a.statistics_url, user_header=a.user_header)
-    threading.Thread(target=make_ready, args=[app.state.tables], daemon=True).start()
+    threading.Thread(target=make_ready, args=[app.state.prepare], daemon=True).start()
     uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning")
     return 0
