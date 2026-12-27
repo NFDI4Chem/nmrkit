@@ -72,7 +72,10 @@
             </div>
         </div>
         <ul ref="rows" class="min-h-0 flex-1 overflow-y-auto">
-            <li v-for="group in shown.slice(0, limit)" :key="group.id" class="border-b border-gray-100">
+            <li v-if="from" class="p-3">
+                <button type="button" class="text-sm font-medium text-teal-600 hover:underline" @click="showBefore">Show {{ Math.min(PAGE, from) }} before</button>
+            </li>
+            <li v-for="group in shown.slice(from, from + limit)" :key="group.id" class="border-b border-gray-100">
                 <button
                     type="button"
                     class="flex w-full items-center gap-2.5 px-3 py-2 text-left"
@@ -93,9 +96,9 @@
                     <ThumbIcon v-else-if="voters(review.votes, group.id, 'up').length" class="shrink-0 text-green-700" />
                 </button>
             </li>
-            <li v-if="shown.length > limit" class="p-3">
+            <li v-if="shown.length > from + limit" class="p-3">
                 <button type="button" class="text-sm font-medium text-teal-600 hover:underline" @click="limit += PAGE">
-                    Show {{ Math.min(PAGE, shown.length - limit) }} more
+                    Show {{ Math.min(PAGE, shown.length - from - limit) }} more
                 </button>
             </li>
         </ul>
@@ -129,6 +132,7 @@ const button = ref(null);
 defineExpose({ focus: () => button.value?.focus() });
 
 const PAGE = 100; // thousands of rows at once make every search slow
+const from = ref(0); // the first row that is drawn
 const limit = ref(PAGE);
 const searching = ref(false);
 const filtering = ref(false);
@@ -160,6 +164,11 @@ const summary = computed(() => {
 });
 const compoundOf = (group) => props.answers?.compounds[group.id];
 const similarity = (group) => structure.value?.found[foundCompounds.value.get(group.id)]?.similarity;
+function showBefore() {
+    const more = Math.min(PAGE, from.value);
+    from.value -= more;
+    limit.value += more;
+}
 function nameOf(group) {
     if (group.unknown) {
         return unknownName(group, props.answers);
@@ -187,12 +196,18 @@ watch(
         emit('around', { previous: list[last - 1]?.id, next: list[at < 0 ? last : at + 1]?.id });
         if (at >= 0 && (selected !== before || answers !== answersBefore)) {
             // Names also change the order of the list.
-            limit.value = Math.max(limit.value, at + 1);
+            if (at < from.value || at >= from.value + limit.value) {
+                from.value = Math.max(0, at - 5); // not all the rows up to it: thousands of drawings stop the page
+                limit.value = PAGE;
+            }
             await nextTick();
             rows.value?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
         }
     },
     { immediate: true },
 );
-watch([filter, structure], () => (limit.value = PAGE));
+watch([filter, structure], () => {
+    from.value = 0;
+    limit.value = PAGE;
+});
 </script>
