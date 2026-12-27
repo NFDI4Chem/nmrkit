@@ -21,8 +21,26 @@ LICENCES = {
                      "https://creativecommons.org/licenses/by-sa/4.0/legalcode"),
     "CC-BY-NC-4.0": ("Creative Commons Attribution Non Commercial 4.0 International (CC BY-NC 4.0)",
                      "https://creativecommons.org/licenses/by-nc/4.0/legalcode"),
+    # no SPDX licence says this; BMRB's site says it "disseminates (worldwide in the public domain)"
+    "public domain": ("Public domain, as stated by BMRB", "https://bmrb.io"),
 }
-SPDX = {"Creative Commons Attribution-NonCommercial 4.0 International License": "CC-BY-NC-4.0"}
+SPDX = {"Creative Commons Attribution-NonCommercial 4.0 International License": "CC-BY-NC-4.0", "CC BY-NC 4.0": "CC-BY-NC-4.0", "CC BY 4.0": "CC-BY-4.0",
+        "CC BY-SA 4.0": "CC-BY-SA-4.0", "CC0": "CC0-1.0"}
+ACS = {"@type": "Organization", "name": "ACS Publications (Figshare)", "url": "https://acs.figshare.com"}
+# 'names; title, J. Nat. Prod. 2024, 10.1021/acs.jnatprod.4c00114.s002', as sources/acs.py writes it
+ACS_CREDIT = re.compile(r"(?P<people>.*); (?P<title>[^;]*), [A-Z][^,;\d]* (?P<year>\d{4}), (?P<items>10\.1021/[^;]+)")
+FAMILY = re.compile(r"(?P<given>.+?) (?P<family>(?:(?:vander|van|von|der|den|de|la|del|da|dos|di|le|el|ter|ten) )*\S+(?: (?:Jr\.?|Sr\.?|I{2,3}))?)", re.I)
+BMRB = {"@type": "Organization", "name": "Biological Magnetic Resonance Data Bank (BMRB)", "url": "https://bmrb.io"}
+BMRB_PAPER = {"title": "Biological Magnetic Resonance Data Bank", "doi": "10.1093/nar/gkac1050"}
+BMRB_LIBRARY = {"title": "NMR quality control of fragment libraries for screening", "doi": "10.1007/s10858-020-00327-9"}
+ZENODO = {"@type": "Organization", "name": "Zenodo", "url": "https://zenodo.org"}
+ZENODO_LICENCES = {"cc-by-4.0": "CC-BY-4.0", "cc-by-sa-4.0": "CC-BY-SA-4.0", "cc-zero": "CC0-1.0", "cc-by-nc-4.0": "CC-BY-NC-4.0"}
+REPOSITORIES = {  # by the prefix of their DOIs
+    "10.5281": ZENODO,
+    "10.17035": {"@type": "Organization", "name": "Cardiff University", "url": "https://www.cardiff.ac.uk"},
+    "10.25442": {"@type": "Organization", "name": "HKU Data Repository", "url": "https://datahub.hku.hk"},
+    "10.17877": {"@type": "Organization", "name": "TU Dortmund", "url": "https://data.tu-dortmund.de"},
+    "10.48436": {"@type": "Organization", "name": "TU Wien Research Data", "url": "https://researchdata.tuwien.ac.at"}}
 NPMRD = {"@type": "Organization", "name": "NP-MRD", "url": "https://np-mrd.org"}
 NPMRD_PAPER = {"title": "NP-MRD: the Natural Products Magnetic Resonance Database", "doi": "10.1093/nar/gkab1052"}
 
@@ -95,6 +113,53 @@ def from_chemotion(row: dict, metadata: dict) -> dict:
     }
 
 
+def from_acs(row: dict) -> dict:
+    """The supporting information of an ACS article on Figshare: its authors, the article, and the DOI of the data."""
+    study = {"url": f"https://doi.org/{row['doi']}", "publisher": ACS}
+    if not (m := ACS_CREDIT.fullmatch(" ".join(row["credit"].split()))):
+        return study
+    data = m["items"].split(", ")
+    names = m["people"].split("; ")
+    split = [(n, FAMILY.fullmatch(n)) for n in names if n]
+    return study | {
+        # a sample may come from any of several items, so one DOI is given only if there is one
+        "doi": data[0] if len(data) == 1 else "", "authors": [person(f["given"], f["family"]) if f else person(family=n) for n, f in split],
+        "description": f"Raw NMR data published with the article: {m['title']}", "citations": [{"title": m["title"], "doi": row["doi"]}]}
+
+
+def from_bmrb(row: dict) -> dict:
+    """An entry of BMRB. Its title is among the clues; the fragment library's is that of the article about it."""
+    library = BMRB_LIBRARY["title"] in row.get("extra_clues", "").split(";")
+    return {
+        "licence": "public domain" if row["licence"].startswith("public domain") else row["licence"], "doi": row.get("doi"),
+        "url": f"https://bmrb.io/metabolomics/mol_summary/show_data.php?id={row['source_path'].split('/')[0]}", "publisher": BMRB,
+        "modified": row.get("version"),
+        "authors": [person(*name.split(" ", 1)) for name in row["credit"].split("; ") if name],
+        "citations": [BMRB_LIBRARY, BMRB_PAPER] if library else [BMRB_PAPER]}
+
+
+def credited(name: str) -> dict:
+    """An author named as 'family, given' or as 'given family'."""
+    family, comma, given = name.partition(",")
+    if not comma:
+        parts = FAMILY.fullmatch(name)
+        given, family = (parts["given"], parts["family"]) if parts else ("", name)
+    return person(given.strip(), family.strip())
+
+
+def from_repository(row: dict) -> dict:
+    """A record of Zenodo or a university's repository. The DOI of a paper about it follows the names of its authors."""
+    names, _, paper = row["credit"].partition(" (paper: ")
+    in_zenodo = row["source"] == "zenodo"  # also where the DOI is the one of the article
+    return {
+        "licence": ZENODO_LICENCES.get(row["licence"], row["licence"]), "doi": row.get("doi"),
+        "url": f"https://zenodo.org/records/{row['source_path'].split('/')[0]}" if in_zenodo else f"https://doi.org/{row['doi']}",
+        "publisher": ZENODO if in_zenodo else REPOSITORIES.get(row["doi"].split("/")[0]),
+        "modified": row.get("version"),
+        "authors": [credited(n) for n in names.split("; ") if n],
+        "citations": [{"title": "Article about these data", "doi": paper.rstrip(")")}] if paper else []}
+
+
 def study_of(row: dict, files: Path, collection: dict | None = None) -> dict:
     """The facts about a sample. `collection` holds what a person stated for a whole source."""
     study = {"id": row["id"], "name": row["original_name"], "licence": SPDX.get(row["licence"], row["licence"]), "molecules": molecules(row)}
@@ -102,6 +167,12 @@ def study_of(row: dict, files: Path, collection: dict | None = None) -> dict:
         study |= from_chemotion(row, json.loads(read_text(files / CHEMOTION)))
     elif row["source"] == "npmrd":
         study |= {"url": row["source_path"].split("#")[0], "publisher": NPMRD, "citations": [NPMRD_PAPER]}
+    elif row["source"] == "bmrb":
+        study |= from_bmrb(row)
+    elif row["source"] in {"zenodo", "angewandte"}:
+        study |= from_repository(row)
+    elif row["source"].startswith("acs-"):
+        study |= from_acs(row)
     if collection:
         study["licence"] = collection.get("licence") or study["licence"]
         study["authors"] = [person(**a) for a in collection.get("authors", [])]
@@ -191,7 +262,9 @@ def citation_cff(study: dict) -> str:
         lines.append(f"repository: {scalar(site)}")
     if url:
         lines.append(f"url: {scalar(url)}")
-    if study.get("licence"):
+    if study.get("licence") == "public domain":  # `license` takes SPDX identifiers only
+        lines.append(f"license-url: {scalar(LICENCES['public domain'][1])}")
+    elif study.get("licence"):
         lines.append(f"license: {scalar(study['licence'])}")
     if study.get("published"):
         lines.append(f"date-released: {study['published'][:10]}")

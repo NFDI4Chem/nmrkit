@@ -137,6 +137,7 @@ def add_dataset_commands(groups) -> None:
     quick.add_argument("--limit", type=int, help="only the first of the chosen compounds")
     quick.add_argument("--force", action="store_true", help="pick peaks again that were picked before")
     quick.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="samples to read at the same time")
+    quick.add_argument("--peaks-only", action="store_true", help="collect the peaks in quickcheck/peaks/ and stop")
     quick.set_defaults(func=run_quickcheck, rules=RULES)
 
     table = commands.add_parser("compounds", help="list the compounds in an S3 bucket, each with its samples",

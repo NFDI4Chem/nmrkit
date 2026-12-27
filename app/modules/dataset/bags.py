@@ -29,21 +29,22 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
-from app.modules.dataset import jeol, publication, varian
+from app.modules.dataset import jeol, publication, scales, varian
 from app.modules.dataset.anonymise import PUBLIC_COLUMNS
 from app.modules.dataset.bruker import is_tuning_curve, parameter
-from app.modules.dataset.common import JCAMP_EXT, Blocked, UsageError, files_of, label, natural, read_text, sha256, unpack
-from app.modules.dataset.corrections import Exclusions, correct_solvent, load_corrections
+from app.modules.dataset.common import JCAMP_EXT, Blocked, UsageError, files_of, label, natural, norm, read_text, sha256, unpack
+from app.modules.dataset.corrections import Exclusions, correct_solvent, label_solvent, load_corrections
 from app.modules.dataset.jcamp import clean_jcamp
-from app.modules.dataset.reader import parse, reader_command
+from app.modules.dataset.reader import Readers, failure, reader_command
 from app.modules.dataset.registry import pick, read_csv, write_csv
 
 META = "nmrxiv-meta"
 COLLECTIONS = "standardised/collections.json"
 COMPOUNDS, COMPOUND_SAMPLES = "original/compounds.csv", "original/compound-samples.csv"
-BAG_COLUMNS = [*PUBLIC_COLUMNS, "not_in_viewer", "doubtful_phase", "files", "bytes", "made_from", "manifest_sha256", "bag_version"]
+BAG_COLUMNS = [*PUBLIC_COLUMNS, "not_in_viewer", "doubtful_phase", "doubtful_axis", "moved_scale", "doubtful_scale",
+               "files", "bytes", "made_from", "manifest_sha256", "bag_version"]
 WITHOUT_BAG = {"held", "withheld"}  # no clear licence, or the label is known to be wrong
-BAG_VERSION = "3"  # raise it when the bag of an unchanged sample would come out differently
+BAG_VERSION = "4"  # raise it when the bag of an unchanged sample would come out differently
 AGENT = "nmrkit dataset bag"
 BAGIT_TXT = "BagIt-Version: 1.0\nTag-File-Character-Encoding: UTF-8\n"
 TAG_FILES = ["bag-info.txt", "bagit.txt", "manifest-sha256.txt"]
@@ -76,10 +77,10 @@ VARIABLES = [
 FILES = re.compile(r"[/\\\x00-\x1f]")  # not in the name of a folder
 TAKEN = re.compile(r"\d+$|jcamp/|jeol/")  # where an experiment of the original went in the anonymised copy
 EXPERIMENT = re.compile(r"cosy|dept|hmbc|hmqc|hsqc|noesy|roesy|tocsy|inadequate|jres", re.I)
-# Spectra are processed, peaks picked and pictures taken as nmrXiv does it. In a few very noisy
-# spectra the picking or the phase correction takes hours or all memory; then it is left out.
-READ_OPTIONS = [("--auto-processing", "--capture-snapshot", "--auto-detection"),
-                ("--auto-processing", "--capture-snapshot"), ("--capture-snapshot",)]
+# Spectra are processed and pictures taken as nmrXiv does it. In a few very noisy spectra the
+# picking of peaks or the phase correction takes hours or all memory; then it is left out.
+READ_OPTIONS = [{"p": True, "s": True, "d": True}, {"p": True, "s": True}, {"s": True}]
+KILLED = failure(b"", -9)
 ONE_D = re.compile(r"noesy\w*pr|tnnoesy|presat", re.I)  # noesypr1d is a 1H spectrum without the water signal
 MAX_NAME = 120  # letters in the name of a folder
 
@@ -304,10 +305,12 @@ def seal(bag: Path) -> None:
     write_manifest(bag / "tagmanifest-sha256.txt", {name: sha256(bag / name) for name in TAG_FILES})
 
 
-def read_bag(bag: Path, command: list[str]) -> tuple[dict, dict[str, dict]]:
+def read_bag(bag: Path, readers: Readers, hints: dict) -> tuple[dict, dict[str, dict]]:
     """The viewer file, and the info of the first spectrum of every experiment in it."""
     for options in READ_OPTIONS:
-        output, problems = parse(bag / "data", command, options)
+        output, problems = readers.parse(bag / "data", options, hints)
+        if KILLED in problems:  # the computer ran out of memory, and the sample may not be to blame
+            output, problems = readers.parse(bag / "data", options, hints)
         if output:
             break
     else:
@@ -332,11 +335,44 @@ def add_readable(payload: Path, closed: list[str], rules: dict) -> bool:
     return added
 
 
-def build_bag(row: dict, home: Path, bag: Path, command: list[str], rules: dict, fix: dict | None = None,
-              collection: dict | None = None) -> tuple[list[str], list[str]]:
-    """Write the bag of the sample in original/<id>/.
+def hydrogens(study: dict) -> dict:
+    """The hydrogens of a sample that is one known compound, and those on O, N or S. Counterions without carbon don't count."""
+    from rdkit import Chem
+    known = study.get("molecules", [])
+    mol = Chem.MolFromSmiles(known[0].get("smiles") or "") if len(known) == 1 else None
+    if not mol or not mol.GetNumAtoms():
+        return {}
+    parts = [p for p in Chem.GetMolFrags(mol, asMols=True) if any(a.GetAtomicNum() == 6 for a in p.GetAtoms())]
+    counts = [(a.GetTotalNumHs(includeNeighbors=True), a.GetAtomicNum()) for p in parts for a in p.GetAtoms()]
+    return {"hydrogens": sum(n for n, _ in counts), "exchangeable": sum(n for n, z in counts if z in {7, 8, 16})}
 
-    Returns the experiments that NMRium does not open, and those whose automatic phase correction looks wrong.
+
+def relabel(payload: Path, folders: dict[str, str], fix: dict, rules: dict) -> str:
+    """Write the real solvent into the files, for the whole sample or for single experiments. Returns a note about it."""
+    note = ""
+    if "solvent" in fix:
+        correct_solvent(payload, {k: fix[k] for k in ("solvent", "rereference") if k in fix}, rules, [])
+        note = f" The files named another solvent; corrected to {fix['solvent']}" + (
+            ", and the shift scale moved to match." if fix.get("rereference") else ".")
+    single = {**({name: fix["solvent"] for name in folders} if "solvent" in fix else {}), **fix.get("solvents", {})}
+    for experiment, solvent in single.items():
+        if experiment not in folders:
+            raise Blocked(f"no experiment {experiment} whose solvent could be corrected")
+        folder = payload / folders[experiment]
+        for path in [p for p in folder.iterdir() if p.name == "acqus" or p.suffix.lower() in {".jdf", *JCAMP_EXT}]:
+            label_solvent(path, rules["_solvents"][norm(solvent)])
+    if fix.get("solvents"):
+        note += " The files of some spectra named another solvent; corrected in " + ", ".join(
+            f"{folders[e]} to {s}" for e, s in fix["solvents"].items()) + "."
+    return note
+
+
+def build_bag(row: dict, home: Path, bag: Path, readers: Readers, rules: dict, fix: dict | None = None,
+              collection: dict | None = None, scale: list[dict] | None = None) -> dict[str, list[str]]:
+    """Write the bag of the sample in original/<id>/. `scale` holds its rows of review/scales.csv.
+
+    Returns the experiments with a remark, by the column of the index: those that NMRium does not open, whose automatic
+    phase correction looks wrong, whose files do not say how the second axis was measured, and whose scale was moved.
     """
     fix = fix or {}
     study = publication.study_of(row, home / "files", collection)
@@ -358,14 +394,18 @@ def build_bag(row: dict, home: Path, bag: Path, command: list[str], rules: dict,
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(f, target)
             experiments.append((name, origin, info))
-    if "solvent" in fix:
-        correct_solvent(payload, fix, rules, [])
-        study["description"] = (study.get("description", "") + f" The files named another solvent; corrected to {fix['solvent']}"
-                                + (", and the shift scale moved to match." if fix.get("rereference") else ".")).strip()
+    # the names that the experiments have in the anonymised copy; corrections and the list of scales use them
+    folders = {taken: name for name, origin, _ in experiments for taken in report["experiments"][origin].split(", ")}
+    if note := relabel(payload, folders, fix, rules):
+        study["description"] = (study.get("description", "") + note).strip()
+    twod = {name: as_list(info.get("nucleus")) for name, _, info in experiments if info.get("dimension") == 2}
+    oned = {name: as_list(info.get("nucleus"))[0] for name, _, info in experiments if info.get("dimension") == 1 and info.get("nucleus")}
+    known, doubtful = scales.shifts_for([] if fix.get("rereference") else scale or [], folders, twod, payload, oned)
+    hints = {**hydrogens(study), "experiments": known}
     write_structures(payload, study.get("molecules", []))
-    nmrium, seen = read_bag(bag, command)
+    nmrium, seen = read_bag(bag, readers, hints)
     if add_readable(payload, [name for name, _, _ in experiments if name not in seen], rules):
-        nmrium, seen = read_bag(bag, command)
+        nmrium, seen = read_bag(bag, readers, hints)
     if not seen and not all((payload / name / "procpar").is_file() for name, _, _ in experiments):  # NMRium has no 2D Varian
         raise Blocked(f"nmr-cli opened none of {len(experiments)} experiments")
     datasets = []
@@ -385,9 +425,18 @@ def build_bag(row: dict, home: Path, bag: Path, command: list[str], rules: dict,
     write_json(meta / "bio-schema.json", publication.bio_schema(study, datasets))
     (meta / "CITATION.cff").write_text(publication.citation_cff(study), encoding="utf-8")
     seal(bag)
-    doubtful = {log["meta"]["id"] for log in nmrium.get("logs") or [] if log.get("message", "").startswith("Phase is doubtful")}
-    return [name for name, _, _ in experiments if name not in seen], [
-        PurePosixPath(s["selector"]["files"][0]).parts[1] for s in nmrium["nmriumState"]["data"]["spectra"] if s["id"] in doubtful]
+    logs, spectra = nmrium.get("logs") or [], nmrium["nmriumState"]["data"]["spectra"]
+
+    def doubted(what: str) -> list[str]:
+        ids = {log["meta"]["id"] for log in logs if log.get("message", "").startswith(f"{what} is doubtful")}
+        return [PurePosixPath(s["selector"]["files"][0]).parts[1] for s in spectra if s["id"] in ids]
+
+    pictured = {p["id"] for p in nmrium["images"] if p["image"]}
+    picked = any(log.get("message", "").startswith("Detected peaks") for log in logs)
+    return {"no_picture": [PurePosixPath(s["selector"]["files"][0]).parts[1] for s in spectra if s["id"] not in pictured],
+            "no_picking": [] if picked or not spectra else ["all"],
+            "not_in_viewer": [name for name, _, _ in experiments if name not in seen], "doubtful_phase": doubted("Phase"),
+            "doubtful_axis": doubted("Indirect axis"), "moved_scale": sorted(set(known) & set(seen)), "doubtful_scale": doubtful}
 
 
 def unpack_published(home: Path, bag: Path) -> list[str]:
@@ -417,18 +466,19 @@ def add_structures(rows: list[dict], compounds: list[dict], links: list[dict]) -
             row.update({k: sole[row["id"]][k] for k in ("formula", "smiles", "inchi", "inchikey")})
 
 
-def fingerprint(row: dict, fix: dict, collection: dict) -> str:
+def fingerprint(row: dict, fix: dict, collection: dict, scale: list[dict]) -> str:
     """Changes when the original, its corrections or what is known about it change."""
     used = {k: row.get(k) or "" for k in ("source", "source_path", "original_name", "compound_name", "formula", "smiles", "inchi",
                                           "inchikey", "licence", "content_sha256", "version")}
-    return hashlib.sha256(json.dumps([used, fix, collection], sort_keys=True).encode()).hexdigest()
+    return hashlib.sha256(json.dumps([used, fix, collection, scale], sort_keys=True).encode()).hexdigest()
 
 
 def is_current(old: dict, made_from: str) -> bool:
     return (old.get("made_from"), old.get("bag_version")) == (made_from, BAG_VERSION)
 
 
-def make_bag(root: Path, row: dict, public: dict, fix: dict, collection: dict, command: list[str], rules: dict) -> tuple[dict, list[str]]:
+def make_bag(root: Path, row: dict, public: dict, fix: dict, collection: dict, scale: list[dict],
+             readers: Readers, rules: dict) -> tuple[dict, list[str]]:
     """Build ROOT/standardised/<id>/ from ROOT/original/<id>/. Returns its row for the index, and problems.
 
     A bag that is already there is replaced only by one that is valid.
@@ -436,12 +486,12 @@ def make_bag(root: Path, row: dict, public: dict, fix: dict, collection: dict, c
     top, sid = root / "standardised", row["id"]
     top.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".building-", dir=top) as staging:
-        out, home, closed, doubtful = Path(staging) / sid, root / "original" / sid, [], []
+        out, home, remarks = Path(staging) / sid, root / "original" / sid, {}
         try:
             if row["source"] == "nmrxiv":
-                closed = unpack_published(home, out)
+                remarks = {"not_in_viewer": unpack_published(home, out)}
             else:
-                closed, doubtful = build_bag(row, home, out, command, rules, fix, collection)
+                remarks = build_bag(row, home, out, readers, rules, fix, collection, scale)
             problems = bag_problems(out)
         except Blocked as e:
             problems = [str(e)]
@@ -454,9 +504,9 @@ def make_bag(root: Path, row: dict, public: dict, fix: dict, collection: dict, c
         os.replace(out, top / sid)
     files = [p for p in (top / sid / "data").rglob("*") if p.is_file()]
     return {**{k: public.get(k, "") for k in PUBLIC_COLUMNS}, "id": sid, "sharing": row.get("sharing") or "",
-            "not_in_viewer": ";".join(closed), "doubtful_phase": ";".join(doubtful),
+            **{column: ";".join(names) for column, names in remarks.items()},
             "files": str(len(files)), "bytes": str(sum(p.stat().st_size for p in files)),
-            "made_from": fingerprint(row, fix, collection), "manifest_sha256": sha256(top / sid / "manifest-sha256.txt"),
+            "made_from": fingerprint(row, fix, collection, scale), "manifest_sha256": sha256(top / sid / "manifest-sha256.txt"),
             "bag_version": BAG_VERSION}, []
 
 
@@ -512,6 +562,8 @@ def report(row: dict, problems: list[str]) -> None:
         print(f"{row['id']}  FAILED  " + "; ".join(problems), flush=True)
     else:
         note = f"  (NMRium does not open {row['not_in_viewer']})" if row["not_in_viewer"] else ""
+        note += f"  (no picture of {row['no_picture']})" if row.get("no_picture") else ""
+        note += "  (peaks not picked)" if row.get("no_picking") else ""
         print(f"{row['id']}  built  {row['files']} files{note}", flush=True)
 
 
@@ -526,10 +578,11 @@ def samples(root: Path) -> list[dict]:
 def bag(a, rules) -> int:
     root = Path(a.root)
     everything = samples(root)
-    rows, command = pick(everything, a), reader_command()
+    rows = pick(everything, a)
     add_structures(everything, read_csv(root / COMPOUNDS), read_csv(root / COMPOUND_SAMPLES))
     fixes = load_corrections(root, {r["id"] for r in read_csv(root / "original" / "index.csv")}, rules)
     stated = json.loads(read_text(root / COLLECTIONS)) if (root / COLLECTIONS).is_file() else {}
+    listed = scales.by_sample(read_csv(root / scales.SCALES))
     public = {r["id"]: r for r in read_csv(root / "anonymised" / "index.csv")}
     index = root / "standardised" / "index.csv"
     done = {r["id"]: r for r in read_csv(index)}
@@ -547,12 +600,13 @@ def bag(a, rules) -> int:
         save()
 
     def one(row: dict) -> tuple[dict, list[str]] | None:
-        fix, collection, old = fixes.get(row["id"], {}), stated.get(row["source"], {}), done.get(row["id"], {})
-        if not a.force and is_current(old, fingerprint(row, fix, collection)) and (index.parent / row["id"]).is_dir():
+        sid, collection = row["id"], stated.get(row["source"], {})
+        fix, scale, old = fixes.get(sid, {}), listed.get(sid, []), done.get(sid, {})
+        if not a.force and is_current(old, fingerprint(row, fix, collection, scale)) and (index.parent / row["id"]).is_dir():
             return None
-        return make_bag(root, row, public.get(row["id"], {}), fix, collection, command, rules)
+        return make_bag(root, row, public.get(row["id"], {}), fix, collection, scale, readers, rules)
 
-    with ThreadPoolExecutor(max(1, a.jobs)) as pool:
+    with Readers(reader_command()) as readers, ThreadPoolExecutor(max(1, a.jobs)) as pool:
         for result in pool.map(one, rows):
             if result is None:
                 counts["current"] += 1

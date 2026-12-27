@@ -123,7 +123,7 @@ def pick_peaks(folder: Path, command: list[str]) -> dict:
         if info.get("dimension", 1) != 1 or nucleus not in NUCLEI or not info.get("isFt"):
             continue
         name = str((spectrum.get("display") or {}).get("name") or info.get("name") or "")
-        spectra.append({"nucleus": nucleus, "solvent": first(info.get("solvent")) or "", "experiment": info.get("experiment") or "",
+        spectra.append({"nucleus": nucleus, "solvent": str(first(info.get("solvent")) or ""), "experiment": info.get("experiment") or "",
                         "pulse_sequence": info.get("pulseSequence") or "", "frequency": first(info.get("originFrequency")),
                         "name": name, "peaks": shifts_of(spectrum)})
     return {"spectra": spectra, "problems": problems}

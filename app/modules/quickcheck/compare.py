@@ -47,6 +47,7 @@ class Measured(NamedTuple):
     frequency: float | None = None
     added: float | None = None  # ppm that the review adds to the shifts, already done; None if it does not know the spectrum
     evidence: str = ""
+    marked: tuple[float, ...] = ()  # peaks known to come from the solvent, water or the reference
 
 
 @dataclass
@@ -129,13 +130,15 @@ def merge_peaks(spectra: list[dict], nucleus: str) -> Measured:
     if not plain:
         return Measured([])
     main = max(plain, key=own)
-    peaks = list(main["peaks"])
+    peaks, marked = list(main["peaks"]), set(main.get("marked", ()))
     for other in spectra:
         same_state = ("added" in other) == ("added" in main)  # either both scales are corrected already, or neither
         if is_dept(other) and other is not main and same_state and solvent_ranges(other["solvent"])[0] == solvent_ranges(main["solvent"])[0]:
             peaks += [p for p in other["peaks"] if all(abs(p - q) > SAME_PEAK[nucleus] for q in peaks)]
+            marked.update(other.get("marked", ()))
     solvent = recognise_solvent(main["solvent"], peaks, main["frequency"]) if nucleus == "13C" else main["solvent"]
-    return Measured(sorted(peaks, reverse=True), solvent, main["frequency"], main.get("added"), main.get("evidence", ""))
+    return Measured(sorted(peaks, reverse=True), solvent, main["frequency"], main.get("added"), main.get("evidence", ""),
+                    tuple(sorted(marked)))
 
 
 def set_scale(peaks: list[float], solvent: str, frequency: float | None, correct: bool = True) -> tuple[list[float], list[float], float]:
@@ -174,6 +177,8 @@ def compare(signals: list[Signal], others: list[Signal], measured: Measured, nuc
     else:
         hidden = [p for p in peaks if any(a <= p <= b for a, b in ranges)]
         own = [p for p in peaks if p not in hidden]
+    hidden += [p for p in own if p in measured.marked]
+    own = [p for p in own if p not in measured.marked]
     match(signals, own, nucleus)
     for s in signals:
         if s.observed is None and any(distance(s, p, nucleus) <= 0.5 for p in hidden):
