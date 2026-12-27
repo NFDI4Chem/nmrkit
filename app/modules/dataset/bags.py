@@ -353,7 +353,8 @@ def build_bag(row: dict, home: Path, bag: Path, command: list[str], rules: dict,
             for f in files:
                 if is_tuning_curve(f.parent, rules) or f.name.endswith(".csv.tmp") or f.name == "Icon\r":  # a folder icon of macOS
                     continue
-                target = payload.joinpath(name, *[FILES.sub("-", part) for part in f.relative_to(base).parts])
+                # NMRium does not see names that start with a dot
+                target = payload.joinpath(name, *[FILES.sub("-", part).lstrip(".") or "-" for part in f.relative_to(base).parts])
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(f, target)
             experiments.append((name, origin, info))

@@ -69,6 +69,8 @@ function toDraw(spectrum: any) {
   return { ...drawn, data: { rr: data.rr } }
 }
 
+const PART_LENGTH = 20_000_000
+
 async function loadIntoNMRium(page: Page, version: unknown, spectra: any[]) {
   const nmrium = JSON.stringify(
     { version, data: { spectra } },
@@ -78,9 +80,22 @@ async function loadIntoNMRium(page: Page, version: unknown, spectra: any[]) {
         : value
   )
 
-  await page.evaluate(`
-    window.postMessage({ type: "nmr-wrapper:load", data: { data: ${nmrium}, type: "nmrium" } }, '*');
-  `)
+  // in parts and as text: the browser gives up on one message with a large 2D spectrum
+  for (let start = 0; start < nmrium.length; start += PART_LENGTH) {
+    await page.evaluate(part => {
+      const state = window as unknown as { parts?: string[] }
+      state.parts = [...(state.parts ?? []), part]
+    }, nmrium.slice(start, start + PART_LENGTH))
+  }
+  await page.evaluate(() => {
+    const state = window as unknown as { parts?: string[] }
+    const data = JSON.parse((state.parts ?? []).join(''))
+    delete state.parts
+    window.postMessage(
+      { type: 'nmr-wrapper:load', data: { data, type: 'nmrium' } },
+      '*'
+    )
+  })
   await page.locator('text=Loading').waitFor({ state: 'hidden' })
 }
 
