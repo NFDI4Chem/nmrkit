@@ -195,6 +195,9 @@ class Build(unittest.TestCase):
             result = predict.spectrum("OCC", table.StoredTable(db, "dataset"))
             self.assertTrue(result["predicted"])
             self.assertEqual([(s["shift"], s["multiplicity"], s["spheres"]) for s in result["signals"]["13C"]], [(57.8, "t", 6), (18.1, "q", 6)])
+            for signal in result["signals"]["13C"]:  # the code is the one that is in the table
+                self.assertEqual(db.execute("select shift from lookup where nucleus = '13C' and basis = 'dataset' and kind = ? and spheres = ? and code = ?",
+                                            (signal["code"], signal["spheres"], signal["hose"])).fetchall(), [(signal["shift"],)])
             self.assertEqual(json.loads((Path(root) / "summary.json").read_text())["compounds_with_shifts"], 1)
             db.close()
 

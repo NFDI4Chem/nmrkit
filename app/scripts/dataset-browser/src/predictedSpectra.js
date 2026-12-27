@@ -76,9 +76,9 @@ function spectrumOf(found, nucleus, proton) {
     return [spectrum];
 }
 
-/** What SpectrumViewer needs to show the predicted 1H and 13C spectra. */
-export function predictedState(found, proton) {
-    const spectra = ['1H', '13C'].flatMap((nucleus) => spectrumOf(found, nucleus, proton));
+/** What SpectrumViewer needs to show the predicted 1H and 13C spectra, with the one of `nucleus` in front. */
+export function predictedState(found, proton, nucleus = '1H') {
+    const spectra = ['1H', '13C'].flatMap((each) => spectrumOf(found, each, proton));
     if (!spectra.length) {
         return null;
     }
@@ -89,6 +89,6 @@ export function predictedState(found, proton) {
         core,
         aggregator: markRaw(new FileCollection()), // NMRium ignores a state without one
         owners: new Map(spectra.map(({ id }) => [id, { sample: PREDICTION, solvent: '' }])),
-        state: markRaw({ version: core.version, data: { spectra }, view: { spectra: { activeTab: spectra[0].info.nucleus } } }),
+        state: markRaw({ version: core.version, data: { spectra }, view: { spectra: { activeTab: (spectra.find((s) => s.info.nucleus === nucleus) ?? spectra[0]).info.nucleus } } }),
     });
 }

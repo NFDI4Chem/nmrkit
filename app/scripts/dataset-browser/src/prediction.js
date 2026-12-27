@@ -2,13 +2,19 @@
 
 export const PREDICTION = 'prediction'; // where a measured signal names its sample
 
-/** @param {object} found the server's answer to /predict */
+/**
+ * The rows of the table. A row has the atoms as they are numbered, and `lit`, those to light up in the
+ * drawing: for a hydrogen signal the hydrogens themselves.
+ *
+ * @param {object} found the server's answer to /predict
+ */
 export function predictedRows(found) {
     return ['13C', '1H'].flatMap((nucleus) =>
         found.signals[nucleus].map((signal, index) => {
-            const row = { ...signal, key: `${nucleus} ${index}`, nucleus };
+            const lit = nucleus === '1H' ? signal.atoms.flatMap((n) => found.hydrogens[n]) : signal.atoms;
+            const row = { ...signal, key: `${nucleus} ${index}`, nucleus, lit };
 
-            return { ...row, signals: [{ nucleus, atoms: signal.atoms, shift: signal.shift, sample: PREDICTION, origin: 'predicted', status: 'good' }] };
+            return { ...row, signals: [{ nucleus, atoms: lit, shift: signal.shift, sample: PREDICTION, origin: 'predicted', status: 'good' }] };
         }),
     );
 }

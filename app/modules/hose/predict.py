@@ -14,7 +14,7 @@ from pathlib import Path
 from rdkit import Chem
 
 from app.modules.dataset.common import UsageError
-from app.modules.hose.codes import MAX_ATOMS, make_codes
+from app.modules.hose.codes import KINDS, MAX_ATOMS, cut, make_codes
 from app.modules.hose.structures import number
 from app.modules.hose.table import NUCLEI, StoredTable
 
@@ -42,7 +42,8 @@ def spectrum(smiles: str, table: StoredTable) -> dict:
             if p := table.predict(nucleus, codes[atoms[0]]):
                 signals[nucleus].append({
                     "shift": p.shift, "low": p.low, "high": p.high, "q1": round(p.q1, 3), "q3": round(p.q3, 3),
-                    "atoms": atoms, "spheres": p.spheres, "code": p.kind, "compounds": p.compounds,
+                    "atoms": atoms, "spheres": p.spheres, "code": p.kind,
+                    "hose": cut(codes[atoms[0]][KINDS.index(p.kind)], p.spheres), "compounds": p.compounds,
                     "origins": p.origins, "rough": p.spheres <= ROUGH,
                     **({"multiplicity": MULTIPLICITY[min(hydrogens, 3)]} if nucleus == "13C" else {"hydrogens": hydrogens * len(atoms)})})
     return {"predicted": True, "method": "HOSE code lookup", "table": table.basis, "smiles": structure.smiles,
