@@ -114,6 +114,7 @@ def read_label(text: str) -> Label:
         return Label()
     if whole := ALONE.fullmatch(text):
         return Label(number_key(whole["number"]), whole["form"])
+    text = re.sub(r"^FIDs? for publication ?\d+- ?", "", text)  # a count, not a number of the compound
     bare = re.sub(r"\(\s*\)", " ", MEASUREMENT.sub(" ", text))
     bare = FILLER.sub("", re.sub(r"\s+", " ", bare).strip(" _-.,")).strip(" _-.,")
     if SEVERAL.search(DESCRIPTORS.sub("", bare)):
