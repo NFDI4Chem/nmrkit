@@ -28,6 +28,15 @@ describe('compounds', () => {
     );
     const found = (filter, shown = null) => filterGroups(groups, { ...none, ...filter }, shown).map((g) => [g.id, ...g.samples.map((s) => s.id)]);
 
+    it('finds the compounds that anybody voted down, and those without a vote', () => {
+        const votes = { C1: { ada: { vote: 'up' }, bob: { vote: 'down' } }, C2: { ada: { vote: 'up' } }, C3: {} };
+        const voted = (vote) => filterGroups(groups, { ...none, vote }, null, null, votes).map((g) => g.id);
+        expect(voted('down')).toEqual(['C1']);
+        expect(voted('up')).toEqual(['C2', 'C1']);
+        expect(voted('none')).toEqual(['C3']);
+        expect(voted('')).toHaveLength(4);
+    });
+
     it('lists each with its samples, and samples without a known compound last', () => {
         expect(found({})).toEqual([
             ['C2', 'N2345678A', 'N2345678B'],

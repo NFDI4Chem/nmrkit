@@ -188,6 +188,26 @@ class BrowserTest(unittest.TestCase):
         self.assertFalse((self.root / "metadata").exists())
         self.assertEqual(self.save(cas="89-78-1").status_code, 200)
 
+    def test_keeps_the_votes_of_each_person(self):
+        s3 = FakeS3({k: v.encode() for k, v in DATASET.items()})
+        served = TestClient(create_app(BucketStore(s3, "b"), "Ada", web=self.web, user_header="X-User"), base_url="http://localhost:8765")
+
+        def vote(person, choice, cid="C2345678A"):
+            return served.put(f"/api/compounds/{cid}/vote", json={"vote": choice}, headers={**HERE, "X-User": person})
+
+        self.assertEqual(vote("bob", "up").json()["vote"]["vote"], "up")
+        vote("eve/../x", "down")
+        vote("bob", "down")
+        found = served.get("/api/votes", headers={"X-User": "bob"}).json()
+        self.assertEqual(found["me"], "bob")
+        self.assertEqual({p: v["vote"] for p, v in found["votes"]["C2345678A"].items()}, {"bob": "down", "eve/../x": "down"})
+        self.assertEqual(sorted(k for k in s3.files if k.startswith("votes/")), ["votes/bob.json", "votes/eve%2F..%2Fx.json"])
+        self.assertIsNone(vote("bob", "").json()["vote"])
+        self.assertEqual(list(served.get("/api/votes").json()["votes"]["C2345678A"]), ["eve/../x"])
+        self.assertEqual(vote("", "up").status_code, 403)
+        self.assertEqual(vote("bob", "maybe").status_code, 422)
+        self.assertEqual(vote("bob", "up", "nonsense").status_code, 422)
+
     def test_refuses_other_web_sites(self):
         for headers in ({"origin": "http://evil.example"}, {"origin": "null"}, {}):
             self.assertEqual(self.save(headers=headers).status_code, 403, headers)

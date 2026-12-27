@@ -79,22 +79,25 @@ export function groupByCompound(links, samples) {
  * names are hidden; samples without a known compound come last.
  *
  * @param {Array<object>} groups from groupByCompound
- * @param {object} filter also `several`: '', 'samples' or 'collections'
+ * @param {object} filter also `several`: '', 'samples' or 'collections', and `vote`: '', 'up', 'down' or 'none'
  * @param {object|null} answers null while compound names are hidden
  * @param {Map<string, number>|null} found compounds that a structure search found, with their
  *   place in the result, which then is the order of the list
+ * @param {object} votes for each compound, who gave which
  */
-export function filterGroups(groups, filter, answers, found = null) {
+export function filterGroups(groups, filter, answers, found = null, votes = {}) {
     const matches = matcher(filter);
     const several = {
         samples: (group) => group.samples.length > 1,
         collections: (group) => new Set(group.samples.map((s) => s.collection)).size > 1,
     }[filter.several];
+    const voted = (group) =>
+        !filter.vote || (!group.unknown && (filter.vote === 'none' ? !Object.keys(votes[group.id] ?? {}).length : voters(votes, group.id, filter.vote).length > 0));
     const name = (group) => answers?.compounds[group.id]?.name || group.id;
     const label = (group) => (group.unknown ? answers?.samples[group.id] : answers?.compounds[group.id]);
 
     return groups
-        .filter((group) => (!found || found.has(group.id)) && (!several || several(group)))
+        .filter((group) => (!found || found.has(group.id)) && (!several || several(group)) && voted(group))
         .filter((group) => group.samples.some((s) => matches(s, { id: group.id }, label(group))))
         .sort(
             (a, b) =>
@@ -104,6 +107,12 @@ export function filterGroups(groups, filter, answers, found = null) {
                 name(a).localeCompare(name(b)),
         );
 }
+
+/** Who voted 'up' or 'down' for a compound. */
+export const voters = (votes, id, vote) =>
+    Object.entries(votes?.[id] ?? {})
+        .filter(([, given]) => given.vote === vote)
+        .map(([person]) => person);
 
 /** What to call a sample without a known compound. Its label can be a placeholder. */
 export function unknownName(group, answers) {

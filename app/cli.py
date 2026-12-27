@@ -9,6 +9,7 @@ Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
 """
 
 import argparse
+import getpass
 import importlib
 import os
 import sys
@@ -153,7 +154,11 @@ def add_dataset_commands(groups) -> None:
     where.add_argument("--root", help="folder laid out like the dataset bucket")
     where.add_argument("--bucket", help="S3 bucket; needs the AWS_ variables, as sync does")
     browse.add_argument("--port", type=int, default=8765)
-    browse.add_argument("--author", default="", help="name to store with the metadata you add")
+    browse.add_argument("--author", default=os.environ.get("DATASET_AUTHOR") or getpass.getuser(),
+                        help="name to store with your votes and metadata (or set DATASET_AUTHOR; else your account name)")
+    browse.add_argument("--user-header", default=os.environ.get("DATASET_USER_HEADER", ""), metavar="NAME",
+                        help="request header in which a server with a login passes on who it is, instead of --author; "
+                             "that server must replace what visitors send in it (or set DATASET_USER_HEADER)")
     browse.add_argument("--statistics-url", default=os.environ.get("DATASET_STATISTICS_URL", ""),
                         help="page with statistics of the dataset, to link at the top (or set DATASET_STATISTICS_URL)")
     browse.set_defaults(func=browse_samples, rules=RULES)

@@ -8,7 +8,12 @@
             </StructureMap>
             <div class="min-w-0 flex-1 space-y-2">
                 <header>
-                    <h2 class="text-xl font-bold [overflow-wrap:anywhere]" :class="{ 'font-mono': !compound?.name }">{{ title }}</h2>
+                    <div class="flex items-start gap-2">
+                        <h2 class="min-w-0 flex-1 text-xl font-bold [overflow-wrap:anywhere]" :class="{ 'font-mono': !compound?.name }">{{ title }}</h2>
+                        <VoteButtons v-if="!group.unknown" :id="group.id" :votes="votes" @voted="$emit('voted', $event)" />
+                        <button type="button" class="chip h-7 !py-0" aria-label="Previous compound" title="Previous compound in the list" :disabled="!around.previous" @click="$emit('select', around.previous)">‹</button>
+                        <button type="button" class="chip h-7 !py-0" aria-label="Next compound" title="Next compound in the list" :disabled="!around.next" @click="$emit('select', around.next)">›</button>
+                    </div>
                     <div class="flex flex-wrap items-center gap-x-1.5 text-sm text-gray-600">
                         <span>{{ facts }}</span>
                         <InfoTip v-if="compound?.inchikey" about="the compound"><p>InChIKey <span class="font-mono">{{ compound.inchikey }}</span></p></InfoTip>
@@ -113,6 +118,7 @@ import SolventBar from './SolventBar.vue';
 import SpectrumTable from './SpectrumTable.vue';
 import SpectrumViewer from './SpectrumViewer.vue';
 import Verdict from './Verdict.vue';
+import VoteButtons from './VoteButtons.vue';
 import { peakRows } from './assignments.js';
 import { arrowsOf, chosen as chosenOf, correlate, hasCorrelations, peaksOf } from './correlations.js';
 import { hasBoth } from './bag.js';
@@ -132,9 +138,13 @@ const props = defineProps({
     /** Every compound, to name the others in a mixture. */
     groups: { type: Array, default: () => [] },
     mayLeave: { type: Function, required: true },
+    /** From the server: { me, votes }. */
+    votes: { type: Object, required: true },
+    /** The compounds before and after this one in the list: { previous, next }. */
+    around: { type: Object, default: () => ({}) },
     showNames: { type: Boolean, default: true },
 });
-const emit = defineEmits(['dirty', 'saved']);
+const emit = defineEmits(['dirty', 'saved', 'select', 'voted']);
 
 // NMRium's objects have private fields, so Vue must not wrap them.
 const samples = shallowRef(null);

@@ -41,7 +41,9 @@
                 :answers="shownAnswers"
                 :selected="group?.id"
                 :loading="loading"
+                :votes="votes.votes"
                 @select="select"
+                @around="around = $event"
             />
             <main class="min-w-0 lg:overflow-y-auto">
                 <CompoundPage
@@ -53,6 +55,10 @@
                     :answers="shownAnswers"
                     :show-names="showNames"
                     :may-leave="mayLeave"
+                    :votes="votes"
+                    :around="around"
+                    @select="select"
+                    @voted="onVoted"
                     @dirty="dirty = $event"
                     @saved="markDescribed"
                 />
@@ -70,7 +76,7 @@ import AppLogo from '@viewer/components/AppLogo.vue';
 import CompoundList from './CompoundList.vue';
 import CompoundPage from './CompoundPage.vue';
 import PredictionPage from './PredictionPage.vue';
-import { loadAnswers, loadGroups, loadSamples, loadSettings } from './api.js';
+import { loadAnswers, loadGroups, loadSamples, loadSettings, loadVotes } from './api.js';
 import { groupByCompound } from './filters.js';
 
 const PREDICTION = 'prediction'; // its address, beside those of the compounds
@@ -79,6 +85,8 @@ const samples = ref([]);
 const links = shallowRef([]);
 const answers = shallowRef(null);
 const settings = ref({}); // which pages to link
+const votes = shallowRef({ me: '', votes: {} });
+const around = shallowRef({}); // the compounds before and after this one in the list
 const showNames = ref(localStorage.getItem('hide-names') !== 'yes');
 const selected = ref(null);
 const dirty = ref(false);
@@ -122,7 +130,7 @@ async function load() {
     loading.value = true;
     error.value = null;
     try {
-        [samples.value, links.value] = await Promise.all([loadSamples(), loadGroups()]);
+        [samples.value, links.value, votes.value] = await Promise.all([loadSamples(), loadGroups(), loadVotes()]);
         selected.value = idInAddress();
         void loadNames();
     } catch (e) {
@@ -167,6 +175,11 @@ async function loadNames() {
     } catch (e) {
         error.value = e.message;
     }
+}
+
+function onVoted({ id, me, vote }) {
+    const { [me]: _, ...others } = votes.value.votes[id] ?? {};
+    votes.value = { me, votes: { ...votes.value.votes, [id]: vote ? { ...others, [me]: vote } : others } };
 }
 
 function markDescribed(id) {
