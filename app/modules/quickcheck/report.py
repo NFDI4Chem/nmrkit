@@ -94,7 +94,7 @@ def nucleus_html(result: dict, nucleus: str) -> str:
         f"<td>{s['spheres']}</td><td class=\"{TONE[s['status']]}\">{s['status']}</td></tr>" for s in result["signals"])
     notes = []
     if result["moved"]:
-        notes.append(f"The solvent was {-result['moved']:+.2f} ppm away from where it belongs. The comparison corrects for this; the data is unchanged.")
+        notes.append(f"{result['moved']:+.2f} ppm added to the measured shifts ({result['moved_because']}). The data is unchanged.")
     if result["unexplained"]:
         notes.append(f"Peaks the structure does not explain: {numbers(result['unexplained'], nucleus)} ppm.")
     if result["impurities"]:
