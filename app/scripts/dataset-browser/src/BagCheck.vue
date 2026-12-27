@@ -1,17 +1,15 @@
 <template>
     <section class="space-y-2 text-sm">
         <div class="flex items-center justify-between gap-2">
-            <div>
-                <h4 class="font-bold">Bag check</h4>
-                <p class="text-xs text-gray-500">Compares every file with its checksum.</p>
-            </div>
+            <h4 class="font-bold">Bag check</h4>
             <button
                 type="button"
+                :title="`Compare every file with its checksum (${size})`"
                 class="shrink-0 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm hover:border-teal-600 disabled:opacity-50"
                 :disabled="running"
                 @click="validate"
             >
-                Check all files ({{ size }})
+                Check files
             </button>
         </div>
         <p v-if="error" role="alert" class="text-sm text-red-700">{{ error }}</p>
