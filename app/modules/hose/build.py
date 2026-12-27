@@ -1,7 +1,7 @@
 """Build the compound registry and the table from HOSE code to measured shifts, from a dataset bucket.
 
 Measured shifts come from three places, and every value keeps its origin:
-  author       assigned by the people who measured the sample (NMReData, exports from MestReNova)
+  author       assigned by the people who measured the sample (NMReData, exports from MestReNova, BMRB)
   automatic    picked peaks matched with atoms by this program; see automatic.py for what that is worth
   nmrshiftdb2  assigned spectra of the nmrshiftdb2 database; calculated ones are left out
 
@@ -33,7 +33,7 @@ from app.modules.dataset.compounds import COMPOUNDS, INDEX, LINKS
 from app.modules.dataset.storage import connect
 from app.modules.dataset.tables import read_table, table_bytes
 from app.modules.hose import diversity, evaluate, registry, report, sources, table
-from app.modules.hose.automatic import match_sample
+from app.modules.hose.automatic import SPHERES_NEEDED, match_sample
 from app.modules.hose.codes import MAX_ATOMS, make_codes
 from app.modules.hose.scales import Scales
 from app.modules.hose.structures import Numbered, number, of_compound, overlay
@@ -44,6 +44,8 @@ OUT = "hose/"
 DATABASE = "corpus.sqlt"
 CODES_VERSION = "1"  # raise it when codes.py gives other codes
 AUTHOR, AUTOMATIC, REFERENCE = "author", "automatic", "nmrshiftdb2"
+IMPOSSIBLE = {"13C": 20.0, "1H": 2.0}  # ppm from the shift of the same surroundings (4 spheres or more) in other compounds
+MIXED_UP = 0.1  # share of such shifts above which an author's assignment is not used
 COMPOUND_COLUMNS = ["compound_id", "molregno", "name", "formula", "inchikey", "stereo", "smiles", "sources", "samples", "carbons",
                     "author_13C", "author_1H", "automatic_13C", "automatic_1H", "scaffold", "group", "group_size",
                     "nearest_compound", "nearest_similarity", "environments", "own_environments", "review"]
@@ -115,6 +117,25 @@ def assigned_by_people(s3, bucket: str, index: list[dict], members: dict[str, li
         else:
             unmatched.append({"sample_id": sid, "file": name})
     return shifts, unmatched
+
+
+def without_contradictions(shifts: list[dict], structures: dict[str, Numbered], codes: dict[str, dict], reference: table.Table) -> list[dict]:
+    """Leave out files whose assignment must be mixed up: several shifts are far from what the same surroundings have elsewhere."""
+    files = defaultdict(list)
+    for s in shifts:
+        files[s["sample_id"], s["file"]].append(s)
+    kept, dropped = [], []
+    for (sid, _), signals in files.items():
+        known = [abs(p.shift - s["shift"]) > IMPOSSIBLE[s["nucleus"]] for s in signals
+                 if (p := reference.predict(s["nucleus"], codes[s["compound_id"]][s["atom"]], without=structures[s["compound_id"]].skeleton))
+                 and p.spheres >= SPHERES_NEEDED]
+        if sum(known) > MIXED_UP * len(known):
+            dropped.append(sid)
+        else:
+            kept += signals
+    if dropped:
+        print(f"left out the assignments of {len(dropped)} samples that contradict nmrshiftdb2", flush=True)
+    return kept
 
 
 def matched(s3, bucket: str, members: dict[str, list[str]], structures: dict[str, Numbered], codes: dict[str, dict],
@@ -222,18 +243,20 @@ def build(a, rules, s3=None) -> int:
     by_author, unmatched = assigned_by_people(s3, a.bucket, index, members, structures, root)
     scales = Scales.read(s3, a.bucket)
     by_author = [s for s in by_author if s["compound_id"] in codes and s["sample_id"] not in scales.disputed]
+    reference = [(REFERENCE, e["skeleton"], by_smiles[e["smiles"]][atom], nucleus, ppm) for e in entries for atom, nucleus, ppm, _ in e["shifts"]]
+    from_reference = table.of(reference)
+    by_author = without_contradictions(by_author, structures, codes, from_reference)
     print(f"authors assigned {len(by_author)} signals in {len({s['sample_id'] for s in by_author})} samples", flush=True)
 
     # the parts of the lookup table: (origin, skeleton, codes of the atom, nucleus, shift)
     def of_dataset(shifts: list[dict]) -> list[tuple]:
         return [(s["origin"], structures[s["compound_id"]].skeleton, codes[s["compound_id"]][s["atom"]], s["nucleus"], s["shift"]) for s in shifts]
 
-    reference = [(REFERENCE, e["skeleton"], by_smiles[e["smiles"]][atom], nucleus, ppm) for e in entries for atom, nucleus, ppm, _ in e["shifts"]]
     people = reference + of_dataset(by_author)
     by_match = matched(s3, a.bucket, members, structures, codes, table.of(people), scales)
     shifts = by_author + by_match
     own = of_dataset(shifts)
-    tables = {"nmrshiftdb2": table.of(reference), "dataset": table.of(own), "all": table.of(people + of_dataset(by_match))}
+    tables = {"nmrshiftdb2": from_reference, "dataset": table.of(own), "all": table.of(people + of_dataset(by_match))}
 
     db.executescript(SCHEMA)
     for cid, found in codes.items():

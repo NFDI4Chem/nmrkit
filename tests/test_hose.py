@@ -17,7 +17,7 @@ from rdkit.Chem import AllChem
 
 from app.modules.dataset import compounds, registry as dataset_registry
 from app.modules.dataset.tables import read_table, table_bytes
-from app.modules.hose import assignments, build, codes, cumulative, diversity, predict, scales, table
+from app.modules.hose import assignments, bmrb, build, codes, cumulative, diversity, predict, scales, table
 from app.modules.quickcheck.review import Review
 from app.modules.hose.automatic import match_sample
 from app.modules.hose.structures import number, overlay
@@ -207,6 +207,118 @@ class Build(unittest.TestCase):
             self.assertEqual([(s["shift"], s["multiplicity"], s["spheres"]) for s in result["signals"]["13C"]], [(57.8, "t", 6), (18.1, "q", 6)])
             self.assertEqual(json.loads((Path(root) / "summary.json").read_text())["compounds_with_shifts"], 1)
             db.close()
+
+
+class Bmrb(unittest.TestCase):
+    """An entry for ethanol, whose table lists the atoms in another order than the molfile, as BMRB's do."""
+
+    def entry(self, standard="DSS", bonds="1 C1 C2\n 2 C2 O3"):
+        return block(ETHANOL) + f"""
+save_chem_comp_1
+   loop_
+      _Chem_comp_atom.Atom_ID
+      _Chem_comp_atom.Type_symbol
+
+     O3 O
+     C2 C
+     C1 C
+
+   stop_
+
+   loop_
+      _Chem_comp_bond.ID
+      _Chem_comp_bond.Atom_ID_1
+      _Chem_comp_bond.Atom_ID_2
+
+     {bonds}
+
+   stop_
+
+save_
+
+save_sample_1
+   loop_
+      _Sample_component.ID
+      _Sample_component.Mol_common_name
+      _Sample_component.Type
+      _Sample_component.Sample_ID
+
+     1 'ethyl alcohol' Solute 1
+     2 D2O Solvent 1
+
+   stop_
+
+save_
+
+save_reference
+   _Chem_shift_reference.ID   1
+   loop_
+      _Chem_shift_ref.Atom_type
+      _Chem_shift_ref.Mol_common_name
+      _Chem_shift_ref.Atom_group
+
+     H {standard} 'methyl protons'
+     C {standard} 'methyl protons'
+
+   stop_
+
+save_
+
+save_shifts
+   _Assigned_chem_shift_list.Chem_shift_reference_ID   1
+   loop_
+      _Chem_shift_experiment.Experiment_ID
+      _Chem_shift_experiment.Sample_ID
+
+     1 1
+
+   stop_
+
+   loop_
+      _Atom_chem_shift.ID
+      _Atom_chem_shift.Atom_ID
+      _Atom_chem_shift.Atom_type
+      _Atom_chem_shift.Atom_isotope_number
+      _Atom_chem_shift.Val
+      _Atom_chem_shift.Ambiguity_code
+
+     1 C1 C 13 19.66 1
+     2 C2 C 13 60.66 4
+
+   stop_
+
+   loop_
+      _Ambiguous_atom_chem_shift.Ambiguous_shift_set_ID
+      _Ambiguous_atom_chem_shift.Atom_chem_shift_ID
+
+     1 1
+     1 2
+
+   stop_
+
+save_
+"""
+
+    def test_atoms_scale_and_ambiguity(self):
+        (found,) = bmrb.read_entry(self.entry())
+        self.assertEqual((found.shifts, found.solvent), ([(0, "13C", 17.0)], "D2O"))  # 60.66 could belong to another atom
+        (found,) = bmrb.read_entry(self.entry("TMS").replace("13 60.66", "13 19.90"))
+        self.assertEqual(found.shifts, [(0, "13C", 19.66), (1, "13C", 19.9)])  # as close as this, it does not matter
+        self.assertEqual(bmrb.read_entry(self.entry("dioxane")), [])  # nobody knows the scale
+
+    def test_a_molfile_with_other_bonds_is_not_used(self):
+        self.assertEqual(bmrb.read_entry(self.entry(bonds="1 C1 O3\n 2 C2 O3")), [])
+
+    def test_mixed_up_assignments_are_left_out(self):
+        structure = number(Chem.MolFromSmiles(ETHANOL))[0]
+        (_, found), = fake_codes([("x", structure.smiles)], 1)
+        carbons = sorted(found)
+        reference = table.of([("nmrshiftdb2", "OTHER", found[a], "13C", ppm) for a, ppm in zip(carbons, (18.0, 58.0))])
+
+        def signals(sample, shifts):
+            return [{"sample_id": sample, "compound_id": "x", "file": "f", "nucleus": "13C", "atom": a, "shift": ppm} for a, ppm in zip(carbons, shifts)]
+        good, swapped = signals("good", (17.0, 57.0)), signals("swapped", (58.0, 18.0))
+        self.assertEqual(build.without_contradictions(good + swapped, {"x": structure}, {"x": found}, reference), good)
 
 
 class Scale(unittest.TestCase):
