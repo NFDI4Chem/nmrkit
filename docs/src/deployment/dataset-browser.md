@@ -18,6 +18,9 @@ Use a storage key that reaches the dataset's bucket only. The browser reads `sta
 
 After changing `users`, run `docker compose restart login`.
 
+The first prediction is slow: it downloads the table of shifts from the bucket and two programs from SourceForge and
+GitHub. They are kept in the `cache` volume.
+
 ## Address and certificate
 
 The login speaks plain HTTP on port 8770, so put a web server with a certificate in front of it,

@@ -13,6 +13,7 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?}
       AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
+      DATASET_STATISTICS_URL: ${STATISTICS_URL:-}
       # Docker may set a proxy of its own in every container, in both spellings, so both are set here.
       HTTPS_PROXY: ${STORAGE_PROXY:-}
       https_proxy: ${STORAGE_PROXY:-}
@@ -30,6 +31,8 @@ services:
     mem_limit: ${MEMORY:-4g}
     read_only: true
     tmpfs: [/tmp]
+    volumes:
+      - cache:/cache  # the prediction table (641 MB) and programs, downloaded at the first prediction
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
@@ -47,3 +50,6 @@ services:
       browser:
         condition: service_healthy
     restart: unless-stopped
+
+volumes:
+  cache:
