@@ -7,10 +7,10 @@
                 <path :d="arrow.path" :stroke-width="arrow.width" :stroke-dasharray="arrow.dashed ? '3 2' : undefined" stroke-linecap="round" />
                 <polygon v-if="arrow.head" :points="arrow.head" :fill="arrow.color" stroke="none" />
             </g>
-            <g v-for="atom in atoms" :key="atom.n" :opacity="lit && !lit.has(atom.n) ? 0.45 : 1">
+            <g v-for="atom in atoms" :key="atom.n" :opacity="(lit && !lit.has(atom.n)) || (assignable && !assignable.has(atom.n)) ? 0.45 : 1">
                 <circle v-if="atom.miss" :cx="atom.x" :cy="atom.y" r="7" :fill="atom.miss.color" />
                 <circle v-if="lit?.has(atom.n)" :cx="atom.x" :cy="atom.y" r="8.5" :fill="atom.color ?? '#6b7280'" fill-opacity="0.3" :stroke="atom.color ?? '#6b7280'" stroke-width="1.5" />
-                <text v-if="signals.length" :x="place(atom).x" :y="place(atom).y" :font-size="drawing.fontSize" :fill="atom.color ?? '#9ca3af'" :font-weight="lit?.has(atom.n) ? 700 : 400" text-anchor="middle" dominant-baseline="central">{{ atom.n + 1 }}</text>
+                <text v-if="signals.length || assignable" :x="place(atom).x" :y="place(atom).y" :font-size="drawing.fontSize" :fill="atom.color ?? '#9ca3af'" :font-weight="lit?.has(atom.n) ? 700 : 400" text-anchor="middle" dominant-baseline="central">{{ atom.n + 1 }}</text>
             </g>
         </svg>
     </div>
@@ -33,6 +33,8 @@ const props = defineProps({
     focus: { type: Object, default: null },
     /** From arrowsOf. */
     arrows: { type: Array, default: () => [] },
+    /** While a person assigns a peak: the atoms it can belong to. */
+    assignable: { type: Set, default: null },
     width: { type: Number, required: true },
     height: { type: Number, required: true },
 });
@@ -48,7 +50,7 @@ const atoms = computed(() => {
 
         return {
             ...atom,
-            color: COLORS[['author', 'quick check', 'predicted'].find((origin) => origins.has(origin))],
+            color: COLORS[['user', 'author', 'quick check', 'predicted'].find((origin) => origins.has(origin))],
             miss: missOf(carbon.find((row) => row.atoms.includes(atom.n))?.off ?? null),
         };
     });
@@ -71,7 +73,7 @@ const place = ({ n, x, y, labelX, labelY }) => {
 
 function at(event) {
     const id = /:Atom:(\d+)$/.exec(event.target.id)?.[1];
-    if (id === undefined || !props.signals.length) {
+    if (id === undefined || (!props.signals.length && !props.assignable)) {
         return null;
     }
     const n = Number(id);
@@ -80,5 +82,5 @@ function at(event) {
     return { key: `atom ${n}`, atoms: [...new Set([n, ...signals.flatMap((s) => s.atoms)])], signals };
 }
 const over = (event) => emit('point', at(event));
-const click = (event) => emit('keep', at(event));
+const click = (event) => emit('keep', at(event), event.shiftKey);
 </script>

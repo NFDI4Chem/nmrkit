@@ -111,7 +111,7 @@ export function filterGroups(groups, filter, answers, found = null, review = { v
 /** What is known about a compound besides its spectra, as choices of the side bar: [value, label]. */
 export const REVIEW = {
     check: { any: 'Any quick check', choices: [['does not fit', 'Does not fit'], ['look at it', 'Look at it'], ['cannot tell', 'Cannot tell'], ['fits', 'Fits']] },
-    assigned: { any: 'Any assignment', choices: [['none', 'Not assigned'], ['automatic', 'Automatic only'], ['authors', 'By authors']] },
+    assigned: { any: 'Any assignment', choices: [['none', 'Not assigned'], ['automatic', 'Automatic only'], ['authors', 'By authors'], ['users', 'By users']] },
     vote: { any: 'Any vote', choices: [['down', 'Thumbs down'], ['up', 'Thumbs up'], ['none', 'No vote']] },
 };
 
@@ -123,6 +123,10 @@ export const REVIEW = {
 export function isReviewed({ votes, status }, id, name, value) {
     if (name === 'vote') {
         return value === 'none' ? !Object.keys(votes[id] ?? {}).length : voters(votes, id, value).length > 0;
+    }
+
+    if (name === 'assigned' && status[id]?.users) {
+        return value === 'users'; // the best there is counts
     }
 
     return (status[id]?.[name] || (name === 'assigned' ? 'none' : 'cannot tell')) === value;

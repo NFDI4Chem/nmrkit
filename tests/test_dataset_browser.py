@@ -103,7 +103,7 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(self.client.get("/api/samples/index.csv/files").status_code, 422)
 
     def test_gives_the_peaks_of_the_atoms(self):
-        self.assertEqual(self.client.get("/api/compounds/C2345678A/assignments").json(), {"molfile": "", "signals": [], "check": None})
+        self.assertEqual(self.client.get("/api/compounds/C2345678A/assignments").json(), {"molfile": "", "signals": [], "check": None, "groups": [], "users": []})
         self.assertEqual(self.client.get("/api/compounds/index/assignments").status_code, 422)
         mol = Chem.MolFromSmiles("COc1ccccc1")
         rdDepictor.Compute2DCoords(mol)
@@ -196,9 +196,59 @@ class BrowserTest(unittest.TestCase):
         files["hose/shifts.csv.gz"] = gzip.compress(b"compound_id,origin\nC2345678C,author\nC2345678A,automatic\n")
         client = self.serve(BucketStore(FakeS3(files), "b"))
         self.assertEqual(client.get("/api/status").json(), {
-            "C2345678A": {"check": "fits", "assigned": "automatic"},
-            "C2345678B": {"check": "does not fit", "assigned": "none"},
-            "C2345678C": {"check": "fits", "assigned": "authors"}})
+            "C2345678A": {"check": "fits", "assigned": "automatic", "users": False},
+            "C2345678B": {"check": "does not fit", "assigned": "none", "users": False},
+            "C2345678C": {"check": "fits", "assigned": "authors", "users": False}})
+
+    def test_saves_what_people_assign(self):
+        def drawn(smiles):
+            mol = Chem.MolFromSmiles(smiles)
+            rdDepictor.Compute2DCoords(mol)
+            return Chem.MolToMolBlock(mol)
+
+        molfile, key = drawn("CCO"), "assignments/C2345678A/" + SID + "/Ada.json"
+        files = {k: v.encode() for k, v in DATASET.items()}
+        report = {"molfile": molfile, "smiles": "CCO", "inchikey": Chem.MolToInchiKey(Chem.MolFromSmiles("CCO")), "verdict": "fits", "samples": []}
+        files["quickcheck/reports/C2345678A.json"] = json.dumps(report).encode()
+        client = self.serve(BucketStore(FakeS3(files), "b"))
+
+        def put(assignments, updated="", sid=SID, cid="C2345678A", mol=molfile):
+            return client.put(f"/api/compounds/{cid}/samples/{sid}/assignments", headers=HERE,
+                              json={"updated": updated, "molfile": mol, "assignments": assignments})
+
+        def one(shift, atoms, **more):
+            return {"spectrum": f"{SID}/1", "nucleus": "13C", "shift": shift, "atoms": atoms, **more}
+
+        first = put([one(18.1, [0], confirms="automatic")]).json()
+        saved = json.loads(files[key])
+        self.assertEqual((saved["person"], saved["assignments"][0]["atoms"], saved["smiles"]), ("Ada", [1], "CCO"))
+        self.assertEqual(client.get("/api/status").json()["C2345678A"], {"check": "", "assigned": "none", "users": True})
+
+        # Another window, another structure, impossible atoms
+        self.assertEqual(put([]).status_code, 409)
+        self.assertEqual(put([], first["updated"], mol=drawn("CCN")).status_code, 409)
+        self.assertEqual(put([one(18.1, [2])], first["updated"]).status_code, 422)
+        self.assertEqual(put([one(18.1, [7])], first["updated"]).status_code, 422)
+        self.assertEqual(put([], first["updated"], sid=OTHER).status_code, 404)
+
+        second = put([one(18.1, [0], confirms="automatic"), one(58.0, [1])], first["updated"]).json()
+        again = json.loads(files[key])["assignments"]
+        self.assertEqual(again[0]["at"], saved["assignments"][0]["at"])  # untouched, so it keeps its time
+
+        # A rebuilt report counts the atoms the other way round
+        files["quickcheck/reports/C2345678A.json"] = json.dumps({**report, "molfile": drawn("OCC")}).encode()
+        users = client.get("/api/compounds/C2345678A/assignments").json()["users"]
+        self.assertEqual([a["atoms"] for a in users[0]["assignments"]], [[2], [1]])
+        # and another structure must not take them over
+        files["quickcheck/reports/C2345678A.json"] = json.dumps({**report, "molfile": drawn("CCN")}).encode()
+        users = client.get("/api/compounds/C2345678A/assignments").json()["users"]
+        self.assertEqual((users[0]["assignments"], users[0]["lost"]), ([], 2))
+
+        files["quickcheck/reports/C2345678A.json"] = json.dumps(report).encode()
+        self.assertEqual(put([], second["updated"]).json()["updated"], "")
+        self.assertEqual(files[key], b"{}")
+        self.assertEqual(client.get("/api/status").json(), {})
+        self.assertEqual(client.get("/api/compounds/C2345678A/assignments").json()["users"], [])
 
     def test_keeps_the_votes_of_each_person(self):
         s3 = FakeS3({k: v.encode() for k, v in DATASET.items()})

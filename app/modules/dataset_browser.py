@@ -2,7 +2,8 @@
 
 The server keeps the storage keys and hands the browser only what the app needs. It reads
 standardised/, metadata/, the tables in original/ and the peak assignments in quickcheck/ and
-hose/, and writes nothing but metadata/<id>.json and votes/<person>.json.
+hose/, and writes nothing but metadata/<id>.json, votes/<person>.json and
+assignments/<compound id>/<sample id>/<person>.json.
 It has no login, so it only listens on this computer. A server in front of it that has one can
 pass on who is logged in, in the header named by --user-header.
 """
@@ -45,6 +46,7 @@ CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob
        "frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 # A stored page must not be able to use this server.
 REPORT_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+EMPTY = b"{}"
 DIVERSITY = "hose/report.html"  # written by hose build
 PREDICTION = "hose/summary.json"  # stands beside the large table of shifts
 
@@ -118,6 +120,10 @@ def votes_key(person: str) -> str:
     return f"votes/{quote(person, safe='')}.json"
 
 
+def users_key(cid: str, sid: str, person: str) -> str:
+    return f"assignments/{cid}/{sid}/{quote(person, safe='')}.json"
+
+
 def read_table(store, key: str) -> list[dict]:
     data = read(store, key)
     return list(csv.DictReader(io.StringIO(data.decode("utf-8-sig"), newline=""))) if data else []
@@ -188,6 +194,22 @@ class Structure(BaseModel, extra="forbid"):
 
 class Vote(BaseModel, extra="forbid"):
     vote: Literal["up", "down", ""]  # empty takes it back
+
+
+class Assignment(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """One peak of a 1D spectrum. Without atoms it says that an automatic assignment is wrong."""
+
+    spectrum: Annotated[str, Field(min_length=1, max_length=1000)]  # the experiment's path below data/ in the bag
+    nucleus: Literal["1H", "13C"]
+    shift: Annotated[float, Field(ge=-1000, le=1000)]  # as the spectrum shows it
+    atoms: Annotated[list[int], Field(max_length=500)]  # from 0 in the molfile that the app was given
+    confirms: Literal["", "automatic"] = ""
+
+
+class Assignments(BaseModel, extra="forbid"):
+    updated: str  # the version the person started from; empty when there was none
+    molfile: Annotated[str, Field(max_length=500_000)]  # the structure whose atoms they count
+    assignments: Annotated[list[Assignment], Field(max_length=1000)]
 
 
 def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", user_header: str = "") -> FastAPI:
@@ -303,9 +325,11 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
     @app.get("/api/status")
     def status():
-        """For each compound the verdict of the quick check, and who assigned its peaks."""
+        """For each compound the verdict of the quick check, who assigned its peaks before, and whether users of the browser did."""
         checked = {row["compound_id"]: row for row in read_table(store, "quickcheck/index.csv")}
         authors = author_shifts()
+        # A file whose assignments were all taken back holds only {}.
+        users = {PurePosixPath(k).parts[1] for k, size in store.list("assignments/").items() if size > len(EMPTY)}
 
         def assigned(cid: str) -> str:
             if cid in authors:
@@ -313,12 +337,47 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             row = checked.get(cid, {})
             return "automatic" if any(int(row.get(f"{n}_found") or 0) for n in compound_assignments.NUCLEI) else "none"
 
-        return {cid: {"check": checked.get(cid, {}).get("verdict") or "", "assigned": assigned(cid)} for cid in {*checked, *authors}}
+        return {cid: {"check": checked.get(cid, {}).get("verdict") or "", "assigned": assigned(cid), "users": cid in users} for cid in {*checked, *authors, *users}}
 
     @app.get("/api/compounds/{cid}/assignments")
     def assignments(cid: CompoundId):
         """The structure and the peaks of its atoms. Like the answers, not asked for while names are hidden."""
-        return compound_assignments.of_compound(read(store, f"quickcheck/reports/{cid}.json"), author_shifts().get(cid, []))
+        given = [json.loads(read(store, key) or EMPTY) for key, size in store.list(f"assignments/{cid}/").items() if size > len(EMPTY)]
+        return compound_assignments.of_compound(read(store, f"quickcheck/reports/{cid}.json"), author_shifts().get(cid, []), given)
+
+    @app.put("/api/compounds/{cid}/samples/{sid}/assignments")
+    def assign(cid: CompoundId, sid: SampleId, edit: Assignments, request: Request):
+        """All that one person assigned in one sample. Files of their own keep people apart."""
+        name = person(request)
+        if not name:
+            raise HTTPException(403, "The server does not know who you are, so it cannot save your assignments")
+        report = json.loads(read(store, f"quickcheck/reports/{cid}.json") or "{}")
+        if not report.get("molfile") or report["molfile"] != edit.molfile:
+            raise HTTPException(409, "The structure has changed in the meantime. Reload the page.")
+        if not any(row["compound_id"] == cid and row["sample_id"] == sid for row in read_table(store, "original/compound-samples.csv")):
+            raise HTTPException(404, "This sample does not hold this compound")
+        key = users_key(cid, sid, name)
+        with writing:
+            old = json.loads(read(store, key) or EMPTY)
+            if old.get("updated", "") != edit.updated:
+                raise HTTPException(409, "Your assignments were changed in another window. Reload the page.")
+            before = [{k: v for k, v in a.items() if k != "at"} for a in old.get("assignments", [])] if old.get("molfile") == edit.molfile else []
+            now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds")
+            rows = []
+            for given in edit.assignments:
+                row = {**given.model_dump(), "atoms": sorted({n + 1 for n in given.atoms})}
+                if problem := compound_assignments.problem_with(edit.molfile, given.nucleus, row["atoms"]):
+                    raise HTTPException(422, problem)
+                rows.append({**row, "at": old["assignments"][before.index(row)]["at"] if row in before else now})
+            new = {"format": 1, "compound_id": cid, "sample_id": sid, "person": name, "updated": now, "inchikey": report.get("inchikey", ""),
+                   "smiles": report.get("smiles", ""), "atom_numbers": "from 1, in the order of the molfile", "molfile": edit.molfile,
+                   "assignments": rows} if rows else {}
+            if old.get("assignments") and compound_assignments.to_current(old, edit.molfile) is None:
+                new = {**new, "earlier": [*old.pop("earlier", []), old]}  # for another structure: not shown, but kept
+            elif new and old.get("earlier"):
+                new["earlier"] = old["earlier"]
+            store.write(key, json.dumps(new, indent=1, ensure_ascii=False).encode() if new else EMPTY)
+        return {"person": name, "updated": new.get("updated", "")}
 
     @app.get("/api/compounds/{cid}/quickcheck.html")
     def report(cid: CompoundId):

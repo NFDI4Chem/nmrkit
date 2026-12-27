@@ -8,7 +8,7 @@
                 </g>
                 <g v-for="mark in marks" :key="mark.key" :stroke="COLORS[mark.origin]" data-mark>
                     <line v-bind="mark.line" stroke-width="9" stroke-opacity="0.18" />
-                    <line v-bind="mark.line" stroke-width="1.5" stroke-opacity="0.7" :stroke-dasharray="mark.origin === 'author' ? undefined : '5 3'" />
+                    <line v-bind="mark.line" stroke-width="1.5" stroke-opacity="0.7" :stroke-dasharray="['author', 'user'].includes(mark.origin) ? undefined : '5 3'" />
                 </g>
             </svg>
             <p v-if="hint && !signals.length" class="absolute left-10 top-10 max-w-sm rounded bg-white/95 px-2 py-1 text-xs text-green-900 shadow">{{ hint }}</p>
@@ -25,7 +25,7 @@
 <script setup>
 /** Marks peaks on top of NMRium, which has no way to do this from outside. */
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { describe, scaleOf } from './assignments.js';
+import { axesOf, describe } from './assignments.js';
 import { COLORS, LABELS, SOLVENT } from './origins.js';
 
 const props = defineProps({
@@ -50,34 +50,12 @@ const shown = computed(() => props.signals.filter((s) => props.view.nuclei.inclu
 const lines = computed(() => describe(shown.value));
 let frame = 0;
 
-/** The axes of the spectrum: where its ticks lie, relative to the host. */
-function axes() {
-    const origin = props.host.getBoundingClientRect();
-    const found = new Map();
-    for (const label of props.host.querySelectorAll('[data-testid=axis-primary-tick-label]')) {
-        const axis = label.closest('.axis');
-        const { e, f } = label.getScreenCTM();
-        found.set(axis, [...(found.get(axis) ?? []), { ppm: Number(label.textContent.replace('\u2212', '-')), x: e - origin.x, y: f - origin.y }]);
-    }
-
-    return [...found].map(([axis, ticks]) => {
-        const chart = axis.ownerSVGElement.getBoundingClientRect();
-        const across = Math.abs(ticks[0].x - ticks.at(-1).x) > Math.abs(ticks[0].y - ticks.at(-1).y);
-
-        return {
-            across,
-            scale: scaleOf(ticks.map((t) => [t.ppm, across ? t.x : t.y])),
-            box: { left: chart.left - origin.x, top: chart.top - origin.y, right: chart.right - origin.x, bottom: chart.bottom - origin.y },
-        };
-    });
-}
-
 const LEAST = 6; // pixels, so that a narrow band can be seen
 
 function place() {
     const next = new Map();
     const nextAreas = [];
-    for (const { across, scale, box } of axes()) {
+    for (const { across, scale, box } of axesOf(props.host)) {
         const nucleus = props.view.nuclei[across ? 0 : 1];
         const [start, end] = across ? [box.left, box.right] : [box.top, box.bottom];
         for (const band of scale ? props.bands.filter((b) => b.nucleus === nucleus) : []) {

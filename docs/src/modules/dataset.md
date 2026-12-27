@@ -270,6 +270,11 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   Blue dashed lines come from the quick check, from `quickcheck/reports/`: a program matched them with
   predicted shifts, and nobody checked them. Yellow to red discs show 13C shifts that are 3, 6 or 10 ppm
   off the prediction.
+- **Assign** lets you say which atoms a peak of a ¹H or ¹³C spectrum belongs to. Choose the peak in the table
+  or click it in the spectrum, then click its atoms in the structure. Equivalent atoms go together; hold
+  Shift for a single one. ✓ confirms an automatic assignment, ✕ says it is wrong or removes your own. Every
+  change is saved at once. These assignments are shown as **Users**, in orange, and replace automatic ones
+  in the tables, the structure and the correlations. The authors' stay beside them.
 - **Correlations** shows which atoms the COSY, HSQC and HMBC peaks connect: as arrows on the structure,
   and as a list or a matrix of carbons against hydrogens. The peaks are the 2D peaks stored in the bag,
   picked by a program. Each is matched with the shifts assigned in the same sample, within 0.05 ppm for ¹H
@@ -297,10 +302,15 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   remembers the choice.
 - Metadata is saved in `metadata/<id>.json`, next to `original/` and `standardised/`, because
   it can name the compound. Training jobs must not read it. Bags are never changed.
+- Assignments are saved in `assignments/<compound id>/<sample id>/<person>.json`, never in the bag. The file
+  holds the structure as a molfile, and counts its atoms from 1, so it can still be read when the compound is
+  drawn anew. Each entry has the spectrum (its path below `data/` in the bag), the nucleus, the shift as the
+  spectrum shows it, the atoms and the time. `confirms: automatic` marks one that was only confirmed, and an
+  entry without atoms says that the automatic one is wrong. A file with only `{}` is empty.
 - **Thumbs up or down** on a compound is your vote. A second click takes it back. The thumbs-down button
   above the list shows only the compounds that anybody voted down, and ‹ and › step through them.
   **Filters** also finds thumbs up, compounds without a vote, each verdict of the quick check, and
-  compounds whose peaks nobody assigned or only the program did. All filters can be combined. Votes are saved in `votes/<person>.json`,
+  compounds whose peaks nobody assigned or only the program did, or users did. All filters can be combined. Votes are saved in `votes/<person>.json`,
   one file for each person, with the time. The person is `--author`, or your account name on this computer.
   A server with a login can pass on who it is in a header, named with `--user-header`.
 - Each save keeps the earlier versions in `history`. If someone else saved the sample since

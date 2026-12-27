@@ -37,3 +37,7 @@
 .tab-on {
     @apply border-gray-200 border-b-white bg-white text-gray-900;
 }
+
+.act {
+    @apply inline-flex h-6 w-6 items-center justify-center rounded text-gray-500 hover:bg-gray-200 hover:text-gray-900;
+}

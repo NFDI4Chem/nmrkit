@@ -13,6 +13,7 @@
                         <th scope="col" class="px-2 py-1 text-right font-semibold" title="By nmrshiftdb2, not measured">Predicted</th>
                         <th scope="col" class="px-2 py-1 text-right font-semibold" :style="{ color: COLORS.author }">Authors</th>
                         <th scope="col" class="px-2 py-1 text-right font-semibold" :style="{ color: COLORS['quick check'] }">Automatic</th>
+                        <th v-if="byUsers" scope="col" class="px-2 py-1 text-right font-semibold" :style="{ color: COLORS.user }">Users</th>
                         <th scope="col" class="px-3 py-1 text-right font-semibold" title="Between the measured and the predicted shift, in ppm">Off by</th>
                     </tr>
                 </thead>
@@ -28,7 +29,7 @@
                     >
                         <td class="px-3 py-1">{{ nameOf(row) }}</td>
                         <td class="px-2 py-1 text-right text-gray-500">{{ ppm(row.predicted, row) }}</td>
-                        <td v-for="found in [row.author, row.check]" :key="found === row.author" class="px-2 py-1 text-right">
+                        <td v-for="(found, index) in byUsers ? [row.author, row.check, row.user] : [row.author, row.check]" :key="index" class="px-2 py-1 text-right">
                             {{ ppm(found.shift, row) }}<span v-if="found.count > 1" class="text-xs text-gray-500"> ×{{ found.count }}</span>
                         </td>
                         <td class="px-3 py-1 text-right">
@@ -57,13 +58,14 @@ defineEmits(['point', 'keep']);
 const box = ref(null);
 const show = ref('all');
 const all = computed(() => peakRows(props.signals));
+const byUsers = computed(() => all.value.some((r) => r.user.shift !== null));
 const choices = computed(() =>
     [
         { key: 'all', name: 'All', rows: all.value },
         { key: '13C', name: '¹³C', rows: all.value.filter((r) => r.nucleus === '13C') },
         { key: '1H', name: '¹H', rows: all.value.filter((r) => r.nucleus === '1H') },
         { key: 'off', name: '¹³C off by ≥ 3 ppm', rows: all.value.filter((r) => r.nucleus === '13C' && missOf(r.off)) },
-        { key: 'missing', name: 'No peak', rows: all.value.filter((r) => r.author.shift === null && r.check.shift === null) },
+        { key: 'missing', name: 'No peak', rows: all.value.filter((r) => r.author.shift === null && r.check.shift === null && r.user.shift === null) },
     ].filter((choice) => choice.key === 'all' || choice.rows.length),
 );
 const rows = computed(() => (choices.value.find((c) => c.key === show.value) ?? choices.value[0]).rows);

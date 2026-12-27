@@ -1,7 +1,7 @@
 <template>
     <div class="space-y-4 p-4">
         <div class="flex flex-wrap items-start gap-4 lg:flex-nowrap">
-            <StructureMap v-if="compound?.smiles" class="shrink-0" :smiles="compound.smiles" :assigned="assigned && { ...assigned, signals }" :focus="focus" :arrows="arrows" @point="pointed = $event" @keep="keep">
+            <StructureMap v-if="compound?.smiles" class="shrink-0" :smiles="compound.smiles" :assigned="assigned && { ...assigned, signals }" :focus="focus" :arrows="arrows" :assignable="tab === 'assign' ? assigning.assignable.value : null" @point="pointed = $event" @keep="keep">
                 <template v-if="tab === 'correlations'" #default>
                     <CorrelationPanel v-model:filter="filter" v-model:as="as" class="flex-1" v-bind="panel" @point="pointed = $event" @keep="keep" />
                 </template>
@@ -39,6 +39,7 @@
                     <PeakTable v-if="tab === 'peaks'" class="h-64" :signals="signals" :focus="focus" @point="pointed = $event" @keep="keep" />
                     <QuickCheck v-else-if="tab === 'check'" :id="group.id" class="h-64" :check="assigned.check" @point="pointed = $event" @keep="keep" />
                     <CorrelationPanel v-else-if="tab === 'correlations'" v-model:filter="filter" v-model:as="as" class="h-80" v-bind="panel" @point="pointed = $event" @keep="keep" />
+                    <AssignPanel v-else-if="tab === 'assign'" class="h-64" :work="assigning" @point="pointed = $event" @choose="show([$event])" />
                     <SpectrumTable v-else-if="tab === 'spectra'" :samples="listed" :names="names" :shown="shown" :show-names="showNames" @show="show" />
                 </div>
             </div>
@@ -53,11 +54,11 @@
                 {{ count(waiting.length, 'large spectrum', 'large spectra') }} not loaded.
                 <button type="button" class="font-semibold text-teal-700 underline" @click="showMany(asked, true)">Load ({{ megabytes(waiting) }})</button>
             </p>
-            <label v-if="active && hasBoth(active.files)" class="flex items-center gap-2 text-sm text-gray-700">
+            <label v-if="active && tab !== 'assign' && hasBoth(active.files)" class="flex items-center gap-2 text-sm text-gray-700">
                 <input v-model="withRaw" type="checkbox" class="h-4 w-4 accent-teal-600" @change="showOne(active)" />
                 Show the raw signal too
             </label>
-            <SpectrumViewer v-if="prepared" :key="turn" :prepared="prepared" :list="severalKinds" :signals="focus?.signals" :moved="moved" />
+            <SpectrumViewer v-if="prepared" :key="turn" :prepared="prepared" :list="severalKinds" :signals="focus?.signals" :moved="moved" @pick="tab === 'assign' && assigning.pick($event)" />
             <div v-else class="nmrium-host flex items-center justify-center rounded-lg border border-gray-200 bg-white p-6 text-center text-sm text-gray-600">
                 {{ progress || 'No spectrum to show.' }}
             </div>
@@ -107,6 +108,7 @@
 import { computed, markRaw, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { formatFormula } from '@viewer/bag/chem.js';
 import { buildSpectrumInfoRows } from '@viewer/bag/spectrumInfo.js';
+import AssignPanel from './AssignPanel.vue';
 import BagCheck from './BagCheck.vue';
 import CorrelationPanel from './CorrelationPanel.vue';
 import InfoTip from './InfoTip.vue';
@@ -125,6 +127,8 @@ import { hasBoth } from './bag.js';
 import { unknownName } from './filters.js';
 import { canJoin, combine, eachOf, inOrder, loadSpectrum, openSample, sampleFacts, sizeOf, withinBudget } from './spectra.js';
 import { inSolvent, solventsOf } from './solvents.js';
+import { useAssigning } from './assigning.js';
+import { withUsers } from './users.js';
 import StructureMap from './StructureMap.vue';
 import { loadAssignments } from './api.js';
 
@@ -144,7 +148,7 @@ const props = defineProps({
     around: { type: Object, default: () => ({}) },
     showNames: { type: Boolean, default: true },
 });
-const emit = defineEmits(['dirty', 'saved', 'select', 'voted']);
+const emit = defineEmits(['dirty', 'saved', 'select', 'voted', 'assigned']);
 
 // NMRium's objects have private fields, so Vue must not wrap them.
 const samples = shallowRef(null);
@@ -156,11 +160,13 @@ const severalKinds = computed(() => new Set([...shown.value].map((s) => s.nuclei
 const asked = shallowRef([]); // what the person chose, also what is too large to load at once
 const prepared = shallowRef(null);
 const assigned = shallowRef(null); // null: not loaded
+const merged = computed(() => (assigned.value ? withUsers(assigned.value) : [])); // the signals from all origins
 const tabs = computed(() => [
     { key: 'spectra', name: 'Samples' },
-    ...(assigned.value?.signals.length ? [{ key: 'peaks', name: 'Peaks' }] : []),
-    ...(assigned.value?.signals.length && hasCorrelations(all.value) ? [{ key: 'correlations', name: 'Correlations' }] : []),
+    ...(merged.value.length ? [{ key: 'peaks', name: 'Peaks' }] : []),
+    ...(merged.value.length && hasCorrelations(all.value) ? [{ key: 'correlations', name: 'Correlations' }] : []),
     ...(assigned.value?.check ? [{ key: 'check', name: 'Quick check' }] : []),
+    ...(assigning.spectra.value.length ? [{ key: 'assign', name: 'Assign' }] : []),
 ]);
 const chosen = ref(null); // folded at first, so that the spectra are in view
 const tab = computed(() => tabs.value.find(({ key }) => key === chosen.value)?.key ?? null);
@@ -170,14 +176,14 @@ const listed = computed(() => inSolvent(samples.value ?? [], solvent.value));
 const signals = computed(() => {
     const ids = new Set(listed.value.map((s) => s.id));
 
-    return (assigned.value?.signals ?? []).filter((s) => ids.has(s.sample));
+    return merged.value.filter((s) => ids.has(s.sample));
 });
 const moved = (sample, nucleus) => assigned.value?.check?.samples.find((s) => s.sample === sample)?.results.find((r) => r.nucleus === nucleus)?.moved ?? 0;
 // What is lit up in the structure, the peak table and the spectrum: { atoms, signals }. The
 // pointer goes before what a click has kept.
 const pointed = shallowRef(null);
 const kept = shallowRef(null);
-const focus = computed(() => pointed.value ?? kept.value);
+const focus = computed(() => pointed.value ?? (tab.value === 'assign' ? assigning.focus.value : kept.value));
 const filter = ref('all');
 const as = ref('list');
 const correlations = computed(() => {
@@ -194,6 +200,22 @@ const withRaw = ref(false);
 const turn = ref(0);
 const error = ref(null);
 let left = false;
+const assigning = useAssigning({
+    compound: props.group.id,
+    me: () => props.votes.me,
+    assigned,
+    samples: listed,
+    spectrum: active,
+    prepared,
+    onSaved: (users) => emit('assigned', { id: props.group.id, users }),
+});
+// One spectrum at a time, so that it is clear which peak is meant.
+watch(tab, (now) => {
+    kept.value = null;
+    if (now === 'assign' && !assigning.spectra.value.includes(active.value)) {
+        show([assigning.spectra.value[0]]);
+    }
+});
 
 const available = computed(() => props.group.samples.filter((s) => !s.missing));
 const all = computed(() => samples.value?.flatMap((s) => s.spectra) ?? []);
@@ -227,7 +249,15 @@ const others = computed(() =>
 const rows = computed(() => (active.value ? buildSpectrumInfoRows(prepared.value?.state.data.spectra[0] ?? null, active.value.variables) : []));
 
 /** Click once to keep something lit up, and again to let it go. */
-function keep(choice) {
+function keep(choice, alone = false) {
+    if (tab.value === 'assign') {
+        if (choice?.key.startsWith('atom')) {
+            assigning.clickAtom(Number(choice.key.slice(5)), alone);
+            pointed.value = null; // so that the peak being assigned is lit up, with its new atoms
+        }
+
+        return;
+    }
     kept.value = choice && choice.key !== kept.value?.key ? choice : null;
 }
 
