@@ -22,6 +22,7 @@ python -m app.cli dataset verify --all --root nmr-data
 | `check` | Searches published copies for leaks again |
 | `verify` | Opens published copies with **nmr-cli**, the reader behind NMRium, and counts the spectra |
 | `import` | Brings the samples of a repository into an S3 bucket |
+| `match` | Finds the compounds of a journal's samples in the papers' supporting information |
 | `rebuild` | Builds anonymised copies again from the originals in a bucket |
 | `sync` | Compares the folder with an S3 bucket. With `--upload` it uploads what differs. It never deletes |
 | `list` | Shows which id is which compound |
@@ -120,6 +121,30 @@ word for word, `credit`, `doi` and the record's `version`. Two columns limit its
 | Source | Samples |
 |--------|---------|
 | `nmrxiv` | The BagIt archives in nmrXiv's public bucket, stored as they are. Only samples that nmrXiv lists as public, and whose release date is not in the future |
+| `acs-jnatprod`, `acs-joc`, `acs-orglett` | Raw data published with papers of J. Nat. Prod., J. Org. Chem. and Org. Lett., from Figshare. See below |
+
+### Journals
+
+```bash
+python -m app.cli dataset import acs-joc --bucket my-bucket --root work --cache cache --merge-every 1000
+python -m app.cli dataset match  acs-joc --bucket my-bucket --cache cache
+```
+
+Authors sort raw data into folders in their own ways, mostly by the compound's number in the paper. All spectra with
+the same number in one paper make a sample, whichever zip they are in. Its address is `<paper DOI>#<number>`. Words
+that tell spectra with the same number apart (`cis-3ak`, `6a-Ts`, `3a crude`) make samples of their own. The files of
+a sample are stored in a zip with their original paths; a zip within the published zip becomes a folder. The rules are
+in `sources/sifolders.py`. Changing them changes addresses, and a rerun then imports the samples concerned once more.
+
+After `import`, the samples have no compound, only a number (in `original_name`). `match` reads each paper's
+supporting information and structure files and fills in name and structure where these are certain (see
+[below](#structures-behind-the-compound-numbers-of-a-paper)); `review` says why a sample has none. Samples whose
+number is shared with an isomer or a derivative, or whose folder names disagree, stay without a structure. `--again`
+repeats it for all samples, after `labels.py` has improved.
+
+Large journals go faster in parts that run at the same time, each with its own `--root`: `--part 1/4` to `--part 4/4`.
+With several imports at once, `--merge-every 1000` keeps them from rewriting the shared tables all the time.
+Zip files with only MestReNova documents (`.mnova`) are left out, because nmrkit cannot read them.
 
 To add a source, write a class with `samples()` and `fetch()` in
 `app/modules/dataset/sources/` and name it in `SOURCES`. The base class explains both.
@@ -156,7 +181,7 @@ with the number, read by OPSIN; and a trivial name, looked up in PubChem through
 (not with `--offline`). A name's structure has to fit the molecular formula that the paper states for the number.
 If sources disagree, or PubChem has several structures under a name, there is no structure and the last column says why.
 
-Importers call `match_paper()` in `labels.py`. The command needs Java, `py2opsin` and `pdftotext` (poppler-utils).
+`dataset match` calls `match_paper()` in `labels.py`. The command needs Java, `py2opsin` and `pdftotext` (poppler-utils).
 
 ## Compounds and their samples
 
