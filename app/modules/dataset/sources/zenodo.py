@@ -175,8 +175,8 @@ class Zenodo(Source):
                 path.write_bytes(answer.read())
         return json.loads(path.read_text(encoding="utf-8"))
 
-    def groups(self, rid: str, file: dict) -> tuple[str, dict[str, Group]]:
-        """The samples in an archive. It is downloaded only if there are any and they are a good part of it."""
+    def groups(self, rid: str, file: dict, known: set[str]) -> tuple[str, dict[str, Group]]:
+        """The samples in an archive. It is downloaded only if some are new and they are a good part of it."""
         key = f"{rid}/{file['key']}"
         local = self.cache / "archives" / rid / hashlib.sha256(file["key"].encode()).hexdigest()[:16]
         url = file["links"]["self"]
@@ -188,7 +188,7 @@ class Zenodo(Source):
             return key, {}
         members = {readable(i.filename): i for i in z.infolist() if not i.is_dir()}
         found = group(list(members), self.records[rid], file["key"][:-4])
-        if not found:
+        if all(f"{rid}/{label}" in known for label in found):
             z.close()
             return key, found
         if source is not local:
@@ -211,11 +211,16 @@ class Zenodo(Source):
         record, options = self.record(rid), self.records[rid]
         archives = [f for f in record["files"] if f["key"].lower().endswith(".zip")]
         with ThreadPoolExecutor(6) as pool:
-            read = list(pool.map(lambda f: self.groups(rid, f), archives))
+            read = list(pool.map(lambda f: self.groups(rid, f, known), archives))
         found: dict[str, list[tuple[str, Group]]] = {}
         for key, groups in read:
             for label, g in groups.items():
                 found.setdefault(label, []).append((key, g))
+        if all(f"{rid}/{label}" in known for label in found):
+            return [Sample(f"{rid}/{label}", version=record.get("modified") or "") for label in found]
+        for key, groups in read:
+            if groups and key not in self.archives:  # its samples are known, but another archive has more of one that is new
+                self.groups(rid, next(f for f in archives if key == f"{rid}/{f['key']}"), set())
         titles = {label: title_of(label, parts) for label, parts in found.items()}
         matches = self.match(record, titles, found) if found else {}
         samples = []

@@ -118,6 +118,13 @@ class Records(unittest.TestCase):
         found = {s.path: s for s in source.samples({"5/3a", "5/3b"})}
         self.assertEqual(self.fetch(source, found["5/3c"]), ["3c/1/acqus", "3c/1/fid"])
 
+    def test_all_known(self):
+        """A record that is in the bucket already is not downloaded."""
+        source = self.source(bruker("3a/1", "3b/1"))
+        with mock.patch.object(zenodo, "download", side_effect=AssertionError):
+            self.assertEqual({s.path for s in source.samples({"5/3a", "5/3b"})}, {"5/3a", "5/3b"})
+        self.assertEqual((self.cache / "finished.txt").read_text(), "5\n")
+
     def test_licences(self):
         for licence, hold, sharing in ((None, "no clear licence", ""), ("cc-by-nd-4.0", "", "no derivatives: internal use only"),
                                        ("other-open", "licence does not clearly allow changed copies: other-open", "")):
