@@ -171,6 +171,14 @@ class Records(unittest.TestCase):
         self.assertEqual(paper("10.3390/ ijms1"), "10.3390/ijms1")
         self.assertEqual(paper("https://pubs.acs.org/doi/10.1021/a.1"), "10.1021/a.1")
 
+    def test_archive_number_is_no_compound(self):
+        """The structure files of an archive are not looked at under its number."""
+        source = self.source({**bruker("0/1"), "x/unnamed.mol": "m"})
+        with mock.patch.object(zenodo.labels, "match_paper", return_value={}) as match_paper:
+            list(source.samples())
+        [path] = match_paper.call_args[0][2]
+        self.assertFalse([p for p in path.parts if p.isdigit()])
+
     def test_lost_comma(self):
         self.assertEqual(zenodo.LOST_COMMA.sub(r"\1,", "3ah 4-(2-oxo-1 3-dioxolan-4-yl)"), "3ah 4-(2-oxo-1,3-dioxolan-4-yl)")
 
