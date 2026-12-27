@@ -1,6 +1,6 @@
 """NMRKit command line.
 
-Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,sync,list,labels,zenodo-structures,compounds} --root ROOT ...
+Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,sync,list,labels,match,zenodo-structures,compounds} --root ROOT ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from app.modules import dataset
-from app.modules.dataset import anonymise, compounds, grouping, importer, labels, reader, registry, storage
+from app.modules.dataset import anonymise, compounds, grouping, importer, labels, match, reader, registry, storage
 from app.modules.dataset.sources import SOURCES, zenodo
 from app.modules.dataset.common import RULES, UsageError, load_rules
 
@@ -70,6 +70,7 @@ def add_dataset_commands(groups) -> None:
     fetch.add_argument("--limit", type=int, help="stop after this many new samples")
     fetch.add_argument("--only", nargs="+", metavar="PATH", help="only these samples, by their address at the source")
     fetch.add_argument("--cache", type=Path, help="folder where the source may keep large downloads")
+    fetch.add_argument("--part", metavar="K/N", help="only the K-th of N parts of a journal; several parts can run at the same time")
     fetch.set_defaults(func=importer.run_import)
 
     again = commands.add_parser("rebuild", help="build anonymised copies again from the originals in an S3 bucket")
@@ -81,6 +82,8 @@ def add_dataset_commands(groups) -> None:
     for command in (fetch, again):
         command.add_argument("--bucket", required=True)
         command.add_argument("--workers", type=int, default=4)
+        command.add_argument("--merge-every", type=int, metavar="N",
+                             help="samples between two updates of the bucket's tables (100); more when several imports run at once")
 
     show = commands.add_parser("list", help="show ids and the compounds behind them")
     show.set_defaults(func=registry.show)
@@ -89,6 +92,17 @@ def add_dataset_commands(groups) -> None:
         command.add_argument("--root", required=True, help="folder laid out like the dataset bucket")
         command.add_argument("--rules", default=RULES, type=Path, help="allow-list to use")
 
+    pair = commands.add_parser("match", help="find the compounds of a journal's samples in the papers' supporting information",
+                               description=match.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    pair.add_argument("source", help="acs-jnatprod, acs-joc or acs-orglett")
+    pair.add_argument("--papers", nargs="+", metavar="DOI", help="only these papers")
+    pair.add_argument("--again", action="store_true", help="replace the compounds that an earlier run found, too")
+    pair.add_argument("--cache", type=Path, help="folder where lists and answers are kept, the same as for import")
+    pair.add_argument("--bucket", required=True)
+    pair.add_argument("--workers", type=int, default=6)
+    pair.add_argument("--merge-every", type=int, default=1000, metavar="N", help="samples between two updates of the bucket's tables")
+    pair.set_defaults(func=match.run, rules=RULES)
+
     plan = commands.add_parser("plan", help="write grouping.csv: which folders belong to one sample, and why",
                                description=grouping.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     plan.add_argument("data", help="the collection as received")
@@ -96,14 +110,14 @@ def add_dataset_commands(groups) -> None:
     plan.add_argument("--out", required=True, type=Path)
     plan.set_defaults(func=grouping.plan, rules=RULES)
 
-    match = commands.add_parser("labels", help="find the structures behind the compound numbers of a paper",
+    one = commands.add_parser("labels", help="find the structures behind the compound numbers of a paper",
                                 description=labels.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    match.add_argument("labels", nargs="+", help="as in the folder names, e.g. 3aa or 'Compound 4 (denigrin G)'")
-    match.add_argument("--doi", default="", help="of the paper")
-    match.add_argument("--pdf", nargs="*", type=Path, default=[], help="supporting information")
-    match.add_argument("--structures", nargs="*", type=Path, default=[], help="structure files, or folders with some")
-    match.add_argument("--offline", action="store_true", help="do not look trivial names up in PubChem")
-    match.set_defaults(func=labels.run, rules=RULES)
+    one.add_argument("labels", nargs="+", help="as in the folder names, e.g. 3aa or 'Compound 4 (denigrin G)'")
+    one.add_argument("--doi", default="", help="of the paper")
+    one.add_argument("--pdf", nargs="*", type=Path, default=[], help="supporting information")
+    one.add_argument("--structures", nargs="*", type=Path, default=[], help="structure files, or folders with some")
+    one.add_argument("--offline", action="store_true", help="do not look trivial names up in PubChem")
+    one.set_defaults(func=labels.run, rules=RULES)
 
     fill = commands.add_parser("zenodo-structures", help="look again for the structures of samples imported from Zenodo",
                                description=zenodo.fill_in.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

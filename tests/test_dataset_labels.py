@@ -41,7 +41,7 @@ def paper(tmp_path, monkeypatch):
     ("3aa", Label("3aa")), ("01", Label("1")), ("3aa-13C", Label("3aa")), ("11_13C", Label("11")), ("H,C-NMR-10", Label("10")),
     ("Compound 4 (denigrin G)", Label("4", "", "denigrin G")), ("NMR FID for compound 1", Label("1")),
     ("Violaceotide B (1)", Label("1", "", "Violaceotide B")), ("methyl ester (5）", Label("5", "", "methyl ester")),
-    ("kagimminol_A_1", Label("1", "", "kagimminol_A")), ("Compound3_LinadiacinA", Label("3", "", "LinadiacinA")),
+    ("kagimminol_A_1", Label("1", "", "kagimminol A")), ("Compound3_LinadiacinA", Label("3", "", "Linadiacin A")),
     ("Compound rac-1", Label("1", "rac-")), ("compound (±)-1", Label("1", "(±)-")), ("Raw data of graphiumin K", Label(name="graphiumin K")),
     ("(-)(7R,8R)-amovillosumin A 1a", Label("1a", "", "(-)(7R,8R)-amovillosumin A")),
     ("8-isopentyl-methoxychroman-2-one", Label(name="8-isopentyl-methoxychroman-2-one")), ("1-d-a", Label(code="1-d-a")),
@@ -117,3 +117,49 @@ def test_name_from_the_folders_of_the_spectra(paper):
 def test_ions_fit_their_compound():
     assert labels.fits("C19H16N2O4", ["C19H17N2O4"]) and labels.fits("C19H16N2O4", ["C19H16N2O4Na"])
     assert not labels.fits("C19H16N2O4", ["C19H18N2O4", "C20H16N2O4"])
+
+
+def test_names_in_an_abstract():
+    text = labels.plain("Denigrins D–G (1–4), pemuchiamides A and B (5 and 6), and pestanoid A (7), with four known compounds (8–11).")
+    names = {number: labels.name_of(found, 1) for number, found in labels.numbered_names(text).items()}
+    assert names == {"1": "Denigrin D", "2": "Denigrin E", "3": "Denigrin F", "4": "Denigrin G",
+                     "5": "pemuchiamide A", "6": "pemuchiamide B", "7": "pestanoid A"}
+
+
+def test_name_that_the_abstract_gives(paper):
+    found = paper("", ["2"], known={"Cinnamol B": ["OCC=Cc1ccccc1"]}, abstract="Cinnamols A–C (1–3) were isolated.")
+    assert found["2"].name.lower() == "cinnamol b"
+
+
+FORMULA = "HRMS calcd for C19H17N2O4 [M + H]+ 337.1183"
+
+
+@pytest.mark.parametrize("text", [
+    f"{ETHYL}\n(5a):\nwas prepared as above. {FORMULA}",  # the number on a line of its own
+    f"ethyl 2-nitro-4,5-diphenyl-\n\n1H-pyrrole-3-carboxylate (5a).\n{FORMULA}",  # an empty line within the name
+    f"{ETHYL}7\n\n5a: 69.2 mg, 88 % yield, white solid. {FORMULA}",  # the name above, with the number of a reference
+    f"{ETHYL} 5a: Prepared as above. {FORMULA}",
+    f"ethyl 2-nitro-4,5-diphenyl-1H-pyrrole3-carboxylate (5a)\n{FORMULA}",  # a hyphen lost at the end of a line
+])
+def test_ways_to_print_a_name(paper, text):
+    assert paper("General procedure.\n" + text, ["5a"])["5a"].formula == "C19H16N2O4"
+
+
+def test_known_compound_without_a_formula(paper):
+    other = "C19H17N2O4 is another compound.\n\n"
+    assert paper(other + "3-phenylpropanoic acid (2). Prepared from 1.", ["2"])["2"].review == labels.NO_FORMULA
+    assert not paper(other + "We used some more 3-phenylpropanoic acid (2) for this.", ["2"]).get("2", labels.Match("2")).inchikey
+    # a caption in pieces: the start of the name is somewhere else
+    assert not paper(other + "spectrum\n\n3-phenylpropanoic acid (2).", ["2"]).get("2", labels.Match("2")).inchikey
+
+
+def test_one_structure_for_two_numbers_is_no_match(paper):
+    found = paper("", ["3h", "3i", "3j"], {"3h.mol": "CCOc1ccccc1", "3i.mol": "CCOc1ccccc1", "3j.mol": "CCCOc1ccccc1"})
+    assert not found["3h"].inchikey and not found["3i"].inchikey and "3h and 3i" in found["3h"].review
+    assert found["3j"].inchikey
+
+
+def test_structure_without_stereochemistry_is_not_that_of_an_isomer(paper):
+    assert not paper("", ["ent-3"], {"3.mol": "C[C@H](O)c1ccccc1"})["ent-3"].inchikey
+    assert not paper("", ["(S)-3"], {"3.mol": "CC(O)c1ccccc1"})["(S)-3"].inchikey
+    assert paper("", ["(S)-3"], {"(S)-3.mol": "C[C@H](O)c1ccccc1"})["(S)-3"].inchikey
