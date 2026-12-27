@@ -41,7 +41,8 @@ RULES = {
         "Move the 13C scale onto the solvent signal. For solvents without a visible signal use the 1H scale and the IUPAC ratio."),
     "scale-off": Rule(
         ERROR, "13C scale calibrated to a wrong value",
-        "Somebody or some routine set the scale, but the solvent signal is not where it belongs.",
+        "The solvent signal is not where it belongs. Often TopSpin's automatic referencing took another signal near 0 ppm for TMS: "
+        "with silicone grease (1.19 ppm) CDCl3 then reads 76.0.",
         "Calibrate on the solvent signal, after a look at the spectrum."),
     "dss-scale": Rule(
         NOTE, "13C on the DSS scale",
@@ -129,7 +130,7 @@ RULES = {
 
 GAMMA = {"1H": 1.0, "13C": 0.25145020, "15N": 0.10132912, "19F": 0.94094011, "31P": 0.40480742, "29Si": 0.19867187, "11B": 0.32083974, "2H": 0.15350609}
 ELEMENT = {"19F": "F", "31P": "P", "29Si": "Si", "11B": "B"}
-PLAIN = ("zg", "udeft", "s2pul")  # pulse programs in which every carbon, and so the solvent, shows upright
+PLAIN = ("zg", "udeft", "s2pul", "carbon", "single_pulse", "single pulse")  # pulse programs in which every carbon, and so the solvent, shows upright
 SHOWS_SOLVENT = (*PLAIN, "jmod", "apt", "deptq")
 VISIBLE = 12  # solvent line over noise
 CALIBRATED = 0.6  # ppm; 13C of the same solvent differs by up to 0.5 between good laboratories

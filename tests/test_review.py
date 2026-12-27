@@ -3,6 +3,7 @@ import argparse
 import csv
 import io
 import json
+import struct
 
 import numpy as np
 import pytest
@@ -14,7 +15,8 @@ from app.modules.dataset.tables import table_bytes
 from app.modules.review import run
 from app.modules.review.axes import diagonal, displacement
 from app.modules.review.rules import RULES, check_sample, placeholders, shared_signals
-from app.modules.review.signals import signal_facts
+from app.modules.review.scales import corrections
+from app.modules.review.signals import jeol_facts, signal_facts
 from app.modules.review.solvents import SOLVENTS, standard_name
 from app.modules.review.structures import Structure, element_counts, structure_problems
 from tests.test_dataset_import import FakeS3
@@ -197,3 +199,57 @@ def test_stored_peaks_that_miss_carbons():
     assert rules(facts, six) == ["missed-peaks"]
     facts["picked"][0]["signals"] = 5
     assert rules(facts, six) == []
+
+
+def test_corrections_bring_spectra_to_tms():
+    def row(facts, note=""):
+        return [(r["experiment"], r["add_ppm"], r["certain"], r["reason"]) for r in corrections(facts, note)]
+
+    assert row(sample("CDCl3", "CDCl3", -0.12)) == []
+    assert row(sample("MeOD", "CD3OD", -1.40)) == [("1", pytest.approx(1.40, abs=0.03), "yes", "never calibrated")]
+    assert row(sample("CDCl3", "CDCl3", 2.54)) == [("1", pytest.approx(-2.54, abs=0.03), "yes", "DSS scale")]
+
+    locked = sample("CDCl3", "DMSO-d6", 5.24, SF=BASE)
+    locked["experiments"]["2"] = {"nucleus": "1H", "solvent": "CDCl3", "SF": 400.0, "BF1": 400.0, "program": "zg30"}
+    locked["experiments"]["3"] = {**locked["experiments"]["1"], "program": "dept135", "signal": {}}
+    found = {r[0]: r for r in row(locked)}
+    assert found["1"][1:] == (pytest.approx(-5.24, abs=0.03), "yes", "locked on another solvent")
+    assert found["2"][1] == pytest.approx(-4.76, abs=0.1) and found["3"][1] == found["1"][1]
+
+
+def test_source_alone_does_not_make_a_correction_certain():
+    facts = {"id": "N1", "experiments": {"1": {"nucleus": "13C", "program": "zgpg30", "solvent": "D2O", "BF1": BASE, "SF": BASE}}}
+    assert [(r["add_ppm"], r["certain"]) for r in corrections(facts, "1H DSS, 13C DSS")] == [(-2.66, "no")]
+
+
+@pytest.mark.parametrize("finished", [False, True])
+def test_jeol_file(finished):
+    points, frequency, width, offset = 16384, 100.5e6, 31565.0, 100.0
+    s = SOLVENTS["CDCl3"]
+    half = len(s.lines) // 2
+    lines = [((s.carbon - offset) * frequency * 1e-6 + (n - half) * s.coupling, h * 60) for n, h in enumerate(s.lines)]
+    time = np.arange(points) / width
+    z = sum(h * np.exp(2j * np.pi * hz * time - time * 6) for hz, h in lines) + RANDOM.normal(0, 5, points)
+    first, last, unit = 0.0, float(time[-1]), 28
+    if finished:
+        z = np.fft.fftshift(np.fft.fft(z))[::-1]
+        reach = width / 2 / frequency * 1e6
+        first, last, unit = offset + reach, offset - reach, 26
+    else:
+        z = z.conj()
+    texts = {"x_domain": "13C", "solvent": "CDCl3", "experiment": "carbon.jxp"}
+    record = [struct.pack("<16x16si28s", v.encode().ljust(16), 0, k.upper().encode().ljust(28)) for k, v in texts.items()]
+    record += [struct.pack("<16xd8xi28s", v, 2, k.upper().encode().ljust(28)) for k, v in {"x_freq": frequency, "x_sweep": width, "x_offset": offset}.items()]
+    block = struct.pack("<4I", 64, 0, len(record) - 1, len(record)) + b"".join(record)
+    data = np.concatenate([z.real, z.imag]).astype("<f8").tobytes()
+    head = bytearray(1360)
+    head[:8], head[8], head[12], head[24], head[33] = b"JEOL.NMR", 1, 1, 3, unit
+    struct.pack_into(">I", head, 176, points)
+    struct.pack_into(">I", head, 240, points - 1)
+    struct.pack_into(">d", head, 272, first)
+    struct.pack_into(">d", head, 336, last)
+    struct.pack_into(">2I", head, 1212, 1360, len(block))
+    struct.pack_into(">IQ", head, 1284, 1360 + len(block), len(data))
+    facts = jeol_facts(bytes(head) + block + data)
+    assert facts["nucleus"] == "13C" and facts["solvent"] == "CDCl3"
+    assert facts["signal"]["solvents"]["CDCl3"][0] == pytest.approx(77.16, abs=0.05)

@@ -1,0 +1,79 @@
+"""What has to be added to the shifts of a spectrum to bring it onto the TMS scale.
+
+Only a list is written, review/scales.csv; no spectrum is changed. Whoever uses shifts adds `add_ppm` of the rows
+that are `certain`. The reference frequency of the file is kept in each row.
+"""
+
+from __future__ import annotations
+
+import re
+
+from app.modules.review.rules import CLOSE, DSS, PLAIN, SHOWS_SOLVENT, carbon_scale, recognised, shared_scale
+from app.modules.review.solvents import SOLVENTS, lock_shift, standard_name
+
+COLUMNS = ["id", "experiment", "nucleus", "add_ppm", "certain", "reason", "evidence", "stored_solvent", "solvent", "stored_sf", "bf1"]
+WORTH = 0.3  # ppm; good laboratories differ by as much for one solvent
+CLEAR = 30  # solvent line over noise, for a scale that is off for no known reason
+FAR = 3.0  # ppm; an unexplained offset beyond this may be a chance pattern
+REASONS = {"not-calibrated": "never calibrated", "wrong-lock": "locked on another solvent", "dss-scale": "DSS scale",
+           "scale-off": "calibrated to a wrong value", "wrong-solvent": "never calibrated"}
+
+
+def same_scale(one: dict, other: dict) -> bool:
+    """Same instrument, same lock solvent and the same zero."""
+    return bool(one.get("SF") and other.get("SF")) and one.get("BF1") == other.get("BF1") and one.get("solvent") == other.get("solvent") \
+        and abs(one["SF"] / other["SF"] - 1) < 1e-7
+
+
+def corrections(facts: dict, note: str = "") -> list[dict]:
+    """Rows for one sample. `note` is what its source states about the reference."""
+    rows, seen, locks = [], False, set()
+
+    def add(name: str, f: dict, ppm: float, certain: bool, reason: str, evidence: str, solvent: str = "") -> None:
+        rows.append({"id": facts["id"], "experiment": name, "nucleus": f["nucleus"], "add_ppm": round(ppm, 2), "certain": "yes" if certain else "no",
+                     "reason": reason, "evidence": evidence, "stored_solvent": f.get("solvent", ""), "solvent": solvent,
+                     "stored_sf": f.get("SF") or "", "bf1": f.get("BF1") or ""})
+
+    flat = {n: f for n, f in facts["experiments"].items() if not f.get("two_d")}
+    carbons = {n: f for n, f in flat.items() if f["nucleus"] == "13C"}
+    for name, f in carbons.items():
+        found = recognised(f) if f.get("program", "").lower().startswith(SHOWS_SOLVENT) else None
+        if not found:
+            continue
+        seen = True
+        solvent, off = found
+        s = SOLVENTS[solvent]
+        if abs(off) < WORTH:
+            continue
+        height = f["signal"]["solvents"][solvent][1]
+        finding, _ = carbon_scale(name, f)
+        rule = finding.rule if finding else "not-calibrated" if abs(off - s.default) < 0.1 else ""
+        if rule == "wrong-lock":
+            locks.add((standard_name(f.get("solvent")), solvent))
+        explained = min(abs(off - s.default), abs(off + DSS), abs(off - s.default + DSS)) < CLOSE or rule == "wrong-lock"
+        certain = explained or (abs(off) < FAR and height > CLEAR and f["program"].lower().startswith(PLAIN))
+        reason = REASONS.get(rule, "small calibration error")
+        if rule == "wrong-solvent" and abs(off - s.default) >= CLOSE:
+            reason = "calibrated on another solvent or value"
+        add(name, f, -off, certain, reason, f"{solvent} at {s.carbon + off:.2f} instead of {s.carbon:.2f} ppm, {height:.0f} times the noise", solvent)
+    if len(locks) == 1:
+        label, solvent = next(iter(locks))
+        moved = lock_shift(label) - SOLVENTS[solvent].lock
+        for name, f in flat.items():
+            if f["nucleus"] == "1H" and standard_name(f.get("solvent")) == label:
+                own = (f["SF"] / f["BF1"] - 1) * 1e6 if f.get("SF") and f.get("BF1") else 0.0  # what calibration has already moved
+                add(name, f, own - moved, abs(own) < WORTH, REASONS["wrong-lock"], f"the 13C spectrum of the sample shows {solvent}", solvent)
+    scale = shared_scale(facts["experiments"])
+    if not seen and scale and scale.rule == "dss-scale":
+        add(scale.experiment, carbons[scale.experiment], DSS, True, REASONS["dss-scale"],
+            f"13C and 1H zeros differ by {scale.value:.2f} ppm, as DSS and TMS do")
+    elif not seen and re.search(r"13C DSS", note):
+        for name, f in carbons.items():
+            add(name, f, DSS, False, REASONS["dss-scale"], "stated by the source, not confirmed by the spectra")
+    done = {row["experiment"] for row in rows}
+    for known in [row for row in rows if row["nucleus"] == "13C" and row["certain"] == "yes"]:
+        for name, f in carbons.items():  # a DEPT shows no solvent, but shares the scale of the 13C spectrum beside it
+            if name not in done and not recognised(f) and same_scale(f, carbons[known["experiment"]]):
+                add(name, f, known["add_ppm"], True, known["reason"], f"same scale as {known['experiment']}", known["solvent"])
+                done.add(name)
+    return rows

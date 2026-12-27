@@ -17,6 +17,8 @@ changed are read again.
 |------|---------|
 | `review/report.html` | The page to read: how many samples break which rule, in which source, with examples |
 | `review/findings.csv` | Every finding: sample or compound, experiment, what was seen, suggested fix |
+| `review/scales.csv` | What to add to the shifts of a spectrum to bring it onto the TMS scale, with the evidence and the stored reference frequency |
+| `review/disputed.csv` | Spectra that sit under two compounds; leave them out of shift tables and structure matching |
 | `review/summary.json` | The numbers of the page |
 | `review/facts.jsonl.gz` | What was read from each sample, so that the next run is quick |
 
@@ -33,7 +35,16 @@ The files hold ids and structures' formulas, no compound names. Never copy them 
 - **2D axes** are compared with the 1D spectra of the sample, and ¹H,¹H spectra with their own diagonal.
 - **Identical measurements** are found by the checksum of the raw signal.
 
-It reads the raw signal of 1D Bruker spectra only. Of JEOL files it reads nothing, of Varian and
+## Correcting shifts
+
+`review/scales.csv` is a list; no spectrum is changed. Add `add_ppm` to the shifts of a spectrum if `certain` is
+`yes`. The evidence is the solvent signal, a known lock error, or the distance between the zeros of ¹³C and ¹H.
+Rows with `no` need a look at the spectrum first. Offsets below 0.3 ppm are not listed, because good laboratories
+differ by as much. The list covers 1D spectra; a wrong lock moves the 2D spectra of the sample as well.
+
+## Limits
+
+It reads the raw signal of 1D Bruker and JEOL spectra, and of Varian and
 JCAMP-DX files the settings. 2D spectra are judged by the peaks stored in `standardised/`, so samples
 without a bag are not checked for that. A finding is a reason to look, not a proof.
 
@@ -45,7 +56,7 @@ without a bag are not checked for that. A finding is a reason to look, not a pro
 |------|---------------|-----|
 | `wrong-lock` | **Locked on another solvent than the one chosen.** The spectrometer sets 0 ppm from the solvent the user picks. If another one is in the tube, every shift is off by the difference of the two lock signals, about 5 ppm between CDCl3 and DMSO, in 1H and 13C alike. | Correct the solvent and move the scale of all spectra of the sample onto the solvent's 13C signal, as done for the first source. |
 | `wrong-solvent` | **Another solvent than the label says.** Shifts depend on the solvent, and the solvent's own signals are taken for signals of the compound. | Correct the solvent. The scale is right. |
-| `scale-off` | **13C scale calibrated to a wrong value.** Somebody or some routine set the scale, but the solvent signal is not where it belongs. | Calibrate on the solvent signal, after a look at the spectrum. |
+| `scale-off` | **13C scale calibrated to a wrong value.** The solvent signal is not where it belongs. Often TopSpin's automatic referencing took another signal near 0 ppm for TMS: with silicone grease (1.19 ppm) CDCl3 then reads 76.0. | Calibrate on the solvent signal, after a look at the spectrum. |
 | `wrong-nucleus-frequency` | **Reference frequency belongs to another nucleus.** The ppm scale is then meaningless. | Take the reference frequency from the acquisition parameters. |
 | `empty-signal` | **Signal file without a signal.** There is nothing to process. | Leave the spectrum out. |
 | `second-axis` | **2D spectrum with a displaced second axis.** The diagonal of a 1H,1H spectrum must join equal shifts. All its cross peaks are assigned to wrong protons. | Process again with the right quadrature method (States-TPPI and TPPI need the half-width shift). |

@@ -16,6 +16,7 @@ from app.modules.dataset.tables import read_table, table_bytes
 from app.modules.review.facts import VERSION, sample_facts
 from app.modules.review.report import page, summary
 from app.modules.review.rules import RULES, Finding, check_sample, placeholders, shared_signals
+from app.modules.review.scales import COLUMNS as SCALE_COLUMNS, corrections
 from app.modules.review.structures import Structure, structure_problems
 
 BAGS = "standardised/index.csv"
@@ -131,7 +132,12 @@ def review(a, rules, s3=None) -> int:
     rows = [{"level": RULES[x.rule].level, "rule": x.rule, "id": x.id, "source": source[x.id], "experiment": x.experiment,
              "value": "" if x.value is None else x.value, "detail": x.detail, "title": RULES[x.rule].title, "fix": RULES[x.rule].fix} for x in found]
     totals = summary(facts, found, source)
-    for key, body, kind in ((FINDINGS, table_bytes(rows, COLUMNS), "text/csv; charset=utf-8"),
+    scales = [row for sid in sorted(facts) for row in corrections(facts[sid], index[sid].get("note", ""))]
+    disputed = [{"id": x.id, "experiment": name, "also_in": x.detail.rsplit(" in ", 1)[1]}
+                for x in found if x.rule == "same-signal-two-compounds" for name in x.experiment.split(";")]
+    for key, body, kind in (("review/scales.csv", table_bytes(scales, SCALE_COLUMNS), "text/csv; charset=utf-8"),
+                            ("review/disputed.csv", table_bytes(disputed, ["id", "experiment", "also_in"]), "text/csv; charset=utf-8"),
+                            (FINDINGS, table_bytes(rows, COLUMNS), "text/csv; charset=utf-8"),
                             ("review/summary.json", json.dumps(totals, indent=1).encode(), "application/json"),
                             ("review/report.html", page(totals).encode(), "text/html; charset=utf-8")):
         s3.put_object(Bucket=a.bucket, Key=key, Body=body, ContentType=kind)

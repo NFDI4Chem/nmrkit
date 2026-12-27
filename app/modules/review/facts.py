@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 import re
+import struct
 
 from app.modules.dataset.bruker import parse_parameters
+from app.modules.dataset.common import Blocked
 from app.modules.dataset.varian import parse_procpar
 from app.modules.review.axes import picked_facts
-from app.modules.review.signals import number, processed_facts, signal_facts
+from app.modules.review.signals import jeol_facts, number, processed_facts, signal_facts
 
-VERSION = "1"  # raise it when the facts change
+VERSION = "2"  # raise it when the facts change
 MAX_SIGNAL_BYTES = 64 * 2**20
 MAX_VIEWER_BYTES = 100 * 2**20
 JCAMP_HEADER = 8192
@@ -80,15 +82,18 @@ def sample_facts(s3, bucket: str, sid: str, bag: bool) -> dict:
 
     experiments, problems = {}, []
     for name in sorted({f.rsplit("/", 1)[0] for f in files if re.fullmatch(r"[^/]+/(acqus|procpar)", f)}
-                       | {f for f in files if f.endswith((".jdx", ".dx"))}):
+                       | {f for f in files if f.endswith((".jdx", ".dx", ".jdf"))}):
         try:
             if f"{name}/acqus" in files:
                 experiments[name] = bruker_facts(name, files, read)
+            elif name.endswith(".jdf"):
+                if files[name][0] <= MAX_SIGNAL_BYTES:
+                    experiments[name] = {**jeol_facts(read(name)), "checksum": files[name][1]}
             elif f"{name}/procpar" in files:
                 experiments[name] = varian_facts(name, files, read)
             else:
                 experiments[name] = jcamp_facts(name, files, read(name, Range=f"bytes=0-{JCAMP_HEADER}").decode("latin-1"))
-        except (ValueError, KeyError, IndexError, ZeroDivisionError) as e:
+        except (ValueError, KeyError, IndexError, ZeroDivisionError, struct.error, Blocked) as e:
             problems.append(f"{name}: {type(e).__name__} {e}"[:200])
     facts = {"id": sid, "version": VERSION, "experiments": experiments, "problems": problems}
     if bag:

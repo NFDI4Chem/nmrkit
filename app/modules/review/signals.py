@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import struct
+
 import numpy as np
 
+from app.modules.dataset.jeol import nucleus, read_text_field, records, signal
 from app.modules.review.solvents import SOLVENTS
 
 SEARCH_PPM = 6.0
@@ -13,6 +16,7 @@ SAME_LINE = 0.15  # ppm
 MANY = 200
 Range = tuple[float, float]
 SPIKE = 10  # times the points after it
+PPM, SECOND = 26, 28  # units in JEOL files
 
 
 def number(parameters: dict, key: str, default: float | None = None) -> float | None:
@@ -133,3 +137,47 @@ def processed_facts(raw: bytes, procs: dict) -> dict:
     above, below = y[y > 8 * noise].sum(), -y[y < -8 * noise].sum()
     height = float(np.abs(y).max() / noise)
     return {"height": round(height, 1), "negative": round(float(below / (above + below)), 3) if above + below else 0.0}
+
+
+def jeol_facts(blob: bytes) -> dict:
+    """Of a one-dimensional JEOL Delta file, which holds either the raw signal or the finished spectrum.
+
+    In the header (always big-endian): 14 number format, 24 kind of axis, 32 unit of the axis, 176 points,
+    208 and 240 first and last point with data, 272 and 336 the values of the axis there.
+    """
+    order = ">" if blob[8] == 0 else "<"
+    text = {name: read_text_field(raw[16:32]) for name, kind, raw in records(blob) if kind == 0}
+    values_of = {name: struct.unpack_from(order + "d", raw, 16)[0] for name, kind, raw in records(blob) if kind == 2}
+    whole = {name: struct.unpack_from(order + "i", raw, 16)[0] for name, kind, raw in records(blob) if kind == 1}
+    # frequencies are stored in Hz, or in MHz with the prefix in the unit; both are clear from the size
+    frequency, width = values_of.get("x_freq", 0.0), values_of.get("x_sweep", 0.0)
+    frequency = frequency / 1e6 if frequency > 1e5 else frequency
+    axes = [nucleus(text.get(f"{axis}_domain", "")) for axis in "xyz"[:max(blob[12], 1)]]
+    facts = {"format": "jeol", "nucleus": axes[0], "program": text.get("experiment", ""), "solvent": text.get("solvent", ""),
+             "SFO1": frequency or None, "SW_h": width or None, "NS": whole.get("total_scans"),
+             "TE": round(values_of["temp_get"] + 273.15, 1) if -200 < values_of.get("temp_get", -999) < 200 else None, "two_d": blob[12] > 1}
+    if blob[12] > 1 or not frequency or not width or blob[24] not in (1, 3):
+        return facts
+    points, first, last = (struct.unpack_from(">I", blob, at)[0] for at in (176, 208, 240))
+    kind = order + ("f4" if blob[14] >> 6 == 1 else "f8")
+    data = np.frombuffer(signal(blob), kind).astype(float)
+    parts = [data[i * points: (i + 1) * points][first: last + 1] for i in range(2 if blob[24] == 3 else 1)]
+    if len(parts[0]) < 256 or not np.isfinite(data).all() or not data.any():
+        return {**facts, "signal": {"empty": True}}
+    z = parts[0] + 1j * parts[1] if len(parts) == 2 else parts[0]
+    carbon = axes[0] == "13C"
+    if blob[33] == PPM:
+        start, stop = (struct.unpack_from(">d", blob, at)[0] for at in (272, 336))
+        size, ppm, facts["finished"] = np.abs(z), np.linspace(start, stop, len(z)), True
+        width = abs(start - stop) * frequency
+    elif blob[33] == SECOND and len(parts) == 2:
+        size = magnitude(z.conj(), width, 1.5 if carbon else 0.3, narrow=carbon)  # JEOL turns the other way
+        ppm = values_of.get("x_offset", 0.0) + np.linspace(width / 2, -width / 2, len(size)) / frequency
+    else:
+        return facts
+    found = {"height": round(float(size.max() / (np.median(size) or 1)), 1)}
+    if carbon:
+        found["solvents"] = solvent_lines(ppm, size, width / len(size))
+        hidden = [(at - 0.9, at + 0.9) for at, _ in found["solvents"].values()] + [(-3.0, 3.0)]
+        found["lines"] = count_lines(ppm, size, hidden)
+    return {**facts, "signal": found}
