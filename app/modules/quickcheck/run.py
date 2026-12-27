@@ -39,7 +39,7 @@ RESULTS = "quickcheck/index.csv"
 REPORTS = "quickcheck/reports/"
 COLUMNS = ["compound_id", "name", "formula", "verdict", "based_on", "samples", "samples_checked", "sources",
            *(f"{n}_{c}" for n in NUCLEI for c in ("verdict", "expected", "found", "unexplained", "mean_deviation", "scale_error")),
-           "structure_review", "note", "version", "report"]
+           "stereo", "structure_review", "note", "version", "report"]
 
 
 def as_dict(c: Comparison, solvent: str) -> dict:
@@ -78,7 +78,7 @@ def based_on(samples: list[dict]) -> str:
 
 
 def index_row(report: dict) -> dict:
-    row = {k: report[k] for k in ("compound_id", "name", "formula", "verdict", "structure_review", "version")}
+    row = {k: report[k] for k in ("compound_id", "name", "formula", "verdict", "stereo", "structure_review", "version")}
     row.update(based_on=based_on(report["samples"]), samples=len(report["samples"]),
                samples_checked=sum(s["verdict"] != UNCLEAR for s in report["samples"]),
                sources="; ".join(sorted({s["source"] for s in report["samples"]})), report=f"{REPORTS}{report['compound_id']}.html")
@@ -161,6 +161,7 @@ def quickcheck(a, rules, s3=None, predictors=None) -> int:
                                                 [x for x in others if x[0]], index.get(row["sample_id"], {}).get("anonymised", "")))
                 report = {**{k: c[k] for k in ("compound_id", "name", "formula", "inchikey", "smiles")},
                           "verdict": judge_compound([s["verdict"] for s in samples]), "structure_review": c.get("review") or "",
+                          "stereo": c.get("stereo") or "",
                           "version": VERSION, "predictors": {n: f"{n} shifts: nmrshiftdb2 {p.version}" for n, p in predictors.items()},
                           "molfile": Chem.MolToMolBlock(own[0].mol) if own[0] else "",  # the atom numbers refer to it
                           "samples": samples}
