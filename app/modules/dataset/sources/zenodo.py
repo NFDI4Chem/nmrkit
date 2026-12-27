@@ -373,15 +373,14 @@ def describe(record: dict, label: str, title: str, parts: list[tuple[str, Group]
     if NO_NAME.fullmatch(name):
         name = ""
     names = [title, label, name, found.name, *(g.label for _, g in parts), *(g.title for _, g in parts)]
-    papers = [r["identifier"] for r in about.get("related_identifiers", []) if r["identifier"].startswith("10.")]
     sample = Sample(
         path=f"{record['id']}/{label}", title=title, name=name,
         licence=licence, doi=record["doi"], version=record.get("modified") or "",
         credit="; ".join(c["name"] for c in about.get("creators", [])),
         clues=";".join(dict.fromkeys(n.replace(";", " ").strip() for n in names if n)),
         sharing="; ".join(text for mark, text in SHARING.items() if mark in licence))
-    if papers:
-        sample.credit += f" (paper: {papers[0]})"
+    if paper := paper_of(about):
+        sample.credit += f" (paper: {paper})"
     if not licence:
         sample.hold = "no clear licence"
     elif licence not in OPEN_LICENCES and "-nd" not in licence:
@@ -389,6 +388,12 @@ def describe(record: dict, label: str, title: str, parts: list[tuple[str, Group]
     for column, value in structure_of(record, label, match, given).items():
         setattr(sample, column, value)
     return sample
+
+
+def paper_of(about: dict) -> str:
+    """The DOI of the article or preprint about a record. Its other DOIs can be data sets, on Zenodo or nmrXiv."""
+    dois = [re.sub(r"^https?://\S*?(?=10\.\d{4,}/)|\s+", "", r["identifier"]) for r in about.get("related_identifiers", [])]
+    return next((d for d in dois if d.startswith("10.") and not d.startswith(("10.5281/", "10.57992/"))), "")
 
 
 def name_in(match: labels.Match | None) -> str:

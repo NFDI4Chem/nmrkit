@@ -162,6 +162,15 @@ class Records(unittest.TestCase):
         given = {"smiles": "NCCN", "basis": "a list"}
         self.assertEqual(zenodo.structure_of({"id": 1}, "1", None, given)["formula"], "C2H8N2")
 
+    def test_paper(self):
+        def paper(*dois):
+            return zenodo.paper_of({"related_identifiers": [{"identifier": d} for d in dois]})
+
+        self.assertEqual(paper("https://mestrelab.com/", "10.5281/zenodo.1", "10.1021/a.1"), "10.1021/a.1")
+        self.assertEqual(paper("10.57992/nmrxiv.p231"), "")
+        self.assertEqual(paper("10.3390/ ijms1"), "10.3390/ijms1")
+        self.assertEqual(paper("https://pubs.acs.org/doi/10.1021/a.1"), "10.1021/a.1")
+
     def test_lost_comma(self):
         self.assertEqual(zenodo.LOST_COMMA.sub(r"\1,", "3ah 4-(2-oxo-1 3-dioxolan-4-yl)"), "3ah 4-(2-oxo-1,3-dioxolan-4-yl)")
 
