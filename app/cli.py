@@ -70,6 +70,7 @@ def add_dataset_commands(groups) -> None:
     fetch.add_argument("--limit", type=int, help="stop after this many new samples")
     fetch.add_argument("--only", nargs="+", metavar="PATH", help="only these samples, by their address at the source")
     fetch.add_argument("--cache", type=Path, help="folder where the source may keep large downloads")
+    fetch.add_argument("--part", metavar="K/N", help="only the K-th of N parts of a journal; several parts can run at the same time")
     fetch.set_defaults(func=importer.run_import)
 
     again = commands.add_parser("rebuild", help="build anonymised copies again from the originals in an S3 bucket")

@@ -46,13 +46,13 @@ SPARE = re.compile(r"^(?:[hcfpnсezrs]|\d{1,3}[hcfpn])$", re.I)  # nuclei with t
 ORDINARY = re.compile(r"(?<![a-z])(?:in|copy|repeat|pure|purified|expanded|zoom|full|char\w*|decoupled|coupled|dec|cpd|hr|lr|recryst\w*)(?![a-z])", re.I)
 
 STEREO = r"(?:cis|trans|syn|anti|exo|endo|rac|ent|epi|meso|major|minor|\(?[EZRSDLαβ]\)?|\(\d{0,2}[RS](?:,\s?\d{0,2}[RS])*\)|\([±+-]\))"
-LABEL = r"(?:SI?-?\d{1,3}[a-z]{0,2}|\d{1,3}(?:'[a-z]|[a-z]{1,2}\d{1,2}|[a-f]{4}|[a-z]{1,3}|[a-z][ABDEGI-OQ-Z]|[α-ω])|\d{1,3}[A-Z](?![A-Za-z]))'{0,3}(?:-d\d{1,2})?"
+LABEL = r"(?:(?:SI|S|s)-?\d{1,3}[a-z]{0,2}|\d{1,3}(?:'[a-z]|[a-z]{1,2}\d{1,2}|[a-f]{4}|[a-z]{1,3}|[a-z][ABDEGI-OQ-Z]|[α-ω])|\d{1,3}[A-Z](?![A-Za-z]))'{0,3}(?:-d\d{1,2})?"
 STRONG = re.compile(rf"(?:(?<=^)|(?<=[\s_(\[+]))(?:{STEREO}[-_ ])?({LABEL}|\d{{1,3}}'{{1,3}}(?!-[A-Za-z(]))(?![A-Za-z0-9'])")
 IN_BRACKETS = re.compile(rf"[(\[]\s*({LABEL})\s*[)\]]\s*$")
 NAME_AND_NUMBER = re.compile(r"[A-Za-z]{4}.*\(\s*(\d{1,3}'{0,3})\s*\)\s*$")  # 'ethyl benzoate (6)', but not 'SDD-128(1)'
 SALT = r"-(?:HCl|HBr|TFA|TfOH|BF4|PF6|Boc|[dD]\d{1,2}|\(?[EZ]\)?)(?![A-Za-z0-9])"
 WEAK = re.compile(rf"^(?:{STEREO}[-_ ])?(\d{{1,3}})(?=$|[\s()]|_(?!\d)|{SALT})")
-RANGE = re.compile(r"(?<![a-z0-9])\d{1,3}[a-z]{0,3}'*\s*(?:-|to)\s*(?:\d{1,3}[a-z]{0,3}|[a-z]{1,2})'*(?![a-z0-9])", re.I)
+RANGE = re.compile(r"(?<![A-Za-z0-9])\d{1,3}[A-Za-z]{0,3}'*\s*(?:-|to)\s*(?:\d{1,3}[A-Za-z]{0,3}|[a-z]{1,2})'*(?![A-Za-z0-9])")  # but not 6a-Ts
 UNIT = re.compile(r"^\d+(?:min|mg|ml|mm|nm|eq|st|nd|rd|th|hz|hr|hrs|ul|um|ppm|mol)$", re.I)
 NUCLEUS_LIKE = re.compile(r"^(?:1h|2h|13c|19f|31p|11b|15n|1d|2d|3d)$|^(?:1[2-9]|[2-9]\d)h$|^\d{1,3}[HCFP]$")
 QUALIFIER = re.compile(r"(?<![a-z])(cis|trans|syn|anti|alpha|beta|exo|endo|rac|racemic|ent|epi|meso|major|minor|crude|mixture)(?![a-z])"

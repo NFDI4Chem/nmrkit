@@ -14,6 +14,7 @@ import contextlib
 import io
 import json
 import multiprocessing
+import re
 import shutil
 import signal
 import tempfile
@@ -148,6 +149,10 @@ def run_import(a, rules, s3=None, source: Source | None = None) -> int:
     """Import what the bucket does not have yet."""
     work = Import(a, s3 or connect())
     source = source or load_source(a.source, a.cache)
+    if part := getattr(a, "part", None):
+        if not (m := re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", part)) or int(m[1]) > int(m[2]) or not hasattr(source, "papers"):
+            raise UsageError("--part takes K/N, such as 1/4, and works for journals only")
+        source.part = int(m[1]), int(m[2])
     work.merge()  # left from an interrupted run
     rows, _, _ = read_table(work.s3, work.bucket, ORIGINAL)
     known = {r["source_path"]: r for r in rows if r["source"] == source.name}
