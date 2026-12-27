@@ -25,6 +25,14 @@ test('a strip processed on the spectrometer does not move the raw 2D spectrum', 
   assert.equal(whole.filters[0].value.shift, -5.4)
 })
 
+test('a default OFFSET in data that were never processed does not move the spectrum', () => {
+  const unprocessed = spectrum(6000)
+  unprocessed.meta.OFFSET = [4.5, 153.3]
+  correctStripShift(unprocessed)
+  assert.ok(Math.abs(unprocessed.filters[0].value.shift) < 1e-6)
+  assert.equal(unprocessed.filters[1].value.shift, 0.02)
+})
+
 test('a 1H spectrum with much signal below zero has a doubtful phase', () => {
   const re = value => Float64Array.from({ length: 100 }, (_, i) => (i === 50 ? 100 : i === 60 ? value : 0.1))
   const of = (value, experiment = '1d') => ({

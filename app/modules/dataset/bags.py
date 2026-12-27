@@ -41,7 +41,7 @@ from app.modules.dataset.registry import pick, read_csv, write_csv
 META = "nmrxiv-meta"
 COLLECTIONS = "standardised/collections.json"
 COMPOUNDS, COMPOUND_SAMPLES = "original/compounds.csv", "original/compound-samples.csv"
-BAG_COLUMNS = [*PUBLIC_COLUMNS, "not_in_viewer", "doubtful_phase", "files", "bytes", "made_from", "manifest_sha256", "bag_version"]
+BAG_COLUMNS = [*PUBLIC_COLUMNS, "not_in_viewer", "doubtful_phase", "doubtful_axis", "files", "bytes", "made_from", "manifest_sha256", "bag_version"]
 WITHOUT_BAG = {"held", "withheld"}  # no clear licence, or the label is known to be wrong
 BAG_VERSION = "3"  # raise it when the bag of an unchanged sample would come out differently
 AGENT = "nmrkit dataset bag"
@@ -333,10 +333,11 @@ def add_readable(payload: Path, closed: list[str], rules: dict) -> bool:
 
 
 def build_bag(row: dict, home: Path, bag: Path, command: list[str], rules: dict, fix: dict | None = None,
-              collection: dict | None = None) -> tuple[list[str], list[str]]:
+              collection: dict | None = None) -> tuple[list[str], list[str], list[str]]:
     """Write the bag of the sample in original/<id>/.
 
-    Returns the experiments that NMRium does not open, and those whose automatic phase correction looks wrong.
+    Returns the experiments that NMRium does not open, those whose automatic phase correction looks wrong, and
+    those whose files do not say how the second axis was measured.
     """
     fix = fix or {}
     study = publication.study_of(row, home / "files", collection)
@@ -385,9 +386,13 @@ def build_bag(row: dict, home: Path, bag: Path, command: list[str], rules: dict,
     write_json(meta / "bio-schema.json", publication.bio_schema(study, datasets))
     (meta / "CITATION.cff").write_text(publication.citation_cff(study), encoding="utf-8")
     seal(bag)
-    doubtful = {log["meta"]["id"] for log in nmrium.get("logs") or [] if log.get("message", "").startswith("Phase is doubtful")}
-    return [name for name, _, _ in experiments if name not in seen], [
-        PurePosixPath(s["selector"]["files"][0]).parts[1] for s in nmrium["nmriumState"]["data"]["spectra"] if s["id"] in doubtful]
+    logs, spectra = nmrium.get("logs") or [], nmrium["nmriumState"]["data"]["spectra"]
+
+    def doubted(what: str) -> list[str]:
+        ids = {log["meta"]["id"] for log in logs if log.get("message", "").startswith(f"{what} is doubtful")}
+        return [PurePosixPath(s["selector"]["files"][0]).parts[1] for s in spectra if s["id"] in ids]
+
+    return [name for name, _, _ in experiments if name not in seen], doubted("Phase"), doubted("Indirect axis")
 
 
 def unpack_published(home: Path, bag: Path) -> list[str]:
@@ -436,12 +441,12 @@ def make_bag(root: Path, row: dict, public: dict, fix: dict, collection: dict, c
     top, sid = root / "standardised", row["id"]
     top.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".building-", dir=top) as staging:
-        out, home, closed, doubtful = Path(staging) / sid, root / "original" / sid, [], []
+        out, home, closed, phase, axis = Path(staging) / sid, root / "original" / sid, [], [], []
         try:
             if row["source"] == "nmrxiv":
                 closed = unpack_published(home, out)
             else:
-                closed, doubtful = build_bag(row, home, out, command, rules, fix, collection)
+                closed, phase, axis = build_bag(row, home, out, command, rules, fix, collection)
             problems = bag_problems(out)
         except Blocked as e:
             problems = [str(e)]
@@ -454,7 +459,8 @@ def make_bag(root: Path, row: dict, public: dict, fix: dict, collection: dict, c
         os.replace(out, top / sid)
     files = [p for p in (top / sid / "data").rglob("*") if p.is_file()]
     return {**{k: public.get(k, "") for k in PUBLIC_COLUMNS}, "id": sid, "sharing": row.get("sharing") or "",
-            "not_in_viewer": ";".join(closed), "doubtful_phase": ";".join(doubtful),
+            "not_in_viewer": ";".join(closed), "doubtful_phase": ";".join(phase),
+            "doubtful_axis": ";".join(axis),
             "files": str(len(files)), "bytes": str(sum(p.stat().st_size for p in files)),
             "made_from": fingerprint(row, fix, collection), "manifest_sha256": sha256(top / sid / "manifest-sha256.txt"),
             "bag_version": BAG_VERSION}, []

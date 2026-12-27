@@ -13,6 +13,10 @@ import { isSpectrum2D } from './data/data2d/isSpectrum2D.js'
 import { initiateDatum2D } from './data/data2d/initiateDatum2D.js'
 import { initiateDatum1D } from './data/data1D/initiateDatum1D.js'
 import { correctStripShift } from './data/data2d/correctStripShift.js'
+import {
+  isIndirectAxisUnknown,
+  nameAcquisitionScheme,
+} from './data/data2d/nameAcquisitionScheme.js'
 import { detectZones } from './data/data2d/detectZones.js'
 import { isPhaseDoubtful } from './data/data1D/isPhaseDoubtful.js'
 import { detectRanges } from './data/data1D/detectRanges.js'
@@ -181,9 +185,21 @@ function processSpectra(
       continue
     }
 
+    const isAxisUnknown =
+      isSpectrum2D(spectrum) && isIndirectAxisUnknown(spectrum)
+    if (isAxisUnknown) {
+      logger.warn(
+        { id: inputSpectrum.id, stage: 'processing' },
+        `Indirect axis is doubtful for spectrum: ${inputSpectrum.id}`
+      )
+    }
+
     if (autoProcessing) {
       try {
-        if (isSpectrum2D(spectrum)) correctStripShift(spectrum)
+        if (isSpectrum2D(spectrum)) {
+          correctStripShift(spectrum)
+          nameAcquisitionScheme(spectrum)
+        }
         isSpectrum2D(spectrum)
           ? Filters2DManager.reapplyFilters(spectrum)
           : Filters1DManager.reapplyFilters(spectrum)
@@ -205,7 +221,7 @@ function processSpectra(
       }
     }
 
-    if (autoDetection && spectrum.info.isFt) {
+    if (autoDetection && spectrum.info.isFt && !isAxisUnknown) {
       try {
         isSpectrum2D(spectrum) ? detectZones(spectrum) : detectRanges(spectrum)
         logger.info(
