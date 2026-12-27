@@ -14,7 +14,7 @@ from rdkit import Chem
 from rdkit.Chem import rdDepictor
 
 from app.modules.compound_search import CompoundSearch
-from app.modules.dataset_browser import BucketStore, FolderStore, create_app
+from app.modules.dataset_browser import BucketStore, FolderStore, create_app, make_ready
 from app.modules.shift_prediction import ShiftPrediction
 
 SID, OTHER = "N2345678A", "N2345678B"
@@ -313,6 +313,13 @@ class BrowserTest(unittest.TestCase):
         plain = client.get("/api/groups", headers={"accept-encoding": "identity"})
         self.assertNotIn("content-encoding", plain.headers)
         self.assertEqual(plain.json(), client.get("/api/groups").json())
+
+    def test_prepares_the_tables_and_the_search_before_anyone_asks(self):
+        with unittest.mock.patch("app.modules.dataset_browser.CompoundSearch", side_effect=CompoundSearch) as built:
+            make_ready(self.client.app.state.prepare)
+            self.assertEqual(built.call_count, 1)
+            self.client.post("/api/search", json={"structure": "C", "mode": "exact"}, headers=HERE)
+            self.assertEqual(built.call_count, 1)
 
     def test_gives_several_files_of_a_bag_in_one_answer(self):
         def ask(*paths):
