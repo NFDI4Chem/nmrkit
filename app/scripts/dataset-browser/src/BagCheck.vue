@@ -1,10 +1,13 @@
 <template>
-    <section class="space-y-2 rounded-lg border border-gray-200 bg-white p-4">
+    <section class="space-y-2 text-sm">
         <div class="flex items-center justify-between gap-2">
-            <h3 class="text-base font-bold">Bag check</h3>
+            <div>
+                <h4 class="font-bold">Bag check</h4>
+                <p class="text-xs text-gray-500">Compares every file with its checksum.</p>
+            </div>
             <button
                 type="button"
-                class="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm hover:border-teal-600 disabled:opacity-50"
+                class="shrink-0 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm hover:border-teal-600 disabled:opacity-50"
                 :disabled="running"
                 @click="validate"
             >
@@ -12,7 +15,7 @@
             </button>
         </div>
         <p v-if="error" role="alert" class="text-sm text-red-700">{{ error }}</p>
-        <ValidationPanel :running="running" :progress="progress" :result="result" :algorithm="result?.algorithm" />
+        <ValidationPanel v-if="running || result" :running="running" :progress="progress" :result="result" :algorithm="result?.algorithm" />
     </section>
 </template>
 

@@ -14,34 +14,39 @@
                 <button type="button" class="font-semibold text-teal-700 hover:underline" @click="searching = true">Edit</button>
                 <button type="button" class="font-semibold text-teal-700 hover:underline" @click="structure = null">Clear</button>
             </div>
-            <button v-else-if="groups.length" type="button" class="w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-left text-sm hover:border-teal-600" @click="searching = true">
-                Search by structure…
-            </button>
+            <div class="flex gap-2">
+                <button v-if="!structure && groups.length" type="button" class="flex-1 rounded-md border border-gray-300 px-2.5 py-1.5 text-sm hover:border-teal-600" @click="searching = true">
+                    Search by structure…
+                </button>
+                <button type="button" class="rounded-md border border-gray-300 px-2.5 py-1.5 text-sm hover:border-teal-600" :aria-expanded="filtering" @click="filtering = !filtering">
+                    Filters{{ filters ? ` (${filters})` : '' }} <span aria-hidden="true">{{ filtering ? '▴' : '▾' }}</span>
+                </button>
+            </div>
             <StructureSearch v-if="searching" :last="structure" @close="searching = false" @found="structure = $event" />
-            <div class="grid grid-cols-2 gap-2">
-                <select v-model="filter.nuclei" class="field" aria-label="Spectrum">
+            <div v-if="filtering" class="grid grid-cols-2 gap-2">
+                <select v-model="filter.nuclei" class="field !mt-0" aria-label="Spectrum">
                     <option value="">Any spectrum</option>
                     <option v-for="c in nuclei" :key="c.value" :value="c.value">{{ c.value }} ({{ c.count }})</option>
                 </select>
-                <select v-model="filter.solvent" class="field" aria-label="Solvent">
+                <select v-model="filter.solvent" class="field !mt-0" aria-label="Solvent">
                     <option value="">Any solvent</option>
                     <option v-for="c in solvents" :key="c.value" :value="c.value">{{ c.value }} ({{ c.count }})</option>
                 </select>
+                <select v-if="collections.length" v-model="filter.collection" class="field !mt-0" aria-label="Collection">
+                    <option value="">All collections</option>
+                    <option v-for="c in collections" :key="c.value" :value="c.value">{{ collectionName(c.value) }} ({{ c.count }})</option>
+                </select>
+                <select v-model="filter.several" class="field !mt-0" aria-label="Number of samples">
+                    <option value="">Any number of samples</option>
+                    <option value="samples">Several samples</option>
+                    <option value="collections">In several collections</option>
+                </select>
+                <select v-model="filter.described" class="field !mt-0" aria-label="Added metadata">
+                    <option value="">With or without metadata</option>
+                    <option value="no">No metadata added yet</option>
+                    <option value="yes">Metadata added</option>
+                </select>
             </div>
-            <select v-if="collections.length" v-model="filter.collection" class="field" aria-label="Collection">
-                <option value="">All collections</option>
-                <option v-for="c in collections" :key="c.value" :value="c.value">{{ collectionName(c.value) }} ({{ c.count }})</option>
-            </select>
-            <select v-model="filter.several" class="field" aria-label="Number of samples">
-                <option value="">Any number of samples</option>
-                <option value="samples">Several samples</option>
-                <option value="collections">In several collections</option>
-            </select>
-            <select v-model="filter.described" class="field" aria-label="Added metadata">
-                <option value="">With or without metadata</option>
-                <option value="no">No metadata added yet</option>
-                <option value="yes">Metadata added</option>
-            </select>
             <p class="text-xs text-gray-500" aria-live="polite">
                 {{ loading ? 'Loading compounds…' : summary }}
             </p>
@@ -50,21 +55,19 @@
             <li v-for="group in shown.slice(0, limit)" :key="group.id" class="border-b border-gray-100">
                 <button
                     type="button"
-                    class="flex w-full items-baseline gap-2 px-3 py-2 text-left"
+                    class="flex w-full items-center gap-2.5 px-3 py-2 text-left"
                     :class="group.id === selected ? 'bg-teal-50' : 'hover:bg-gray-50'"
                     :aria-current="group.id === selected ? 'true' : undefined"
                     @click="$emit('select', group.id)"
                 >
+                    <span v-if="answers" class="flex h-16 w-24 shrink-0 items-center justify-center rounded border border-gray-200 bg-white" v-html="thumbnail(compoundOf(group)?.smiles)"></span>
                     <span class="min-w-0 flex-1">
-                        <span class="block text-sm font-semibold [overflow-wrap:anywhere]" :class="{ 'font-mono': !group.unknown && !compoundOf(group)?.name }">
+                        <span class="line-clamp-2 text-sm font-semibold [overflow-wrap:anywhere]" :class="{ 'font-mono': !group.unknown && !compoundOf(group)?.name }">
                             {{ nameOf(group) }}
                         </span>
                         <span class="block text-xs text-gray-500">{{ details(group) }}</span>
+                        <span v-if="similarity(group) !== undefined" class="block text-xs font-medium text-teal-700">{{ Math.round(similarity(group) * 100) }}% similar</span>
                         <span v-if="compoundOf(group)?.review" class="block text-xs text-amber-800 [overflow-wrap:anywhere]">To check: {{ compoundOf(group).review }}</span>
-                    </span>
-                    <span class="shrink-0 text-right text-xs text-gray-500">
-                        <span v-if="similarity(group) !== undefined" class="block">{{ Math.round(similarity(group) * 100) }}% similar</span>
-                        {{ group.samples.length }} {{ group.samples.length === 1 ? 'sample' : 'samples' }}
                     </span>
                 </button>
             </li>
@@ -79,10 +82,11 @@
 
 <script setup>
 import { computed, reactive, ref, shallowRef, watch } from 'vue';
+import { formatFormula } from '@viewer/bag/chem.js';
 import { collectionName } from './collections.js';
 import StructureSearch from './StructureSearch.vue';
 import { MODES, choices, filterGroups, unknownName } from './filters.js';
-import { structureSvg } from './structure.js';
+import { structureSvg, thumbnail } from './structure.js';
 
 const props = defineProps({
     samples: { type: Array, required: true },
@@ -94,11 +98,13 @@ const props = defineProps({
 
 defineEmits(['select']);
 
-const PAGE = 200; // thousands of rows at once make every search slow
+const PAGE = 100; // thousands of rows at once make every search slow
 const limit = ref(PAGE);
 const searching = ref(false);
+const filtering = ref(false);
 const structure = shallowRef(null); // the last structure search: { structure, mode, found }
 const filter = reactive({ text: '', collection: '', nuclei: '', solvent: '', described: '', several: '' });
+const filters = computed(() => Object.entries(filter).filter(([name, value]) => name !== 'text' && value).length);
 const nuclei = computed(() => choices(props.samples, 'nuclei'));
 const solvents = computed(() => choices(props.samples, 'solvent'));
 const collections = computed(() => choices(props.samples, 'collection'));
@@ -124,7 +130,9 @@ function details(group) {
     const collections = [...new Set(group.samples.map((s) => collectionName(s.collection)))].join(', ');
     const missing = group.samples.every((s) => s.missing) && 'no spectra to open';
 
-    return [formula, cas, group.unknown && group.id, collections, missing].filter(Boolean).join(' · ');
+    const samples = `${group.samples.length} ${group.samples.length === 1 ? 'sample' : 'samples'}`;
+
+    return [formula && formatFormula(formula), cas, group.unknown && group.id, samples, collections, missing].filter(Boolean).join(' · ');
 }
 watch([filter, structure], () => (limit.value = PAGE));
 </script>

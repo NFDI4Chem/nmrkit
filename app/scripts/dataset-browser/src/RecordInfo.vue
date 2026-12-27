@@ -1,10 +1,8 @@
 <template>
-    <section class="space-y-4 rounded-lg border border-gray-200 bg-white p-4 text-sm">
-        <h3 class="text-base font-bold">About this sample</h3>
-
-        <template v-if="showNames">
+    <section class="space-y-4 text-sm">
+        <template v-if="showNames && (unknown || metadata.molecules.length > 1)">
             <div v-for="molecule in metadata.molecules" :key="molecule.id" class="space-y-1 border-b border-gray-100 pb-4">
-                <div v-if="molecule.smiles" class="flex justify-center" v-html="structureSvg(molecule.smiles, 280, 180)"></div>
+                <div v-if="molecule.smiles" class="flex justify-center" v-html="structureSvg(molecule.smiles, 240, 140)"></div>
                 <p v-if="molecule.name" class="font-semibold [overflow-wrap:anywhere]">{{ molecule.name }}</p>
                 <p v-if="molecule.molecularFormula" class="text-gray-700">
                     {{ formatFormula(molecule.molecularFormula) }}{{ molecule.molecularWeight ? ` · ${Math.round(molecule.molecularWeight * 100) / 100} g/mol` : '' }}
@@ -57,9 +55,14 @@
             />
         </template>
 
-        <a :href="`/api/samples/${id}/bag.zip`" class="block rounded-md border border-gray-300 px-3 py-1.5 text-center font-medium hover:border-teal-600" download>
-            Download bag ({{ size }})
-        </a>
+        <div>
+            <h4 class="font-bold">Licence</h4>
+            <p class="mt-1">
+                <a v-if="webLink(metadata.license)" :href="webLink(metadata.license)" class="text-teal-700 underline" v-bind="external">{{ metadata.licenseName || metadata.license }}</a>
+                <span v-else :class="{ 'text-gray-500': !metadata.licenseName }">{{ metadata.licenseName || 'Not recorded' }}</span>
+            </p>
+            <p v-if="sharing" class="text-xs text-amber-800 first-letter:uppercase">{{ sharing }}</p>
+        </div>
     </section>
 </template>
 
@@ -72,10 +75,12 @@ import { webLink } from './bag.js';
 import { structureSvg } from './structure.js';
 
 const props = defineProps({
-    id: { type: String, required: true },
     /** From the viewer's loadBagMetadata. */
     metadata: { type: Object, required: true },
-    size: { type: String, required: true },
+    /** What the licence means for passing the sample on. */
+    sharing: { type: String, default: '' },
+    /** Whether the compound is not known, so that the page does not name what the bag says. */
+    unknown: { type: Boolean, default: false },
     /** Whether the person wants to see what the compound is. */
     showNames: { type: Boolean, default: true },
 });

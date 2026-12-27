@@ -3,7 +3,8 @@ import { markRaw } from 'vue';
 import { loadBagMetadata } from '@viewer/bag/metadata.js';
 import { prepareLocalNmriumFiles } from '@viewer/nmrium/loadLocal.js';
 import { loadFile, loadFiles } from './api.js';
-import { experimentsOf, onlyExperiment, onlyStored, remoteBag, webLink, withoutPictures, withoutRaw } from './bag.js';
+import { experimentsOf, onlyExperiment, onlyStored, remoteBag, withoutPictures, withoutRaw } from './bag.js';
+import { collectionName } from './collections.js';
 import { processAsStored } from './processing.js';
 
 const AT_ONCE = 5; // requests or spectra in progress together
@@ -110,19 +111,31 @@ export function combine(results) {
     return markRaw({ ...first, owners, state: markRaw({ ...first.state, data: { ...first.state.data, spectra: coloured }, view: { spectra: { activeTab: first.state.data.spectra[0].info.nucleus } } }) });
 }
 
-/** The licences of the samples, each with the samples it covers. */
-export function licencesOf(samples) {
-    const found = new Map();
-    for (const { id, row, metadata } of samples) {
-        const url = webLink(metadata?.license);
-        const name = metadata?.licenseName || metadata?.license || 'Not recorded';
-        const sharing = row?.sharing || '';
-        const key = [name, url, sharing].join('|');
-        if (!found.has(key)) {
-            found.set(key, { name, url, sharing, samples: [] });
+const RAISED = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹' };
+
+/** "1H-13C" as "¹H-¹³C". */
+export const isotopes = (nuclei) => nuclei.replace(/\d/g, (digit) => RAISED[digit]);
+
+/** The kinds of spectra, 1H first, each with its spectra by sample. */
+export function typesOf(spectra) {
+    const types = new Map();
+    for (const spectrum of inOrder(spectra)) {
+        const { title, technique, nuclei, sample } = spectrum;
+        if (!types.has(title)) {
+            const name = technique || isotopes(nuclei) || title;
+            types.set(title, { title, name, nuclei: technique ? isotopes(nuclei) : '', spectra: [], bySample: new Map() });
         }
-        found.get(key).samples.push(id);
+        const type = types.get(title);
+        type.spectra.push(spectrum);
+        type.bySample.set(sample, [...(type.bySample.get(sample) ?? []), spectrum]);
     }
 
-    return [...found.values()];
+    return [...types.values()];
+}
+
+/** Where a sample comes from and how it was measured, such as "nmrXiv, CDCl3, 600 MHz". */
+export function sampleFacts({ collection, solvent, proton_mhz: mhz }) {
+    const list = (value) => String(value || '').split(';').filter(Boolean).join(' and ');
+
+    return [collectionName(collection), list(solvent), mhz && `${list(mhz)} MHz`].filter(Boolean).join(', ');
 }

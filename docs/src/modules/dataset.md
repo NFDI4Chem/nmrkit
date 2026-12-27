@@ -128,8 +128,9 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
 `--port` changes the port.
 
 - Choose a compound to load the spectra of all its samples together. Above 300 MB, the rest
-  loads on request. Click a spectrum to see it alone, or a sample id to see the details of that
-  sample below the spectra. Samples without a known compound stand at the end of the list. This
+  loads on request. The table has a row for each sample and a column for each type of spectrum:
+  click a mark, a row or a column to see only those spectra. The details of a sample, with its
+  authors, licence, bag check and your metadata, are below the spectra. Samples without a known compound stand at the end of the list. This
   needs `original/compounds.csv` and `original/compound-samples.csv`.
 - **Hover over an atom** in the structure to mark its peaks, and click it to keep them marked.
   Purple solid lines are the authors' assignments, from `hose/shifts.csv.gz`. They stand at the shift
@@ -142,8 +143,7 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   search covers names, CAS numbers and formulas.
 - **To check** marks compounds whose SMILES and InChI do not agree, from the column `review`.
   Structure searches follow the InChI for them.
-- **About this sample** shows the compound, authors, DOI and publications recorded in the bag.
-  **Licence**, above the bag check, says which samples have which licence. **Download bag** gives the bag as one zip file, which nmrXiv's own viewer opens too.
+- **Download bag** gives the bag as one zip file, which nmrXiv's own viewer opens too.
 - Untick **Show compound names** to look at spectra without knowing the compound. Your browser
   remembers the choice.
 - Metadata is saved in `metadata/<id>.json`, next to `original/` and `standardised/`, because

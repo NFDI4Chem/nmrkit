@@ -1,0 +1,73 @@
+<template>
+    <section class="rounded-lg border border-gray-200 bg-white" aria-label="Spectra">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 px-3 py-2">
+            <div>
+                <h3 class="text-sm font-bold">Samples and spectra</h3>
+                <p class="text-xs text-gray-500">Click a mark to see one spectrum, or a sample or type to see all of its spectra.</p>
+            </div>
+            <button type="button" class="chip" :class="{ 'chip-on': shown.size === all.length }" @click="$emit('show', all)">Show all {{ all.length }}</button>
+        </div>
+        <div class="max-h-52 overflow-auto">
+            <table class="w-full text-sm">
+                <thead class="sticky top-0 z-10 bg-gray-50 text-xs text-gray-700">
+                    <tr>
+                        <th scope="col" class="px-3 py-1 text-left font-semibold">Sample</th>
+                        <th v-for="type in types" :key="type.title" scope="col" class="px-1 py-1 font-semibold">
+                            <button type="button" class="rounded px-1.5 py-0.5 leading-tight hover:bg-teal-50 hover:text-teal-700" :title="`Show the ${type.title} spectra of all samples`" @click="$emit('show', type.spectra)">
+                                {{ type.name }}<span v-if="type.nuclei" class="block font-normal text-gray-500">{{ type.nuclei }}</span>
+                            </button>
+                        </th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr v-for="sample in samples" :key="sample.id" class="border-t border-gray-100">
+                        <th scope="row" class="px-3 py-1 text-left font-normal">
+                            <button type="button" class="group text-left leading-tight disabled:opacity-60" :disabled="!sample.spectra.length" :title="`Show the spectra of ${sample.id}`" @click="$emit('show', sample.spectra)">
+                                <span class="font-mono text-xs font-semibold group-hover:text-teal-700 group-hover:underline">{{ sample.id }}</span>
+                                <span class="block text-xs text-gray-500">{{ sampleFacts(sample.row) }}</span>
+                            </button>
+                            <span v-if="sample.error" class="block text-xs text-red-700">{{ sample.error }}</span>
+                        </th>
+                        <td v-for="type in types" :key="type.title" class="px-1 py-1 text-center">
+                            <span class="inline-flex gap-1">
+                                <button
+                                    v-for="(spectrum, index) in type.bySample.get(sample.id)"
+                                    :key="spectrum.key"
+                                    type="button"
+                                    class="mark"
+                                    :class="{ 'mark-on': shown.has(spectrum), 'opacity-40': spectrum.closed || !spectrum.path }"
+                                    :aria-pressed="shown.has(spectrum)"
+                                    :aria-label="`${spectrum.title} ${spectrum.place} of ${sample.id}`"
+                                    :title="`${spectrum.title}, folder ${spectrum.place}`"
+                                    @click="$emit('show', [spectrum])"
+                                >
+                                    <svg viewBox="0 0 20 14" class="h-3.5 w-5" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                                        <path v-if="!spectrum.nuclei.includes('-')" d="M1 12h4l1.5-9L8 12h4l1.5-5 1.5 5h4" />
+                                        <path v-else d="M4 3.5h.01M10 7h.01M16 10.5h.01M4 10.5h.01M16 3.5h.01" stroke-width="3.2" stroke-linecap="round" />
+                                    </svg>
+                                    <span v-if="type.bySample.get(sample.id).length > 1" class="text-xs leading-none">{{ index + 1 }}</span>
+                                </button>
+                            </span>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+</template>
+
+<script setup>
+import { computed } from 'vue';
+import { sampleFacts, typesOf } from './spectra.js';
+
+const props = defineProps({
+    /** From openSample. */
+    samples: { type: Array, required: true },
+    /** The spectra on the screen, or on their way there. */
+    shown: { type: Set, required: true },
+});
+defineEmits(['show']);
+
+const all = computed(() => props.samples.flatMap((s) => s.spectra));
+const types = computed(() => typesOf(all.value));
+</script>

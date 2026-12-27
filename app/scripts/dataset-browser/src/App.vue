@@ -17,7 +17,7 @@
             <button type="button" class="ml-2 font-semibold underline" @click="load">Try again</button>
         </p>
 
-        <div class="grid min-h-0 flex-1 lg:grid-cols-[19rem_minmax(0,1fr)]">
+        <div class="grid min-h-0 flex-1 lg:grid-cols-[22rem_minmax(0,1fr)]">
             <CompoundList
                 class="max-h-80 border-b border-gray-200 lg:max-h-none lg:border-b-0 lg:border-r"
                 :samples="samples"

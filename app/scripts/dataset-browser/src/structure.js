@@ -37,3 +37,17 @@ export function closeUp(places, width, height) {
 
     return [(left + right - width * scale) / 2, (top + bottom - height * scale) / 2, width * scale, height * scale].map((v) => Math.round(v * 10) / 10).join(' ');
 }
+
+const small = new Map();
+
+/** A drawing for a list: kept, because a list draws it again after every keystroke, and without the parts for the mouse. */
+export function thumbnail(smiles) {
+    if (!small.has(smiles)) {
+        const svg = structureSvg(smiles, 240, 160);
+        const view = closeUp(atomPlaces(svg), 240, 160);
+        const plain = svg.replace(/ *<(line|circle) id="[^"]*" class="event"[^>]*>\n?/g, '');
+        small.set(smiles, plain.replace(/width="[^"]*" height="[^"]*" viewBox="[^"]*"/, `width="96" height="64" viewBox="${view}"`));
+    }
+
+    return small.get(smiles);
+}

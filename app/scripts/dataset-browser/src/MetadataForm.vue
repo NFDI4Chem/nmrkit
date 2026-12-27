@@ -1,20 +1,22 @@
 <template>
-    <form class="h-fit space-y-4 rounded-lg border border-gray-200 bg-white p-4" @submit.prevent="save">
+    <form class="space-y-3" @submit.prevent="save">
         <div>
-            <h3 class="text-base font-bold">Added metadata</h3>
-            <p class="mt-1 text-xs text-gray-500">Your additions. They are saved next to the bag, which stays as it is.</p>
+            <h4 class="text-sm font-bold">Your metadata</h4>
+            <p class="mt-1 text-xs text-gray-500">Saved next to the bag, which stays as it is.</p>
         </div>
 
         <p v-if="!fields && !error" class="text-sm text-gray-500">Loading…</p>
         <template v-if="fields">
-            <label class="label">
-                Compound name
-                <input v-model="fields.compound_name" class="field" :placeholder="compound?.compound_name" maxlength="500" />
-            </label>
-            <label class="label">
-                CAS number
-                <input v-model="fields.cas" class="field" :placeholder="compound?.cas" maxlength="12" />
-            </label>
+            <div class="grid gap-3 sm:grid-cols-2">
+                <label class="label">
+                    Compound name
+                    <input v-model="fields.compound_name" class="field" :placeholder="compound?.compound_name" maxlength="500" />
+                </label>
+                <label class="label">
+                    CAS number
+                    <input v-model="fields.cas" class="field" :placeholder="compound?.cas" maxlength="12" />
+                </label>
+            </div>
             <label class="label">
                 Structure (SMILES)
                 <input v-model="fields.smiles" class="field font-mono" :placeholder="compound?.smiles" spellcheck="false" />
@@ -22,7 +24,7 @@
             <div v-if="structure" class="flex justify-center rounded-md border border-gray-100" v-html="structure"></div>
             <p v-else-if="fields.smiles.trim()" class="!mt-1 text-xs text-amber-700">This SMILES cannot be drawn.</p>
 
-            <div class="grid grid-cols-2 gap-3">
+            <div class="grid gap-3 sm:grid-cols-3">
                 <label class="label">
                     Sample
                     <select v-model="fields.sample_type" class="field">
@@ -40,18 +42,18 @@
                         <option value="poor">Poor</option>
                     </select>
                 </label>
+                <label class="label">
+                    Concentration
+                    <input v-model="fields.concentration" class="field" placeholder="20 mg/mL" maxlength="500" />
+                </label>
             </div>
-            <label class="label">
-                Concentration
-                <input v-model="fields.concentration" class="field" placeholder="20 mg/mL" maxlength="500" />
-            </label>
             <label class="label">
                 Tags, separated by commas
                 <input v-model="tags" class="field" />
             </label>
             <label class="label">
                 Notes
-                <textarea v-model="fields.notes" class="field" rows="4" maxlength="20000"></textarea>
+                <textarea v-model="fields.notes" class="field" rows="3" maxlength="20000"></textarea>
             </label>
 
             <fieldset>
@@ -70,7 +72,7 @@
 
             <button
                 type="submit"
-                class="w-full rounded-md bg-teal-600 px-3 py-2 text-sm font-semibold text-white hover:bg-teal-500 disabled:bg-gray-200 disabled:text-gray-500"
+                class="rounded-md bg-teal-600 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-500 disabled:bg-gray-200 disabled:text-gray-500"
                 :disabled="!dirty || saving"
             >
                 {{ saving ? 'Saving…' : 'Save metadata' }}

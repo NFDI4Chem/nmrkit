@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { combine, eachOf, inOrder, licencesOf, withinBudget } from '../src/spectra.js';
+import { combine, eachOf, inOrder, sampleFacts, typesOf, withinBudget } from '../src/spectra.js';
 
 const spectrum = (nuclei, size = 1) => ({ nuclei, files: { entries: [{ path: 'data/a/1/fid', size }] } });
 
@@ -31,8 +31,15 @@ it('brings spectra together, with another colour for each of one nucleus', () =>
     expect(combine([])).toBeNull();
 });
 
-it('says which samples each licence covers', () => {
-    const cc0 = { licenseName: 'CC0', license: 'https://creativecommons.org/publicdomain/zero/1.0/' };
-    const samples = [{ id: 'N1', metadata: cc0 }, { id: 'N2', metadata: null }, { id: 'N3', metadata: cc0 }];
-    expect(licencesOf(samples).map((l) => [l.name, l.samples])).toEqual([['CC0', ['N1', 'N3']], ['Not recorded', ['N2']]]);
+it('sorts the spectra into types and samples', () => {
+    const of = (sample, nuclei, technique = '') => ({ sample, nuclei, technique, title: [nuclei, technique].filter(Boolean).join(' ') });
+    const types = typesOf([of('N1', '1H-13C', 'HSQC'), of('N1', '1H'), of('N2', '1H'), of('N1', '1H')]);
+    expect(types.map((t) => [t.name, t.nuclei, t.spectra.length])).toEqual([['¹H', '', 3], ['HSQC', '¹H-¹³C', 1]]);
+    expect(types[0].bySample.get('N1')).toHaveLength(2);
+    expect(types[1].bySample.get('N2')).toBeUndefined();
+});
+
+it('says how a sample was measured', () => {
+    expect(sampleFacts({ collection: 'nmrxiv', solvent: 'CDCl3;D2O', proton_mhz: '600' })).toBe('nmrXiv, CDCl3 and D2O, 600 MHz');
+    expect(sampleFacts({ collection: '', solvent: '' })).toBe('');
 });
