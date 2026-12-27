@@ -106,6 +106,8 @@ def solvents_of_samples(star: dict[str, list[str]]) -> dict[str, str]:
             parts.setdefault(sample, {})[name.lower()] = float(share) if re.fullmatch(r"\d+(\.\d+)?", share) else 0
     found = {}
     for sample, shares in parts.items():
+        if len(shares) > 1 and not all(shares.values()) and "h2o" not in shares:
+            continue  # a mixture that does not say what there is more of
         main = max(shares, key=shares.get)
         if main == "h2o":
             found[f"sample_{sample}"] = "H2O+D2O" if "d2o" in shares else "H2O"
