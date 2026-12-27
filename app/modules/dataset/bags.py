@@ -303,6 +303,8 @@ def seal(bag: Path) -> None:
 def read_bag(bag: Path, command: list[str]) -> tuple[dict, dict[str, dict]]:
     """The viewer file, and the info of the first spectrum of every experiment in it."""
     output, problems = parse(bag / "data", command, full=True)
+    if not output:  # picking peaks in a few very noisy spectra takes hours or all memory
+        output, problems = parse(bag / "data", command, full=True, peaks=False)
     if not output:
         raise Blocked("; ".join(problems[:5]))
     nmrium = tidy_nmrium(output)
