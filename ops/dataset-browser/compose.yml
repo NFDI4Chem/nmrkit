@@ -1,0 +1,48 @@
+# The dataset browser behind a login. See docs/src/deployment/dataset-browser.md.
+name: nmr-dataset-browser
+
+services:
+  browser:
+    build:
+      context: ../..
+      dockerfile: ops/dataset-browser/Dockerfile
+      args: [HTTP_PROXY, HTTPS_PROXY]
+    command: ["--bucket", "${BUCKET:-nmr-data}"]
+    environment:
+      AWS_ENDPOINT: ${AWS_ENDPOINT:?}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
+      # Docker may set a proxy of its own in every container, in both spellings, so both are set here.
+      HTTPS_PROXY: ${STORAGE_PROXY:-}
+      https_proxy: ${STORAGE_PROXY:-}
+      NO_PROXY: localhost,127.0.0.1
+      no_proxy: localhost,127.0.0.1
+    # The app itself has no login and listens on 127.0.0.1 only. The login service shares this
+    # container's network, so its port is the only one that can be reached from outside.
+    ports:
+      - "${LISTEN:-0.0.0.0:8770}:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8765/', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+    mem_limit: ${MEMORY:-4g}
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  login:
+    image: caddy:2-alpine
+    network_mode: service:browser
+    environment:
+      SITE: ${SITE:?the address people open, e.g. https://dataset.example.org}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./users:/etc/caddy/users:ro
+    depends_on:
+      browser:
+        condition: service_healthy
+    restart: unless-stopped
