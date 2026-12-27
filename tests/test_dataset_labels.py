@@ -46,6 +46,7 @@ def paper(tmp_path, monkeypatch):
     ("(-)(7R,8R)-amovillosumin A 1a", Label("1a", "", "(-)(7R,8R)-amovillosumin A")),
     ("8-isopentyl-methoxychroman-2-one", Label(name="8-isopentyl-methoxychroman-2-one")), ("1-d-a", Label(code="1-d-a")),
     ("FID for publication 10-Trichodimerol (7)", Label("7", "", "Trichodimerol")),
+    ("HA-6h_ (3)", Label(code="HA-6h_ (3)")),  # the third copy of a file
     ("NMR Data", Label()), ("1H", Label()), ("PROTON_01.fid", Label()), ("5a and 5b", Label(code="5a and 5b")),
 ])
 def test_what_a_folder_name_says(text, label):
@@ -164,3 +165,18 @@ def test_structure_without_stereochemistry_is_not_that_of_an_isomer(paper):
     assert not paper("", ["ent-3"], {"3.mol": "C[C@H](O)c1ccccc1"})["ent-3"].inchikey
     assert not paper("", ["(S)-3"], {"3.mol": "CC(O)c1ccccc1"})["(S)-3"].inchikey
     assert paper("", ["(S)-3"], {"(S)-3.mol": "C[C@H](O)c1ccccc1"})["(S)-3"].inchikey
+
+
+@pytest.mark.parametrize("folder, mixed", [("3b & 3c", True), ("3b_3c_competitive", True), ("3b, 3c/3b", False), ("3b_1H", False), ("3b", False)])
+def test_spectra_of_a_mixture(paper, folder, mixed):
+    found = paper("", ["3b"], {"3b.mol": "CCOc1ccccc1"}, folders={"3b": [f"{folder}/1"]})["3b"]
+    assert bool(found.inchikey) != mixed
+
+
+def test_compound_without_the_element_of_a_spectrum():
+    from app.modules.dataset.match import suited
+
+    match = {"name": "phenol", "smiles": "Oc1ccccc1", "inchi": "x", "inchikey": "y", "formula": "C6H6O", "evidence": "", "review": ""}
+    assert suited(match, "1H;13C;1H-13C") == match
+    assert not suited(match, "1H;19F")["inchikey"] and "19F" in suited(match, "1H;19F")["review"]
+    assert suited({**match, "formula": "C6H5FO"}, "1H;19F")["inchikey"]

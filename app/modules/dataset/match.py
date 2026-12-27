@@ -9,9 +9,11 @@ Only the tables of originals change. What was found per paper is kept in the cac
 from __future__ import annotations
 
 import concurrent.futures as futures
+import re
 
 from app.modules.dataset.common import UsageError, norm
 from app.modules.dataset.importer import EVIDENCE, ORIGINAL, PUBLIC
+from app.modules.dataset.labels import atoms
 from app.modules.dataset.registry import EVIDENCE_COLUMNS, INDEX_COLUMNS
 from app.modules.dataset.sources import load_source
 from app.modules.dataset.sources.acs import NO_NUMBER, NO_STRUCTURE, Acs, label_of
@@ -19,7 +21,19 @@ from app.modules.dataset.storage import connect
 from app.modules.dataset.tables import merge_table, read_table
 
 FOUND_IN = "supporting information: "
+TELLING = {"19F": "F", "31P": "P", "11B": "B", "77Se": "Se", "29Si": "Si"}  # nuclei that few compounds have
 FIELDS = ("smiles", "inchi", "inchikey", "formula")
+
+
+def suited(match: dict | None, nuclei: str) -> dict | None:
+    """The match without its compound, if that lacks an element of the spectra: a 19F spectrum of phenol. `nuclei`: '1H;1H-13C'."""
+    if not match or not match["inchikey"]:
+        return match
+    has = atoms(match["formula"])
+    if not (missing := [n for n, element in TELLING.items() if n in re.split(r"[;-]", nuclei) and not has[element]]):
+        return match
+    remark = f"the compound found has no element for the {missing[0]} spectrum"
+    return {**match, **dict.fromkeys((*FIELDS, "name"), ""), "review": "; ".join(x for x in (match["review"], remark) if x)}
 
 
 def update(row: dict, label: str, match: dict | None) -> dict:
@@ -61,7 +75,8 @@ def run(a, rules, s3=None, source: Acs | None = None) -> int:
     proofs: dict[str, list[dict]] = {}
     for row in read_table(s3, a.bucket, EVIDENCE)[0]:
         proofs.setdefault(row["id"], []).append(row)
-    programs = {r["id"]: norm(f"{r['pulse_programs']} {r['solvent']}") for r in read_table(s3, a.bucket, PUBLIC)[0]}
+    public = {r["id"]: r for r in read_table(s3, a.bucket, PUBLIC)[0]}
+    programs = {i: norm(f"{r['pulse_programs']} {r['solvent']}") for i, r in public.items()}
     items = dict(source.papers())
 
     def look(doi: str) -> dict[str, dict]:
@@ -92,7 +107,7 @@ def run(a, rules, s3=None, source: Acs | None = None) -> int:
             for row in papers[doi]:
                 if not (label := label_of(row, a.again)):
                     continue
-                match = found.get(label)
+                match = suited(found.get(label), public.get(row["id"], {}).get("nuclei", ""))
                 new = update(row, label, match)
                 hits += bool(new["inchikey"])
                 name = norm((match or {}).get("name", ""))

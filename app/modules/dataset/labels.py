@@ -42,6 +42,7 @@ ALONE = re.compile(rf"(?P<form>{FORM})(?P<number>{NUMBER})")
 AT_END = re.compile(rf"(?P<name>.*[A-Za-z]{{3}}.*?)[\s_](?P<form>{FORM})(?P<number>{NUMBER})")
 AT_START = re.compile(rf"(?P<form>{FORM})(?P<number>{NUMBER})[\s_.]+(?P<name>.*[A-Za-z]{{4}}.*)")
 SEVERAL = re.compile(rf"(?<![A-Za-z0-9-]){NUMBER}\s*(?:and|&|\+|/|,)\s*{NUMBER}(?![A-Za-z0-9-])")
+TOGETHER = re.compile(r"(?<![A-Za-z0-9-])(\d{1,3}[a-z]{1,3})_(?!\1)\d{1,3}[a-z]{1,3}(?![A-Za-z0-9-])")  # 3ba_3fa_competitive
 NUCLEUS = re.compile(r"(?:1|2|3)H|1[13][BC]|1[45]N|19F|31P")
 DESCRIPTORS = re.compile(r"\((?:\d*'{0,2}[a-z]?[RSEZ*]+[, ]*)+\)")  # (7R,8S)
 OF_ANOTHER = re.compile(r"\b(?:ester|derivative|salt|adduct|precursor|acetonide|acetate|analog(?:ue)?)s? (?:of|from) ", re.I)
@@ -124,6 +125,8 @@ def read_label(text: str) -> Label:
     for pattern in (AFTER_WORD, IN_BRACKETS):
         if found := pattern.search(bare):
             rest = (bare[:found.start()] + " " + bare[found.end():]).strip(" _-.,")
+            if pattern is IN_BRACKETS and rest and found["number"].isdigit() and not re.search(r"[A-Za-z]{4}", rest):
+                return Label(code=bare)  # 'HA-6h (3)' is the third copy of a file
             return Label(number_key(found["number"]), found["form"], tidy_name(rest))
     if whole := ALONE.fullmatch(bare):
         return Label(number_key(whole["number"]), whole["form"])
@@ -155,6 +158,18 @@ def with_name(label: Label, paths: list[str]) -> Label:
     names = {norm(x.name): x.name for p in paths for part in p.split("/")
              if (x := read_label(part)).name and x.number == label.number and x.form in {label.form, ""}}
     return dataclasses.replace(label, name=next(iter(names.values()))) if len(names) == 1 else label
+
+
+def is_mixture(label: Label, paths: list[str]) -> bool:
+    """Whether the folders of all spectra of a number name a second one next to it, as in '3b & 3l'."""
+    def names_two(path: str) -> bool:
+        for part in reversed(path.split("/")):
+            text = DESCRIPTORS.sub("", MEASUREMENT.sub(" ", plain(part)))
+            if re.search(rf"(?<![A-Za-z0-9]){re.escape(label.number)}(?![A-Za-z0-9])", text):
+                return any(re.search(rf"(?<![A-Za-z0-9]){re.escape(label.number)}(?![A-Za-z0-9])", m[0])
+                           for pattern in (SEVERAL, TOGETHER) for m in pattern.finditer(text))
+        return False
+    return bool(label.number and paths) and all(names_two(p) for p in paths)
 
 
 def same_label(one: Label, other: Label) -> bool:
@@ -625,6 +640,9 @@ def match_paper(doi: str, pdfs: list[Path], structure_files: list[Path], labels:
                 structure, unsure = from_trivial_name(name, near or everywhere, look_up)
                 doubts.append(unsure)
                 evidence = f"PubChem's structure of {name}" if structure else ""
+        if structure and is_mixture(label, (folders or {}).get(text_of_label, [])):
+            doubts.append("the spectra are of a mixture")
+            structure = None
         if structure and not form_shown(label, structure, f"{evidence} {match.name}"):
             doubts.append(f"the structure found does not show what {label.form.strip('-')} stands for")
             structure = None
