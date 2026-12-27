@@ -106,9 +106,10 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(self.client.get("/api/compounds/index/assignments").status_code, 422)
         mol = Chem.MolFromSmiles("COc1ccccc1")
         rdDepictor.Compute2DCoords(mol)
-        carbon = {"moved": 1.5, "solvent": "CDCl3", "verdict": "fits", "reason": "", "mean_deviation": 1.1, "unexplained": [31.5], "signals": [
-            {"atoms": [3], "observed": 161.1, "predicted": 160.0, "status": "good"},
-            {"atoms": [1], "observed": None, "predicted": 55.0, "status": "not found"}]}
+        carbon = {"moved": 1.5, "solvent": "CDCl3", "verdict": "fits", "reason": "", "mean_deviation": 1.1,
+                  "unexplained": [31.5], "signals": [
+                      {"atoms": [3], "observed": 161.1, "predicted": 160.0, "status": "good"},
+                      {"atoms": [1], "observed": None, "predicted": 55.0, "status": "not found"}]}
         report = {"smiles": "", "inchikey": Chem.MolToInchiKey(mol), "molfile": Chem.MolToMolBlock(mol), "verdict": "fits",
                   "samples": [{"sample_id": SID, "verdict": "fits", "notes": [], "13C": carbon}]}
         path = self.root / "quickcheck/reports/C2345678A.json"
