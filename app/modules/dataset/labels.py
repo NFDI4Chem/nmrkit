@@ -167,12 +167,12 @@ def same_label(one: Label, other: Label) -> bool:
 
 # --- structures ---------------------------------------------------------------------------------------------------
 
-def facts(mol) -> dict[str, str] | None:
+def facts(mol, smallest: int = SMALLEST) -> dict[str, str] | None:
     """The columns for a molecule, or None if it is a drawing that does not stand for one compound."""
     from rdkit import Chem
     from rdkit.Chem.rdMolDescriptors import CalcMolFormula
 
-    if mol is None or mol.GetNumHeavyAtoms() < SMALLEST or any(a.GetAtomicNum() == 0 for a in mol.GetAtoms()):
+    if mol is None or mol.GetNumHeavyAtoms() < smallest or any(a.GetAtomicNum() == 0 for a in mol.GetAtoms()):
         return None
     large = [f for f in Chem.GetMolFrags(mol, asMols=True) if f.GetNumHeavyAtoms() > LARGEST_ION]
     if len(large) > 1:

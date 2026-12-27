@@ -401,7 +401,7 @@ def structure_of(record: dict, label: str, match: labels.Match | None, given: di
     if given and given.get("smiles"):
         from rdkit import Chem
 
-        structure = labels.facts(Chem.MolFromSmiles(given["smiles"]))
+        structure = labels.facts(Chem.MolFromSmiles(given["smiles"]), smallest=1)
         if structure is None:
             raise UsageError(f"structures.csv: the SMILES of {record['id']} {label} does not stand for a compound")
         return {**structure, "review": f"structure from {given['basis']}"}

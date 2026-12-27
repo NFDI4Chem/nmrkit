@@ -158,6 +158,10 @@ class Records(unittest.TestCase):
         beside.inchikey, beside.name = "X", "menthol"
         self.assertEqual(zenodo.describe(record, "8", "compound 8", [], beside, None).name, "menthol")
 
+    def test_small_molecule_looked_up(self):
+        given = {"smiles": "NCCN", "basis": "a list"}
+        self.assertEqual(zenodo.structure_of({"id": 1}, "1", None, given)["formula"], "C2H8N2")
+
     def test_lost_comma(self):
         self.assertEqual(zenodo.LOST_COMMA.sub(r"\1,", "3ah 4-(2-oxo-1 3-dioxolan-4-yl)"), "3ah 4-(2-oxo-1,3-dioxolan-4-yl)")
 
