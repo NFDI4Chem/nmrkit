@@ -40,6 +40,7 @@ CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob
 # A stored page must not be able to use this server.
 REPORT_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
 DIVERSITY = "hose/report.html"  # written by hose build
+PREDICTION = "hose/summary.json"  # stands beside the large table of shifts
 
 SampleId = Annotated[str, PathParam(pattern=ID_RE.pattern)]
 CompoundId = Annotated[str, PathParam(pattern=r"^C[0-9A-Z]{8}$")]
@@ -86,7 +87,8 @@ class BucketStore:
         self.s3, self.bucket = s3, bucket
 
     def list(self, prefix: str) -> dict[str, int]:
-        return {k: size for k, (size, _) in storage.remote_files(self.s3, self.bucket, prefix).items()}
+        pages = self.s3.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix)
+        return {o["Key"]: o["Size"] for page in pages for o in page.get("Contents", [])}
 
     def open(self, key: str) -> tuple[int, Iterator[bytes]]:
         try:
@@ -170,6 +172,10 @@ class Query(BaseModel, extra="forbid"):
     mode: Literal["substructure", "similar", "exact", "any-stereo"] = "substructure"
 
 
+class Structure(BaseModel, extra="forbid"):
+    smiles: Annotated[str, Field(min_length=1, max_length=5000)]
+
+
 def create_app(store, author: str = "", web: Path = WEB, statistics: str = "") -> FastAPI:
     app = FastAPI(title="NMR dataset browser", docs_url=None, redoc_url=None, openapi_url=None)
     writing = threading.Lock()
@@ -211,7 +217,8 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "") -
 
     @app.get("/api/settings")
     def settings():
-        return {"statistics": statistics if statistics.startswith("https://") else "", "diversity": read(store, DIVERSITY) is not None}
+        return {"statistics": statistics if statistics.startswith("https://") else "", "diversity": read(store, DIVERSITY) is not None,
+                "prediction": read(store, PREDICTION) is not None}
 
     @app.get("/api/diversity.html")
     def diversity():
@@ -255,6 +262,21 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "") -
         try:
             return found.find(query.structure.strip(), query.mode)
         except ValueError as error:
+            raise HTTPException(422, str(error))
+
+    @app.post("/api/predict")
+    def predict(structure: Structure):
+        """Predicted 13C and 1H shifts. Nothing is stored."""
+        try:
+            with searching:
+                if "prediction" not in index:
+                    from app.modules.shift_prediction import ShiftPrediction
+
+                    index["prediction"] = ShiftPrediction(store)
+            return index["prediction"].predict(structure.smiles.strip())
+        except KeyError:
+            raise HTTPException(404, "The dataset has no table to predict shifts from")
+        except UsageError as error:
             raise HTTPException(422, str(error))
 
     @app.get("/api/compounds/{cid}/assignments")

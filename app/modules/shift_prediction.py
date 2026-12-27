@@ -1,0 +1,83 @@
+"""Shift predictions for the dataset browser, from the table in hose/ of the dataset.
+
+Predictions are only shown. They are never stored, because the dataset holds measured spectra only.
+Everything runs on this computer: a drawn structure is not sent anywhere.
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import os
+import shutil
+import sqlite3
+import threading
+from pathlib import Path
+
+from rdkit import Chem
+from rdkit.Chem import rdDepictor
+
+from app.modules.dataset.common import UsageError
+
+DATABASE = "hose/corpus.sqlt.gz"
+SUMMARY = "hose/summary.json"  # written with the database, so it changes when the database does
+CACHE = Path(os.environ.get("NMRKIT_CACHE") or Path.home() / ".cache" / "nmrkit")
+
+
+class Chunks:
+    """What a store gives, in the form gzip reads."""
+
+    def __init__(self, chunks):
+        self.chunks, self.rest = chunks, b""
+
+    def read(self, size: int = -1) -> bytes:
+        while size < 0 or len(self.rest) < size:
+            chunk = next(self.chunks, None)
+            if chunk is None:
+                break
+            self.rest += chunk
+        size = len(self.rest) if size < 0 else size
+        found, self.rest = self.rest[:size], self.rest[size:]
+        return found
+
+
+class ShiftPrediction:
+    def __init__(self, store, cache: Path = CACHE):
+        self.store, self.cache, self.lock = store, cache, threading.Lock()
+
+    def database(self) -> Path:
+        """The unpacked table. It is fetched once, and again after `hose build` has made a new one."""
+        with self.lock:
+            version = hashlib.sha256(b"".join(self.store.open(SUMMARY)[1])).hexdigest()[:12]
+            path = self.cache / f"corpus-{version}.sqlt"
+            if not path.exists():
+                self.cache.mkdir(parents=True, exist_ok=True)
+                unfinished = path.with_suffix(".part")
+                with gzip.open(Chunks(self.store.open(DATABASE)[1])) as source, open(unfinished, "wb") as target:
+                    shutil.copyfileobj(source, target, 1 << 20)
+                unfinished.replace(path)
+                for old in self.cache.glob("corpus-*.sqlt"):
+                    if old != path:
+                        old.unlink()
+            return path
+
+    def predict(self, smiles: str) -> dict:
+        try:
+            import jpype
+
+            from app.modules.hose.predict import spectrum
+            from app.modules.hose.table import StoredTable
+
+            jpype.getDefaultJVMPath()
+        except ImportError as e:
+            raise UsageError(f"Predictions need {e.name}: pip install jpype1 pystow") from e
+        except jpype.JVMNotFoundException as e:
+            raise UsageError("Predictions need Java on the computer that runs the browser") from e
+        db = sqlite3.connect(f"{self.database().as_uri()}?mode=ro", uri=True)
+        try:
+            found = spectrum(smiles, StoredTable(db))
+        finally:
+            db.close()
+        drawn = Chem.MolFromSmiles(found["smiles"])  # keeps the order of the atoms
+        rdDepictor.Compute2DCoords(drawn)
+        return {**found, "molfile": Chem.MolToMolBlock(drawn)}

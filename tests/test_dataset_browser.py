@@ -13,6 +13,7 @@ from rdkit.Chem import rdDepictor
 
 from app.modules.compound_search import CompoundSearch
 from app.modules.dataset_browser import BucketStore, FolderStore, create_app
+from app.modules.shift_prediction import ShiftPrediction
 
 SID, OTHER = "N2345678A", "N2345678B"
 HERE = {"origin": "http://localhost:8765"}
@@ -137,14 +138,14 @@ class BrowserTest(unittest.TestCase):
         self.assertTrue(page.headers["content-security-policy"].startswith("sandbox;"))
 
     def test_links_pages_about_the_dataset_that_exist(self):
-        self.assertEqual(self.client.get("/api/settings").json(), {"statistics": "", "diversity": False})
+        self.assertEqual(self.client.get("/api/settings").json(), {"statistics": "", "diversity": False, "prediction": False})
         self.assertEqual(self.client.get("/api/diversity.html").status_code, 404)
         (self.root / "hose").mkdir()
         (self.root / "hose/report.html").write_text("<p>diverse</p>")
         self.assertEqual(self.client.get("/api/diversity.html").text, "<p>diverse</p>")
         for url, shown in (("https://example.org/stats", "https://example.org/stats"), ("javascript:alert(1)", "")):
             client = TestClient(create_app(FolderStore(self.root), "", self.web, url), base_url="http://localhost:8765")
-            self.assertEqual(client.get("/api/settings").json(), {"statistics": shown, "diversity": True})
+            self.assertEqual(client.get("/api/settings").json(), {"statistics": shown, "diversity": True, "prediction": False})
 
     def test_searches_the_current_table(self):
         def ask(structure):
@@ -200,6 +201,7 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/samples/{SID}/files/missing").status_code, 404)
         self.assertEqual(self.save(notes="x").status_code, 200)
         self.assertEqual(json.loads(files[f"metadata/{SID}.json"])["fields"]["notes"], "x")
+        self.assertEqual([x["described"] for x in self.client.get("/api/samples").json()], [True, False])
 
     def test_says_when_the_storage_fails(self):
         class Broken:
@@ -253,6 +255,23 @@ class SearchTest(unittest.TestCase):
         for query, mode in (("[H", "substructure"), ("[#8]-[CH3", "similar"), ("C1CC", "exact")):
             with self.assertRaises(ValueError):
                 self.search.find(query, mode)
+
+
+class Prediction(unittest.TestCase):
+    def test_fetches_the_table_once_for_each_build(self):
+        with tempfile.TemporaryDirectory() as work:
+            root, cache = Path(work) / "root", Path(work) / "cache"
+            (root / "hose").mkdir(parents=True)
+            (root / "hose/corpus.sqlt.gz").write_bytes(gzip.compress(b"first"))
+            (root / "hose/summary.json").write_text("1")
+            prediction = ShiftPrediction(FolderStore(root), cache)
+            first = prediction.database()
+            self.assertEqual(first.read_bytes(), b"first")
+            (root / "hose/corpus.sqlt.gz").write_bytes(gzip.compress(b"second"))
+            self.assertEqual(prediction.database().read_bytes(), b"first")
+            (root / "hose/summary.json").write_text("2")
+            self.assertEqual(prediction.database().read_bytes(), b"second")
+            self.assertFalse(first.exists())
 
 
 if __name__ == "__main__":

@@ -35,7 +35,9 @@ INDEX_COLUMNS = [
     "id", "source", "source_path", "original_name", "compound_name", "cas", "formula", "smiles",
     "inchi", "inchikey", "extra_clues", "review", "licence", "split", "added", "content_sha256",
     "anonymised", "rules_version", "corrections", "anonymised_sha256", "findings", "note",
+    "credit", "doi", "version", "sharing",
 ]
+MAX_TITLE = 300
 EVIDENCE_COLUMNS = ["id", "kind", "value", "check", "count", "found_in"]
 
 
@@ -92,8 +94,12 @@ def new_id(taken: set[str]) -> str:
             return sid
 
 
-def evidence(sid: str, folder: Path, trees: list[tuple[str, Path]]) -> tuple[list[dict], str]:
-    """Every compound name and CAS number found, with the files that say so, and what needs a look."""
+def evidence(sid: str, folder: Path, trees: list[tuple[str, Path]], stated: dict | None = None) -> tuple[list[dict], str]:
+    """Every compound name and CAS number found, with the files that say so, and what needs a look.
+
+    `stated` is what the source itself says about the sample. The folder then has no meaningful name,
+    and titles are free text, so they are recorded whole and not compared.
+    """
     found: dict[tuple[str, str], list[str]] = {}
 
     def note(kind: str, value: str, where: str) -> None:
@@ -102,10 +108,18 @@ def evidence(sid: str, folder: Path, trees: list[tuple[str, Path]]) -> tuple[lis
 
     def note_cas(text: str, where: str) -> None:
         for c in dict.fromkeys("-".join(m.groups()) for m in CAS_RE.finditer(text)):
-            note("cas", c, where)
+            # file names of a stated sample are run numbers such as M26_21_1, not a CAS number with underscores
+            if stated is None or c in text:
+                note("cas", c, where)
 
-    note("folder name", CAS_RE.sub("", folder.name).strip("_ "), "folder name")
-    note_cas(folder.name, "folder name")
+    if stated is None:
+        note("folder name", CAS_RE.sub("", folder.name).strip("_ "), "folder name")
+        note_cas(folder.name, "folder name")
+    else:
+        note("name", stated.get("name") or "", "source metadata")
+        for clue in (stated.get("clues") or "").split(";"):
+            note("name", clue, "source metadata")
+        note_cas(stated.get("cas") or "", "source metadata")
     for shown, tree in trees:
         for f in files_of(tree):
             where = shown + f.relative_to(tree).as_posix()
@@ -119,7 +133,10 @@ def evidence(sid: str, folder: Path, trees: list[tuple[str, Path]]) -> tuple[lis
                 continue
             else:
                 continue
-            for name in title_lines(text):
+            names = title_lines(text)
+            if stated is not None and not names:
+                names = [" ".join(text.split())[:MAX_TITLE]]
+            for name in names:
                 note("title", name, where)
             note_cas(text, where)
 
@@ -136,6 +153,8 @@ def evidence(sid: str, folder: Path, trees: list[tuple[str, Path]]) -> tuple[lis
         review.append("several CAS numbers: " + ", ".join(good))
     if bad:
         review.append("CAS check digit wrong: " + ", ".join(bad))
+    if stated is not None:
+        return rows, "; ".join(review)
     if not good:
         review.append("no valid CAS number")
     main = norm(CAS_RE.sub("", folder.name))
@@ -163,10 +182,69 @@ def structure_columns(folders: list[Path]) -> tuple[dict, int]:
     return (next(iter(found.values())) if len(found) == 1 else {}), len(found)
 
 
-def add(a, rules) -> int:
-    root = Path(a.root)
+def register(root: Path, src: Path, source: str, source_path: str, facts: dict | None = None,
+             stated: bool = False, sid: str = "", copy: bool = True, left_out: list[str] | None = None) -> tuple[str, str]:
+    """Give one sample folder an id and store it. Returns the id and what happened: added, known or changed.
+
+    `facts` are index columns known beforehand. With `stated`, they come from the source's own metadata
+    and win over what is found in the files; otherwise the folder name names the compound. Paths in
+    `left_out` are stored with the original, but never get into the anonymised copy.
+    """
+    facts = {k: v for k, v in (facts or {}).items() if v}
     index = root / "original" / "index.csv"
     evidence_csv = root / "original" / "evidence.csv"
+    manifest = manifest_of(src)
+    digest = tree_digest(manifest)
+    with index_lock(root):
+        rows = read_csv(index)
+        old = next((r for r in rows if r["source"] == source and r["source_path"] == source_path), None)
+        if old and old["content_sha256"] != digest:
+            return old["id"], "changed"
+        old = old or next((r for r in rows if r["content_sha256"] == digest), None)
+        if old:
+            return old["id"], "known"
+        sid = sid or new_id({r["id"] for r in rows})
+        metadata = {"name": facts.get("compound_name"), "clues": facts.get("extra_clues"), "cas": facts.get("cas")}
+        with tempfile.TemporaryDirectory(prefix="nmr-") as work:
+            trees = unpack(src, Path(work), [])
+            proof, found = evidence(sid, src, trees, metadata if stated else None)
+            structure, different = structure_columns([t for _, t in trees])
+        review = [facts.pop("review", ""), found]
+        if different > 1:
+            review.append(f"{different} different structures in the folder")
+        known = facts.get("inchikey")
+        if stated and known and structure and structure["inchikey"][:14] not in known:
+            review.append("the structure file shows another compound than the source's metadata")
+        cas = [f for f in proof if f["kind"] == "cas" and f["check"] == "valid"]
+        # the folder name wins; otherwise the number seen most often
+        cas.sort(key=lambda f: ("folder name" not in f["found_in"], -int(f["count"]), f["value"]))
+        row = dict.fromkeys(INDEX_COLUMNS, "")
+        row.update(id=sid, source=source, source_path=source_path, original_name=src.name,
+                   compound_name=CAS_RE.sub("", src.name).strip("_ "),
+                   cas=cas[0]["value"] if cas else "", added=dt.date.today().isoformat(),
+                   content_sha256=digest, review="; ".join(x for x in review if x))
+        if not (stated and known):
+            row.update(structure)
+        row.update(facts)
+        home = root / "original" / sid
+        home.mkdir(parents=True)
+        if copy:
+            shutil.copytree(src, home / "files")
+        (home / "source.json").write_text(json.dumps(
+            {**{k: row[k] for k in ("id", "source", "source_path", "original_name", "compound_name", "cas", "added",
+                                    "content_sha256")},
+             **{k: row[k] for k in ("licence", "credit", "doi", "version") if row[k]},
+             **({"left_out": left_out} if left_out else {}),
+             "copied": copy, "evidence": proof, "sha256": manifest},
+            indent=1, ensure_ascii=False), encoding="utf-8")
+        write_csv(evidence_csv, read_csv(evidence_csv) + proof, EVIDENCE_COLUMNS)
+        write_csv(index, rows + [row], INDEX_COLUMNS)
+    return sid, "added, needs review" if row["review"] else "added"
+
+
+def add(a, rules) -> int:
+    messages = {"changed": "CHANGED: the files differ from those registered under this id; nothing was updated",
+                "known": "same files are already registered", "added": "added", "added, needs review": "added  (needs review)"}
     code = 0
     for folder in a.folders:
         src = Path(folder).resolve()
@@ -174,48 +252,11 @@ def add(a, rules) -> int:
             print(f"not a folder: {folder}", file=sys.stderr)
             code = 2
             continue
-        source_path = a.source_path or str(src)
-        manifest = manifest_of(src)
-        digest = tree_digest(manifest)
-        with index_lock(root):
-            rows = read_csv(index)
-            old = next((r for r in rows if r["source"] == a.source and r["source_path"] == source_path), None)
-            if old and old["content_sha256"] != digest:
-                print(f"{old['id']}  CHANGED: the files differ from those registered under this id; nothing was updated")
-                code = code or 1
-                continue
-            old = old or next((r for r in rows if r["content_sha256"] == digest), None)
-            if old:
-                print(f"{old['id']}  same files are already registered")
-                continue
-            sid = new_id({r["id"] for r in rows})
-            with tempfile.TemporaryDirectory(prefix="nmr-") as work:
-                trees = unpack(src, Path(work), [])
-                facts, review = evidence(sid, src, trees)
-                structure, different = structure_columns([t for _, t in trees])
-            if different > 1:
-                review = "; ".join(x for x in (review, f"{different} different structures in the folder") if x)
-            cas = [f for f in facts if f["kind"] == "cas" and f["check"] == "valid"]
-            # the folder name wins; otherwise the number seen most often
-            cas.sort(key=lambda f: ("folder name" not in f["found_in"], -int(f["count"]), f["value"]))
-            row = dict.fromkeys(INDEX_COLUMNS, "")
-            row.update(id=sid, source=a.source, source_path=source_path, original_name=src.name,
-                       compound_name=a.name or CAS_RE.sub("", src.name).strip("_ "),
-                       cas=a.cas or (cas[0]["value"] if cas else ""), licence=a.licence or "",
-                       extra_clues=a.clues or "", added=dt.date.today().isoformat(),
-                       content_sha256=digest, review=review)
-            row.update(structure)
-            home = root / "original" / sid
-            home.mkdir(parents=True)
-            if not a.no_copy:
-                shutil.copytree(src, home / "files")
-            (home / "source.json").write_text(json.dumps(
-                {**{k: row[k] for k in ("id", "source", "source_path", "original_name", "compound_name", "cas", "added",
-                                        "content_sha256")}, "copied": not a.no_copy, "evidence": facts, "sha256": manifest},
-                indent=1, ensure_ascii=False), encoding="utf-8")
-            write_csv(evidence_csv, read_csv(evidence_csv) + facts, EVIDENCE_COLUMNS)
-            write_csv(index, rows + [row], INDEX_COLUMNS)
-        print(f"{sid}  added" + ("  (needs review)" if review else ""))
+        facts = {"compound_name": a.name, "cas": a.cas, "licence": a.licence, "extra_clues": a.clues}
+        sid, result = register(Path(a.root), src, a.source, a.source_path or str(src), facts, copy=not a.no_copy)
+        if result == "changed":
+            code = code or 1
+        print(f"{sid}  {messages[result]}")
     return code
 
 

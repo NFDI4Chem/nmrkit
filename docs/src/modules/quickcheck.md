@@ -1,0 +1,67 @@
+# Quick check
+
+`dataset quickcheck` compares the measured 1D spectra of each compound with the shifts its
+structure should give, and stores a report. It finds samples that are worth a look, such as
+swapped files, wrong structures, impure samples and shifted ppm scales. It does not prove a structure.
+
+```bash
+python -m app.cli dataset compounds  --bucket my-bucket                       # first, lists the compounds
+python -m app.cli dataset quickcheck --bucket my-bucket --root work --all
+python -m app.cli dataset quickcheck --bucket my-bucket --root work C1234ABCD  # or --source nmrxiv, --limit 20
+```
+
+It needs RDKit, Java, `jpype1`, `pystow`, nmr-cli (see `NMR_CLI` under [Dataset](./dataset)) and the
+`AWS_` variables. The first run downloads the predictors of
+[nmrshiftdb2](https://sourceforge.net/projects/nmrshiftdb2/files/data/) (42 MB) and the CDK.
+
+::: tip Nothing leaves your computer
+The shifts are predicted locally, with the program and HOSE codes that nmrshiftdb2 publishes.
+No structure and no shift is sent to a service. `POST /validate/assignments` does use the
+nmrshiftdb2 website, and needs assigned shifts.
+:::
+
+## Results in the bucket
+
+| File | Content |
+|------|---------|
+| `quickcheck/index.csv` | One row per compound: verdict and the main numbers |
+| `quickcheck/reports/<compound>.html` | The report to read: structure, spectra against prediction, all signals |
+| `quickcheck/reports/<compound>.json` | The same as data |
+| `quickcheck/peaks/<sample>.json` | The picked peaks. A new run uses them again unless the sample changed |
+
+The reports name the compounds and contain predicted shifts, which are marked as such. Never copy
+them into `anonymised/` or use the predicted shifts as data.
+
+## How it works
+
+1. nmr-cli picks the peaks of every 1D ¹³C and ¹H spectrum (`parse-spectra -p -d`, as nmrXiv does).
+   2D spectra are not used.
+2. The richest ¹³C and ¹H spectrum of the sample is taken. DEPT spectra add carbons it does not show.
+3. Solvent and reference signals are set aside. If the solvent lines show that the ¹³C scale is off by
+   more than 0.3 ppm, the comparison corrects for it and the report says so. The data is not changed.
+4. Each group of equivalent atoms is matched with a peak. Hydrogens on O, N and S are not predicted,
+   but may explain as many peaks as there are.
+5. ¹³C decides the verdict of a sample, and ¹H where ¹³C says nothing.
+6. A compound with several samples fits if one of them does and none contradicts it. The `note`
+   column says how many of its samples need a look.
+
+| Verdict | Meaning |
+|---------|---------|
+| fits | At least 70% of the expected signals found, at least 85% of the peaks explained, mean deviation at most 2.5 ppm (¹³C) or 0.25 ppm (¹H) |
+| look at it | In between, or ¹³C and ¹H disagree, or one sample fits and another does not |
+| does not fit | Less than 70% of the signals found and of the peaks explained, or less than 50% and 85% |
+| cannot tell | No usable 1D spectrum, too few peaks, or more than 100 atoms besides hydrogen. Often a weak spectrum, where nmr-cli sees only the solvent |
+
+## How far to trust it
+
+The limits were set on 531 samples from four collections. As a control, 525 of these samples were
+compared with the structure of another compound of about the same size.
+
+| | fits | look at it | does not fit | cannot tell |
+|---|---|---|---|---|
+| Stated structure | 54% | 27% | 2% | 17% |
+| Wrong structure | 5% | 34% | 40% | 21% |
+
+So "does not fit" is rarely a false alarm, but a wrong structure is not always caught, and
+isomers with similar shifts can both fit. A verdict from ¹H alone is weaker: 11% of the wrong
+structures fit the ¹H spectrum, but 3% the ¹³C spectrum. The column `based_on` in the index tells which was used.

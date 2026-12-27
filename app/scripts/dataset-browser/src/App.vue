@@ -6,7 +6,11 @@
                 <span class="h-6 w-px bg-gray-200" aria-hidden="true"></span>
                 <h1 class="text-lg font-bold">Dataset browser</h1>
             </div>
-            <nav class="ml-auto flex gap-4 text-sm font-semibold text-gray-700" aria-label="About the dataset">
+            <nav class="ml-auto flex gap-4 text-sm font-semibold text-gray-700" aria-label="Pages">
+                <template v-if="settings.prediction">
+                    <a :href="`#${group?.id ?? lastGroup ?? ''}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': !predicting }">Compounds</a>
+                    <a :href="`#${PREDICTION}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': predicting }">Prediction</a>
+                </template>
                 <a v-if="settings.statistics" :href="settings.statistics" class="hover:text-teal-700" target="_blank" rel="noopener noreferrer">Statistics ↗</a>
                 <a v-if="settings.diversity" href="/api/diversity.html" class="hover:text-teal-700" target="_blank" rel="noopener">Diversity analysis ↗</a>
             </nav>
@@ -21,7 +25,8 @@
             <button type="button" class="ml-2 font-semibold underline" @click="load">Try again</button>
         </p>
 
-        <div class="grid min-h-0 flex-1 lg:grid-cols-[22rem_minmax(0,1fr)]">
+        <PredictionPage v-if="visited" v-show="predicting" />
+        <div v-show="!predicting" class="grid min-h-0 flex-1 lg:grid-cols-[22rem_minmax(0,1fr)]">
             <CompoundList
                 class="max-h-80 border-b border-gray-200 lg:max-h-none lg:border-b-0 lg:border-r"
                 :samples="samples"
@@ -53,12 +58,15 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import AppLogo from '@viewer/components/AppLogo.vue';
 import CompoundList from './CompoundList.vue';
 import CompoundPage from './CompoundPage.vue';
+import PredictionPage from './PredictionPage.vue';
 import { loadAnswers, loadGroups, loadSamples, loadSettings } from './api.js';
 import { groupByCompound } from './filters.js';
+
+const PREDICTION = 'prediction'; // its address, beside those of the compounds
 
 const samples = ref([]);
 const links = shallowRef([]);
@@ -76,6 +84,11 @@ const groups = computed(() => groupByCompound(links.value, samples.value));
 const group = computed(
     () => groups.value.find((g) => g.id === selected.value) ?? groups.value.find((g) => g.samples.some((s) => s.id === selected.value)),
 );
+const predicting = computed(() => selected.value === PREDICTION);
+const visited = ref(false); // then the page stays, with the structure drawn on it
+const lastGroup = ref(null);
+watch(predicting, (now) => (visited.value ||= now));
+watch(group, (now) => (lastGroup.value = now?.id ?? lastGroup.value));
 const emptyText = computed(() => {
     if (!samples.value.length) {
         return 'There are no standardised samples yet. Build them first, then reload this page.';
