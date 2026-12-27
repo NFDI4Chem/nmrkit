@@ -129,3 +129,37 @@ def test_names_in_an_abstract():
 def test_name_that_the_abstract_gives(paper):
     found = paper("", ["2"], known={"Cinnamol B": ["OCC=Cc1ccccc1"]}, abstract="Cinnamols A–C (1–3) were isolated.")
     assert found["2"].name.lower() == "cinnamol b"
+
+
+FORMULA = "HRMS calcd for C19H17N2O4 [M + H]+ 337.1183"
+
+
+@pytest.mark.parametrize("text", [
+    f"{ETHYL}\n(5a):\nwas prepared as above. {FORMULA}",  # the number on a line of its own
+    f"ethyl 2-nitro-4,5-diphenyl-\n\n1H-pyrrole-3-carboxylate (5a).\n{FORMULA}",  # an empty line within the name
+    f"{ETHYL}7\n\n5a: 69.2 mg, 88 % yield, white solid. {FORMULA}",  # the name above, with the number of a reference
+    f"{ETHYL} 5a: Prepared as above. {FORMULA}",
+    f"ethyl 2-nitro-4,5-diphenyl-1H-pyrrole3-carboxylate (5a)\n{FORMULA}",  # a hyphen lost at the end of a line
+])
+def test_ways_to_print_a_name(paper, text):
+    assert paper("General procedure.\n" + text, ["5a"])["5a"].formula == "C19H16N2O4"
+
+
+def test_known_compound_without_a_formula(paper):
+    other = "C19H17N2O4 is another compound.\n\n"
+    assert paper(other + "3-phenylpropanoic acid (2). Prepared from 1.", ["2"])["2"].review == labels.NO_FORMULA
+    assert not paper(other + "We used some more 3-phenylpropanoic acid (2) for this.", ["2"])["2"].inchikey
+    # a caption in pieces: the start of the name is somewhere else
+    assert not paper(other + "spectrum\n\n3-phenylpropanoic acid (2).", ["2"])["2"].inchikey
+
+
+def test_one_structure_for_two_numbers_is_no_match(paper):
+    found = paper("", ["3h", "3i", "3j"], {"3h.mol": "CCOc1ccccc1", "3i.mol": "CCOc1ccccc1", "3j.mol": "CCCOc1ccccc1"})
+    assert not found["3h"].inchikey and not found["3i"].inchikey and "3h and 3i" in found["3h"].review
+    assert found["3j"].inchikey
+
+
+def test_structure_without_stereochemistry_is_not_that_of_an_isomer(paper):
+    assert not paper("", ["ent-3"], {"3.mol": "C[C@H](O)c1ccccc1"})["ent-3"].inchikey
+    assert not paper("", ["(S)-3"], {"3.mol": "CC(O)c1ccccc1"})["(S)-3"].inchikey
+    assert paper("", ["(S)-3"], {"(S)-3.mol": "C[C@H](O)c1ccccc1"})["(S)-3"].inchikey

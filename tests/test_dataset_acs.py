@@ -166,7 +166,7 @@ def test_match_fills_in_compounds(imported, monkeypatch):
     before = rows(s3)
     asked = {}
 
-    def match_paper(doi, pdfs, structures, wanted, folders=None):
+    def match_paper(doi, pdfs, structures, wanted, folders=None, abstract=""):
         asked.update(doi=doi, pdfs=len(pdfs), structures=[str(p) for p in structures], labels=sorted(wanted), folders=folders)
         return {"3b": labels.Match("3b", "ethanol", "CCO", "InChI=1S/x", "KEY", "C2H6O", "name in the paper: ethanol"),
                 "3a": labels.Match("3a", "something", review="PubChem has 2 structures called something")}

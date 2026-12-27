@@ -56,7 +56,7 @@ RANGE_OF_NAMES = re.compile(r"(?P<name>[A-Za-z][\w,'()\[\]-]*[a-z]{4,}) (?P<firs
                             r"\((?P<from>\d{1,2})(?: ?- ?| and |, ?)(?P<to>\d{1,2})\)")
 NAME_AND_NUMBER = re.compile(rf"(?P<name>(?:\([+±-]\)-|\([\dRSEZ,]+\)-)?[\w,'()\[\]αβγδ-]*[A-Za-z]{{4,}}(?: acid| (?:methyl|ethyl) ester)?(?: [A-Z]\d{{0,2}})?) \((?P<number>{NUMBER})\)")
 NOT_A_NAME = re.compile(r"\b(?:compounds?|spectr\w+|nmr|figures?|tables?|schemes?|mhz|data|hrms|hresi\w*|esi|general|procedures?|synthesis|analysis|structures?|"
-                        r"using|were|was|is|are|expan\w+|key|correlations?|calcula\w+|experimental|section|equiv|mmol|yield|step|chem|et al|vol|"
+                        r"using|were|was|is|are|had|has|have|been|chromatography|column|flash|consumed|completely|reactions?|substrates?|purified|crude|prepared|expan\w+|key|correlations?|calcula\w+|experimental|section|equiv|mmol|yield|step|chem|et al|vol|"
                         r"\w*(?:hsqc|hmbc|cosy|noesy|nmr)\w*|\w+(?:ylation|[sz]ation)|mitsunobu|(?:\w+ |\w-)?(?:phenol|aldehyde|ketone|alcohol|lactone|amide|amine|peptide)|"
                         r"carbazole|indole|other|trans|cis|chiral|setup|instrument|synthetic|natural|our|used|paper|mnova|attr|conditions?|update|zip|revised|raw|not|hplc|supporting|quinone|isolation|isolated|hours?|wavelength|charge|mixture|derivatives?|analogu?e?s?|acids?|extracts?|fractions?|esters?|ethers?|atoms?|position|group|"
                         r"bond|carbons?|protons?|methods?|hydrogens?|space|volume|intermediates?|known|respectively|signals?|crystal\w*|observed|obtained|solution|mixture|ratio|isolated|page|same|above|below|in)\b", re.I)
@@ -69,6 +69,8 @@ IONS = [{}, {"H": 1}, {"Na": 1}, {"K": 1}, {"Li": 1}, {"N": 1, "H": 4}, {"H": -1
 AFTER_HEADING = 3000  # characters in which the data of a compound are expected
 BEFORE = 500  # characters in front of a number in which its name is expected
 STARTS = 6  # places tried as the start of one name
+NO_FORMULA = "no formula in the paper to confirm the name"
+UNCONFIRMED = NO_FORMULA + ", which is only in a sentence"
 SMALLEST = 5  # atoms other than hydrogen; what is smaller is a solvent or a reagent
 LARGEST_ION = 7
 SERVICE_PAUSE = 0.5
@@ -305,6 +307,7 @@ class Mention:
 
     names: list[tuple[str, bool]]  # the possible names, longest first, and whether each starts where a name can start
     formulas: list[str]
+    heading: bool = False  # name and number stand alone in front of the data, and not in a sentence
 
 
 def pdf_text(path: Path) -> str:
@@ -327,6 +330,8 @@ def join_lines(lines: list[str]) -> str:
 
 def name_starts(before: str) -> list[tuple[str, bool]]:
     """Every text that may be the name in front of a number, longest first."""
+    before = re.sub(r"\n[ \t]*$", "", before)  # the number may have a line of its own
+    before = re.sub(r"([-,(\[]|yl\)*)[ \t]*\n\s*\n(?=\S)", r"\1\n", before)  # some PDF files have an empty line within a name
     lines = [line.strip() for line in before.split("\n")]
     found: dict[str, bool] = {}
     first = max(0, len(lines) - STARTS)
@@ -336,10 +341,18 @@ def name_starts(before: str) -> list[tuple[str, bool]]:
             continue
         text = join_lines(lines[n:])
         clear = not above or above[-1] in ".;:" or above.isdigit()
+        if not above and re.fullmatch(r"-?\d+\.\d+|[a-z]+", next((x for x in reversed(lines[:n]) if x), "")):
+            clear = False  # the caption of a figure in pieces: this may be the end of the name
         found.setdefault(text, clear)
         for m in re.finditer(r"(?:[.:;]|\b(?:of|for|from|with|compound|product|to|afforded|gave)) +(?=[^\s])", text):
             found.setdefault(text[m.end():], True)
     return sorted(((t.strip(" .,:;"), clear) for t, clear in found.items() if len(t) > 3), key=lambda x: -len(x[0]))
+
+
+def with_hyphens(name: str) -> str:
+    """A name with the hyphens that a line break took: '8-tosyl-8azabicyclo[3.2.1]octane'."""
+    name = re.sub(r"(?<=\d)(?=[a-z]{3})", "-", re.sub(r"(?<=[a-z]-) (?=\S)", "", name))
+    return re.sub(r"(?<=[a-z]{2})(?=\d+'?(?:[,-]|[A-Z]-))", "-", name)
 
 
 def mentions(text: str, numbers: set[str]) -> dict[str, list[Mention]]:
@@ -349,8 +362,10 @@ def mentions(text: str, numbers: set[str]) -> dict[str, list[Mention]]:
         places.append((m.start(), m.end(), number_key(m[1]), "before"))
     for m in re.finditer(rf"^(?:{WORD}\s*)?{FORM}\(?({NUMBER})\)?[.:,]?[ \t]+(?=[^\n]*[a-z]{{4}})", text, re.M | re.I):
         places.append((m.start(), m.end(), number_key(m[1]), "after"))
-    for m in re.finditer(rf"(?<=[a-z\])]) ({NUMBER})[.:]?$", text, re.M):
+    for m in re.finditer(rf"(?<=[a-z\])]) ({NUMBER})(?:[.:]?$|:(?= [A-Z]))", text, re.M):
         places.append((m.start(), m.end(), number_key(m[1]), "end"))
+    for m in re.finditer(rf"^({NUMBER}): ?(?=\d+(?:\.\d+)? ?(?:m?g|%))", text, re.M):  # the name above, then '5j: 69 mg, 88 % yield'
+        places.append((m.start(), m.end(), number_key(m[1]), "above"))
     places.sort()
     found: dict[str, list[Mention]] = {}
     for start, end, number, side in places:
@@ -362,12 +377,16 @@ def mentions(text: str, numbers: set[str]) -> dict[str, list[Mention]]:
             names = [(join_lines([line.strip(), following.strip()]), False), (line.strip(" .,:;"), True)]
             names += [(re.split(r"[.:;] ", line)[0].strip(), True)]
         else:
-            names = name_starts(text[max(0, start - BEFORE):start])
+            before = text[max(0, start - BEFORE):start]
+            if side == "above":
+                before = re.sub(r"\d{0,2}\s*$", "", before)  # the number of a reference
+            names = name_starts(before)
             if side == "end":
                 names = [(n, False) for n, _ in names]  # the number may as well be a page or a count
         others = [p for p, _, other, _ in places if p > end and other != number and other in numbers]
         stop = min([end + AFTER_HEADING, *others[:1]])
-        found.setdefault(number, []).append(Mention(names, formulas_in(text[end:stop])))
+        heading = side in {"before", "above"} and (side == "above" or text[end:end + 1] in {".", ":", "\n"})
+        found.setdefault(number, []).append(Mention(names, formulas_in(text[end:stop]), heading))
     return found
 
 
@@ -493,6 +512,7 @@ def from_systematic_name(places: list[Mention], read: dict[str, dict]) -> tuple[
     sure: dict[str, tuple[dict, str]] = {}
     likely: dict[str, tuple[dict, str]] = {}
     against = ""
+    headed = False
     for place in places:
         readable = [(n, clear) for n, clear in place.names if n in read]
         fitting = [n for n, _ in readable if fits(read[n]["formula"], place.formulas)]
@@ -500,13 +520,14 @@ def from_systematic_name(places: list[Mention], read: dict[str, dict]) -> tuple[
             sure.setdefault(read[fitting[0]]["inchikey"], (read[fitting[0]], fitting[0]))
         elif readable and place.formulas:
             against = f"the name {readable[0][0]} does not fit the formula {place.formulas[0]}"
-        elif readable and readable[0][1]:
+        elif readable and readable[0][1] and not re.search(r"[+-]\d*$", read[readable[0][0]]["formula"]):  # a charge: half a name
             name = readable[0][0]
             likely.setdefault(read[name]["inchikey"], (read[name], name))
+            headed |= place.heading
     chosen = sure or ({} if against else likely)
     if len(chosen) == 1:
         structure, name = next(iter(chosen.values()))
-        return structure, name, "" if sure else "no formula in the paper to confirm the name"
+        return structure, name, "" if sure else NO_FORMULA if headed else UNCONFIRMED
     if chosen:
         return None, "", f"the paper gives {len(chosen)} different names: " + " / ".join(n for _, n in chosen.values())
     return None, "", against
@@ -522,6 +543,25 @@ def from_trivial_name(name: str, stated: list[str], look_up: Callable) -> tuple[
     if len(found) > 1:
         return None, f"PubChem has {len(found)} structures called {name}"
     return found[0], "" if stated else "no formula in the paper to confirm the structure"
+
+
+def form_shown(label: Label, structure: dict, source: str) -> bool:
+    """Whether a structure can be that of ent-5, epi-5 or (S)-5, and not of a plain 5."""
+    if m := re.search(r"ent|epi", label.form):
+        return m[0] in source.lower()
+    return not re.search(r"(?<![A-Za-z/])[RS+](?![A-Za-z/])|\(-\)", label.form) or "@" in structure["smiles"]
+
+
+def drop_repeated(answer: dict[str, Match], labels: dict[str, Label]) -> None:
+    """Take back a structure found for two numbers of a paper: one of them is wrong, mostly by the authors' copying."""
+    numbers: dict[str, set[str]] = collections.defaultdict(set)
+    for text, match in answer.items():
+        if match.inchikey and labels[text].number:
+            numbers[match.inchikey].add(labels[text].number)
+    for match in answer.values():
+        if len(both := numbers.get(match.inchikey, set())) > 1:
+            match.review = "; ".join(filter(None, [match.review, f"the paper gives the same structure for {' and '.join(sorted(both))}"]))
+            match.name = match.smiles = match.inchi = match.inchikey = match.formula = match.evidence = ""
 
 
 def match_paper(doi: str, pdfs: list[Path], structure_files: list[Path], labels: Iterable[str],
@@ -545,6 +585,11 @@ def match_paper(doi: str, pdfs: list[Path], structure_files: list[Path], labels:
     places = mentions(text, {w.number for w in distinct if w.number})
     texts = [n for found in places.values() for m in found for n, _ in m.names]
     read = read_names([*texts, *(w.name for w in distinct if w.name)])
+    mended = {n: m for n in dict.fromkeys(texts) if n not in read and (m := with_hyphens(n)) != n}
+    read |= (again := read_names(mended.values()))
+    for place in (m for found in places.values() for m in found):
+        # a mended name needs the formula to confirm it
+        place.names += [(mended[n], False) for n, _ in place.names if mended.get(n) in again and fits(again[mended[n]]["formula"], place.formulas)]
 
     from_abstract = numbered_names(plain(abstract))
     from_text = numbered_names(text)
@@ -560,7 +605,7 @@ def match_paper(doi: str, pdfs: list[Path], structure_files: list[Path], labels:
         structure, evidence, doubt = from_files(label, files, drawings)
         doubts.append(doubt)
         by_name, systematic, unsure = from_systematic_name(mine, read)
-        if by_name and unsure and (everywhere and not fits(by_name["formula"], everywhere) or label.name and norm(label.name) != norm(systematic)):
+        if by_name and unsure and (unsure == UNCONFIRMED and everywhere and not fits(by_name["formula"], everywhere) or label.name and norm(label.name) != norm(systematic)):
             by_name, unsure = None, f"nothing in the paper confirms the name {systematic}"
         if structure:
             if by_name and not unsure and by_name["inchikey"][:14] != structure["inchikey"][:14]:
@@ -579,6 +624,9 @@ def match_paper(doi: str, pdfs: list[Path], structure_files: list[Path], labels:
                 structure, unsure = from_trivial_name(name, near or everywhere, look_up)
                 doubts.append(unsure)
                 evidence = f"PubChem's structure of {name}" if structure else ""
+        if structure and not form_shown(label, structure, f"{evidence} {match.name}"):
+            doubts.append(f"the structure found does not show what {label.form.strip('-')} stands for")
+            structure = None
         if structure:
             vars(match).update(structure, evidence=evidence)
         if label.form and match.name and structure and re.search(r"±|rac", label.form) and not re.search(r"±|rac", match.name):
@@ -586,6 +634,7 @@ def match_paper(doi: str, pdfs: list[Path], structure_files: list[Path], labels:
         match.review = "; ".join(filter(None, doubts))
         if match.name or match.inchikey or match.review:
             answer[text_of_label] = match
+    drop_repeated(answer, wanted)
     return answer
 
 
