@@ -314,7 +314,8 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
 - Assignments are saved in `assignments/<compound id>/<sample id>/<person>.json`, never in the bag. The file
   holds the structure as a molfile, and counts its atoms from 1, so it can still be read when the compound is
   drawn anew. Each entry has the spectrum (its path below `data/` in the bag), the nucleus, the shift as the
-  spectrum shows it, the atoms and the time. `confirms: automatic` marks one that was only confirmed, and an
+  spectrum shows it, the atoms and the time. `added` is what the bag had added to the shift scale by then, so
+  that the browser finds the peak again after a later correction. `confirms: automatic` marks one that was only confirmed, and an
   entry without atoms says that the automatic one is wrong. A file with only `{}` is empty.
 - **Thumbs up or down** on a compound is your vote. A second click takes it back. The thumbs-down button
   above the list shows only the compounds that anybody voted down, and ‹ and › step through them.

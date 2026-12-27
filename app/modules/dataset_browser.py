@@ -63,6 +63,8 @@ INTERACTIVE_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe
 DIVERSITY = "hose/report.html"  # written by hose build, shown if there is no interactive page
 SHIFTS = "hose/shifts.csv.gz"
 CHECKS = "quickcheck/index.csv"
+SCALES = "review/scales.csv"
+CHECKSUMS = {"anonymised_sha256", "manifest_sha256", "made_from"}  # most of the table, and of no use to the app
 PREDICTION = "hose/summary.json"  # stands beside the large table of shifts
 
 SampleId = Annotated[str, PathParam(pattern=ID_RE.pattern)]
@@ -387,8 +389,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         return stored_page(DIVERSITY, "There is no diversity analysis in the dataset")
 
     # The large tables are kept ready to send. What people save is read anew each time.
-    def samples() -> bytes:
-        listing = pool.submit(store.list, "metadata/")
+    def sample_rows() -> tuple[Hashable, list[dict]]:
         tables = ["original/index.csv", "standardised/index.csv"]
 
         def make():
@@ -397,10 +398,14 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             def of(row: dict, column: str) -> str:
                 return origin.get(row["id"], {}).get(column) or ""
 
-            return [{**row, "collection": of(row, "source"), "licence": of(row, "licence")}
+            return [{**{k: v for k, v in row.items() if k not in CHECKSUMS}, "collection": of(row, "source"), "licence": of(row, "licence")}
                     for row in read_table(store, tables[1]) if ID_RE.match(row["id"])]
 
-        version, rows = kept.versioned("sample rows", tables, make, later=True)
+        return kept.versioned("sample rows", tables, make, later=True)
+
+    def samples() -> bytes:
+        listing = pool.submit(store.list, "metadata/")
+        version, rows = sample_rows()
         described = frozenset(PurePosixPath(k).stem for k in listing.result())
         return kept("samples", [], lambda: packed([{**row, "described": row["id"] in described} for row in rows]), (version, described))
 
@@ -447,6 +452,12 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
         return kept("authors", [SHIFTS], make)
 
+    def corrections() -> dict[str, dict[str, float]]:
+        """What the bags add to the shifts, by sample and nucleus."""
+        version, rows = sample_rows()
+        moved = {row["id"]: row["moved_scale"] for row in rows if row.get("moved_scale")}
+        return kept("corrections", [SCALES], lambda: compound_assignments.scale_corrections(moved, read_table(store, SCALES)), version)
+
     def status() -> bytes:
         """For each compound the verdict of the quick check, who assigned its peaks before, and whether users of the browser did."""
         listing = pool.submit(store.list, "assignments/")
@@ -487,7 +498,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         authors = author_shifts().get(cid, [])
         keys = [key for key, size in listing.result().items() if size > len(EMPTY)]
         given = [json.loads(data or EMPTY) for data in pool.map(lambda key: read(store, key), keys)]
-        return compound_assignments.of_compound(report.result(), authors, given)
+        return compound_assignments.of_compound(report.result(), authors, given, corrections())
 
     @app.put("/api/compounds/{cid}/samples/{sid}/assignments")
     def assign(cid: CompoundId, sid: SampleId, edit: Assignments, request: Request):
@@ -505,14 +516,16 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             old = json.loads(read(store, key) or EMPTY)
             if old.get("updated", "") != edit.updated:
                 raise HTTPException(409, "Your assignments were changed in another window. Reload the page.")
-            before = [{k: v for k, v in a.items() if k != "at"} for a in old.get("assignments", [])] if old.get("molfile") == edit.molfile else []
+            added = corrections().get(sid, {})
+            before = [{k: v for k, v in compound_assignments.as_shown(a, added).items() if k != "at"}
+                      for a in old.get("assignments", [])] if old.get("molfile") == edit.molfile else []
             now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds")
             rows = []
             for given in edit.assignments:
                 row = {**given.model_dump(), "atoms": sorted({n + 1 for n in given.atoms})}
                 if problem := compound_assignments.problem_with(edit.molfile, given.nucleus, row["atoms"]):
                     raise HTTPException(422, problem)
-                rows.append({**row, "at": old["assignments"][before.index(row)]["at"] if row in before else now})
+                rows.append({**row, "added": added.get(given.nucleus, 0), "at": old["assignments"][before.index(row)]["at"] if row in before else now})
             new = {"format": 1, "compound_id": cid, "sample_id": sid, "person": name, "updated": now, "inchikey": report.get("inchikey", ""),
                    "smiles": report.get("smiles", ""), "atom_numbers": "from 1, in the order of the molfile", "molfile": edit.molfile,
                    "assignments": rows} if rows else {}

@@ -20,17 +20,33 @@ export function choices(samples, column) {
     return [...counts].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
 }
 
+const { compare } = new Intl.Collator(); // the order of localeCompare, but many times faster on a long list
+
+const texts = new WeakMap();
+
+/** What the words are looked for in. Kept, because it takes long to put together for all samples at each key. */
+function textOf(sample, id, label) {
+    const kept = texts.get(sample);
+    if (kept?.id === id && kept.label === label) {
+        return kept.text;
+    }
+    const text = [sample.id, sample.solvent, sample.nuclei, sample.pulse_programs, sample.sharing, id, ...Object.values(label ?? {})].join(' ').toLowerCase();
+    texts.set(sample, { id, label, text });
+
+    return text;
+}
+
 /**
  * A test for one sample.
  *
  * @param {{ text: string, collection: string, nuclei: string, solvent: string, described: string }} filter
- * @returns {(sample: object, ...known: Array<object|undefined>) => boolean} `known` is what the
- *   person may see of the compound: a search must not reveal a compound that is hidden
+ * @returns {(sample: object, id: string, label: object|undefined) => boolean} `label` is what the
+ *   person may see of the compound `id`: a search must not reveal a compound that is hidden
  */
 function matcher(filter) {
     const words = filter.text.toLowerCase().split(/\s+/).filter(Boolean);
 
-    return (sample, ...known) => {
+    return (sample, id, label) => {
         if (
             (filter.collection && sample.collection !== filter.collection) ||
             (filter.nuclei && !split(sample.nuclei).includes(filter.nuclei)) ||
@@ -42,9 +58,7 @@ function matcher(filter) {
         if (!words.length) {
             return true;
         }
-        const text = [sample.id, sample.solvent, sample.nuclei, sample.pulse_programs, sample.sharing, ...known.flatMap((k) => Object.values(k ?? {}))]
-            .join(' ')
-            .toLowerCase();
+        const text = textOf(sample, id, label);
 
         return words.every((word) => text.includes(word));
     };
@@ -98,13 +112,13 @@ export function filterGroups(groups, filter, answers, found = null, review = { v
 
     return groups
         .filter((group) => (!found || found.has(group.id)) && (!several || several(group)) && passes(group))
-        .filter((group) => group.samples.some((s) => matches(s, { id: group.id }, label(group))))
+        .filter((group) => group.samples.some((s) => matches(s, group.id, label(group))))
         .sort(
             (a, b) =>
                 a.unknown - b.unknown ||
                 (found ? found.get(a.id) - found.get(b.id) : 0) ||
                 b.samples.length - a.samples.length ||
-                name(a).localeCompare(name(b)),
+                compare(name(a), name(b)),
         );
 }
 

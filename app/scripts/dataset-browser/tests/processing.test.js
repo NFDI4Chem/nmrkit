@@ -1,9 +1,9 @@
 import { expect, it, vi } from 'vitest';
-import { Filters2DManager } from 'nmr-processing';
+import { Filters1DManager, Filters2DManager } from 'nmr-processing';
 import { peaksOf } from '../src/correlations.js';
-import { isMisplaced, keepNoise, placeSecondAxis } from '../src/processing.js';
+import { isMisplaced, keepNoise, placeSecondAxis, processAsStored } from '../src/processing.js';
 
-vi.mock('nmr-processing', async (original) => ({ ...(await original()), Filters2DManager: { reapplyFilters: vi.fn() } }));
+vi.mock('nmr-processing', async (original) => ({ ...(await original()), Filters1DManager: { reapplyFilters: vi.fn() }, Filters2DManager: { reapplyFilters: vi.fn() } }));
 
 const raw = (acquisitionScheme, value) => ({ info: { dimension: 2, acquisitionScheme, nucleus: ['1H', '1H'] }, filters: [{ name: 'fftDimension1' }, { name: 'fftDimension2', value }] });
 
@@ -54,4 +54,17 @@ it('keeps the noise of processed 2D spectra where NMRium looks for it', () => {
     keepNoise({ data: { spectra } });
     expect(spectra.map(({ originalInfo }) => originalInfo.noise)).toEqual([noise, undefined]);
     keepNoise(null);
+});
+
+it('applies the stored shift to a spectrum that was processed on the spectrometer', () => {
+    const filters = [{ name: 'shiftX', value: { shift: 1.84 }, enabled: true }];
+    const ranges = { values: [{ from: 48, to: 50 }] };
+    const spectrum = { info: { dimension: 1 }, filters: [], ranges };
+    const nmrium = (own) => ({ nmriumState: { data: { spectra: [{ filters: own, selector: { files: ['a/2_13c/pdata/1/1r'] } }] } } });
+    processAsStored({ data: { spectra: [spectrum] } }, nmrium([]), 'a/2_13c');
+    expect(Filters1DManager.reapplyFilters).not.toHaveBeenCalled();
+    processAsStored({ data: { spectra: [spectrum] } }, nmrium(filters), 'a/2_13c');
+    expect(Filters1DManager.reapplyFilters).toHaveBeenCalledTimes(1);
+    expect(spectrum.filters).toEqual(filters);
+    expect(spectrum.ranges).toBe(ranges);
 });
