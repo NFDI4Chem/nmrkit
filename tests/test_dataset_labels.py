@@ -180,3 +180,12 @@ def test_compound_without_the_element_of_a_spectrum():
     assert suited(match, "1H;13C;1H-13C") == match
     assert not suited(match, "1H;19F")["inchikey"] and "19F" in suited(match, "1H;19F")["review"]
     assert suited({**match, "formula": "C6H5FO"}, "1H;19F")["inchikey"]
+
+
+def test_number_of_a_paper_is_no_name_of_a_compound():
+    from app.modules.dataset.compounds import without_labels
+
+    row = {"source": "acs-joc", "original_name": "10m", "compound_name": "10m", "cas": "10-25-3"}
+    assert (without_labels(row)["compound_name"], without_labels(row)["cas"]) == ("", "")
+    assert without_labels({**row, "compound_name": "methyl benzoate"})["compound_name"] == "methyl benzoate"
+    assert without_labels({**row, "source": "chemotion"})["cas"] == "10-25-3"
