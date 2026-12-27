@@ -60,7 +60,8 @@ def assignments(report: dict, author_rows: list[dict]) -> dict:
                 # The check may have moved the scale; the spectrum on the screen still has the old one.
                 shift = None if s["observed"] is None else round(s["observed"] - result["moved"], 3)
                 signals.append({"sample": sample["sample_id"], "nucleus": nucleus, "atoms": [a - 1 for a in s["atoms"]],
-                                "shift": shift, "origin": "quick check", "status": s["status"]})
+                                "shift": shift, "origin": "quick check", "status": s["status"], "predicted": s["predicted"],
+                                "off": None if shift is None else round(abs(s["observed"] - s["predicted"]), 2)})
     numbering = table_numbering(report) if author_rows else None
     if numbering:
         order, groups = numbering
@@ -68,12 +69,24 @@ def assignments(report: dict, author_rows: list[dict]) -> dict:
             group = groups[order[int(row["atom"])]]
             signals.append({"sample": row["sample_id"], "nucleus": row["nucleus"], "shift": float(row["shift"]),
                             "atoms": [n for n, g in enumerate(groups) if g == group], "origin": "author", "status": "good"})
-    return {"molfile": report["molfile"], "signals": signals, "note": ""}
+    return {"molfile": report["molfile"], "signals": signals}
+
+
+def assessment(report: dict) -> dict | None:
+    """What the quick check concluded, for each sample and nucleus. Shifts as the spectrum shows them."""
+    if not report:
+        return None
+
+    def results(sample: dict) -> list[dict]:
+        found = [(nucleus, sample[nucleus]) for nucleus in NUCLEI if sample.get(nucleus)]
+        return [{"nucleus": nucleus, **{k: r[k] for k in ("solvent", "verdict", "reason", "mean_deviation", "moved")},
+                 "unexplained": [round(p - r["moved"], 3) for p in r["unexplained"]]} for nucleus, r in found]
+
+    return {"verdict": report["verdict"], "samples": [
+        {"sample": s["sample_id"], "verdict": s["verdict"], "notes": s["notes"], "results": results(s)} for s in report["samples"]]}
 
 
 def of_compound(report: bytes | None, author_rows: list[dict]) -> dict:
     parsed = json.loads(report) if report else {}
-    if parsed.get("molfile"):
-        return assignments(parsed, author_rows)
-    notes = [note for sample in parsed.get("samples", []) for note in sample.get("notes", [])]
-    return {"molfile": "", "signals": [], "note": notes[0] if notes else ""}
+    found = assignments(parsed, author_rows) if parsed.get("molfile") else {"molfile": "", "signals": []}
+    return {**found, "check": assessment(parsed)}

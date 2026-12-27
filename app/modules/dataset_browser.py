@@ -37,6 +37,9 @@ COMPOUND_COLUMNS = ["name", "other_names", "cas", "formula", "smiles", "inchikey
 CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; worker-src 'self' blob:; "
        "frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+# A stored page must not be able to use this server.
+REPORT_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+DIVERSITY = "hose/report.html"  # written by hose build
 
 SampleId = Annotated[str, PathParam(pattern=ID_RE.pattern)]
 CompoundId = Annotated[str, PathParam(pattern=r"^C[0-9A-Z]{8}$")]
@@ -167,7 +170,7 @@ class Query(BaseModel, extra="forbid"):
     mode: Literal["substructure", "similar", "exact", "any-stereo"] = "substructure"
 
 
-def create_app(store, author: str = "", web: Path = WEB) -> FastAPI:
+def create_app(store, author: str = "", web: Path = WEB, statistics: str = "") -> FastAPI:
     app = FastAPI(title="NMR dataset browser", docs_url=None, redoc_url=None, openapi_url=None)
     writing = threading.Lock()
     searching = threading.Lock()
@@ -181,7 +184,7 @@ def create_app(store, author: str = "", web: Path = WEB) -> FastAPI:
         if request.method not in {"GET", "HEAD"} and origin != f"http://{request.headers.get('host')}":
             return JSONResponse({"detail": "request from another site"}, status_code=403)
         response = await call_next(request)
-        response.headers["Content-Security-Policy"] = CSP
+        response.headers.setdefault("Content-Security-Policy", CSP)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
@@ -199,6 +202,20 @@ def create_app(store, author: str = "", web: Path = WEB) -> FastAPI:
     def stored(sid: str) -> dict:
         data = read(store, f"metadata/{sid}.json")
         return json.loads(data) if data else {"id": sid, "revision": 0, "fields": Fields().model_dump(), "history": []}
+
+    def stored_page(key: str, otherwise: str) -> Response:
+        page = read(store, key)
+        if page is None:
+            raise HTTPException(404, otherwise)
+        return Response(page, media_type="text/html; charset=utf-8", headers={"Content-Security-Policy": REPORT_CSP})
+
+    @app.get("/api/settings")
+    def settings():
+        return {"statistics": statistics if statistics.startswith("https://") else "", "diversity": read(store, DIVERSITY) is not None}
+
+    @app.get("/api/diversity.html")
+    def diversity():
+        return stored_page(DIVERSITY, "There is no diversity analysis in the dataset")
 
     @app.get("/api/samples")
     def samples():
@@ -250,6 +267,10 @@ def create_app(store, author: str = "", web: Path = WEB) -> FastAPI:
                 table = read(store, "hose/shifts.csv.gz")
                 index["authors"] = compound_assignments.read_author_shifts(table) if table else {}
         return compound_assignments.of_compound(read(store, f"quickcheck/reports/{cid}.json"), index["authors"].get(cid, []))
+
+    @app.get("/api/compounds/{cid}/quickcheck.html")
+    def report(cid: CompoundId):
+        return stored_page(f"quickcheck/reports/{cid}.html", "There is no quick check of this compound")
 
     @app.get("/api/samples/{sid}/files")
     def files(sid: SampleId):
@@ -324,5 +345,5 @@ def browse(a, rules) -> int:
 
     import uvicorn
     print(f"Open http://localhost:{a.port} in your browser. Press Ctrl+C to stop.")
-    uvicorn.run(create_app(store, a.author), host="127.0.0.1", port=a.port, log_level="warning")
+    uvicorn.run(create_app(store, a.author, statistics=a.statistics_url), host="127.0.0.1", port=a.port, log_level="warning")
     return 0

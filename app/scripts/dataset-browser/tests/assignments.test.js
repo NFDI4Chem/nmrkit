@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
-import { describe as describeSignals, scaleOf, signalsAt, viewOf } from '../src/assignments.js';
-import { atomPlaces, closeUp, structureSvg } from '../src/structure.js';
+import { describe as describeSignals, peakRows, scaleOf, signalsAt, viewOf } from '../src/assignments.js';
+import { missOf } from '../src/origins.js';
+import { atomPlaces, closeUp, numbered, structureSvg } from '../src/structure.js';
 
 const signal = (more) => ({ sample: 'N1', nucleus: '13C', atoms: [0], shift: 55.23, origin: 'quick check', status: 'good', ...more });
 
@@ -17,8 +18,8 @@ it('knows which axes and samples are on the screen', () => {
         view: { spectra: { activeTab: '1H,13C' } },
         data: { spectra: [spectrum('a', ['1H', '13C']), spectrum('b', '1H'), spectrum('c', ['1H', '13C'], false)] },
     };
-    const owners = new Map([['a', 'N1'], ['b', 'N2'], ['c', 'N3']]);
-    expect(viewOf(state, owners)).toEqual({ nuclei: ['1H', '13C'], samples: new Set(['N1']) });
+    const owners = new Map([['a', { sample: 'N1', solvent: 'CDCl3' }], ['b', { sample: 'N2' }], ['c', { sample: 'N3' }]]);
+    expect(viewOf(state, owners)).toEqual({ nuclei: ['1H', '13C'], spectra: [{ sample: 'N1', solvent: 'CDCl3' }], samples: new Set(['N1']) });
 });
 
 it('reads the scale off the ticks', () => {
@@ -59,4 +60,29 @@ it('draws a double bond without E or Z like any other', () => {
     const draw = (stereo) => structureSvg(molfile(stereo), 200, 100).replace(/mol\d+/g, 'mol');
     expect(draw(3)).toBe(draw(0));
     expect(draw(0)).toContain(':Atom:1');
+});
+
+it('makes one row for each signal, with the middle of all samples', () => {
+    const rows = peakRows([
+        signal({ predicted: 60, off: 4.8, shift: 55.2 }),
+        signal({ sample: 'N2', predicted: 60, off: 4, shift: 56 }),
+        signal({ origin: 'author', shift: 55 }),
+        signal({ atoms: [3], predicted: 120, off: null, shift: null, status: 'not found' }),
+        signal({ nucleus: '1H', atoms: [0], predicted: 3.8, off: 0.1, shift: 3.9 }),
+    ]);
+    expect(rows.map((r) => [r.key, r.check.shift, r.check.count, r.author.shift, r.off])).toEqual([
+        ['13C 3', null, 0, null, null],
+        ['13C 0', 55.6, 2, 55, 4.4],
+        ['1H 0', 3.9, 1, null, 0.1],
+    ]);
+    expect([missOf(null), missOf(2.9), missOf(3)?.from, missOf(41)?.from]).toEqual([undefined, undefined, 3, 10]);
+});
+
+it('puts the number of an atom away from its bonds', () => {
+    const { atoms } = numbered('CCO', 300, 200);
+    expect(atoms).toHaveLength(3);
+    for (const { x, y, labelX, labelY } of atoms) {
+        expect(atoms.every((other) => Math.hypot(other.x - labelX, other.y - labelY) > 8.9)).toBe(true);
+        expect(Math.hypot(x - labelX, y - labelY)).toBeLessThan(13);
+    }
 });

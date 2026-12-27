@@ -1,7 +1,7 @@
 <template>
     <div class="space-y-4 p-4">
         <div class="flex flex-wrap items-start gap-4 lg:flex-nowrap">
-            <StructureMap v-if="compound?.smiles" class="shrink-0" :smiles="compound.smiles" :assigned="assigned" @pick="atom = $event" />
+            <StructureMap v-if="compound?.smiles" class="shrink-0" :smiles="compound.smiles" :assigned="assigned && { ...assigned, signals }" :focus="focus" @point="pointed = $event" @keep="keep" />
             <div class="min-w-0 flex-1 space-y-2">
                 <header>
                     <h2 class="text-xl font-bold [overflow-wrap:anywhere]" :class="{ 'font-mono': !compound?.name }">{{ title }}</h2>
@@ -9,7 +9,18 @@
                     <p v-if="compound?.inchikey" class="break-all font-mono text-xs text-gray-500">{{ compound.inchikey }}</p>
                     <p v-if="compound?.review" class="text-sm text-amber-800">To check: {{ compound.review }}</p>
                 </header>
-                <SpectrumTable v-if="all.length" :samples="samples" :names="names" :shown="shown" @show="show" />
+                <SolventBar v-if="all.length" :solvents="solvents" :total="samples.length" :chosen="solvent" @choose="chooseSolvent" />
+                <div v-if="all.length" class="rounded-lg border border-gray-200 bg-white">
+                    <div class="flex flex-wrap gap-1 px-2 pt-1.5" :class="tab ? 'border-b border-gray-200' : 'pb-1.5'">
+                        <button v-for="{ key, name } in tabs" :key="key" type="button" class="tab" :class="{ 'tab-on': tab === key }" :aria-expanded="tab === key" @click="chosen = tab === key ? null : key">
+                            <span class="text-xs text-gray-500" aria-hidden="true">{{ tab === key ? '▾' : '▸' }}</span> {{ name }}
+                            <Verdict v-if="key === 'check'" :verdict="assigned.check.verdict" />
+                        </button>
+                    </div>
+                    <PeakTable v-if="tab === 'peaks'" class="h-64" :signals="signals" :focus="focus" @point="pointed = $event" @keep="keep" />
+                    <QuickCheck v-else-if="tab === 'check'" :id="group.id" class="h-64" :check="assigned.check" @point="pointed = $event" @keep="keep" />
+                    <SpectrumTable v-else-if="tab === 'spectra'" :samples="listed" :names="names" :shown="shown" @show="show" />
+                </div>
             </div>
         </div>
 
@@ -26,7 +37,7 @@
                 <input v-model="withRaw" type="checkbox" class="h-4 w-4 accent-teal-600" @change="showOne(active)" />
                 Also show the raw signal, processed by NMRium
             </label>
-            <SpectrumViewer v-if="prepared" :key="turn" :prepared="prepared" :list="severalKinds" :signals="signals" />
+            <SpectrumViewer v-if="prepared" :key="turn" :prepared="prepared" :list="severalKinds" :signals="focus?.signals" :moved="moved" />
             <div v-else class="nmrium-host flex items-center justify-center rounded-lg border border-gray-200 bg-white p-6 text-center text-sm text-gray-600">
                 {{ progress || 'There is no spectrum to show.' }}
             </div>
@@ -75,15 +86,19 @@ import { formatFormula } from '@viewer/bag/chem.js';
 import { buildSpectrumInfoRows } from '@viewer/bag/spectrumInfo.js';
 import BagCheck from './BagCheck.vue';
 import MetadataForm from './MetadataForm.vue';
+import PeakTable from './PeakTable.vue';
+import QuickCheck from './QuickCheck.vue';
 import RecordInfo from './RecordInfo.vue';
+import SolventBar from './SolventBar.vue';
 import SpectrumTable from './SpectrumTable.vue';
 import SpectrumViewer from './SpectrumViewer.vue';
+import Verdict from './Verdict.vue';
 import { hasBoth } from './bag.js';
 import { unknownName } from './filters.js';
 import { canJoin, combine, eachOf, inOrder, loadSpectrum, openSample, sampleFacts, sizeOf, withinBudget } from './spectra.js';
+import { inSolvent, solventsOf } from './solvents.js';
 import StructureMap from './StructureMap.vue';
 import { loadAssignments } from './api.js';
-import { signalsAt } from './assignments.js';
 
 const props = defineProps({
     /** A compound with its samples, from groupByCompound. */
@@ -109,7 +124,27 @@ const severalKinds = computed(() => new Set([...shown.value].map((s) => s.nuclei
 const asked = shallowRef([]); // what the person chose, also what is too large to load at once
 const prepared = shallowRef(null);
 const assigned = shallowRef(null); // null: not loaded
-const atom = ref(null); // the atom under the pointer
+const tabs = computed(() => [
+    { key: 'spectra', name: 'Samples and spectra' },
+    ...(assigned.value?.signals.length ? [{ key: 'peaks', name: 'Peaks of the atoms' }] : []),
+    ...(assigned.value?.check ? [{ key: 'check', name: 'Quick check' }] : []),
+]);
+const chosen = ref(null); // folded at first, so that the spectra are in view
+const tab = computed(() => tabs.value.find(({ key }) => key === chosen.value)?.key ?? null);
+const solvent = ref(null); // null: all of them
+const solvents = computed(() => solventsOf(samples.value ?? []));
+const listed = computed(() => inSolvent(samples.value ?? [], solvent.value));
+const signals = computed(() => {
+    const ids = new Set(listed.value.map((s) => s.id));
+
+    return (assigned.value?.signals ?? []).filter((s) => ids.has(s.sample));
+});
+const moved = (sample, nucleus) => assigned.value?.check?.samples.find((s) => s.sample === sample)?.results.find((r) => r.nucleus === nucleus)?.moved ?? 0;
+// What is lit up in the structure, the peak table and the spectrum: { atoms, signals }. The
+// pointer goes before what a click has kept.
+const pointed = shallowRef(null);
+const kept = shallowRef(null);
+const focus = computed(() => pointed.value ?? kept.value);
 const waiting = shallowRef([]);
 const notes = ref([]);
 const progress = ref('');
@@ -149,7 +184,10 @@ const others = computed(() =>
 );
 const rows = computed(() => (active.value ? buildSpectrumInfoRows(prepared.value?.state.data.spectra[0] ?? null, active.value.variables) : []));
 
-const signals = computed(() => signalsAt(assigned.value?.signals, atom.value));
+/** Click once to keep something lit up, and again to let it go. */
+function keep(choice) {
+    kept.value = choice && choice.key !== kept.value?.key ? choice : null;
+}
 
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const megabytes = (things) => {
@@ -175,6 +213,16 @@ function show(spectra) {
         return;
     }
     void (spectra.length === 1 ? showOne(spectra[0]) : showMany(spectra));
+}
+
+function chooseSolvent(name) {
+    const wanted = inSolvent(samples.value, name);
+    if (!wanted.some((s) => s.id === current.value.id) && !choose(samples.value.find((s) => s.id === wanted[0].id))) {
+        return;
+    }
+    solvent.value = name;
+    kept.value = null;
+    void showMany(wanted.flatMap((s) => s.spectra));
 }
 
 /** Show several spectra together. Very large ones only when the person asks. */
@@ -275,9 +323,9 @@ const setDirty = (value) => emit('dirty', value);
 watch(
     () => Boolean(compound.value?.smiles),
     async (known) => {
-        atom.value = null;
+        kept.value = null;
         if (known && !assigned.value) {
-            assigned.value = await loadAssignments(props.group.id).catch((e) => ({ molfile: '', signals: [], error: e.message }));
+            assigned.value = await loadAssignments(props.group.id).catch((e) => ({ molfile: '', signals: [], check: null, error: e.message }));
         }
     },
     { immediate: true },

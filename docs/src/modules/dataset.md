@@ -128,15 +128,26 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
 `--port` changes the port.
 
 - Choose a compound to load the spectra of all its samples together. Above 300 MB, the rest
-  loads on request. The table has a row for each sample and a column for each type of spectrum:
-  click a mark, a row or a column to see only those spectra. The details of a sample, with its
-  authors, licence, bag check and your metadata, are below the spectra. Samples without a known compound stand at the end of the list. This
-  needs `original/compounds.csv` and `original/compound-samples.csv`.
+  loads on request. **Samples and spectra** has a row for each sample and a column for each type
+  of spectrum: click a mark, a row or a column to see only those spectra. The details of a sample,
+  with its authors, licence, bag check and your metadata, are below the spectra. Samples without
+  a known compound stand at the end of the list. This needs `original/compounds.csv` and
+  `original/compound-samples.csv`.
+- If the spectra are in several **solvents**, choose one to load only the samples measured in it.
+  Different spellings count as one solvent, and "DMSO" or "MeOD" as the deuterated one. Spectra
+  without a solvent are under "Not recorded". **Highlight solvent peaks** marks where the solvent
+  and its water are expected. Where the quick check found the 13C scale to be off, the mark moves along.
 - **Hover over an atom** in the structure to mark its peaks, and click it to keep them marked.
-  Purple solid lines are the authors' assignments, from `hose/shifts.csv.gz`. They stand at the shift
-  the authors gave, which can differ from the spectrum if it was referenced differently. Orange
-  dashed lines come from the quick check, from `quickcheck/reports/`: a program
-  matched them with predicted shifts, and nobody checked them.
+  **Peaks of the atoms** lists them all; pointing at a row marks the atoms. **Enlarge** shows both
+  side by side. Purple solid lines are the authors' assignments, from `hose/shifts.csv.gz`. They stand
+  at the shift the authors gave, which can differ from the spectrum if it was referenced differently.
+  Blue dashed lines come from the quick check, from `quickcheck/reports/`: a program matched them with
+  predicted shifts, and nobody checked them. Yellow to red discs show 13C shifts that are 3, 6 or 10 ppm
+  off the prediction.
+- **Quick check** shows its verdict for each sample and nucleus, and the peaks it could not explain.
+- **Statistics** at the top links to the page given with `--statistics-url` or the variable
+  `DATASET_STATISTICS_URL`, and **Diversity analysis** opens `hose/report.html` of the dataset.
+  Without them the links are not shown.
 - **Search by structure** takes a drawing, a SMILES or a SMARTS and finds compounds that contain
   it, are similar to it, are exactly it, or are a stereoisomer of it. The index is built in
   memory from `original/compounds.csv` at the first search, so it needs no database. The text

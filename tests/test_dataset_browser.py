@@ -20,7 +20,8 @@ DATASET = {
     "standardised/index.csv": f"\ufeffid,experiments,nuclei\n{SID},1,1H\n{OTHER},1,1H\n",
     f"standardised/{SID}/bagit.txt": "BagIt-Version: 1.0\n",
     f"standardised/{SID}/data/{SID}/1/fid": "signal",
-    "original/index.csv": f"\ufeffid,source,source_path,compound_name,cas,licence,credit\n{SID},lab,/home/someone,menthol,89-78-1,CC0,Ada\n",
+    "original/index.csv": "\ufeffid,source,source_path,compound_name,cas,licence,credit\n"
+                          f"{SID},lab,/home/someone,menthol,89-78-1,CC0,Ada\n",
     "original/compounds.csv": f"\ufeffcompound_id,name,cas,sample_ids\nC2345678A,menthol,89-78-1,{SID}\n",
     "original/compound-samples.csv": f"\ufeffcompound_id,sample_id,source,note\nC2345678A,{SID},lab,\n,{OTHER},lab,mentions menthol\n",
     f"original/{SID}/source.json": "secret",
@@ -101,14 +102,15 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(self.client.get("/api/samples/index.csv/files").status_code, 422)
 
     def test_gives_the_peaks_of_the_atoms(self):
-        self.assertEqual(self.client.get("/api/compounds/C2345678A/assignments").json(), {"molfile": "", "signals": [], "note": ""})
+        self.assertEqual(self.client.get("/api/compounds/C2345678A/assignments").json(), {"molfile": "", "signals": [], "check": None})
         self.assertEqual(self.client.get("/api/compounds/index/assignments").status_code, 422)
         mol = Chem.MolFromSmiles("COc1ccccc1")
         rdDepictor.Compute2DCoords(mol)
-        report = {"smiles": "", "inchikey": Chem.MolToInchiKey(mol), "molfile": Chem.MolToMolBlock(mol),
-                  "samples": [{"sample_id": SID, "13C": {"moved": 1.5, "signals": [
-                      {"atoms": [3], "observed": 161.1, "status": "good"},
-                      {"atoms": [1], "observed": None, "status": "not found"}]}}]}
+        carbon = {"moved": 1.5, "solvent": "CDCl3", "verdict": "fits", "reason": "", "mean_deviation": 1.1, "unexplained": [31.5], "signals": [
+            {"atoms": [3], "observed": 161.1, "predicted": 160.0, "status": "good"},
+            {"atoms": [1], "observed": None, "predicted": 55.0, "status": "not found"}]}
+        report = {"smiles": "", "inchikey": Chem.MolToInchiKey(mol), "molfile": Chem.MolToMolBlock(mol), "verdict": "fits",
+                  "samples": [{"sample_id": SID, "verdict": "fits", "notes": [], "13C": carbon}]}
         path = self.root / "quickcheck/reports/C2345678A.json"
         path.parent.mkdir(parents=True)
         path.write_text(json.dumps(report))
@@ -118,11 +120,30 @@ class BrowserTest(unittest.TestCase):
             f"C2345678A,{SID},automatic,13C,0,55.1\n".encode()))
         found = self.serve(FolderStore(self.root)).get("/api/compounds/C2345678A/assignments").json()
         self.assertEqual(found["molfile"], report["molfile"])
-        path.write_text(json.dumps({"molfile": "", "samples": [{"notes": ["too large"]}]}))
-        self.assertEqual(self.client.get("/api/compounds/C2345678A/assignments").json()["note"], "too large")
+        self.assertEqual([s.get("off") for s in found["signals"]], [1.1, None, None])
+        self.assertEqual(found["check"]["samples"][0]["results"][0]["unexplained"], [30.0])
         self.assertEqual([(s["origin"], s["atoms"], s["shift"], s["status"]) for s in found["signals"]],
                          [("quick check", [2], 159.6, "good"), ("quick check", [0], None, "not found"),
                           ("author", [3, 7], 113.9, "good")])
+
+    def test_shows_a_report_without_letting_it_use_the_server(self):
+        self.assertEqual(self.client.get("/api/compounds/C2345678A/quickcheck.html").status_code, 404)
+        path = self.root / "quickcheck/reports/C2345678A.html"
+        path.parent.mkdir(parents=True)
+        path.write_text("<p>fits</p>")
+        page = self.client.get("/api/compounds/C2345678A/quickcheck.html")
+        self.assertEqual(page.text, "<p>fits</p>")
+        self.assertTrue(page.headers["content-security-policy"].startswith("sandbox;"))
+
+    def test_links_pages_about_the_dataset_that_exist(self):
+        self.assertEqual(self.client.get("/api/settings").json(), {"statistics": "", "diversity": False})
+        self.assertEqual(self.client.get("/api/diversity.html").status_code, 404)
+        (self.root / "hose").mkdir()
+        (self.root / "hose/report.html").write_text("<p>diverse</p>")
+        self.assertEqual(self.client.get("/api/diversity.html").text, "<p>diverse</p>")
+        for url, shown in (("https://example.org/stats", "https://example.org/stats"), ("javascript:alert(1)", "")):
+            client = TestClient(create_app(FolderStore(self.root), "", self.web, url), base_url="http://localhost:8765")
+            self.assertEqual(client.get("/api/settings").json(), {"statistics": shown, "diversity": True})
 
     def test_searches_the_current_table(self):
         def ask(structure):

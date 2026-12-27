@@ -1,7 +1,7 @@
 <template>
     <div class="relative">
         <div ref="host" class="nmrium-host"></div>
-        <PeakMarks v-if="host" :host="host" :signals="signals" :view="view" />
+        <PeakMarks v-if="host" :host="host" :signals="signals" :view="view" :bands="bands" />
     </div>
 </template>
 
@@ -10,12 +10,13 @@
  * NMRium, like NmriumPanel in the BagIt viewer, but with its side panels closed at first, which
  * leaves the width to the spectrum. They open on a click.
  */
-import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { NMRium } from 'nmrium';
 import PeakMarks from './PeakMarks.vue';
 import { viewOf } from './assignments.js';
+import { highlighting, solventBands } from './solvents.js';
 import '@blueprintjs/core/lib/css/blueprint.css';
 import '@blueprintjs/icons/lib/css/blueprint-icons.css';
 import '@blueprintjs/select/lib/css/blueprint-select.css';
@@ -27,6 +28,8 @@ const props = defineProps({
     list: { type: Boolean, default: false },
     /** The peaks to mark, from signalsAt. */
     signals: { type: Array, default: () => [] },
+    /** (sample, nucleus) => ppm that its scale is off, as the quick check found from the solvent. */
+    moved: { type: Function, default: () => 0 },
 });
 
 const panel = (open = false) => ({ display: true, visible: true, open });
@@ -63,7 +66,8 @@ const workspace = (list) => ({
 });
 
 const host = ref(null);
-const view = shallowRef({ nuclei: [], samples: new Set() });
+const view = shallowRef({ nuclei: [], spectra: [], samples: new Set() });
+const bands = computed(() => (highlighting.value ? solventBands(view.value.spectra, view.value.nuclei, props.moved) : []));
 let root = null;
 
 onMounted(() => {

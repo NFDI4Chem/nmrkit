@@ -1,0 +1,27 @@
+import { expect, it } from 'vitest';
+import { inSolvent, NOT_RECORDED, solventBands, solventOf, solventsOf } from '../src/solvents.js';
+
+it('gives one name to each solvent', () => {
+    expect(['DMSO', 'DMSO-d6', '(CD3)2SO', 'MeOD', 'CD3OD_SPE', 'Acetone', 'Pyr', 'H2O+D2O_salt', 'D2O', 'CH3OH+D2O'].map(solventOf)).toEqual([
+        'DMSO-d6', 'DMSO-d6', 'DMSO-d6', 'CD3OD', 'CD3OD', 'Acetone-d6', 'Pyridine-d5', 'H2O + D2O', 'D2O', 'CH3OH + D2O',
+    ]);
+    expect(['', undefined, 'None', 'EtOD', 'Dioxane'].map(solventOf)).toEqual([NOT_RECORDED, NOT_RECORDED, NOT_RECORDED, 'EtOD', 'Dioxane']);
+});
+
+it('counts samples and keeps those in the chosen solvent, one without a solvent included', () => {
+    const samples = [
+        { id: 'N1', spectra: [{ solvent: 'CDCl3' }, { solvent: 'CDCl3' }, { solvent: 'D2O' }] },
+        { id: 'N2', spectra: [{ solvent: 'CDCl3' }] },
+        { id: 'N3', spectra: [{ solvent: NOT_RECORDED }] },
+    ];
+    expect(solventsOf(samples)).toEqual([{ name: 'CDCl3', samples: 2 }, { name: 'D2O', samples: 1 }, { name: NOT_RECORDED, samples: 1 }]);
+    expect(inSolvent(samples, 'D2O')).toEqual([{ id: 'N1', spectra: [{ solvent: 'D2O' }] }]);
+    expect(inSolvent(samples, NOT_RECORDED).map((s) => s.id)).toEqual(['N3']);
+    expect(inSolvent(samples, null)).toBe(samples);
+});
+
+it('moves the solvent along with a scale that is off', () => {
+    const spectra = [{ sample: 'N1', solvent: 'CDCl3' }, { sample: 'N2', solvent: 'CDCl3' }, { sample: 'N3', solvent: 'EtOD' }];
+    const bands = solventBands(spectra, ['1H', '13C'], (sample, nucleus) => (sample === 'N2' && nucleus === '13C' ? 2 : 0));
+    expect(bands.map((b) => [b.nucleus, b.name, b.from])).toEqual([['1H', 'CDCl3', 7.2], ['1H', 'water in CDCl3', 1.5], ['13C', 'CDCl3', 76.3], ['13C', 'CDCl3', 74.3]]);
+});

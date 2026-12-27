@@ -6,6 +6,7 @@ import { loadFile, loadFiles } from './api.js';
 import { experimentsOf, onlyExperiment, onlyStored, remoteBag, withoutPictures, withoutRaw } from './bag.js';
 import { collectionName } from './collections.js';
 import { processAsStored } from './processing.js';
+import { solventOf } from './solvents.js';
 
 const AT_ONCE = 5; // requests or spectra in progress together
 const BUDGET = 300e6; // bytes of spectra that open without asking
@@ -27,6 +28,8 @@ export async function eachOf(items, work) {
 
 export const sizeOf = (thing) => (thing.files ?? thing).entries.reduce((sum, entry) => sum + entry.size, 0);
 
+const recordedSolvent = ({ variables }) => [variables.find((v) => v.name?.toLowerCase() === 'nmr solvent')?.value].flat()[0];
+
 /** A sample with its bag and spectra. One that cannot be read must not stop the others. */
 export async function openSample(row) {
     const { id } = row;
@@ -36,6 +39,7 @@ export async function openSample(row) {
         const spectra = experimentsOf(bag, metadata.datasets, row.not_in_viewer, row.doubtful_phase).map((experiment) => ({
             ...experiment,
             sample: id,
+            solvent: solventOf(recordedSolvent(experiment) || (row.solvent.includes(';') ? '' : row.solvent)),
             files: onlyExperiment(bag, experiment.path),
             nmrium: metadata.nmriumParsed,
         }));
@@ -71,7 +75,7 @@ export function withinBudget(spectra, budget = BUDGET) {
     return [now, later];
 }
 
-export async function loadSpectrum({ files, nmrium, path, sample, title, place }, withRaw = false) {
+export async function loadSpectrum({ files, nmrium, path, sample, solvent, title, place }, withRaw = false) {
     const result = await prepareLocalNmriumFiles(withRaw ? files : withoutRaw(files), onlyStored(nmrium, path));
     processAsStored(result.state, nmrium, path);
     for (const spectrum of result.state?.data?.spectra ?? []) {
@@ -80,14 +84,14 @@ export async function loadSpectrum({ files, nmrium, path, sample, title, place }
         spectrum.originalInfo &&= { ...spectrum.originalInfo, name }; // NMRium starts from this one
     }
 
-    return { ...result, sample };
+    return { ...result, sample, solvent };
 }
 
 /**
  * One NMRium state with the spectra of several results.
  *
  * @param {Array<object>} results from loadSpectrum, each with a state
- * @returns {object|null} also `owners`, from the id of a spectrum to its sample
+ * @returns {object|null} also `owners`, from the id of a spectrum to its sample and solvent
  */
 export function combine(results) {
     if (!results.length) {
@@ -106,7 +110,7 @@ export function combine(results) {
         return { ...spectrum, display: { ...spectrum.display, color: COLORS[index % COLORS.length] } };
     });
 
-    const owners = new Map(results.flatMap((r) => r.state.data.spectra.map(({ id }) => [id, r.sample])));
+    const owners = new Map(results.flatMap((r) => r.state.data.spectra.map(({ id }) => [id, { sample: r.sample, solvent: r.solvent }])));
 
     return markRaw({ ...first, owners, state: markRaw({ ...first.state, data: { ...first.state.data, spectra: coloured }, view: { spectra: { activeTab: first.state.data.spectra[0].info.nucleus } } }) });
 }

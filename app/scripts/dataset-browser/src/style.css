@@ -26,6 +26,10 @@
     @apply border-teal-600 bg-teal-600 text-white hover:text-white;
 }
 
-.structure-large > svg {
-    @apply mx-auto h-[80vh] w-full;
+.tab {
+    @apply -mb-px rounded-t-md border border-transparent px-3 py-1.5 text-sm font-semibold text-gray-600 hover:text-teal-700;
+}
+
+.tab-on {
+    @apply border-gray-200 border-b-white bg-white text-gray-900;
 }

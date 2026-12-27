@@ -6,6 +6,10 @@
                 <span class="h-6 w-px bg-gray-200" aria-hidden="true"></span>
                 <h1 class="text-lg font-bold">Dataset browser</h1>
             </div>
+            <nav class="ml-auto flex gap-4 text-sm font-semibold text-gray-700" aria-label="About the dataset">
+                <a v-if="settings.statistics" :href="settings.statistics" class="hover:text-teal-700" target="_blank" rel="noopener noreferrer">Statistics ↗</a>
+                <a v-if="settings.diversity" href="/api/diversity.html" class="hover:text-teal-700" target="_blank" rel="noopener">Diversity analysis ↗</a>
+            </nav>
             <label class="flex items-center gap-2 text-sm text-gray-700">
                 <input type="checkbox" class="h-4 w-4 accent-teal-600" :checked="showNames" @change="toggleNames" />
                 Show compound names
@@ -53,12 +57,13 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import AppLogo from '@viewer/components/AppLogo.vue';
 import CompoundList from './CompoundList.vue';
 import CompoundPage from './CompoundPage.vue';
-import { loadAnswers, loadGroups, loadSamples } from './api.js';
+import { loadAnswers, loadGroups, loadSamples, loadSettings } from './api.js';
 import { groupByCompound } from './filters.js';
 
 const samples = ref([]);
 const links = shallowRef([]);
 const answers = shallowRef(null);
+const settings = ref({}); // which pages to link
 const showNames = ref(localStorage.getItem('hide-names') !== 'yes');
 const selected = ref(null);
 const dirty = ref(false);
@@ -147,6 +152,10 @@ onMounted(() => {
     window.addEventListener('hashchange', onAddress);
     window.addEventListener('beforeunload', onUnload);
     void load();
+    loadSettings().then(
+        (found) => (settings.value = found),
+        () => {}, // the page works without the links
+    );
 });
 onBeforeUnmount(() => {
     window.removeEventListener('hashchange', onAddress);

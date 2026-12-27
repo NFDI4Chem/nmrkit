@@ -4,16 +4,18 @@
 export const signalsAt = (signals, atom) => (atom === null ? [] : (signals ?? []).filter((s) => s.atoms.includes(atom)));
 
 /**
- * What NMRium shows: the nuclei of its axes, and the samples of the visible spectra.
+ * What NMRium shows: the nuclei of its axes, and the visible spectra with their samples and solvents.
  *
  * @param {object} state from NMRium's onChange
- * @param {Map<string, string>} owners from the id of a spectrum to its sample
+ * @param {Map<string, { sample: string, solvent: string }>} owners from the id of a spectrum
  */
 export function viewOf(state, owners) {
     const tab = state.view?.spectra?.activeTab ?? '';
     const visible = (state.data?.spectra ?? []).filter((s) => [s.info.nucleus].flat().join(',') === tab && s.display?.isVisible !== false);
 
-    return { nuclei: tab.split(',').filter(Boolean), samples: new Set(visible.map((s) => owners.get(s.id))) };
+    const spectra = visible.map((s) => owners.get(s.id)).filter(Boolean);
+
+    return { nuclei: tab.split(',').filter(Boolean), spectra, samples: new Set(spectra.map((s) => s.sample)) };
 }
 
 /**
@@ -31,6 +33,44 @@ export function scaleOf(ticks) {
     const [ppmEnd, pixelEnd] = sorted.at(-1);
 
     return ppmEnd === ppm ? null : (value) => pixel + ((value - ppm) * (pixelEnd - pixel)) / (ppmEnd - ppm);
+}
+
+const median = (values) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    const half = (sorted.length - 1) / 2;
+
+    return sorted.length ? (sorted[Math.floor(half)] + sorted[Math.ceil(half)]) / 2 : null;
+};
+
+/**
+ * One row for each signal of the structure: the same atoms and nucleus, over all samples.
+ * 13C first, and from high to low shift.
+ */
+export function peakRows(signals) {
+    const rows = new Map();
+    for (const signal of signals) {
+        const key = `${signal.nucleus} ${signal.atoms.join(' ')}`;
+        if (!rows.has(key)) {
+            rows.set(key, { key, nucleus: signal.nucleus, atoms: signal.atoms, predicted: null, signals: [] });
+        }
+        const row = rows.get(key);
+        row.predicted ??= signal.predicted ?? null;
+        row.signals.push(signal);
+    }
+    const of = (row, origin) => {
+        const found = row.signals.filter((s) => s.origin === origin && s.shift !== null);
+
+        return { shift: median(found.map((s) => s.shift)), count: found.length, off: median(found.map((s) => s.off ?? Math.abs(s.shift - row.predicted))) };
+    };
+
+    return [...rows.values()]
+        .map((row) => {
+            const author = of(row, 'author');
+            const check = of(row, 'quick check');
+
+            return { ...row, author, check, off: row.predicted === null ? null : (check.off ?? author.off) };
+        })
+        .sort((a, b) => a.nucleus.localeCompare(b.nucleus) || (b.predicted ?? b.author.shift) - (a.predicted ?? a.author.shift));
 }
 
 const LISTED = 3;

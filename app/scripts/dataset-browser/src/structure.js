@@ -25,17 +25,19 @@ export const atomPlaces = (svg) =>
     [...svg.matchAll(/:Atom:(\d+)" class="event" cx="([\d.-]+)" cy="([\d.-]+)"/g)].map(([, n, x, y]) => ({ n: Number(n), x: Number(x), y: Number(y) }));
 
 /** The viewBox that shows the atoms as large as they fit, but at most twice as large as drawn. */
-export function closeUp(places, width, height) {
+export const closeUp = (places, width, height) => frame(places, width, height).join(' ');
+
+function frame(places, width, height) {
     if (!places.length) {
-        return `0 0 ${width} ${height}`;
+        return [0, 0, width, height];
     }
     const range = (values) => [Math.min(...values), Math.max(...values)];
     const [left, right] = range(places.map((p) => p.x));
     const [top, bottom] = range(places.map((p) => p.y));
-    const room = 32; // for the letters and rings at the edge
+    const room = 40; // for the letters, numbers and rings at the edge
     const scale = Math.min(1, Math.max(0.5, (right - left + room) / width, (bottom - top + room) / height));
 
-    return [(left + right - width * scale) / 2, (top + bottom - height * scale) / 2, width * scale, height * scale].map((v) => Math.round(v * 10) / 10).join(' ');
+    return [(left + right - width * scale) / 2, (top + bottom - height * scale) / 2, width * scale, height * scale].map((v) => Math.round(v * 10) / 10);
 }
 
 const small = new Map();
@@ -52,11 +54,27 @@ export function thumbnail(smiles) {
     return small.get(smiles);
 }
 
-/** A drawing that fills the window, for structures too large to read in a small one. */
-export function wholeSvg(structure) {
-    const width = 1200;
-    const height = 700;
-    const svg = structureSvg(structure, width, height);
+/**
+ * The structure, enlarged to fit, with the place of each atom and of the number beside it.
+ * Numbers lie where the atom has no bonds.
+ */
+export function numbered(structure, width, height) {
+    const drawing = structureSvg(structure, width, height);
+    const places = atomPlaces(drawing);
+    const view = frame(places, width, height);
+    const unit = view[2] / width; // of the drawing, for one pixel on the screen
+    const bonds = [...drawing.matchAll(/:Bond:\d+" class="event" x1="([\d.-]+)" y1="([\d.-]+)" x2="([\d.-]+)" y2="([\d.-]+)"/g)].map((b) => b.slice(1).map(Number));
+    const lettered = [...drawing.matchAll(/<text x="([\d.-]+)" y="([\d.-]+)"/g)].map((t) => [Number(t[1]) + 5, Number(t[2]) - 5]);
+    const near = (x, y, a, b) => Math.hypot(x - a, y - b) < 1;
+    const atoms = places.map(({ n, x, y }) => {
+        const directions = bonds.flatMap(([x1, y1, x2, y2]) => (near(x, y, x1, y1) ? [Math.atan2(y2 - y, x2 - x)] : near(x, y, x2, y2) ? [Math.atan2(y1 - y, x1 - x)] : [])).sort((a, b) => a - b);
+        // The middle of the widest gap between the bonds.
+        const gaps = directions.map((d, i) => [(directions[i + 1] ?? directions[0] + 2 * Math.PI) - d, d]);
+        const [gap, start] = gaps.sort((a, b) => b[0] - a[0])[0] ?? [0, -Math.PI / 2];
+        const away = lettered.some(([a, b]) => Math.hypot(a - x, b - y) < 8) ? 12 : 9;
 
-    return svg.replace(/width="[^"]*" height="[^"]*" viewBox="[^"]*"/, `viewBox="${closeUp(atomPlaces(svg), width, height)}"`);
+        return { n, x, y, labelX: x + away * Math.cos(start + gap / 2), labelY: y + away * Math.sin(start + gap / 2) };
+    });
+
+    return { svg: drawing.replace(/viewBox="[^"]*"/, `viewBox="${view.join(' ')}"`), viewBox: view.join(' '), atoms, fontSize: Math.min(7, 11 * unit) };
 }

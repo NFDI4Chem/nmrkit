@@ -1,11 +1,8 @@
 <template>
-    <section class="rounded-lg border border-gray-200 bg-white" aria-label="Spectra">
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 px-3 py-2">
-            <div>
-                <h3 class="text-sm font-bold">Samples and spectra</h3>
-                <p class="text-xs text-gray-500">Click a mark to see one spectrum, or a sample or type to see all of its spectra.</p>
-            </div>
-            <button type="button" class="chip" :class="{ 'chip-on': shown.size === all.filter(canJoin).length }" @click="$emit('show', all)">Show all {{ all.length }}</button>
+    <section aria-label="Spectra">
+        <div class="flex items-center justify-between gap-2 px-3 py-1.5">
+            <p class="text-xs text-gray-500">Click a mark to see one spectrum, or a sample or type to see all of its spectra.</p>
+            <button type="button" class="chip shrink-0 !py-0.5" :class="{ 'chip-on': shown.size === all.filter(canJoin).length }" @click="$emit('show', all)">Show all {{ all.length }}</button>
         </div>
         <div class="max-h-52 overflow-auto">
             <table class="w-full text-sm">
