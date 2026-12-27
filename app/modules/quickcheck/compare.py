@@ -8,8 +8,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from statistics import mean, median
+from typing import NamedTuple
 
 from app.modules.quickcheck.peaks import DEUTERIUM_SPLIT, IMPURITIES, recognise_solvent, solvent_lines, solvent_ranges
+from app.modules.quickcheck.review import is_dept
 
 FITS, LOOK, MISMATCH, UNCLEAR = "fits", "look at it", "does not fit", "cannot tell"
 
@@ -39,6 +41,14 @@ class Signal:
     status: str = "not found"
 
 
+class Measured(NamedTuple):
+    peaks: list[float]
+    solvent: str = ""
+    frequency: float | None = None
+    added: float | None = None  # ppm that the review adds to the shifts, already done; None if it does not know the spectrum
+    evidence: str = ""
+
+
 @dataclass
 class Comparison:
     verdict: str
@@ -49,7 +59,8 @@ class Comparison:
     peaks: list[float] = field(default_factory=list)
     mean_deviation: float | None = None
     offset: float | None = None  # median of measured minus predicted
-    moved: float = 0.0  # ppm added to the measured shifts, because the solvent was not where it belongs
+    moved: float = 0.0  # ppm added to the measured shifts, to bring them onto the TMS scale
+    moved_because: str = ""
     impurities: list[float] = field(default_factory=list)
     found: float = 0.0  # share of the predicted signals that were found
     explained: float = 0.0  # share of the measured peaks that the structure explains
@@ -107,29 +118,27 @@ def match(signals: list[Signal], peaks: list[float], nucleus: str) -> None:
             signal.status = "good" if distance(signal, signal.observed, nucleus) <= 0.5 else "far"
 
 
-def merge_peaks(spectra: list[dict], nucleus: str) -> tuple[list[float], str, float | None]:
+def merge_peaks(spectra: list[dict], nucleus: str) -> Measured:
     """The peaks of the richest spectrum. For 13C, DEPT spectra add what the plain spectrum does not show."""
-    def dept(s: dict) -> bool:
-        return "dept" in (s["experiment"] + s["pulse_sequence"]).lower()
-
     def own(s: dict) -> int:
         ranges = solvent_ranges(s["solvent"])[1][nucleus]
         return sum(not any(a <= p <= b for a, b in ranges) for p in s["peaks"])
 
     spectra = [s for s in spectra if s["nucleus"] == nucleus]
-    plain = [s for s in spectra if not dept(s)] or spectra
+    plain = [s for s in spectra if not is_dept(s)] or spectra
     if not plain:
-        return [], "", None
+        return Measured([])
     main = max(plain, key=own)
     peaks = list(main["peaks"])
     for other in spectra:
-        if dept(other) and other is not main and solvent_ranges(other["solvent"])[0] == solvent_ranges(main["solvent"])[0]:
+        same_state = ("added" in other) == ("added" in main)  # either both scales are corrected already, or neither
+        if is_dept(other) and other is not main and same_state and solvent_ranges(other["solvent"])[0] == solvent_ranges(main["solvent"])[0]:
             peaks += [p for p in other["peaks"] if all(abs(p - q) > SAME_PEAK[nucleus] for q in peaks)]
     solvent = recognise_solvent(main["solvent"], peaks, main["frequency"]) if nucleus == "13C" else main["solvent"]
-    return sorted(peaks, reverse=True), solvent, main["frequency"]
+    return Measured(sorted(peaks, reverse=True), solvent, main["frequency"], main.get("added"), main.get("evidence", ""))
 
 
-def set_scale(peaks: list[float], solvent: str, frequency: float | None) -> tuple[list[float], list[float], float]:
+def set_scale(peaks: list[float], solvent: str, frequency: float | None, correct: bool = True) -> tuple[list[float], list[float], float]:
     """Own peaks, solvent peaks and the shift that was added to the 13C scale so that the solvent is where it belongs."""
     label, ranges = solvent_ranges(solvent)
     lines = solvent_lines(label, peaks, frequency)
@@ -139,7 +148,7 @@ def set_scale(peaks: list[float], solvent: str, frequency: float | None) -> tupl
         if len(row) >= 4:  # shorter rows can be chance
             second += [p for p in peaks if row[0] <= p <= row[-1]]
     moved = round(DEUTERIUM_SPLIT[label][0] - median(lines), 2) if lines else 0.0
-    if abs(moved) < SHIFTED_SCALE:
+    if not correct or abs(moved) < SHIFTED_SCALE:
         moved = 0.0
     peaks = [round(p + moved, 3) for p in peaks]
     lines = [round(p + moved, 3) for p in lines + second]
@@ -147,18 +156,21 @@ def set_scale(peaks: list[float], solvent: str, frequency: float | None) -> tupl
     return [p for p in peaks if p not in hidden], hidden, moved
 
 
-def compare(signals: list[Signal], others: list[Signal], peaks: list[float], solvent: str, nucleus: str,
-            frequency: float | None = None, exchangeable: int = 0) -> Comparison:
+def compare(signals: list[Signal], others: list[Signal], measured: Measured, nucleus: str, exchangeable: int = 0,
+            missed: bool = False) -> Comparison:
     """`others` are the signals of further compounds in the same sample; they may explain peaks too.
 
     `exchangeable` is the number of hydrogens on O, N and S. They may cause as many peaks, anywhere.
+    `missed` tells that the review saw many more signals in the spectrum than were picked.
     """
-    label, by_nucleus = solvent_ranges(solvent)
+    label, by_nucleus = solvent_ranges(measured.solvent)
     ranges = by_nucleus[nucleus]
-    peaks = [p for p in peaks if abs(p) > REFERENCE[nucleus]]
-    moved = 0.0
+    peaks = [p for p in measured.peaks if abs(p) > REFERENCE[nucleus]]
+    moved, because = measured.added or 0.0, measured.evidence
     if nucleus == "13C":
-        own, hidden, moved = set_scale(peaks, solvent, frequency)
+        own, hidden, corrected = set_scale(peaks, measured.solvent, measured.frequency, measured.added is None)
+        if corrected:
+            moved, because = corrected, f"{label} was not where it belongs"
     else:
         hidden = [p for p in peaks if any(a <= p <= b for a, b in ranges)]
         own = [p for p in peaks if p not in hidden]
@@ -171,7 +183,7 @@ def compare(signals: list[Signal], others: list[Signal], peaks: list[float], sol
     impurities = [p for p in unexplained if nucleus == "1H" and any(abs(p - q) <= 0.03 for q in IMPURITIES.get(label, ()))]
     unexplained = [p for p in unexplained if p not in impurities]
     free = max(0, len(unexplained) - exchangeable)
-    result = Comparison(UNCLEAR, "", signals, unexplained, hidden, own, moved=moved, impurities=impurities)
+    result = Comparison(UNCLEAR, "", signals, unexplained, hidden, own, moved=moved, moved_because=because, impurities=impurities)
     visible = [s for s in signals if s.status != "under solvent"]
     matched = [s for s in signals if s.observed is not None]
     result.found = len(matched) / len(visible) if visible else 0.0
@@ -182,6 +194,8 @@ def compare(signals: list[Signal], others: list[Signal], peaks: list[float], sol
     if len(sure) >= 4:
         result.offset = round(median(sure), 2)
     result.verdict, result.reason = judge(result, len(visible), len(matched), nucleus)
+    if missed and result.verdict != FITS and len(own) < HALF * len(visible):
+        result.verdict, result.reason = UNCLEAR, f"too few peaks to judge: the spectrum shows more signals than were picked. {result.reason}"
     return result
 
 

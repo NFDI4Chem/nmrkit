@@ -35,6 +35,7 @@ from app.modules.dataset.tables import read_table, table_bytes
 from app.modules.hose import diversity, evaluate, registry, report, sources, table
 from app.modules.hose.automatic import match_sample
 from app.modules.hose.codes import MAX_ATOMS, make_codes
+from app.modules.hose.scales import Scales
 from app.modules.hose.structures import Numbered, number, of_compound, overlay
 from app.modules.quickcheck.bucket_peaks import PEAKS, read_json
 
@@ -117,7 +118,7 @@ def assigned_by_people(s3, bucket: str, index: list[dict], members: dict[str, li
 
 
 def matched(s3, bucket: str, members: dict[str, list[str]], structures: dict[str, Numbered], codes: dict[str, dict],
-            reference: table.Table) -> list[dict]:
+            reference: table.Table, scales: Scales) -> list[dict]:
     """Atoms for the peaks that the quick check picked. Samples with several compounds are left out."""
     from concurrent.futures import ThreadPoolExecutor
 
@@ -126,9 +127,10 @@ def matched(s3, bucket: str, members: dict[str, list[str]], structures: dict[str
     shifts = []
     with ThreadPoolExecutor(sources.READERS) as pool:
         for (sid, cid), picked in zip(todo, pool.map(lambda x: read_json(s3, bucket, f"{PEAKS}{x[0]}.json"), todo)):
-            for atom, nucleus, ppm, solvent in match_sample(structures[cid], codes[cid], picked.get("spectra", []), reference):
+            for atom, nucleus, ppm, solvent in match_sample(structures[cid], codes[cid], scales.apply(sid, picked), reference):
                 shifts.append({"compound_id": cid, "sample_id": sid, "origin": AUTOMATIC, "nucleus": nucleus,
                                "atom": structures[cid].groups.index(structures[cid].groups[atom]), "shift": ppm, "solvent": solvent})
+    print("; ".join(f"{n} spectra {what}" for what, n in scales.counts.items()), flush=True)
     print(f"matched the peaks of {len({s['sample_id'] for s in shifts})} of {len(todo)} samples", flush=True)
     return shifts
 
@@ -218,7 +220,8 @@ def build(a, rules, s3=None) -> int:
     entries = [e for e in entries if e["smiles"] in by_smiles]
 
     by_author, unmatched = assigned_by_people(s3, a.bucket, index, members, structures, root)
-    by_author = [s for s in by_author if s["compound_id"] in codes]
+    scales = Scales.read(s3, a.bucket)
+    by_author = [s for s in by_author if s["compound_id"] in codes and s["sample_id"] not in scales.disputed]
     print(f"authors assigned {len(by_author)} signals in {len({s['sample_id'] for s in by_author})} samples", flush=True)
 
     # the parts of the lookup table: (origin, skeleton, codes of the atom, nucleus, shift)
@@ -227,7 +230,7 @@ def build(a, rules, s3=None) -> int:
 
     reference = [(REFERENCE, e["skeleton"], by_smiles[e["smiles"]][atom], nucleus, ppm) for e in entries for atom, nucleus, ppm, _ in e["shifts"]]
     people = reference + of_dataset(by_author)
-    by_match = matched(s3, a.bucket, members, structures, codes, table.of(people))
+    by_match = matched(s3, a.bucket, members, structures, codes, table.of(people), scales)
     shifts = by_author + by_match
     own = of_dataset(shifts)
     tables = {"nmrshiftdb2": table.of(reference), "dataset": table.of(own), "all": table.of(people + of_dataset(by_match))}
@@ -255,7 +258,7 @@ def build(a, rules, s3=None) -> int:
         "without_codes": [cid for cid in structures if cid not in codes], "drawing_fits_no_compound": unmatched,
         "signals": {f"{o} {n}": c for (o, n), c in sorted(Counter((x[0], x[3]) for x in people + of_dataset(by_match)).items())},
         "samples": {o: len({s["sample_id"] for s in shifts if s["origin"] == o}) for o in (AUTHOR, AUTOMATIC)},
-        "compounds_with_shifts": len({s["compound_id"] for s in shifts}), "nmrshiftdb2_entries": len(entries), "lookup_rows": size,
+        "scales": dict(scales.counts), "compounds_with_shifts": len({s["compound_id"] for s in shifts}), "nmrshiftdb2_entries": len(entries), "lookup_rows": size,
         "compound_diversity": alike,
         "environments": diversity.environments(codes, skeletons, tables["nmrshiftdb2"].known() if entries else None),
         "growth": diversity.growth(codes),

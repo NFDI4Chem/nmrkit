@@ -17,7 +17,8 @@ from rdkit.Chem import AllChem
 
 from app.modules.dataset import compounds, registry as dataset_registry
 from app.modules.dataset.tables import read_table, table_bytes
-from app.modules.hose import assignments, build, codes, cumulative, diversity, predict, table
+from app.modules.hose import assignments, build, codes, cumulative, diversity, predict, scales, table
+from app.modules.quickcheck.review import Review
 from app.modules.hose.automatic import match_sample
 from app.modules.hose.structures import number, overlay
 from tests.test_dataset_import import FakeS3
@@ -208,6 +209,22 @@ class Build(unittest.TestCase):
             db.close()
 
 
+class Scale(unittest.TestCase):
+    def spectrum(self, name, solvent="CDCl3", nucleus="13C"):
+        return {"name": name, "peaks": [100.0], "solvent": solvent, "nucleus": nucleus, "experiment": "1d", "pulse_sequence": "zgpg30", "frequency": 100.0}
+
+    def test_uncertain_disputed_and_unreferenced_spectra_are_left_out(self):
+        row = {"id": "N1", "experiment": "1", "nucleus": "13C", "stored_solvent": "D2O", "solvent": "", "add_ppm": "-2.66", "certain": "yes",
+               "reason": "DSS scale", "evidence": ""}
+        s = scales.Scales(Review({("N1", "1"): row}, {("N1", "3"): "N2"}), {("N1", "2")})
+        kept = s.apply("N1", {"spectra": [self.spectrum("N1/1", "D2O"), self.spectrum("N1/2"), self.spectrum("N1/3"), self.spectrum("N1/4", "D2O"),
+                                          self.spectrum("N1/5"), self.spectrum("N1/6", "D2O", "1H"), self.spectrum("2"),
+                                          {**self.spectrum("7"), "frequency": 125.0}]})  # 2 is a copy of the disputed spectrum
+        self.assertEqual([(k["name"], k["peaks"], k.get("added")) for k in kept],
+                         [("N1/1", [97.34], -2.66), ("N1/5", [100.0], 0.0), ("N1/6", [100.0], 0.0), ("7", [100.0], None)])
+        self.assertEqual(s.disputed, {"N1"})
+
+
 class Cumulative(unittest.TestCase):
     A, B = "C-4;CO/C/N//,/", "C-4;CO/C/F//,/"  # the same for two spheres
 
@@ -231,13 +248,13 @@ class Cumulative(unittest.TestCase):
             root = Path(name)
             db = sqlite3.connect(root / "corpus.sqlt")
             build.write_lookup(db, {b: table.of([("x", "S1", (self.A, self.A), "13C", 20.0)]) for b in ("all", "dataset")})
-            duckdb.execute(f"copy (select * from (values ('S1', '{self.A}', 30.0::float), ('S1', '{self.A}', 32.0::float), ('S2', '{self.B}', 40.0::float)) "
+            duckdb.execute(f"copy (select * from (values ('S1', '{self.A}', 30.0::float), ('S1', '{self.A}', 32.0::float), ('S2', '{self.B}', 40.02::float)) "
                            f"v(skeleton, code, shift)) to '{root / 'c.parquet'}' (format parquet)")
             rows = [dict(zip(cumulative.COLUMNS, r)) for r in cumulative.rows(root / "corpus.sqlt", root / "c.parquet", root)]
             found = {(r["kind"], r["spheres"], r["code"]): r for r in rows}
             both = found["2D", 1, "C-4;CO"]
             self.assertEqual((both["measured_shift"], both["dataset_compounds"], both["nmrshiftdb2_compounds"]), (20.0, 1, 0))
-            self.assertEqual((both["coconut_compounds"], both["coconut_shift"]), (2, 35.5))  # each constitution once
+            self.assertEqual((both["coconut_compounds"], both["coconut_shift"], both["coconut_high"]), (2, 35.51, 40.02))  # each constitution once
             self.assertEqual(found["2D", 6, self.B]["measured_compounds"], 0)
             self.assertEqual(found["3D", 1, "C-4;CO"]["coconut_compounds"], 0)
             stored = sqlite3.connect(":memory:")
@@ -245,9 +262,9 @@ class Cumulative(unittest.TestCase):
             stored.executemany(f"insert into cumulative values ({', '.join('?' * len(cumulative.COLUMNS))})", [tuple(r.values()) for r in rows])
             lookup = cumulative.CumulativeTable(stored)
             self.assertEqual([(p.shift, p.origin, p.spheres) for p in (lookup.predict("13C", (c, c)) for c in (self.A, self.B))],
-                             [(20.0, "measured", 6), (40.0, "coconut", 6)])
+                             [(20.0, "measured", 6), (40.02, "coconut", 6)])
             left_out = cumulative.without_own([("x", "S1", (self.A, self.A), "13C", 20.0)], root / "c.parquet", root, least=1)
-            self.assertEqual((left_out[0].shift, left_out[0].spheres), (40.0, 2))
+            self.assertEqual((round(left_out[0].shift, 2), left_out[0].spheres), (40.02, 2))
             db.close()
 
 
