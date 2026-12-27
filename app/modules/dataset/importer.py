@@ -26,7 +26,7 @@ from app.modules.dataset.storage import WORKERS, connect, local_files, md5, remo
 from app.modules.dataset.tables import merge_table, read_table
 
 ORIGINAL, EVIDENCE, PUBLIC = "original/index.csv", "original/evidence.csv", "anonymised/index.csv"
-MERGE_EVERY = 100  # samples between two updates of the shared tables
+MERGE_EVERY = 100  # samples between two updates of the shared tables, if --merge-every does not say otherwise
 REDO = ("blocked", "held")
 
 
@@ -76,6 +76,7 @@ def upload(s3, pool, bucket: str, home: Path, sid: str) -> None:
 class Import:
     def __init__(self, a, s3) -> None:
         self.root, self.bucket, self.rules, self.s3 = Path(a.root), a.bucket, str(a.rules), s3
+        self.merge_every = getattr(a, "merge_every", None) or MERGE_EVERY
         self.pending = self.root / "pending"  # rows of uploaded samples that are not in the shared tables yet
         self.pending.mkdir(parents=True, exist_ok=True)
         self.counts: dict[str, int] = {}
@@ -135,7 +136,7 @@ class Import:
                         failed += 1
                         print(f"FAILED  {getattr(task, 'path', None) or task['id']}: {type(error).__name__}: {error}", flush=True)
                     done += 1
-                    if done % MERGE_EVERY == 0:
+                    if done % self.merge_every == 0:
                         self.merge()
         self.merge()
         print(", ".join(f"{n} {state}" for state, n in sorted(self.counts.items())) + f"{', ' if self.counts else ''}{failed} failed")

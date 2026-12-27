@@ -10,6 +10,9 @@ from pathlib import Path
 from app.modules.dataset.common import UsageError
 
 SOURCES = {
+    "acs-jnatprod": "app.modules.dataset.sources.acs:JNatProd",
+    "acs-joc": "app.modules.dataset.sources.acs:Joc",
+    "acs-orglett": "app.modules.dataset.sources.acs:OrgLett",
     "nmrxiv": "app.modules.dataset.sources.nmrxiv:NmrXiv",
 }
 
