@@ -35,7 +35,7 @@ them into `anonymised/` or use the predicted shifts as data.
 ## How it works
 
 1. nmr-cli picks the peaks of every 1D ¹³C and ¹H spectrum (`parse-spectra -p -d`, as nmrXiv does).
-   2D spectra are not used.
+   2D spectra are not used, nor are ¹H spectra that `standardised/index.csv` lists under `doubtful_phase`.
 2. The richest ¹³C and ¹H spectrum of the sample is taken. DEPT spectra add carbons it does not show.
 3. Solvent and reference signals are set aside. If the solvent lines show that the ¹³C scale is off by
    more than 0.3 ppm, the comparison corrects for it and the report says so. The data is not changed.
