@@ -36,6 +36,7 @@ from app.modules.dataset.common import UsageError
 from app.modules.dataset.labels import STRUCTURE_FILES, match_paper
 from app.modules.dataset.sources import Sample, Source
 from app.modules.dataset.sources.jnatprod import group_natural
+from app.modules.dataset.sources.selection import OTHER_PAPERS, group_selected
 from app.modules.dataset.sources.sifolders import LABEL, Place, group, readable, roots_of
 
 API = "https://api.figshare.com/v2/"
@@ -410,6 +411,16 @@ class Acs(Source):
                 shutil.rmtree(paper.folder, ignore_errors=True)
 
 
+class Selected(Acs):
+    """A journal in which much of the raw data is not of small molecules in solution. selection.py says what is left out."""
+
+    def papers(self) -> list[tuple[str, list[dict]]]:
+        return [(doi, items) for doi, items in super().papers() if doi not in OTHER_PAPERS]
+
+    def groups(self, zip_of: dict[str, str]) -> dict[Place, list[str]]:
+        return group_selected(list(zip_of), zip_of.__getitem__)
+
+
 class Joc(Acs):
     name, group_id, journal = "acs-joc", 2460, "J. Org. Chem."
 
@@ -423,3 +434,51 @@ class JNatProd(Acs):
 
     def groups(self, zip_of: dict[str, str]) -> dict[Place, list[str]]:
         return group_natural(list(zip_of), zip_of.__getitem__)
+
+
+class Jacs(Selected):
+    name, group_id, journal = "acs-jacs", 2433, "J. Am. Chem. Soc."
+
+
+class AcsCatal(Selected):
+    name, group_id, journal = "acs-acscatal", 2481, "ACS Catal."
+
+
+class JacsAu(Selected):
+    name, group_id, journal = "acs-jacsau", 28751, "JACS Au"
+
+
+class Organometallics(Selected):
+    name, group_id, journal = "acs-organomet", 2532, "Organometallics"
+
+
+class Jafc(Selected):
+    name, group_id, journal = "acs-jafc", 2505, "J. Agric. Food Chem."
+
+
+class Oprd(Selected):
+    name, group_id, journal = "acs-oprd", 2427, "Org. Process Res. Dev."
+
+
+class InorgChem(Selected):
+    name, group_id, journal = "acs-inorgchem", 2517, "Inorg. Chem."
+
+
+class JMedChem(Selected):
+    name, group_id, journal = "acs-jmedchem", 2529, "J. Med. Chem."
+
+
+class AcsOmega(Selected):
+    name, group_id, journal = "acs-omega", 6050, "ACS Omega"
+
+
+class OrgInorgAu(Selected):
+    name, group_id, journal = "acs-orginorgau", 33140, "ACS Org. Inorg. Au"
+
+
+class BioconjChem(Selected):
+    name, group_id, journal = "acs-bioconjchem", 2424, "Bioconjugate Chem."
+
+
+class InfecDis(Selected):
+    name, group_id, journal = "acs-infecdis", 2451, "ACS Infect. Dis."

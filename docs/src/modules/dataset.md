@@ -126,6 +126,7 @@ word for word, `credit`, `doi` and the record's `version`. Two columns limit its
 |--------|---------|
 | `nmrxiv` | The BagIt archives in nmrXiv's public bucket, stored as they are. Only samples that nmrXiv lists as public, and whose release date is not in the future |
 | `acs-jnatprod`, `acs-joc`, `acs-orglett` | Raw data published with papers of J. Nat. Prod., J. Org. Chem. and Org. Lett., from Figshare. See below |
+| `acs-acscatal`, `acs-bioconjchem`, `acs-infecdis`, `acs-inorgchem`, `acs-jacs`, `acs-jacsau`, `acs-jafc`, `acs-jmedchem`, `acs-omega`, `acs-oprd`, `acs-organomet`, `acs-orginorgau` | The same for ACS Catal., Bioconjugate Chem., ACS Infect. Dis., Inorg. Chem., JACS, JACS Au, J. Agric. Food Chem., J. Med. Chem., ACS Omega, Org. Process Res. Dev., Organometallics and ACS Org. Inorg. Au. Solids, polymers, proteins, mixtures and reactions followed over time are left out |
 
 ### Journals
 
@@ -148,6 +149,10 @@ repeats it for all samples, after `labels.py` has improved.
 
 Large journals go faster in parts that run at the same time, each with its own `--root`: `--part 1/4` to `--part 4/4`.
 With several imports at once, `--merge-every 1000` keeps them from rewriting the shared tables all the time.
+Journals with much raw data that is not of small molecules in solution go through `sources/selection.py`, which lists the
+papers and folder names to leave out, and the papers whose folders have to be read in their own way. Look through the
+folder names of new papers before importing them.
+
 Zip files with only MestReNova documents (`.mnova`) are left out, because nmrkit cannot read them.
 
 To add a source, write a class with `samples()` and `fetch()` in
