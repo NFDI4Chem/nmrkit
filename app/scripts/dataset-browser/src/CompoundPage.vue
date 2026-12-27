@@ -31,15 +31,15 @@
                 {{ progress || 'There is no spectrum to show.' }}
             </div>
 
-            <section v-if="rows.length" class="rounded-lg border border-gray-200 bg-white p-4">
-                <h3 class="text-base font-bold">Spectrum details</h3>
+            <details v-if="rows.length" class="rounded-lg border border-gray-200 bg-white px-4 py-3">
+                <summary class="cursor-pointer text-base font-bold">Measurement parameters</summary>
                 <dl class="mt-2 grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2 xl:grid-cols-4">
                     <div v-for="row in rows" :key="row.key">
                         <dt class="text-xs text-gray-500">{{ row.label }}</dt>
                         <dd class="[overflow-wrap:anywhere]">{{ row.value }}</dd>
                     </div>
                 </dl>
-            </section>
+            </details>
 
             <section class="rounded-lg border border-gray-200 bg-white" aria-label="Sample details">
                 <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-gray-200 px-4 py-3">
