@@ -17,7 +17,7 @@ from rdkit.Chem import AllChem
 
 from app.modules.dataset import compounds, registry as dataset_registry
 from app.modules.dataset.tables import read_table, table_bytes
-from app.modules.hose import assignments, build, codes, cumulative, diversity, predict, table
+from app.modules.hose import assignments, build, codes, cumulative, diversity, predict, scales, table
 from app.modules.hose.automatic import match_sample
 from app.modules.hose.structures import number, overlay
 from tests.test_dataset_import import FakeS3
@@ -206,6 +206,26 @@ class Build(unittest.TestCase):
             self.assertEqual([(s["shift"], s["multiplicity"], s["spheres"]) for s in result["signals"]["13C"]], [(57.8, "t", 6), (18.1, "q", 6)])
             self.assertEqual(json.loads((Path(root) / "summary.json").read_text())["compounds_with_shifts"], 1)
             db.close()
+
+
+class Scale(unittest.TestCase):
+    def spectrum(self, name, peaks, solvent="CDCl3", nucleus="13C", sequence="zgpg30"):
+        return {"name": name, "peaks": peaks, "solvent": solvent, "nucleus": nucleus, "experiment": "1d", "pulse_sequence": sequence, "frequency": 100.0}
+
+    def test_names_of_nmr_cli(self):
+        self.assertEqual([scales.experiment("N1", n) for n in ("N1/2", "4.jdf", "2")], ["2", "jeol/4.jdf", "jcamp/2.jdx"])
+
+    def test_each_spectrum_is_moved_once(self):
+        row = {"id": "N1", "nucleus": "13C", "solvent": ""}
+        s = scales.Scales([{**row, "experiment": "1", "add_ppm": "-2.66", "certain": "yes"},
+                           {**row, "experiment": "2", "add_ppm": "5", "certain": "no"},
+                           {**row, "experiment": "6", "add_ppm": "-1.0", "certain": "yes"}], [{"id": "N1", "experiment": "3", "also_in": "N2"}])
+        solvent = [78.48, 78.16, 77.84]  # CDCl3, 1 ppm too high
+        kept = s.apply("N1", [self.spectrum("N1/1", [100.0], "D2O"), self.spectrum("N1/2", [100.0]), self.spectrum("N1/3", [100.0]),
+                              self.spectrum("N1/4", [100.0], "D2O"), self.spectrum("N1/5", [*solvent, 30.0]),
+                              self.spectrum("N1/6", [*solvent, 30.0]), self.spectrum("N1/7", [30.0], sequence="dept135"),
+                              self.spectrum("N1/8", [7.0], nucleus="1H")])
+        self.assertEqual({k["name"][3:]: k["peaks"][-1] for k in kept}, {"1": 97.34, "5": 29.0, "6": 29.0, "7": 29.0, "8": 7.0})
 
 
 class Cumulative(unittest.TestCase):

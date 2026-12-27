@@ -56,7 +56,18 @@ from `nmrshiftdb2`, from the `dataset`, and from `all`. Use `--without-nmrshiftd
 
 An automatic match is only used if the sample fits its structure, the peak is close to the prediction,
 the atom has at least 4 spheres in common with a known one, and no other pairing of peaks and atoms is
-about as good. ¹³C spectra in water are left out, because nothing in them shows whether the scale is right.
+about as good.
+
+Before matching, every spectrum is brought onto the TMS scale, and moved only once:
+
+- Spectra in `review/scales.csv` with `certain` = `yes` are moved by `add_ppm`. Those with `no` are left out.
+- Other ¹³C spectra are moved by their own solvent signal, if that is more than 0.3 ppm off.
+- Other ¹³C spectra in water are left out, because nothing in them shows whether the scale is right.
+- Spectra in `review/disputed.csv` are left out, because they sit under two compounds. So are the author's
+  assignments of such samples.
+
+[`dataset review`](./review) writes both lists. Each build reads them again, and changes no spectrum. Assignments made
+by authors stay on the author's scale.
 It therefore favours what the reference already knows. Filter by `origin` if you need values set by people only.
 
 Assignments inside `.mnova` files are not read, because the format is closed. Export the
