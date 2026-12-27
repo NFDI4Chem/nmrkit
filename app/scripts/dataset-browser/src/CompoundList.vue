@@ -3,7 +3,7 @@
         <div class="space-y-2 border-b border-gray-200 p-3">
             <div class="flex items-center gap-2">
                 <input
-                    v-model="filter.text"
+                    v-model="typed"
                     type="search"
                     class="field !mt-0"
                     placeholder="Search compounds"
@@ -138,6 +138,12 @@ const searching = ref(false);
 const filtering = ref(false);
 const structure = shallowRef(null); // the last structure search: { structure, mode, found }
 const filter = reactive({ text: '', collection: '', nuclei: '', solvent: '', described: '', several: '', check: '', assigned: '', vote: '' });
+const typed = ref('');
+let waiting = null;
+watch(typed, (text) => {
+    clearTimeout(waiting); // the list is drawn after the last key, not after each
+    waiting = setTimeout(() => (filter.text = text), 150);
+});
 const filters = computed(() => Object.entries(filter).filter(([name, value]) => name !== 'text' && value).length);
 const nuclei = computed(() => choices(props.samples, 'nuclei'));
 const solvents = computed(() => choices(props.samples, 'solvent'));

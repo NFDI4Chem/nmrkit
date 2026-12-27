@@ -276,6 +276,30 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(client.get("/api/status").json(), {})
         self.assertEqual(client.get("/api/compounds/C2345678A/assignments").json()["users"], [])
 
+    def test_follows_the_scale_that_the_bag_corrected(self):
+        molfile = Chem.MolToMolBlock(Chem.MolFromSmiles("CCO"))
+        result = {"solvent": "CDCl3", "verdict": "fits", "reason": "", "mean_deviation": 1, "moved": 1.5, "unexplained": [30.0],
+                  "signals": [{"atoms": [1], "observed": 18.0, "predicted": 18.2, "status": "good"}]}
+        files = {k: v.encode() for k, v in DATASET.items()}
+        files["quickcheck/reports/C2345678A.json"] = json.dumps({"molfile": molfile, "smiles": "CCO", "inchikey": "", "verdict": "fits", "samples": [
+            {"sample_id": SID, "verdict": "fits", "notes": "", "13C": result}]}).encode()
+        files["review/scales.csv"] = f"id,experiment,nucleus,add_ppm,certain\n{SID},2,13C,1.4,yes\n{SID},1,1H,0.3,yes\n{OTHER},2,13C,9,yes\n".encode()
+
+        def shown():
+            answer = self.client.get("/api/compounds/C2345678A/assignments").json()
+            check = answer["check"]["samples"][0]["results"][0]
+            return answer["signals"][0]["shift"], check["moved"], check["unexplained"], [a["shift"] for u in answer["users"] for a in u["assignments"]]
+
+        self.client = self.serve(BucketStore(FakeS3(files), "b"))
+        saved = self.client.put(f"/api/compounds/C2345678A/samples/{SID}/assignments", headers=HERE, json={
+            "updated": "", "molfile": molfile, "assignments": [{"spectrum": f"{SID}/2", "nucleus": "13C", "shift": 56.5, "atoms": [1]}]})
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(shown(), (16.5, 1.5, [28.5], [56.5]))
+        # The bag is built again, with its 13C spectrum on the right scale
+        files["standardised/index.csv"] = f"id,experiments,nuclei,moved_scale\n{SID},2,1H;13C,2_13c\n{OTHER},1,1H,\n".encode()
+        self.client = self.serve(BucketStore(FakeS3(files), "b"))
+        self.assertEqual(shown(), (17.9, 0.1, [29.9], [57.9]))
+
     def test_keeps_the_votes_of_each_person(self):
         s3 = FakeS3({k: v.encode() for k, v in DATASET.items()})
         served = TestClient(create_app(BucketStore(s3, "b"), "Ada", web=self.web, user_header="X-User"), base_url="http://localhost:8765")
