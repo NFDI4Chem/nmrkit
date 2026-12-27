@@ -196,7 +196,7 @@ export function arrowsOf(correlations, focus) {
  * @param {Array<object>} rows from peakRows
  */
 export function matrixOf(correlations, rows) {
-    const shift = (row) => row.check.shift ?? row.author.shift;
+    const shift = (row) => row.user.shift ?? row.check.shift ?? row.author.shift;
     const of = (nucleus) => rows.filter((row) => row.nucleus === nucleus && shift(row) !== null).map((row) => ({ atoms: row.atoms, shift: shift(row) }));
     const cells = new Map();
     const put = (carbon, proton, c) => {

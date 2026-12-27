@@ -38,6 +38,12 @@ export const predictShifts = (smiles) =>
         body: JSON.stringify({ smiles }),
     });
 export const loadStatus = () => json('/status');
+export const saveAssignments = (compound, sample, edit) =>
+    json(`/compounds/${compound}/samples/${sample}/assignments`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(edit),
+    });
 export const loadVotes = () => json('/votes');
 export const saveVote = (compound, vote) =>
     json(`/compounds/${compound}/vote`, {

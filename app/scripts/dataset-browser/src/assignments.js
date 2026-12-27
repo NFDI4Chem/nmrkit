@@ -43,6 +43,33 @@ const median = (values) => {
 };
 
 /**
+ * The axes of the spectrum on the screen: where their ticks lie, relative to the element that NMRium fills.
+ *
+ * @param {HTMLElement} host
+ */
+export function axesOf(host) {
+    const origin = host.getBoundingClientRect();
+    const found = new Map();
+    for (const label of host.querySelectorAll('[data-testid=axis-primary-tick-label]')) {
+        const axis = label.closest('.axis');
+        const { e, f } = label.getScreenCTM();
+        found.set(axis, [...(found.get(axis) ?? []), { ppm: Number(label.textContent.replace('\u2212', '-')), x: e - origin.x, y: f - origin.y }]);
+    }
+
+    return [...found].map(([axis, ticks]) => {
+        const chart = axis.ownerSVGElement.getBoundingClientRect();
+        const across = Math.abs(ticks[0].x - ticks.at(-1).x) > Math.abs(ticks[0].y - ticks.at(-1).y);
+
+        return {
+            across,
+            ticks: ticks.map((t) => [t.ppm, across ? t.x : t.y]),
+            scale: scaleOf(ticks.map((t) => [t.ppm, across ? t.x : t.y])),
+            box: { left: chart.left - origin.x, top: chart.top - origin.y, right: chart.right - origin.x, bottom: chart.bottom - origin.y },
+        };
+    });
+}
+
+/**
  * One row for each signal of the structure: the same atoms and nucleus, over all samples.
  * 13C first, and from high to low shift.
  */
@@ -67,10 +94,11 @@ export function peakRows(signals) {
         .map((row) => {
             const author = of(row, 'author');
             const check = of(row, 'quick check');
+            const user = of(row, 'user');
 
-            return { ...row, author, check, off: row.predicted === null ? null : (check.off ?? author.off) };
+            return { ...row, author, check, user, off: row.predicted === null ? null : (user.off ?? check.off ?? author.off) };
         })
-        .sort((a, b) => a.nucleus.localeCompare(b.nucleus) || (b.predicted ?? b.author.shift) - (a.predicted ?? a.author.shift));
+        .sort((a, b) => a.nucleus.localeCompare(b.nucleus) || (b.predicted ?? b.author.shift ?? b.user.shift) - (a.predicted ?? a.author.shift ?? a.user.shift));
 }
 
 const LISTED = 3;
@@ -78,7 +106,7 @@ const LISTED = 3;
 /** One line for each nucleus and origin, such as "13C 158.58 ppm (NPQEPTJ34)". */
 export function describe(signals) {
     const groups = new Map();
-    for (const signal of signals) {
+    for (const signal of signals.filter((s) => s.status !== 'replaced')) {
         const key = `${signal.nucleus}|${signal.origin}`;
         groups.set(key, [...(groups.get(key) ?? []), signal]);
     }

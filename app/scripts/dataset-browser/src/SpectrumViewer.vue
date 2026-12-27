@@ -1,6 +1,6 @@
 <template>
     <div class="relative">
-        <div ref="host" class="nmrium-host"></div>
+        <div ref="host" class="nmrium-host" @pointerdown.capture="down = $event" @pointerup.capture="up"></div>
         <PeakMarks v-if="host" :host="host" :signals="signals" :view="view" :bands="bands" />
     </div>
 </template>
@@ -15,7 +15,7 @@ import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { NMRium } from 'nmrium';
 import PeakMarks from './PeakMarks.vue';
-import { viewOf } from './assignments.js';
+import { axesOf, scaleOf, viewOf } from './assignments.js';
 import { highlighting, solventBands } from './solvents.js';
 import '@blueprintjs/core/lib/css/blueprint.css';
 import '@blueprintjs/icons/lib/css/blueprint-icons.css';
@@ -31,6 +31,27 @@ const props = defineProps({
     /** (sample, nucleus) => ppm that its scale is off, as the quick check found from the solvent. */
     moved: { type: Function, default: () => 0 },
 });
+
+const emit = defineEmits(['pick']);
+
+const REACH = 6; // pixels around the pointer in which a peak counts as meant
+let down = null;
+
+/** A click on a 1D spectrum, not a drag: tell between which shifts, unless it was on a button or beside the spectrum. */
+function up(event) {
+    const [axis, ...more] = axesOf(host.value);
+    const isClick = down && Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) < 4;
+    if (!isClick || !axis?.across || !axis.scale || more.length) {
+        return;
+    }
+    const origin = host.value.getBoundingClientRect();
+    const [x, y] = [event.clientX - origin.x, event.clientY - origin.y];
+    const { box, ticks } = axis;
+    if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) {
+        const ppm = scaleOf(ticks.map(([value, pixel]) => [pixel, value]));
+        emit('pick', [ppm(x - REACH), ppm(x + REACH)]);
+    }
+}
 
 const panel = (open = false) => ({ display: true, visible: true, open });
 const on = (...names) => Object.fromEntries(names.map((name) => [name, true]));

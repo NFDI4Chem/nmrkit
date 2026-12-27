@@ -1,9 +1,10 @@
 """Which peaks belong to which atoms of a compound, for the dataset browser.
 
-Two sources, which must stay apart for the person who looks at them:
+Three sources, which must stay apart for the person who looks at them:
 
     author        the assignments of the people who measured, from hose/shifts.csv.gz
     quick check   matched by a program with predicted shifts, from quickcheck/reports/<compound id>.json
+    user          given in the browser, from assignments/<compound id>/<sample id>/<person>.json
 
 Atoms are numbered from 0 in the order of the report's molfile, which is also what the app draws.
 """
@@ -72,6 +73,54 @@ def assignments(report: dict, author_rows: list[dict]) -> dict:
     return {"molfile": report["molfile"], "signals": signals}
 
 
+def symmetry(molfile: str) -> list[int]:
+    """A number for each atom, the same for those that only the drawing tells apart."""
+    mol = Chem.MolFromMolBlock(molfile)
+    if mol is None:
+        return []
+    Chem.RemoveStereochemistry(mol)
+    return list(Chem.CanonicalRankAtoms(mol, breakTies=False))
+
+
+def problem_with(molfile: str, nucleus: str, atoms: list[int]) -> str:
+    """Why these atoms, counted from 1, cannot have a signal of this nucleus. Empty if they can."""
+    mol = Chem.MolFromMolBlock(molfile)
+    if mol is None:
+        return "The structure cannot be read"
+    if any(not 1 <= n <= mol.GetNumAtoms() for n in atoms):
+        return "The structure has no such atom"
+    found = [mol.GetAtomWithIdx(n - 1) for n in atoms]
+    if nucleus == "13C" and any(a.GetSymbol() != "C" for a in found):
+        return "Only carbon atoms have a 13C signal"
+    if nucleus == "1H" and any(not a.GetTotalNumHs() for a in found):
+        return "An atom without hydrogen has no 1H signal"
+    return ""
+
+
+def to_current(stored: dict, molfile: str) -> dict[int, int] | None:
+    """From the atom numbers of a saved file to those of today's molfile, both from 1. None if the
+    structure has changed."""
+    old, new = Chem.MolFromMolBlock(stored["molfile"]), Chem.MolFromMolBlock(molfile)
+    if old is None or new is None or old.GetNumAtoms() != new.GetNumAtoms():
+        return None
+    if stored["molfile"] == molfile:
+        return {n: n for n in range(1, new.GetNumAtoms() + 1)}
+    match = new.GetSubstructMatch(old, useChirality=True)
+    return {n + 1: at + 1 for n, at in enumerate(match)} if match else None
+
+
+def of_users(files: list[dict], molfile: str) -> list[dict]:
+    """What people assigned, with the atoms counted from 0 in today's molfile. `lost` counts those
+    whose structure has changed since."""
+    found = []
+    for stored in files:
+        numbers = to_current(stored, molfile)
+        found.append({"sample": stored["sample_id"], "person": stored["person"], "updated": stored["updated"],
+                      "lost": 0 if numbers else len(stored["assignments"]),
+                      "assignments": [{**a, "atoms": sorted(numbers[n] - 1 for n in a["atoms"])} for a in stored["assignments"]] if numbers else []})
+    return found
+
+
 def assessment(report: dict) -> dict | None:
     """What the quick check concluded, for each sample and nucleus. Shifts as the spectrum shows them."""
     if not report:
@@ -86,7 +135,7 @@ def assessment(report: dict) -> dict | None:
         {"sample": s["sample_id"], "verdict": s["verdict"], "notes": s["notes"], "results": results(s)} for s in report["samples"]]}
 
 
-def of_compound(report: bytes | None, author_rows: list[dict]) -> dict:
+def of_compound(report: bytes | None, author_rows: list[dict], user_files: list[dict] = ()) -> dict:
     parsed = json.loads(report) if report else {}
     found = assignments(parsed, author_rows) if parsed.get("molfile") else {"molfile": "", "signals": []}
-    return {**found, "check": assessment(parsed)}
+    return {**found, "check": assessment(parsed), "groups": symmetry(found["molfile"]), "users": of_users(user_files, found["molfile"])}

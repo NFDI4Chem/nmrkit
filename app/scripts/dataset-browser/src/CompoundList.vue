@@ -180,12 +180,13 @@ function details(group) {
 const rows = ref(null);
 let last = 0;
 watch(
-    [shown, () => props.selected],
-    async ([list, selected], [, before] = []) => {
+    [shown, () => props.selected, () => props.answers],
+    async ([list, selected, answers], [, before, answersBefore] = []) => {
         const at = list.findIndex((g) => g.id === selected);
         last = at < 0 ? Math.min(last, list.length) : at;
         emit('around', { previous: list[last - 1]?.id, next: list[at < 0 ? last : at + 1]?.id });
-        if (at >= 0 && selected !== before) {
+        if (at >= 0 && (selected !== before || answers !== answersBefore)) {
+            // Names also change the order of the list.
             limit.value = Math.max(limit.value, at + 1);
             await nextTick();
             rows.value?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });

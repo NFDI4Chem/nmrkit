@@ -59,6 +59,7 @@
                     :around="around"
                     @select="select"
                     @voted="onVoted"
+                    @assigned="onAssigned"
                     @dirty="dirty = $event"
                     @saved="markDescribed"
                 />
@@ -182,6 +183,10 @@ async function loadNames() {
 function onVoted({ id, me, vote }) {
     const { [me]: _, ...others } = votes.value.votes[id] ?? {};
     votes.value = { me, votes: { ...votes.value.votes, [id]: vote ? { ...others, [me]: vote } : others } };
+}
+
+function onAssigned({ id, users }) {
+    status.value = { ...status.value, [id]: { ...status.value[id], users } };
 }
 
 function markDescribed(id) {
