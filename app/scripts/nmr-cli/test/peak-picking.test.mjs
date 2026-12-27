@@ -6,6 +6,7 @@ import { isPhaseDoubtful } from '../build/parse/data/data1D/isPhaseDoubtful.js'
 import { detectRanges } from '../build/parse/data/data1D/detectRanges.js'
 import { scaleProtons } from '../build/parse/data/data1D/scaleProtons.js'
 import { dropNoise } from '../build/parse/data/data2d/dropNoise.js'
+import { readAnalogueMode } from '../build/parse/prase-spectra.js'
 import { hintsFor, moveScale } from '../build/parse/hints.js'
 
 // the same noise in every run
@@ -185,6 +186,12 @@ test('signals at both ends of the carbon axis are artefacts', () => {
   const all = [zone(3, 50), zone(195, 50), zone(5, 120), zone(80, 90)]
   const spectrum = { info: { experiment: 'hsqc' }, data: { rr: { z, minX: 0, maxX: 199, minY: 0, maxY: 199 } } }
   assert.deepEqual(dropNoise(all, spectrum), all.slice(2))
+})
+
+test('a spectrum recorded without a digital filter can be read', async () => {
+  const acqus = { name: 'acqus', text: async () => '##$DIGMOD= 0\n##$DSPFVS= -1\n##$GRPDLY= -1\n' }
+  readAnalogueMode({ files: [acqus] })
+  assert.equal(await acqus.text(), '##$DIGMOD= 0\n##$DSPFVS= 0\n##$GRPDLY= -1\n')
 })
 
 test('a scale is moved by its shift filter', () => {

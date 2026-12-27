@@ -408,17 +408,33 @@ async function loadSpectrumFromURL(
   await processAndSerialize(state, options, logger)
 }
 
-function loadFileCollection(
+/**
+ * Spectra recorded without a digital filter note its firmware as -1, which the
+ * reader does not know. 0 means the same to it: no points before the signal.
+ */
+export function readAnalogueMode({ files }: Pick<FileCollection, 'files'>) {
+  for (const file of files) {
+    if (file.name !== 'acqus' && file.name !== 'acqu2s') continue
+
+    const text = file.text.bind(file)
+    file.text = async () =>
+      (await text()).replace(/^(##\$DSPFVS= *)-\d+/m, (_, key) => `${key}0`)
+  }
+}
+
+async function loadFileCollection(
   path: string,
   include?: string[],
   exclude?: string[]
 ) {
   const dirPath = isAbsolute(path) ? path : join(process.cwd(), path)
 
-  return FileCollection.fromPath(dirPath, {
+  const collection = await FileCollection.fromPath(dirPath, {
     unzip: { zipExtensions: ['zip', 'nmredata'] },
     filter: { include, exclude },
   })
+  readAnalogueMode(collection)
+  return collection
 }
 
 async function loadSpectrumFromFilePath(

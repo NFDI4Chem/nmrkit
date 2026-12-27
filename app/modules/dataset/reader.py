@@ -18,7 +18,7 @@ from app.modules.dataset.common import UsageError, natural
 from app.modules.dataset.registry import pick, read_csv
 
 TIMEOUT_SECONDS = 600
-FOLDERS_PER_READER = 50  # a new process then, so that memory it did not give back does not add up
+FOLDERS_PER_READER = 20  # a new process then, so that memory it did not give back does not add up
 MISSING = "{} not found. Install app/scripts/nmr-cli, or set NMR_CLI to the command that starts it"
 
 
