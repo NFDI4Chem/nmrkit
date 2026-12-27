@@ -34,12 +34,29 @@ from app.modules.quickcheck.predictor import Predictor
 from app.modules.quickcheck.report import page
 from app.modules.quickcheck.structure import MAX_HEAVY_ATOMS, Structure, read_structure
 
-VERSION = "1"  # raise it when the comparison changes
+VERSION = "2"  # raise it when the comparison changes
+BAGS = "standardised/index.csv"
 RESULTS = "quickcheck/index.csv"
 REPORTS = "quickcheck/reports/"
 COLUMNS = ["compound_id", "name", "formula", "verdict", "based_on", "samples", "samples_checked", "sources",
            *(f"{n}_{c}" for n in NUCLEI for c in ("verdict", "expected", "found", "unexplained", "mean_deviation", "scale_error")),
            "stereo", "structure_review", "note", "version", "report"]
+
+
+def drop_doubtful(peaks: dict, experiments: str) -> dict:
+    """Leave out 1H spectra whose phase the bags list as doubtful, written like 9_1h;10_1h for experiments 9 and 10.
+
+    Bags keep the numbers of the source, which anonymised copies sometimes change. Where a listed number is not
+    there, the spectrum is only known if the sample has a single 1H experiment.
+    """
+    def number(spectrum: dict) -> str:
+        return spectrum["name"].split("/")[-1]
+
+    listed = {e.strip().rsplit("_", 1)[0] for e in experiments.split(";") if e.strip()}
+    protons = {number(s) for s in peaks["spectra"] if s["nucleus"] == "1H"}
+    bad = protons if listed and len(protons) == 1 else listed & protons
+    kept = [s for s in peaks["spectra"] if s["nucleus"] != "1H" or number(s) not in bad]
+    return {**peaks, "spectra": kept, "left_out": len(bad)}
 
 
 def as_dict(c: Comparison, solvent: str) -> dict:
@@ -53,8 +70,10 @@ def check_sample(row: dict, peaks: dict, own: tuple, others: list[tuple], state:
     result = {"sample_id": row["sample_id"], "source": row["source"], "notes": []}
     if state != "clean":
         result["notes"].append(f"Not checked: the sample has no anonymised copy ({state or 'not built'}).")
-    elif not peaks["spectra"]:
+    elif not peaks["spectra"] and not peaks.get("left_out"):
         result["notes"].append("No 1D 13C or 1H spectrum that can be read.")
+    if peaks.get("left_out"):
+        result["notes"].append(f"1H spectra left out because their automatic phase correction is doubtful: {peaks['left_out']}.")
     if int(row["compounds_in_sample"] or 1) > 1:
         result["notes"].append("The sample holds several compounds. Peaks of the others are allowed for where their structure is known.")
     structure, predictions = own
@@ -124,9 +143,10 @@ def quickcheck(a, rules, s3=None, predictors=None) -> int:
     needed = {row["sample_id"] for c in chosen for row in samples_of.get(c["compound_id"], [])}
     readable = {sid: index[sid]["anonymised_sha256"] for sid in needed if index.get(sid, {}).get("anonymised") == "clean"}
     print(f"{len(chosen)} compounds, {len(needed)} samples, {len(readable)} of them with an anonymised copy", flush=True)
+    doubtful = {r["id"]: r.get("doubtful_phase") or "" for r in read_table(s3, a.bucket, BAGS)[0]}
     peaks = {}
     for sid, found in all_peaks(s3, a.bucket, readable, reader_command(), Path(a.root), a.jobs, a.force):
-        peaks[sid] = found
+        peaks[sid] = drop_doubtful(found, doubtful.get(sid, ""))
         if len(peaks) % 500 == 0:
             print(f"peaks of {len(peaks)} samples", flush=True)
 

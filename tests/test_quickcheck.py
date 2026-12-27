@@ -106,6 +106,14 @@ class Comparing(unittest.TestCase):
         names = ["1/acqus", "1/fid", "2/acqus", "2/fid", "3/acqus", "3/acqu2s", "3/ser", "jcamp/1.jdx"]
         self.assertEqual(wanted_folders(names, nuclei.get), ["1/acqus", "1/fid", "jcamp/1.jdx"])
 
+    def test_proton_spectra_with_a_doubtful_phase_are_left_out(self):
+        spectra = [{**spectrum(nucleus), "name": f"NAAAAAAAA/{n}"} for n, nucleus in ((1, "1H"), (2, "13C"), (12, "1H"))]
+        kept = run.drop_doubtful({"spectra": spectra}, "1_1h;2_1h")
+        self.assertEqual(([s["name"] for s in kept["spectra"]], kept["left_out"]), (["NAAAAAAAA/2", "NAAAAAAAA/12"], 1))
+        renumbered = run.drop_doubtful({"spectra": spectra[:2]}, "10_1h")
+        self.assertEqual([s["nucleus"] for s in renumbered["spectra"]], ["13C"])
+        self.assertEqual(len(run.drop_doubtful({"spectra": spectra}, "")["spectra"]), 3)
+
 
 class Command(unittest.TestCase):
     def setUp(self):
