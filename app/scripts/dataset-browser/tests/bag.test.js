@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { loadBagMetadata } from '@viewer/bag/metadata.js';
 import { validateBag } from '@viewer/bag/validate.js';
 import { prepareLocalNmriumFiles } from '@viewer/nmrium/loadLocal.js';
-import { experimentPath, experimentsOf, hasBoth, onlyExperiment, onlyStored, remoteBag, webLink, withoutPictures, withoutRaw } from '../src/bag.js';
+import { experimentPath, experimentsOf, hasBoth, onlyExperiment, onlyStored, remoteBag, webLink, withoutPictures, withoutRaw, isNeutral } from '../src/bag.js';
 
 const id = 'N2345678A';
 const bagWith = (contents, fetched = []) =>
@@ -184,4 +184,9 @@ it('marks spectra with a doubtful phase', async () => {
     const bag = bagWith(files);
     const { datasets } = await loadBagMetadata(bag);
     expect(experimentsOf(bag, datasets, '', '2').filter((e) => e.doubtful).map((e) => e.place)).toEqual(['2']);
+});
+
+it('knows folder names that could tell the compound', () => {
+    expect(['1', '10_1h', '12_dept135', '3_hsqc_2', 'jcamp/2.jdx', 'jeol/1.jdf'].every(isNeutral)).toBe(true);
+    expect(['anethol_104_46_1', '1_menthol', 'anethol/1', '1/ethanol.jdx'].some(isNeutral)).toBe(false);
 });

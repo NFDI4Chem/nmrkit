@@ -24,9 +24,13 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+# These load RDKit. Two requests that load it at the same moment, in two threads, leave it half loaded.
+from app.modules import compound_assignments
+from app.modules.compound_search import CompoundSearch
 from app.modules.dataset import storage
 from app.modules.dataset.common import CAS_RE, UsageError, is_junk, valid_cas
 from app.modules.dataset.registry import ID_RE
+from app.modules.shift_prediction import ShiftPrediction
 
 WEB = Path(__file__).parents[1] / "scripts" / "dataset-browser" / "dist"
 HOSTS = ["localhost", "127.0.0.1"]
@@ -182,6 +186,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "") -
     searching = threading.Lock()
     reading = threading.Lock()
     index: dict = {}
+    prediction = ShiftPrediction(store)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -252,8 +257,6 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "") -
 
     @app.post("/api/search")
     def search(query: Query):
-        from app.modules.compound_search import CompoundSearch  # RDKit takes a moment to load
-
         table = read(store, "original/compounds.csv")
         with searching:
             if index.get("table") != table:  # the table was rebuilt, or this is the first search
@@ -268,12 +271,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "") -
     def predict(structure: Structure):
         """Predicted 13C and 1H shifts. Nothing is stored."""
         try:
-            with searching:
-                if "prediction" not in index:
-                    from app.modules.shift_prediction import ShiftPrediction
-
-                    index["prediction"] = ShiftPrediction(store)
-            return index["prediction"].predict(structure.smiles.strip())
+            return prediction.predict(structure.smiles.strip())
         except KeyError:
             raise HTTPException(404, "The dataset has no table to predict shifts from")
         except UsageError as error:
@@ -282,8 +280,6 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "") -
     @app.get("/api/compounds/{cid}/assignments")
     def assignments(cid: CompoundId):
         """The structure and the peaks of its atoms. Like the answers, not asked for while names are hidden."""
-        from app.modules import compound_assignments
-
         with reading:
             if "authors" not in index:
                 table = read(store, "hose/shifts.csv.gz")

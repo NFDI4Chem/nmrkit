@@ -104,6 +104,11 @@ export function onlyStored(nmrium, path) {
     return { ...nmrium, nmriumState: { ...nmrium.nmriumState, data: { ...nmrium.nmriumState.data, spectra: own } } };
 }
 
+const NEUTRAL = /^(\d+(_(\d{1,3}[a-z]{1,2}|[12]d|dept\d*|cosy|hsqc|hmqc|hmbc|noesy|roesy|tocsy|inadequate|jres|noah))?(_\d+)?|\d+\.\w{2,4}|jcamp|jeol|varian|bruker)$/i;
+
+/** Whether a folder name is safe to show while the names of compounds are hidden: some samples have them in their folders. */
+export const isNeutral = (place) => place.split('/').every((part) => NEUTRAL.test(part));
+
 const TECHNIQUES = [
     [/noah/i, 'NOAH'],
     [/hsqc/i, 'HSQC'],
@@ -153,6 +158,7 @@ export function experimentsOf(bag, datasets, notInViewer = '', doubtfulPhase = '
             technique,
             title: [nuclei, technique].filter(Boolean).join(' ') || 'Spectrum',
             place,
+            label: isNeutral(place) ? place : `no. ${index + 1}`,
             closed: closed.has(place),
             doubtful: doubtful.has(place),
             // Several experiments in one signal. Without its processed parts it shows only stripes.

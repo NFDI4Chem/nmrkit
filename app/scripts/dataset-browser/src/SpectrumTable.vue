@@ -35,8 +35,8 @@
                                     class="mark"
                                     :class="{ 'mark-on': shown.has(spectrum), 'opacity-40': !canJoin(spectrum) }"
                                     :aria-pressed="shown.has(spectrum)"
-                                    :aria-label="`${spectrum.title} ${spectrum.place} of ${sample.id}`"
-                                    :title="`${spectrum.title}, folder ${spectrum.place}`"
+                                    :aria-label="`${spectrum.title} ${spectrum.label} of ${sample.id}`"
+                                    :title="`${spectrum.title}, folder ${showNames ? spectrum.place : spectrum.label}`"
                                     @click="$emit('show', [spectrum])"
                                 >
                                     <svg viewBox="0 0 20 14" class="h-3.5 w-5" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
@@ -63,6 +63,8 @@ const props = defineProps({
     samples: { type: Array, required: true },
     /** What the sources call the samples, where that is not the name of the compound. */
     names: { type: Object, default: () => ({}) },
+    /** Whether folder names that may tell the compound can be shown. */
+    showNames: { type: Boolean, default: true },
     /** The spectra on the screen, or on their way there. */
     shown: { type: Set, required: true },
 });

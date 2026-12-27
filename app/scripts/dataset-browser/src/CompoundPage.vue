@@ -25,7 +25,7 @@
                     <PeakTable v-if="tab === 'peaks'" class="h-64" :signals="signals" :focus="focus" @point="pointed = $event" @keep="keep" />
                     <QuickCheck v-else-if="tab === 'check'" :id="group.id" class="h-64" :check="assigned.check" @point="pointed = $event" @keep="keep" />
                     <CorrelationPanel v-else-if="tab === 'correlations'" v-model:filter="filter" v-model:as="as" class="h-80" v-bind="panel" @point="pointed = $event" @keep="keep" />
-                    <SpectrumTable v-else-if="tab === 'spectra'" :samples="listed" :names="names" :shown="shown" @show="show" />
+                    <SpectrumTable v-else-if="tab === 'spectra'" :samples="listed" :names="names" :shown="shown" :show-names="showNames" @show="show" />
                 </div>
             </div>
         </div>
@@ -262,10 +262,10 @@ async function showMany(spectra, evenLarge = false) {
             const result = await loadSpectrum(spectrum);
             found[index] = result;
             if (!result.state) {
-                problems.push(`${spectrum.sample} ${spectrum.place}: ${result.warnings.join(' ') || 'could not be read'}`);
+                problems.push(`${spectrum.sample} ${spectrum.label}: ${result.warnings.join(' ') || 'could not be read'}`);
             }
         } catch (e) {
-            problems.push(`${spectrum.sample} ${spectrum.place}: ${e.message}`);
+            problems.push(`${spectrum.sample} ${spectrum.label}: ${e.message}`);
         }
         done += 1;
         if (mine === turn.value) {
@@ -278,7 +278,7 @@ async function showMany(spectra, evenLarge = false) {
     const closed = spectra.filter((s) => s.closed || !s.path);
     const unsplit = spectra.filter((s) => s.path && s.unsplit);
     const doubtful = now.filter((s) => s.doubtful);
-    const names = (list) => list.map((s) => `${s.sample} ${s.place}`).join(', ');
+    const names = (list) => list.map((s) => `${s.sample} ${s.label}`).join(', ');
     notes.value = [
         ...(closed.length ? [`NMRium cannot open ${names(closed)}.`] : []),
         ...(unsplit.length ? [`Left out, because it is a combined measurement (NOAH) that was not separated into its spectra: ${names(unsplit)}.`] : []),
@@ -296,7 +296,7 @@ async function showOne(spectrum) {
     if (!spectrum.path) {
         progress.value = 'The files of this spectrum are not in the bag.';
     } else if (spectrum.closed) {
-        progress.value = `NMRium cannot open this spectrum. Its files are in the bag, in the folder ${spectrum.place}.`;
+        progress.value = `NMRium cannot open this spectrum. Its files are in the bag, in the folder ${props.showNames ? spectrum.place : spectrum.label}.`;
     } else {
         try {
             const result = await loadSpectrum(spectrum, withRaw.value);
