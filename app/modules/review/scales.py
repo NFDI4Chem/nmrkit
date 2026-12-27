@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from app.modules.review.rules import CLOSE, DSS, PLAIN, SHOWS_SOLVENT, carbon_scale, chosen_lock, recognised, shared_scale
+from app.modules.review.rules import CLOSE, DSS, PLAIN, SHOWS_SOLVENT, calibrated, carbon_scale, chosen_lock, recognised, shared_scale
 from app.modules.review.solvents import SOLVENTS, lock_shift, standard_name
 
 COLUMNS = ["id", "experiment", "nucleus", "add_ppm", "certain", "reason", "evidence", "stored_solvent", "solvent", "stored_sf", "bf1"]
@@ -23,9 +23,15 @@ REASONS = {"not-calibrated": "never calibrated", "wrong-lock": "locked on anothe
 
 def same_scale(one: dict, other: dict) -> bool:
     """Same instrument, same lock solvent and the same zero."""
-    if not one.get("BF1") or one["BF1"] != other.get("BF1") or one.get("solvent") != other.get("solvent"):
+    if not one.get("BF1") or not other.get("BF1"):
         return False
-    return abs((one.get("SF") or one["BF1"]) / (other.get("SF") or other["BF1"]) - 1) < 1e-7  # without SF nobody calibrated
+    if calibrated(one) and calibrated(other) and abs(one["SF"] / other["SF"] - 1) < 1e-7:
+        return True  # set to one zero by hand; the label may be a leftover, and BF1 may differ a little
+    if one.get("solvent") != other.get("solvent"):
+        return False
+    if one.get("SF") and other.get("SF"):
+        return abs(one["SF"] / other["SF"] - 1) < 1e-7
+    return one["BF1"] == other["BF1"] and abs((one.get("SF") or one["BF1"]) / (other.get("SF") or other["BF1"]) - 1) < 1e-7  # nobody calibrated
 
 
 def proton_needs(fact: dict, ppm: float) -> bool | None:

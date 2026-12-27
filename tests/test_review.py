@@ -241,7 +241,17 @@ def test_dept_follows_the_carbon_spectrum_beside_it():
     main = facts["experiments"]["1"]
     facts["experiments"]["2"] = {**main, "program": "deptsp135", "signal": {"solvents": {"CD3OD": [47.8, 20.0]}}}
     facts["experiments"]["3"] = {**main, "program": "deptsp135", "signal": {}, "SF": BASE * (1 + 1e-6)}
+    main["SF"] = BASE
+    facts["experiments"]["2"] |= {"BF1": BASE * (1 + 2.7e-6), "SF": BASE}
     assert {r["experiment"]: r["add_ppm"] for r in corrections(facts)} == {"1": pytest.approx(1.40, abs=0.03), "2": pytest.approx(1.40, abs=0.03)}
+
+
+def test_one_zero_set_by_hand_counts_whatever_the_label_says():
+    facts = sample("CDCl3", "CDCl3", -1.15, SF=BASE * (1 + 1e-6))
+    facts["experiments"]["2"] = {**facts["experiments"]["1"], "program": "dept135", "signal": {}, "solvent": "D2O", "BF1": BASE * (1 + 2.7e-6)}
+    assert [r["experiment"] for r in corrections(facts)] == ["1", "2"]
+    facts["experiments"]["1"]["SF"] = facts["experiments"]["2"]["SF"] = facts["experiments"]["2"]["BF1"] = BASE
+    assert [r["experiment"] for r in corrections(facts)] == ["1"]
 
 
 def test_source_alone_does_not_make_a_correction_certain():
