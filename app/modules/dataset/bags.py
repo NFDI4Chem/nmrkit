@@ -35,7 +35,7 @@ from app.modules.dataset.bruker import is_tuning_curve, parameter
 from app.modules.dataset.common import JCAMP_EXT, Blocked, UsageError, files_of, label, natural, norm, read_text, sha256, unpack
 from app.modules.dataset.corrections import Exclusions, correct_solvent, label_solvent, load_corrections
 from app.modules.dataset.jcamp import clean_jcamp
-from app.modules.dataset.reader import Readers, reader_command
+from app.modules.dataset.reader import Readers, failure, reader_command
 from app.modules.dataset.registry import pick, read_csv, write_csv
 
 META = "nmrxiv-meta"
@@ -80,6 +80,7 @@ EXPERIMENT = re.compile(r"cosy|dept|hmbc|hmqc|hsqc|noesy|roesy|tocsy|inadequate|
 # Spectra are processed and pictures taken as nmrXiv does it. In a few very noisy spectra the
 # picking of peaks or the phase correction takes hours or all memory; then it is left out.
 READ_OPTIONS = [{"p": True, "s": True, "d": True}, {"p": True, "s": True}, {"s": True}]
+KILLED = failure(b"", -9)
 ONE_D = re.compile(r"noesy\w*pr|tnnoesy|presat", re.I)  # noesypr1d is a 1H spectrum without the water signal
 MAX_NAME = 120  # letters in the name of a folder
 
@@ -308,6 +309,8 @@ def read_bag(bag: Path, readers: Readers, hints: dict) -> tuple[dict, dict[str, 
     """The viewer file, and the info of the first spectrum of every experiment in it."""
     for options in READ_OPTIONS:
         output, problems = readers.parse(bag / "data", options, hints)
+        if KILLED in problems:  # the computer ran out of memory, and the sample may not be to blame
+            output, problems = readers.parse(bag / "data", options, hints)
         if output:
             break
     else:
@@ -427,7 +430,11 @@ def build_bag(row: dict, home: Path, bag: Path, readers: Readers, rules: dict, f
         ids = {log["meta"]["id"] for log in logs if log.get("message", "").startswith(f"{what} is doubtful")}
         return [PurePosixPath(s["selector"]["files"][0]).parts[1] for s in spectra if s["id"] in ids]
 
-    return {"not_in_viewer": [name for name, _, _ in experiments if name not in seen], "doubtful_phase": doubted("Phase"),
+    pictured = {p["id"] for p in nmrium["images"] if p["image"]}
+    picked = any(log.get("message", "").startswith("Detected peaks") for log in logs)
+    return {"no_picture": [PurePosixPath(s["selector"]["files"][0]).parts[1] for s in spectra if s["id"] not in pictured],
+            "no_picking": [] if picked or not spectra else ["all"],
+            "not_in_viewer": [name for name, _, _ in experiments if name not in seen], "doubtful_phase": doubted("Phase"),
             "doubtful_axis": doubted("Indirect axis"), "moved_scale": sorted(set(known) & set(seen)), "doubtful_scale": doubtful}
 
 
@@ -554,6 +561,8 @@ def report(row: dict, problems: list[str]) -> None:
         print(f"{row['id']}  FAILED  " + "; ".join(problems), flush=True)
     else:
         note = f"  (NMRium does not open {row['not_in_viewer']})" if row["not_in_viewer"] else ""
+        note += f"  (no picture of {row['no_picture']})" if row.get("no_picture") else ""
+        note += "  (peaks not picked)" if row.get("no_picking") else ""
         print(f"{row['id']}  built  {row['files']} files{note}", flush=True)
 
 

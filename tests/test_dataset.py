@@ -15,7 +15,7 @@ import numpy as np
 
 from app import cli
 from app.modules.dataset import registry as tool
-from app.modules.dataset import bags, publication, storage
+from app.modules.dataset import bags, publication, reader, storage
 from app.modules.dataset.common import CAS_RE
 
 ACQUS = """##TITLE= Parameter file, TopSpin 3.5 pl 5
@@ -641,6 +641,10 @@ class Case(unittest.TestCase):
         self.assertEqual([(a["given"], a["family"]) for a in study["authors"]], [("Ada", "van Example"), ("M", "Müller")])
         self.assertEqual((study["licence"], study["url"], study["publisher"]["name"]),
                          ("CC-BY-NC-4.0", "https://doi.org/10.17035/d.1", "Cardiff University"))
+
+    def test_a_missing_page_for_pictures_is_noticed(self):
+        with mock.patch.dict(os.environ, {"BASE_NMRIUM_URL": "http://127.0.0.1:9/"}), self.assertRaises(reader.UsageError):
+            reader.check_viewer()
 
     def test_hydrogens_of_one_known_compound(self):
         def count(*smiles):

@@ -173,6 +173,20 @@ async function closeNMRium() {
   await browser?.close().catch(() => {})
 }
 
+const CRASHED = /crash|closed|disconnected/i
+
+async function drawSpectrum(version: unknown, spectrum: any) {
+  const page = await openNMRium()
+  const view = page.locator('#nmrSVG .container')
+  await loadIntoNMRium(page, version, [toDraw(spectrum)])
+  const snapshot = await view.screenshot()
+
+  // empty the page, so that the next picture cannot show this spectrum
+  await loadIntoNMRium(page, version, [])
+  await view.waitFor({ state: 'detached' })
+  return snapshot.toString('base64')
+}
+
 async function captureSpectraViewAsBase64(
   nmriumState: Partial<NmriumState>,
   logger: FifoLogger
@@ -182,15 +196,17 @@ async function captureSpectraViewAsBase64(
   const snapshots: Snapshot[] = []
   for (const spectrum of spectra ?? []) {
     try {
-      const page = await openNMRium()
-      const view = page.locator('#nmrSVG .container')
-      await loadIntoNMRium(page, version, [toDraw(spectrum)])
-      const snapshot = await view.screenshot()
-      snapshots.push({ id: spectrum.id, image: snapshot.toString('base64') })
+      let image: string
+      try {
+        image = await drawSpectrum(version, spectrum)
+      } catch (e) {
+        await closeNMRium()
+        if (!CRASHED.test(toMessage(e))) throw e
 
-      // empty the page, so that the next picture cannot show this spectrum
-      await loadIntoNMRium(page, version, [])
-      await view.waitFor({ state: 'detached' })
+        // the computer ran out of memory, or the browser failed for another reason than this spectrum
+        image = await drawSpectrum(version, spectrum)
+      }
+      snapshots.push({ id: spectrum.id, image })
     } catch (e) {
       logger.error(
         { id: spectrum.id, stage: 'snapshot', details: toMessage(e) },

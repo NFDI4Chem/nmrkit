@@ -11,6 +11,7 @@ import shlex
 import subprocess
 import tempfile
 import threading
+import urllib.request
 from pathlib import Path
 
 from app.modules.dataset.common import UsageError, natural
@@ -39,6 +40,16 @@ def experiments_in(folder: Path) -> list[str]:
 
 def reader_command() -> list[str]:
     return shlex.split(os.environ.get("NMR_CLI", "nmr-cli"))
+
+
+def check_viewer() -> None:
+    """Stop before a long run if the NMRium page that draws the pictures does not answer."""
+    if not (url := os.environ.get("BASE_NMRIUM_URL")):
+        return
+    try:
+        urllib.request.urlopen(url, timeout=30).close()
+    except (OSError, ValueError) as e:
+        raise UsageError(f"no pictures possible: BASE_NMRIUM_URL {url} does not answer ({e})")
 
 
 class Reader:

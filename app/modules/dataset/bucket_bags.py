@@ -28,7 +28,7 @@ from app.modules.dataset.bags import (
 )
 from app.modules.dataset.common import UsageError
 from app.modules.dataset.corrections import load_corrections
-from app.modules.dataset.reader import Readers, reader_command
+from app.modules.dataset.reader import Readers, check_viewer, reader_command
 from app.modules.dataset.scales import SCALES, by_sample
 from app.modules.dataset.storage import WORKERS, connect, md5, remote_files
 from app.modules.dataset.tables import merge_table, read_table
@@ -114,7 +114,8 @@ def bag_bucket(a, rules, s3=None) -> int:
             print(f"{len(finished)} rows written to {BAGS}", flush=True)
             finished.clear()
 
-    with (Readers(reader_command()) as readers, ThreadPoolExecutor(max(WORKERS, 4 * a.jobs)) as transfers,
+    check_viewer()
+    with (Readers(reader_command()) as readers, ThreadPoolExecutor(max(WORKERS, 6 * a.jobs)) as transfers,
           ThreadPoolExecutor(max(1, a.jobs)) as pool):
 
         def one(row: dict) -> tuple[dict, list[str]]:
