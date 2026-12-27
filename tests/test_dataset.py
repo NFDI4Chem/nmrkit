@@ -162,6 +162,14 @@ class Case(unittest.TestCase):
         code, text, _, _ = self.add_and_run()
         self.assertEqual(code, 0, text)
 
+    def test_noah_and_selective_noe_are_experiments(self):
+        self.experiment("2", pulprog="noah2_BScqcqse", data=b"5678")
+        (self.src / "2/pdata/1/title").write_text("Code menthol\nNOAH-2 BS - 2D HMBC & HSQC\n")
+        self.experiment("3", pulprog="selnogp", data=b"91011")
+        (self.src / "3/pdata/1/title").write_text("Code menthol\nSELNOGP\n")
+        code, text, _, _ = self.add_and_run()
+        self.assertEqual(code, 0, text)
+
     def test_cas_number_before_a_file_extension_is_a_clue(self):
         (self.src / "x_76-22-2.mnova").write_bytes(b"x")
         self.experiment("2", pulprog="zg_76-22-2", data=b"5678")
