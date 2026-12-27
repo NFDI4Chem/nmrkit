@@ -6,9 +6,9 @@ structures, compound ids or sources, and does not say which samples are of the s
 
 Listed are samples with a clean anonymised copy, one compound, and an HSQC (or HMQC) and an HMBC spectrum.
 `usable` is "yes" for those that meet the rules by which the benchmark of Ailsa was chosen (Nainala et al.
-2026, https://doi.org/10.26434/chemrxiv.15014849/v1), and "after processing" for those that would if their
-raw Bruker data were processed first, because Ailsa reads processed spectra. `missing` says what is lacking.
-The rules are:
+2026, https://doi.org/10.26434/chemrxiv.15014849/v1); `missing` says what the others lack. Raw Bruker data
+count too, because they can be processed, for example with NMRPipe; `raw_only` names the spectra for which the
+sample holds no processed data. The rules are:
 
   - Bruker data, all in the one sample
   - HSQC or HMQC, and HMBC
@@ -36,12 +36,11 @@ from app.modules.dataset.tables import read_table, table_bytes
 
 TABLE = "formulas/index.csv"
 MULTIPLICITY = "multiplicity"
-COLUMNS = ["id", "formula", "largest_part", "heavy_atoms", "usable", "missing", "spectra", "note"]
+COLUMNS = ["id", "formula", "largest_part", "heavy_atoms", "usable", "missing", "spectra", "raw_only", "note"]
 ORDER = ["1H", "13C", MULTIPLICITY, "COSY", "HSQC", "HMBC"]
 NEEDED = {"HSQC": "HSQC", "HMBC": "HMBC", "13C": "13C", MULTIPLICITY: "source of multiplicities"}
 AILSA_ELEMENTS = {"C", "H", "N", "O", "P", "F", "Cl", "Br", "I"}
 TOO_LARGE = 40  # heavy atoms
-TO_PROCESS = "needs processing"
 EDITED = re.compile(r"hsqc\w*ed|ed\w*hsqc|hsqcdept|hsqcad", re.I)  # hsqcedetgp and gHSQCAD show CH2 with the other sign
 NOT_CARBON = re.compile("15N|19F|31P")  # such an HSQC or HMBC says nothing about the carbon skeleton
 
@@ -58,13 +57,9 @@ def shows(spectrum: dict) -> set[str]:
     return {name}
 
 
-def lacking(ready: set[str], raw: set[str], there: set[str], formula: str, parts: bool, heavy: int) -> list[str]:
-    """Which rules a sample does not meet.
-
-    `ready` is what its processed Bruker spectra show, `raw` what all its Bruker data show, and `there` what all formats show.
-    """
-    out = [f"{name} {TO_PROCESS}" if key in raw else f"{name} is not Bruker data" if key in there else f"no {name}"
-           for key, name in NEEDED.items() if key not in ready]
+def lacking(bruker: set[str], there: set[str], formula: str, parts: bool, heavy: int) -> list[str]:
+    """Which rules a sample does not meet. `bruker` is what its Bruker data show, `there` what all its spectra show."""
+    out = [f"{name} is not Bruker data" if key in there else f"no {name}" for key, name in NEEDED.items() if key not in bruker]
     if others := sorted(set(atoms(formula)) - AILSA_ELEMENTS):
         out.append(f"contains {', '.join(others)}")
     if heavy >= TOO_LARGE:
@@ -116,11 +111,11 @@ def formula_of(compound: dict) -> tuple[str, str, str]:
 
 
 def list_formulas(index: list[dict], compounds: list[dict], links: list[dict], spectra: list[dict]) -> list[dict]:
-    everything, raw, ready = defaultdict(set), defaultdict(set), defaultdict(set)
+    everything, bruker, ready = defaultdict(set), defaultdict(set), defaultdict(set)
     for spectrum in spectra:
         everything[spectrum["id"]] |= shows(spectrum)
         if spectrum["format"] == "Bruker":
-            raw[spectrum["id"]] |= shows(spectrum)
+            bruker[spectrum["id"]] |= shows(spectrum)
             if spectrum["processed"]:
                 ready[spectrum["id"]] |= shows(spectrum)
     clean = {r["id"] for r in index if r["anonymised"] == "clean"}
@@ -136,10 +131,10 @@ def list_formulas(index: list[dict], compounds: list[dict], links: list[dict], s
         formula, largest, note = known[cid]
         if formula:
             heavy = sum(n for e, n in atoms(largest or formula).items() if e != "H")
-            missing = lacking(ready[sid], raw[sid], everything[sid], formula, bool(largest), heavy)
-            usable = "yes" if not missing else "after processing" if all(m.endswith(TO_PROCESS) for m in missing) else ""
-            rows.append({"id": sid, "formula": formula, "largest_part": largest, "heavy_atoms": heavy, "usable": usable,
-                         "missing": "; ".join(missing), "spectra": ";".join(x for x in ORDER if x in everything[sid]), "note": note})
+            missing = lacking(bruker[sid], everything[sid], formula, bool(largest), heavy)
+            rows.append({"id": sid, "formula": formula, "largest_part": largest, "heavy_atoms": heavy, "usable": "" if missing else "yes",
+                         "missing": "; ".join(missing), "spectra": ";".join(x for x in ORDER if x in everything[sid]),
+                         "raw_only": ";".join(x for x in ORDER if x in bruker[sid] - ready[sid]), "note": note})
     return rows
 
 
@@ -149,9 +144,10 @@ def run(a, rules, s3=None) -> int:
     if not index or not compounds:
         raise UsageError(f"{a.bucket} needs original/index.csv and original/compounds.csv; run import and compounds first")
     rows = list_formulas(index, compounds, links, load_spectra(s3, a.bucket, a.root, index))
+    usable = [r for r in rows if r["usable"]]
     s3.put_object(Bucket=a.bucket, Key=TABLE, Body=table_bytes(rows, COLUMNS))
-    print(f"{len(rows)} samples in {a.bucket}/{TABLE}, {sum(r['usable'] == 'yes' for r in rows)} of them usable for Ailsa "
-          f"by the rules of its benchmark, and {sum(r['usable'] == 'after processing' for r in rows)} more after processing")
+    print(f"{len(rows)} samples in {a.bucket}/{TABLE}, {len(usable)} of them usable for Ailsa by the rules "
+          f"of its benchmark; {sum(bool(NEEDED.keys() & set(r['raw_only'].split(';'))) for r in usable)} of these hold a needed spectrum only as raw data")
     for reason, count in Counter(x for r in rows for x in r["missing"].split("; ") if x and not x.startswith("contains")).most_common():
         print(f"  {count:5} {reason}")
     print(f"  {sum('contains' in r['missing'] for r in rows):5} contain other elements")

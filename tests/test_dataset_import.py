@@ -531,9 +531,9 @@ class Formulas(unittest.TestCase):
         self.assertEqual(shows("DEPT", "deptqgpsp", "13C"), {"multiplicity", "13C"})
         self.assertEqual(shows("APT", "jmod", "13C"), {"multiplicity", "13C"})
         full = {"HSQC", "HMBC", "13C", "multiplicity"}
-        self.assertEqual(formulas.lacking(full, full, full, "C10H16O", False, 11), [])
-        self.assertEqual(formulas.lacking({"multiplicity"}, {"multiplicity", "HMBC"}, full - {"13C"}, "C40H60KS", True, 40), [
-            "HSQC is not Bruker data", "HMBC needs processing", "no 13C", "contains K, S", "40 or more heavy atoms", "several parts"])
+        self.assertEqual(formulas.lacking(full, full, "C10H16O", False, 11), [])
+        self.assertEqual(formulas.lacking({"multiplicity", "HMBC"}, full - {"13C"}, "C40H60KS", True, 40), [
+            "HSQC is not Bruker data", "no 13C", "contains K, S", "40 or more heavy atoms", "several parts"])
 
     @unittest.skipUnless(importlib.util.find_spec("rdkit"), "needs RDKit")
     def test_list(self):
@@ -553,5 +553,6 @@ class Formulas(unittest.TestCase):
                    for i in ("N1", "N2", "N3", "N4") for e in ("APT", "HSQC", "HMBC")]
         rows = formulas.list_formulas(index, [{"compound_id": "C1", "smiles": "CCO", "formula": "C2H6O", "inchi": "", "name": "ethanol"}], links, spectra)
         # neither blocked samples nor mixtures; and nothing but the listed columns
-        self.assertEqual([(r["id"], r["formula"], r["usable"]) for r in rows], [("N1", "C2H6O", "yes"), ("N4", "C2H6O", "after processing")])
+        self.assertEqual([(r["id"], r["formula"], r["usable"], r["raw_only"]) for r in rows],
+                         [("N1", "C2H6O", "yes", ""), ("N4", "C2H6O", "yes", "13C;multiplicity;HSQC;HMBC")])
         self.assertEqual((list(rows[0]), rows[0]["heavy_atoms"]), (formulas.COLUMNS, 3))

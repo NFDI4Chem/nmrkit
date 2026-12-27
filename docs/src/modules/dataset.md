@@ -279,14 +279,15 @@ Anything else that points to the compound stays out, and the anonymised copies d
 | `formula` | The whole compound, without charge and with deuterium as H |
 | `largest_part` | For salts and solvates: the formula of the largest part. Empty otherwise |
 | `heavy_atoms` | Atoms other than hydrogen, in the largest part |
-| `usable` | `yes` if the sample meets the rules below; `after processing` if only the processed spectra are missing |
+| `usable` | `yes` if the sample meets the rules below |
 | `missing` | The rules it does not meet |
 | `spectra` | 1H, 13C, multiplicity, COSY, HSQC, HMBC: which of them the sample has, in any format |
+| `raw_only` | Those that the Bruker data hold only as a raw signal, without a processed spectrum |
 | `note` | Charge, deuterium, number of parts, or structure data that disagree |
 
 The rules are those by which the benchmark of [Ailsa](https://doi.org/10.26434/chemrxiv.15014849/v1) was chosen:
 
-- Bruker data with processed spectra, all in one sample;
+- Bruker data, all in one sample. Raw data count, because they can be processed, for example with NMRPipe;
 - HSQC or HMQC, and HMBC;
 - a 13C spectrum that shows all carbons (13C, UDEFT, DEPTQ, APT or JMOD);
 - a source of multiplicities (DEPT, DEPTQ, APT, JMOD or an edited HSQC);
