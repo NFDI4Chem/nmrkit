@@ -15,7 +15,7 @@ from rdkit.Chem import rdDepictor
 
 from app.modules.compound_search import CompoundSearch
 from app.modules.dataset_browser import BucketStore, FolderStore, create_app, make_ready
-from app.modules.shift_prediction import ShiftPrediction
+from app.modules.shift_prediction import ShiftPrediction, with_hydrogens
 
 SID, OTHER = "N2345678A", "N2345678B"
 HERE = {"origin": "http://localhost:8765"}
@@ -391,6 +391,13 @@ class SearchTest(unittest.TestCase):
 
 
 class Prediction(unittest.TestCase):
+    def test_draws_every_hydrogen_and_keeps_the_numbers_of_the_other_atoms(self):
+        drawn = with_hydrogens(Chem.MolFromSmiles("C[C@H](O)F"))
+        self.assertEqual(drawn["hydrogens"], [[4, 5, 6], [7], [8], []])
+        full = Chem.MolFromMolBlock(drawn["full_molfile"], removeHs=False)
+        self.assertEqual([a.GetSymbol() for a in full.GetAtoms()], list("CCOFHHHHH"))
+        self.assertEqual(Chem.MolToSmiles(Chem.RemoveHs(full)), Chem.CanonSmiles("C[C@H](O)F"))
+
     def test_fetches_the_table_once_for_each_build(self):
         with tempfile.TemporaryDirectory() as work:
             root, cache = Path(work) / "root", Path(work) / "cache"

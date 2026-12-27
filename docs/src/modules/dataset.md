@@ -283,7 +283,8 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
 - **Quick check** shows its verdict for each sample and nucleus, and the peaks it could not explain.
 - **Prediction** at the top gives the ¹³C and ¹H shifts of a structure you draw, from the table that
   [`hose build`](./hose.md) stored in `hose/`. For each shift it says how many spheres and compounds it
-  rests on. This needs Java, `jpype1` and `pystow`. The first prediction downloads the table (112 MB) and
+  rests on, and the HOSE code that was found in the table. The structure is
+  drawn with all its hydrogens. This needs Java, `jpype1` and `pystow`. The first prediction downloads the table (112 MB) and
   keeps it unpacked (670 MB) in `~/.cache/nmrkit`, or in the folder named by `NMRKIT_CACHE`. The structure
   is not sent anywhere, and predictions are never saved. The page also draws ¹H and ¹³C spectra from the
   shifts. Line width (1 Hz) and couplings (7 Hz, 8 Hz in aromatic rings, 12 Hz across a double bond) are assumed.

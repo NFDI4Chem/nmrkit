@@ -18,6 +18,7 @@ const text = defineModel({ type: String, required: true });
 
 const canvas = ref(null);
 let editor = null;
+let watcher = null;
 
 /** Show the typed structure in the editor, once it can be read. */
 function draw() {
@@ -34,11 +35,24 @@ onMounted(async () => {
     if (text.value) {
         draw();
     }
+    // Otherwise the structure stays where it was, and can lie outside of a smaller editor.
+    let width = canvas.value.clientWidth;
+    watcher = new ResizeObserver(([{ target }]) => {
+        if (target.clientWidth && target.clientWidth !== width) {
+            width = target.clientWidth;
+            requestAnimationFrame(() => editor?.setMolecule(editor.getMolecule().getCompactCopy())); // after the editor has taken the new size
+        }
+    });
+    watcher.observe(canvas.value);
     editor.setOnChangeListener(({ type, isUserEvent }) => {
         if (type === 'molecule' && isUserEvent) {
             text.value = editor.getMolecule().toIsomericSmiles();
         }
     });
 });
-onBeforeUnmount(() => editor?.destroy());
+onBeforeUnmount(() => {
+    watcher?.disconnect();
+    editor?.destroy();
+    editor = null;
+});
 </script>

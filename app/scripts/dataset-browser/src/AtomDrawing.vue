@@ -10,7 +10,7 @@
             <g v-for="atom in atoms" :key="atom.n" :opacity="(lit && !lit.has(atom.n)) || (assignable && !assignable.has(atom.n)) ? 0.45 : 1">
                 <circle v-if="atom.miss" :cx="atom.x" :cy="atom.y" r="7" :fill="atom.miss.color" />
                 <circle v-if="lit?.has(atom.n)" :cx="atom.x" :cy="atom.y" r="8.5" :fill="atom.color ?? '#6b7280'" fill-opacity="0.3" :stroke="atom.color ?? '#6b7280'" stroke-width="1.5" />
-                <text v-if="signals.length || assignable" :x="place(atom).x" :y="place(atom).y" :font-size="drawing.fontSize" :fill="atom.color ?? '#9ca3af'" :font-weight="lit?.has(atom.n) ? 700 : 400" text-anchor="middle" dominant-baseline="central">{{ atom.n + 1 }}</text>
+                <text v-if="(signals.length || assignable) && !(atom.n >= numberedUpTo)" :x="place(atom).x" :y="place(atom).y" :font-size="drawing.fontSize" :fill="atom.color ?? '#9ca3af'" :font-weight="lit?.has(atom.n) ? 700 : 400" text-anchor="middle" dominant-baseline="central">{{ atom.n + 1 }}</text>
             </g>
         </svg>
     </div>
@@ -35,6 +35,8 @@ const props = defineProps({
     arrows: { type: Array, default: () => [] },
     /** While a person assigns a peak: the atoms it can belong to. */
     assignable: { type: Set, default: null },
+    /** Atoms from this one on get no number: the hydrogens, where they are drawn. */
+    numberedUpTo: { type: Number, default: Infinity },
     width: { type: Number, required: true },
     height: { type: Number, required: true },
 });

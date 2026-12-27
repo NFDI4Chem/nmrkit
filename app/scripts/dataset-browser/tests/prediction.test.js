@@ -5,8 +5,10 @@ import { predictedSignals, predictedState } from '../src/predictedSpectra.js';
 
 it('marks predicted shifts as predicted and tells what they rest on', () => {
     const signal = { shift: 160.7, atoms: [6], compounds: 26, origins: { dataset: 2, nmrshiftdb2: 25 } };
-    const [row, proton] = predictedRows({ signals: { '13C': [signal], '1H': [{ ...signal, shift: 6.8, atoms: [4, 5] }] } });
+    const [row, proton] = predictedRows({ hydrogens: [[], [], [], [], [7], [8], []], signals: { '13C': [signal], '1H': [{ ...signal, shift: 6.8, atoms: [4, 5] }] } });
     expect(row.signals[0]).toMatchObject({ nucleus: '13C', atoms: [6], shift: 160.7, origin: 'predicted' });
+    expect(proton.atoms).toEqual([4, 5]); // the carbons, as the table names them
+    expect(proton.signals[0].atoms).toEqual([7, 8]); // the hydrogens, as the drawing lights them up
     expect([row.key, proton.key]).toEqual(['13C 0', '1H 0']);
     expect(supportOf(row)).toBe('26 compounds: 2 of ours, 25 in nmrshiftdb2');
     expect(supportOf({ compounds: 1, origins: { dataset: 1 } })).toBe('1 compound: 1 of ours');
@@ -30,5 +32,6 @@ it('splits a hydrogen signal by the hydrogens next to it, with assumed couplings
     expect(of('13C')).toEqual([[1]]);
     const { state, owners } = predictedState(found, 400);
     expect(state.data.spectra.map(({ info, ranges, data }) => [info.nucleus, ranges.values.length, data.x.length])).toEqual([['1H', 3, 131072], ['13C', 1, 131072]]);
+    expect([state, predictedState(found, 400, '13C').state].map((s) => s.view.spectra.activeTab)).toEqual(['1H', '13C']);
     expect([...owners.values()].every((o) => o.sample === 'prediction')).toBe(true);
 });

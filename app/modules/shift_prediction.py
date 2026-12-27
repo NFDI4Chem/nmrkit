@@ -43,6 +43,14 @@ class Chunks:
         return found
 
 
+def with_hydrogens(mol: Chem.Mol) -> dict:
+    """The structure with every hydrogen drawn, and the numbers of the hydrogens on each atom. The other atoms keep theirs."""
+    full = Chem.AddHs(mol)
+    rdDepictor.Compute2DCoords(full)
+    return {"full_molfile": Chem.MolToMolBlock(full),
+            "hydrogens": [[n.GetIdx() for n in full.GetAtomWithIdx(i).GetNeighbors() if n.GetIdx() >= mol.GetNumAtoms()] for i in range(mol.GetNumAtoms())]}
+
+
 class ShiftPrediction:
     def __init__(self, store, cache: Path = CACHE):
         self.store, self.cache, self.lock = store, cache, threading.Lock()
@@ -80,4 +88,4 @@ class ShiftPrediction:
             db.close()
         drawn = Chem.MolFromSmiles(found["smiles"])  # keeps the order of the atoms
         rdDepictor.Compute2DCoords(drawn)
-        return {**found, "molfile": Chem.MolToMolBlock(drawn)}
+        return {**found, "molfile": Chem.MolToMolBlock(drawn), **with_hydrogens(drawn)}
