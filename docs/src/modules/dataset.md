@@ -326,8 +326,10 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   you opened it, your save is refused instead of replacing theirs.
 - Changes made inside NMRium, such as picked peaks, are not saved.
 
-The server keeps the large tables in memory and asks the storage each time whether they have changed,
-so a rebuilt table shows after reloading the page. Bags, votes, assignments and metadata are always read anew.
+The server keeps the tables in memory and asks the storage each time whether they have changed. It reads
+a changed list of samples or compounds again in the background, at most once a minute. Until then it
+shows the one before, so nobody waits while an import is running. Bags, votes, assignments and metadata
+are always read anew.
 
 The storage keys stay in the server. It has no login, so it only accepts connections from
 your own computer and is not part of the NMRKit API.

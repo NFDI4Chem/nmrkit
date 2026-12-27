@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import tempfile
+import time
 import unittest
 import unittest.mock
 import zipfile
@@ -164,6 +165,15 @@ class BrowserTest(unittest.TestCase):
             client = TestClient(create_app(FolderStore(self.root), "", self.web, url), base_url="http://localhost:8765")
             self.assertEqual(client.get("/api/settings").json(), {"statistics": shown, "diversity": True, "prediction": False})
 
+    def renewed(self, arrived):
+        """Ask until the table made in the background is there."""
+        with unittest.mock.patch("app.modules.dataset_browser.PAUSE", 0):
+            for _ in range(200):
+                if arrived():
+                    return
+                time.sleep(0.01)
+        self.fail("The table was not renewed")
+
     def test_searches_the_current_table(self):
         def ask(structure):
             return self.client.post("/api/search", json={"structure": structure, "mode": "exact"}, headers=HERE)
@@ -172,7 +182,7 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(ask("C1CC").status_code, 422)
         (self.root / "original/compounds.csv").write_text(
             "compound_id,name,smiles,inchikey\nC2345678B,anisole,COc1ccccc1,RDOXTESZEPMUJZ-UHFFFAOYSA-N\n")
-        self.assertEqual(ask("COc1ccccc1").json(), [{"compound": "C2345678B"}])
+        self.renewed(lambda: ask("COc1ccccc1").json() == [{"compound": "C2345678B"}])
 
     def test_downloads_a_bag_as_one_zip(self):
         answer = self.client.get(f"/api/samples/{SID}/bag.zip")
@@ -301,7 +311,7 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(json.loads(files[f"metadata/{SID}.json"])["fields"]["notes"], "x")
         self.assertEqual([x["described"] for x in self.client.get("/api/samples").json()], [True, False])
 
-    def test_shows_a_rebuilt_table_at_once_but_reads_it_only_once(self):
+    def test_renews_a_rebuilt_table_while_the_old_one_is_shown(self):
         files = {k: v.encode() for k, v in DATASET.items()}
         s3 = FakeS3(files)
         read = []
@@ -315,12 +325,30 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(len(read), 5)  # samples and answers each read original/index.csv
         for name in ("original/index.csv", "original/compounds.csv", "original/compound-samples.csv"):
             files[name] = files[name].replace(b"CC0", b"CC-BY").replace(b"menthol", b"anethol").replace(b",lab,", b",shop,")
+        self.assertEqual(client.get("/api/samples").json()[0]["licence"], "CC0")
+        self.assertEqual(client.get("/api/answers").json()["compounds"]["C2345678A"]["name"], "menthol")
+        self.assertEqual(len(read), 5)  # not again so soon
+        # What people save shows at once all the same.
+        files[f"metadata/{SID}.json"] = b"{}"
+        self.assertTrue(client.get("/api/samples").json()[0]["described"])
+        self.renewed(lambda: b"shop" in client.get("/api/groups").content and b"CC-BY" in client.get("/api/samples").content
+                     and b"anethol" in client.get("/api/answers").content)
         self.assertEqual(client.get("/api/samples").json()[0]["licence"], "CC-BY")
         self.assertEqual(client.get("/api/answers").json()["compounds"]["C2345678A"]["name"], "anethol")
         self.assertEqual(client.get("/api/groups").json()[0]["collection"], "shop")
         plain = client.get("/api/groups", headers={"accept-encoding": "identity"})
         self.assertNotIn("content-encoding", plain.headers)
         self.assertEqual(plain.json(), client.get("/api/groups").json())
+
+    def test_keeps_the_old_table_when_the_new_one_cannot_be_read(self):
+        files = {k: v.encode() for k, v in DATASET.items()}
+        client = self.serve(BucketStore(FakeS3(files), "b"))
+        old = client.get("/api/answers").json()
+        files["original/compounds.csv"] = b"\xff"
+        with unittest.mock.patch("app.modules.dataset_browser.PAUSE", 0), unittest.mock.patch("sys.stderr", io.StringIO()):
+            for _ in range(5):
+                self.assertEqual(client.get("/api/answers").json(), old)
+                time.sleep(0.02)
 
     def test_prepares_the_tables_and_the_search_before_anyone_asks(self):
         with unittest.mock.patch("app.modules.dataset_browser.CompoundSearch", side_effect=CompoundSearch) as built:

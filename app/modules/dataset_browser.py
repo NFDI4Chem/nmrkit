@@ -17,7 +17,9 @@ import io
 import itertools
 import json
 import mimetypes
+import sys
 import threading
+import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
@@ -43,6 +45,7 @@ HOSTS = ["localhost", "127.0.0.1"]
 CHUNK = 1 << 20
 AT_ONCE = 32  # requests to the storage: each takes a while to be answered, whatever its size
 SMALL = 4 << 20  # files up to this size are read together
+PAUSE = 60  # seconds before a large table is made again
 SIZE_DIGITS = 16  # see together()
 TEXT = (".json", ".nmrium", ".txt", ".cff")
 LABEL_COLUMNS = ["compound_name", "cas", "formula", "smiles", "inchikey", "credit", "doi"]
@@ -159,21 +162,46 @@ def read_table(store, key: str) -> list[dict]:
 class Kept:
     """What was made from files in the storage, made again as soon as one of them has another version.
 
-    Every use asks the storage for the versions, so a table that was rebuilt shows at once.
+    With `later`, nobody waits for that: they get what is there while the new one is made in the
+    background, at most once in PAUSE seconds. That is for the large tables, which the imports write
+    anew every few seconds.
     """
 
     def __init__(self, store, pool: ThreadPoolExecutor):
         self.store, self.pool = store, pool
         self.made: dict[str, tuple[Hashable, Any]] = {}
         self.making: dict[str, threading.Lock] = {}
+        self.started: dict[str, float] = {}
 
     def __call__(self, name: str, keys: list[str], make: Callable[[], Any], also: Hashable = None) -> Any:
+        return self.versioned(name, keys, make, also)[1]
+
+    def versioned(self, name: str, keys: list[str], make: Callable[[], Any], also: Hashable = None, later: bool = False) -> tuple[Hashable, Any]:
+        """Also what it was made from, for whatever is made from this in turn."""
         # The versions come first: a file replaced after that is read again the next time.
-        now = (*self.pool.map(self.store.version, keys), also)
-        with self.making.setdefault(name, threading.Lock()):  # others wait instead of making the same
+        now = (tuple(self.pool.map(self.store.version, keys)), also)
+        made = self.made.get(name)
+        if made and made[0] == now:
+            return made
+        making = self.making.setdefault(name, threading.Lock())
+        if made and later:
+            if time.monotonic() - self.started[name] >= PAUSE and making.acquire(blocking=False):
+                self.started[name] = time.monotonic()
+                threading.Thread(target=self._renew, args=[name, now, make, making], daemon=True).start()
+            return made
+        with making:  # others wait instead of making the same
             if name not in self.made or self.made[name][0] != now:
+                self.started[name] = time.monotonic()
                 self.made[name] = (now, make())
-            return self.made[name][1]
+            return self.made[name]
+
+    def _renew(self, name: str, now: Hashable, make: Callable[[], Any], making: threading.Lock) -> None:
+        try:
+            self.made[name] = (now, make())
+        except Exception as error:  # the old one stays, and the next request after PAUSE tries again
+            print(f"Could not renew {name}: {type(error).__name__}", file=sys.stderr)
+        finally:
+            making.release()
 
 
 def packed(value) -> bytes:
@@ -372,27 +400,27 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             return [{**row, "collection": of(row, "source"), "licence": of(row, "licence")}
                     for row in read_table(store, tables[1]) if ID_RE.match(row["id"])]
 
-        rows = kept("sample rows", tables, make)
+        version, rows = kept.versioned("sample rows", tables, make, later=True)
         described = frozenset(PurePosixPath(k).stem for k in listing.result())
-        return kept("samples", tables, lambda: packed([{**row, "described": row["id"] in described} for row in rows]), described)
+        return kept("samples", [], lambda: packed([{**row, "described": row["id"] in described} for row in rows]), (version, described))
 
     def groups() -> bytes:
         """Which samples hold the same compound, by neutral ids: nothing here names a compound."""
         table = "original/compound-samples.csv"
-        return kept("groups", [table], lambda: packed(
-            [{"compound": row["compound_id"], "sample": row["sample_id"], "collection": row["source"]} for row in read_table(store, table)]))
+        return kept.versioned("groups", [table], lambda: packed(
+            [{"compound": row["compound_id"], "sample": row["sample_id"], "collection": row["source"]} for row in read_table(store, table)]), later=True)[1]
 
     def answers() -> bytes:
         """What the compounds are. The app does not ask for this while names are hidden."""
         tables = ["original/index.csv", "original/compounds.csv"]
-        return kept("answers", tables, lambda: packed({
+        return kept.versioned("answers", tables, lambda: packed({
             "samples": {row["id"]: {c: row.get(c) or "" for c in LABEL_COLUMNS} for row in read_table(store, tables[0])},
             "compounds": {row["compound_id"]: {c: row.get(c) or "" for c in COMPOUND_COLUMNS} for row in read_table(store, tables[1])},
-        }))
+        }), later=True)[1]
 
     def searchable() -> CompoundSearch:
         table = "original/compounds.csv"
-        return kept("search", [table], lambda: CompoundSearch(read_table(store, table)))
+        return kept.versioned("search", [table], lambda: CompoundSearch(read_table(store, table)), later=True)[1]
 
     @app.post("/api/search")
     def search(query: Query):
@@ -449,6 +477,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
     for table in tables:
         add_table(table)
     app.state.prepare = [*tables, searchable, prediction.database]  # the slow ones last
+    app.state.renew = [*tables, searchable]
 
     @app.get("/api/compounds/{cid}/assignments")
     def assignments(cid: CompoundId):
@@ -610,6 +639,14 @@ def make_ready(prepare: list[Callable[[], Any]]) -> None:
             return
 
 
+def keep_ready(prepare: list[Callable[[], Any]], renew: list[Callable[[], Any]]) -> None:
+    """Get ready, then look for new versions, so that a visitor after a quiet time does not get an old table."""
+    make_ready(prepare)
+    while True:
+        time.sleep(PAUSE)
+        make_ready(renew)
+
+
 def browse(a, rules) -> int:
     if not (WEB / "index.html").exists():
         raise UsageError(f"build the web app first: cd {WEB.parent} && npm ci && npm run build")
@@ -623,6 +660,6 @@ def browse(a, rules) -> int:
     import uvicorn
     print(f"Open http://localhost:{a.port} in your browser. Press Ctrl+C to stop.")
     app = create_app(store, a.author, statistics=a.statistics_url, user_header=a.user_header)
-    threading.Thread(target=make_ready, args=[app.state.prepare], daemon=True).start()
+    threading.Thread(target=keep_ready, args=[app.state.prepare, app.state.renew], daemon=True).start()
     uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning")
     return 0
