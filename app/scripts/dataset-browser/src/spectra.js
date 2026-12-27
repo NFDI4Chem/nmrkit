@@ -1,14 +1,17 @@
 /** Opens the samples of a compound and brings their spectra together for NMRium. */
 import { markRaw } from 'vue';
 import { loadBagMetadata } from '@viewer/bag/metadata.js';
-import { prepareLocalNmriumFiles } from '@viewer/nmrium/loadLocal.js';
-import { loadFile, loadFiles } from './api.js';
-import { experimentsOf, onlyExperiment, onlyStored, remoteBag, withoutPictures, withoutRaw } from './bag.js';
+import { getNmriumCore } from '@viewer/nmrium/loadLocal.js';
+import { fileFromPayloadEntry, payloadFileRelativePath } from '@viewer/nmrium/payloadFiles.js';
+import { FileCollection } from 'file-collection';
+import { loadFile, loadFileLists, loadSeveral } from './api.js';
+import { descriptionOf, experimentsOf, fetchTogether, onlyExperiment, remoteBag, withoutPictures, storedSpectra, withoutRaw, withoutUnread } from './bag.js';
 import { collectionName } from './collections.js';
-import { processAsStored } from './processing.js';
+import { read } from './readers.js';
 import { solventOf } from './solvents.js';
 
-const AT_ONCE = 5; // requests or spectra in progress together
+const TOGETHER = 8; // samples whose descriptions come in one request
+const AT_ONCE = 6; // requests or spectra in progress together
 const BUDGET = 300e6; // bytes of spectra that open without asking
 const COLORS = ['#c10020', '#0b5fa5', '#2e7d32', '#e07000', '#6a3d9a', '#00838f', '#ad1457', '#5d4037', '#558b2f', '#283593'];
 
@@ -30,11 +33,27 @@ export const sizeOf = (thing) => (thing.files ?? thing).entries.reduce((sum, ent
 
 const recordedSolvent = ({ variables }) => [variables.find((v) => v.name?.toLowerCase() === 'nmr solvent')?.value].flat()[0];
 
+/** The samples with their bags and spectra, in the order of the rows. */
+export async function openSamples(rows) {
+    if (!rows.length) {
+        return [];
+    }
+    const lists = await loadFileLists(rows.map(({ id }) => id));
+    const bags = rows.map(({ id }) => remoteBag(id, lists[id], (path) => loadFile(id, path)));
+    const groups = Array.from({ length: Math.ceil(rows.length / TOGETHER) }, (_, i) => bags.slice(i * TOGETHER, (i + 1) * TOGETHER));
+    // If this fails, each sample asks for its own files and says what is wrong with them.
+    await eachOf(groups, (group) => fetchTogether(group.flatMap((bag) => descriptionOf(bag).entries), loadSeveral).catch(() => {}));
+
+    return Promise.all(rows.map((row, index) => openSample(row, bags[index])));
+}
+
 /** A sample with its bag and spectra. One that cannot be read must not stop the others. */
-export async function openSample(row) {
+async function openSample(row, bag) {
     const { id } = row;
     try {
-        const bag = remoteBag(id, await loadFiles(id), (path) => loadFile(id, path));
+        if (!bag.entries.length) {
+            throw new Error('There is no bag for this sample');
+        }
         const metadata = await loadBagMetadata(withoutPictures(bag));
         const spectra = experimentsOf(bag, metadata.datasets, row.not_in_viewer, row.doubtful_phase).map((experiment) => ({
             ...experiment,
@@ -76,15 +95,20 @@ export function withinBudget(spectra, budget = BUDGET) {
 }
 
 export async function loadSpectrum({ files, nmrium, path, sample, solvent, title, label }, withRaw = false) {
-    const result = await prepareLocalNmriumFiles(withRaw ? files : withoutRaw(files), onlyStored(nmrium, path));
-    processAsStored(result.state, nmrium, path);
+    const wanted = withoutUnread(withRaw ? files : withoutRaw(files));
+    await fetchTogether(wanted.entries, loadSeveral);
+    const blobs = await Promise.all(wanted.entries.map(async (entry) => ({ path: entry.path, blob: await entry.getBlob() })));
+    const own = { nmriumState: { data: { spectra: storedSpectra(nmrium, path) } } }; // the whole file can be large
+    const result = await read({ files: blobs, nmrium: own, path });
+    const aggregator = new FileCollection();
+    await aggregator.appendFileList(blobs.map(({ path: name, blob }) => fileFromPayloadEntry(blob, payloadFileRelativePath(name) ?? name)));
     for (const spectrum of result.state?.data?.spectra ?? []) {
         const name = `${sample} ${title} ${label}`;
         spectrum.info = { ...spectrum.info, name };
         spectrum.originalInfo &&= { ...spectrum.originalInfo, name }; // NMRium starts from this one
     }
 
-    return { ...result, sample, solvent };
+    return { ...result, core: getNmriumCore(), aggregator: markRaw(aggregator), sample, solvent };
 }
 
 /**

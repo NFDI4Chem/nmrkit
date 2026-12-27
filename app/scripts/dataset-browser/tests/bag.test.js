@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { loadBagMetadata } from '@viewer/bag/metadata.js';
 import { validateBag } from '@viewer/bag/validate.js';
 import { prepareLocalNmriumFiles } from '@viewer/nmrium/loadLocal.js';
-import { experimentPath, experimentsOf, hasBoth, onlyExperiment, onlyStored, remoteBag, webLink, withoutPictures, withoutRaw, isNeutral } from '../src/bag.js';
+import { loadSeveral } from '../src/api.js';
+import { descriptionOf, experimentPath, experimentsOf, fetchTogether, hasBoth, onlyExperiment, onlyStored, remoteBag, webLink, withoutPictures, withoutRaw, withoutUnread, isNeutral } from '../src/bag.js';
 
 const id = 'N2345678A';
 const bagWith = (contents, fetched = []) =>
@@ -189,4 +190,52 @@ it('marks spectra with a doubtful phase', async () => {
 it('knows folder names that could tell the compound', () => {
     expect(['1', '10_1h', '12_dept135', '3_hsqc_2', 'jcamp/2.jdx', 'jeol/1.jdf'].every(isNeutral)).toBe(true);
     expect(['anethol_104_46_1', '1_menthol', 'anethol/1', '1/ethanol.jdx'].some(isNeutral)).toBe(false);
+});
+
+describe('fetching the files of a bag', () => {
+    const list = ['a/1/fid', 'a/1/acqus'].map((path) => ({ path, size: 1 }));
+
+    it('asks once for several files, and not again for those it has', async () => {
+        const single = vi.fn(async (path) => new Blob([path]));
+        const several = vi.fn(async (wanted) => wanted.map((path) => new Blob([path])));
+        const bag = remoteBag(id, list, single);
+        await bag.entries[0].getBlob();
+        await fetchTogether(bag.entries, several);
+        await fetchTogether(bag.entries, several);
+        expect(several.mock.calls).toEqual([[[`${id}/a/1/acqus`]]]);
+        expect(await (await bag.entries[1].getBlob()).text()).toBe(`${id}/a/1/acqus`);
+        expect(single).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks again after a failure', async () => {
+        const several = vi.fn().mockRejectedValueOnce(new Error('no answer')).mockResolvedValueOnce([new Blob(['x']), new Blob(['y'])]);
+        const bag = remoteBag(id, list, null);
+        await expect(fetchTogether(bag.entries, several)).rejects.toThrow('no answer');
+        await fetchTogether(bag.entries, several);
+        expect(await (await bag.entries[1].getBlob()).text()).toBe('y');
+    });
+
+    it('takes the answer apart, and notices when a part of it is missing', async () => {
+        const size = (n) => String(n).padStart(16, '0');
+        const answer = `${size(2)}${size(0)}${size(3)}abcde`;
+        vi.stubGlobal('fetch', async () => new Response(answer));
+        const blobs = await loadSeveral(['1', '2', '3']);
+        expect(await Promise.all(blobs.map((b) => b.text()))).toEqual(['ab', '', 'cde']);
+        vi.stubGlobal('fetch', async () => new Response(answer.slice(0, -1)));
+        await expect(loadSeveral(['1', '2', '3'])).rejects.toThrow('completely');
+        vi.unstubAllGlobals();
+    });
+
+    it('leaves out what NMRium does not read, but only in Bruker experiments', () => {
+        const bruker = ['s/1/acqus', 's/1/fid', 's/1/pulseprogram', 's/1/uxnmr.par', 's/1/pdata/1/1r', 's/1/pdata/1/title', 's/1/pdata/1/outd', 's/1/own.jdx'];
+        const others = ['s/10/fid', 's/10/procpar', 's/10/text', 's/x.jdf'];
+        const bag = remoteBag(id, [...bruker, ...others].map((path) => ({ path, size: 1 })));
+        expect(paths(withoutUnread(bag))).toEqual(['s/1/acqus', 's/1/fid', 's/1/pdata/1/1r', 's/1/pdata/1/title', 's/1/own.jdx', ...others]);
+    });
+
+    it('knows the files that describe the sample', () => {
+        const meta = `data/${id}/nmrxiv-meta`;
+        const all = ['bag-info.txt', 'manifest-md5.txt', `${meta}/bio-schema.json`, `${meta}/${id}.nmrium`, `${meta}/CITATION.cff`, `${meta}/images/1.png`, `data/${id}/1/fid`];
+        expect(paths(descriptionOf(remoteBag(id, all.map((path) => ({ path, size: 1 })))))).toEqual([all[0], all[2], all[3], all[4]]);
+    });
 });

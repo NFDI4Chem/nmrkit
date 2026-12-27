@@ -16,6 +16,7 @@ export default defineConfig({
         // The server refuses writes that come from another address, so send its own.
         proxy: { '/api': { target: api, changeOrigin: true, headers: { origin: api } } },
     },
+    worker: { format: 'es' },
     build: { chunkSizeWarningLimit: 30000 },
     test: { environment: 'node', include: ['tests/**/*.test.js'] },
 });

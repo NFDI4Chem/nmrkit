@@ -11,22 +11,33 @@ import { indexEntries, normalizePath } from '@viewer/bag/sources.js';
 export function remoteBag(id, files, fetchFile) {
     const entries = files.map(({ path, size }) => {
         let blob = null;
+        const keep = (coming) => {
+            blob = coming.catch((error) => {
+                blob = null; // so that the next attempt asks again
+                throw error;
+            });
 
-        return {
-            path,
-            size,
-            getBlob: () => {
-                blob ??= fetchFile(path).catch((error) => {
-                    blob = null; // so that the next attempt asks again
-                    throw error;
-                });
-
-                return blob;
-            },
+            return blob;
         };
+
+        return { path, size, keep, address: `${id}/${path}`, isFetched: () => blob !== null, getBlob: () => blob ?? keep(fetchFile(path)) };
     });
 
     return bagOf(id, entries);
+}
+
+/**
+ * Fetch files in one request. One by one, the many small files of a spectrum take long.
+ *
+ * @param {Array<object>} entries of one or more bags from remoteBag
+ * @param {(addresses: string[]) => Promise<Blob[]>} fetchSeveral
+ */
+export async function fetchTogether(entries, fetchSeveral) {
+    const missing = entries.filter((e) => !e.isFetched());
+    if (missing.length) {
+        const coming = fetchSeveral(missing.map((e) => e.address));
+        await Promise.all(missing.map((entry, index) => entry.keep(coming.then((blobs) => blobs[index]))));
+    }
 }
 
 function bagOf(id, entries) {
@@ -63,6 +74,11 @@ export function withoutPictures(bag) {
     return bagOf(bag.id, bag.entries.filter((e) => !/\/nmrxiv-meta\/images\//.test(e.path)));
 }
 
+/** The files that describe the sample, without its spectra. */
+export function descriptionOf(bag) {
+    return bagOf(bag.id, withoutPictures(bag).entries.filter((e) => /(^|\/)bag-info\.txt$|\/nmrxiv-meta\/[^/]+\.(json|nmrium|cff)$/.test(e.path)));
+}
+
 /** A link from a bag, if it leads to a web page: bags come from many people. */
 export function webLink(value) {
     return typeof value === 'string' && /^https?:\/\//i.test(value) ? value : null;
@@ -79,6 +95,17 @@ export function hasBoth(bag) {
 /** Leave out the raw signal if there is a processed spectrum, or NMRium shows the spectrum twice. */
 export function withoutRaw(bag) {
     return hasBoth(bag) ? bagOf(bag.id, bag.entries.filter((e) => !RAW.test(e.path))) : bag;
+}
+
+// What NMRium's reader looks at in a Bruker experiment, and the types of file it reads anywhere.
+const READ = /\/(fid|ser|acqus|acqu2s|nuslist|vdlist|difflist|QuantFactorSample\.xml|1r|1i|2rr|2ri|2ir|2ii|procs|proc2s|title|integrals\.txt)$/;
+const READ_ANYWHERE = /\.(jcamp|jdx|dx|jdf|mol|sdf|smi|smiles)$/i;
+
+/** Leave out the files in Bruker experiments that NMRium does not read, such as pulse programs: they are most of the files. */
+export function withoutUnread(bag) {
+    const experiments = bag.entries.filter((e) => /\/acqus$/.test(e.path)).map((e) => e.path.slice(0, -'acqus'.length));
+
+    return bagOf(bag.id, bag.entries.filter(({ path }) => READ.test(path) || READ_ANYWHERE.test(path) || !experiments.some((e) => path.startsWith(e))));
 }
 
 /** The spectra of one experiment in the archived .nmrium. */

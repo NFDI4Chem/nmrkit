@@ -57,7 +57,7 @@ import { computed } from 'vue';
 import { canJoin, sampleFacts, typesOf } from './spectra.js';
 
 const props = defineProps({
-    /** From openSample. */
+    /** From openSamples. */
     samples: { type: Array, required: true },
     /** What the sources call the samples, where that is not the name of the compound. */
     names: { type: Object, default: () => ({}) },

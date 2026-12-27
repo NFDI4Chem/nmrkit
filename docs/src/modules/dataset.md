@@ -251,8 +251,8 @@ python -m app.cli dataset browse --bucket my-bucket --author Ada     # or --root
 Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `sync`, and
 `--port` changes the port.
 
-- Choose a compound to load the spectra of all its samples together. Above 300 MB, the rest
-  loads on request. **Samples** has a row for each sample and a column for each type
+- Choose a compound to load the spectra of all its samples together. The 1D spectra show first, the
+  2D ones follow. Above 300 MB, the rest loads on request. **Samples** has a row for each sample and a column for each type
   of spectrum: click a mark, a row or a column to see only those spectra. The details of a sample,
   with its authors, licence, bag check and your metadata, are below the spectra. The arrows beside
   the search hide the list of compounds and bring it back; your browser remembers the choice. A small
@@ -316,6 +316,9 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
 - Each save keeps the earlier versions in `history`. If someone else saved the sample since
   you opened it, your save is refused instead of replacing theirs.
 - Changes made inside NMRium, such as picked peaks, are not saved.
+
+The server keeps the large tables in memory and asks the storage each time whether they have changed,
+so a rebuilt table shows after reloading the page. Bags, votes, assignments and metadata are always read anew.
 
 The storage keys stay in the server. It has no login, so it only accepts connections from
 your own computer and is not part of the NMRKit API.
