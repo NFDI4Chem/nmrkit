@@ -634,6 +634,14 @@ class Case(unittest.TestCase):
         self.assertEqual(study["citations"][0]["doi"], "10.1000/x")
         self.assertIn("license: ", publication.citation_cff(study))
 
+    def test_published_facts_of_another_repository(self):
+        row = {"id": "N", "source": "angewandte", "source_path": "10.17035_d.1/2a", "original_name": "2a", "doi": "10.17035/d.1", "smiles": "C",
+               "licence": "cc-by-nc-4.0", "credit": "Ada van Example; M Müller (paper: 10.1002/x)", "version": ""}
+        study = publication.study_of(row, Path("."))
+        self.assertEqual([(a["given"], a["family"]) for a in study["authors"]], [("Ada", "van Example"), ("M", "Müller")])
+        self.assertEqual((study["licence"], study["url"], study["publisher"]["name"]),
+                         ("CC-BY-NC-4.0", "https://doi.org/10.17035/d.1", "Cardiff University"))
+
     def test_hydrogens_of_one_known_compound(self):
         def count(*smiles):
             return bags.hydrogens({"molecules": [{"smiles": s} for s in smiles]})

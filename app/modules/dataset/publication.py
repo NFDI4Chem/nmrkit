@@ -34,7 +34,13 @@ BMRB = {"@type": "Organization", "name": "Biological Magnetic Resonance Data Ban
 BMRB_PAPER = {"title": "Biological Magnetic Resonance Data Bank", "doi": "10.1093/nar/gkac1050"}
 BMRB_LIBRARY = {"title": "NMR quality control of fragment libraries for screening", "doi": "10.1007/s10858-020-00327-9"}
 ZENODO = {"@type": "Organization", "name": "Zenodo", "url": "https://zenodo.org"}
-ZENODO_LICENCES = {"cc-by-4.0": "CC-BY-4.0", "cc-by-sa-4.0": "CC-BY-SA-4.0", "cc-zero": "CC0-1.0"}
+ZENODO_LICENCES = {"cc-by-4.0": "CC-BY-4.0", "cc-by-sa-4.0": "CC-BY-SA-4.0", "cc-zero": "CC0-1.0", "cc-by-nc-4.0": "CC-BY-NC-4.0"}
+REPOSITORIES = {  # by the prefix of their DOIs
+    "10.5281": ZENODO,
+    "10.17035": {"@type": "Organization", "name": "Cardiff University", "url": "https://www.cardiff.ac.uk"},
+    "10.25442": {"@type": "Organization", "name": "HKU Data Repository", "url": "https://datahub.hku.hk"},
+    "10.17877": {"@type": "Organization", "name": "TU Dortmund", "url": "https://data.tu-dortmund.de"},
+    "10.48436": {"@type": "Organization", "name": "TU Wien Research Data", "url": "https://researchdata.tuwien.ac.at"}}
 NPMRD = {"@type": "Organization", "name": "NP-MRD", "url": "https://np-mrd.org"}
 NPMRD_PAPER = {"title": "NP-MRD: the Natural Products Magnetic Resonance Database", "doi": "10.1093/nar/gkab1052"}
 
@@ -132,14 +138,25 @@ def from_bmrb(row: dict) -> dict:
         "citations": [BMRB_LIBRARY, BMRB_PAPER] if library else [BMRB_PAPER]}
 
 
-def from_zenodo(row: dict) -> dict:
-    """A record of Zenodo. The names of its authors are 'family, given'; the DOI of a paper about it follows them."""
+def credited(name: str) -> dict:
+    """An author named as 'family, given' or as 'given family'."""
+    family, comma, given = name.partition(",")
+    if not comma:
+        parts = FAMILY.fullmatch(name)
+        given, family = (parts["given"], parts["family"]) if parts else ("", name)
+    return person(given.strip(), family.strip())
+
+
+def from_repository(row: dict) -> dict:
+    """A record of Zenodo or a university's repository. The DOI of a paper about it follows the names of its authors."""
     names, _, paper = row["credit"].partition(" (paper: ")
+    in_zenodo = row["source"] == "zenodo"  # also where the DOI is the one of the article
     return {
         "licence": ZENODO_LICENCES.get(row["licence"], row["licence"]), "doi": row.get("doi"),
-        "url": f"https://zenodo.org/records/{row['source_path'].split('/')[0]}", "publisher": ZENODO,
+        "url": f"https://zenodo.org/records/{row['source_path'].split('/')[0]}" if in_zenodo else f"https://doi.org/{row['doi']}",
+        "publisher": ZENODO if in_zenodo else REPOSITORIES.get(row["doi"].split("/")[0]),
         "modified": row.get("version"),
-        "authors": [person(given.strip(), family.strip()) for family, _, given in (n.partition(",") for n in names.split("; ") if n)],
+        "authors": [credited(n) for n in names.split("; ") if n],
         "citations": [{"title": "Article about these data", "doi": paper.rstrip(")")}] if paper else []}
 
 
@@ -152,8 +169,8 @@ def study_of(row: dict, files: Path, collection: dict | None = None) -> dict:
         study |= {"url": row["source_path"].split("#")[0], "publisher": NPMRD, "citations": [NPMRD_PAPER]}
     elif row["source"] == "bmrb":
         study |= from_bmrb(row)
-    elif row["source"] == "zenodo":
-        study |= from_zenodo(row)
+    elif row["source"] in {"zenodo", "angewandte"}:
+        study |= from_repository(row)
     elif row["source"].startswith("acs-"):
         study |= from_acs(row)
     if collection:
