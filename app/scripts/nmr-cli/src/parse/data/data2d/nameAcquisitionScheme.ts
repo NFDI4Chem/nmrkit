@@ -18,11 +18,55 @@ export function nameAcquisitionScheme(spectrum: Spectrum2D) {
   filter.value = { ...(filter.value as object), acquisitionScheme: scheme }
 }
 
+const JEOL_ONE_ROW_PER_POINT =
+  /^(cosy|cosy_pfg|dqf_cosy_pfg|hmbc|hmbc_pfg|hmqc)\.jxp$/
+const JEOL_ECHO_ANTIECHO =
+  /^(hsqc|hsqc_dec_en|ghsqcad|ghsqcad_auto|hsqcad|hsqcad_auto|ghmbcad|ghmbcad_auto)\.jxp$/
+
+function isRawJeol({ info, selector }: Spectrum2D) {
+  const files = (selector as { files?: string[] } | undefined)?.files ?? []
+  return Boolean(info.isFid) && files.some(f => /\.jdf$/i.test(f))
+}
+
 /**
- * Bruker data from before FnMODE existed do not say how the increments were taken.
+ * The JEOL reader does not say how the increments were taken. It follows from the
+ * name of the pulse program for those that JEOL delivers. The phase-sensitive ones
+ * that are not listed are transformed correctly without it.
+ */
+export function nameJeolScheme(spectrum: Spectrum2D) {
+  const { acquisitionScheme, pulseSequence, reverse } = spectrum.info as {
+    acquisitionScheme?: unknown
+    pulseSequence?: unknown
+    reverse?: boolean[]
+  }
+  if (acquisitionScheme || !isRawJeol(spectrum)) return
+
+  const program = String(pulseSequence ?? '').toLowerCase()
+  let found = {}
+  if (JEOL_ONE_ROW_PER_POINT.test(program)) {
+    found = { acquisitionScheme: 'notPhaseSensitive' }
+  } else if (JEOL_ECHO_ANTIECHO.test(program)) {
+    found = {
+      acquisitionScheme: 'Echo-antiecho',
+      reverse: [Boolean(reverse?.[0]), !reverse?.[1]],
+    }
+  }
+  // the filters start again from originalInfo
+  spectrum.info = { ...spectrum.info, ...found }
+  const kept = spectrum as { originalInfo?: object }
+  kept.originalInfo = { ...kept.originalInfo, ...found }
+}
+
+/**
+ * Bruker data from before FnMODE existed do not say how the increments were taken,
+ * and the JEOL reader puts the increments of non-uniform sampling side by side.
  * The position of the peaks on the indirect axis is a guess then.
  */
-export function isIndirectAxisUnknown({ info, selector }: Spectrum2D) {
+export function isIndirectAxisUnknown(spectrum: Spectrum2D) {
+  const { info, selector, meta } = spectrum
+  const sampling = String((meta as { sampling?: unknown })?.sampling ?? '')
+  if (isRawJeol(spectrum)) return /^(nonuniform|nus)/i.test(sampling)
+
   const { acquisitionScheme, isFid } = info as {
     acquisitionScheme?: unknown
     isFid?: boolean

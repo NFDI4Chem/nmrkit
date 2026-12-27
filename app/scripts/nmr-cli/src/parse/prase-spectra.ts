@@ -16,6 +16,7 @@ import { correctStripShift } from './data/data2d/correctStripShift.js'
 import {
   isIndirectAxisUnknown,
   nameAcquisitionScheme,
+  nameJeolScheme,
 } from './data/data2d/nameAcquisitionScheme.js'
 import { detectZones } from './data/data2d/detectZones.js'
 import { isPhaseDoubtful } from './data/data1D/isPhaseDoubtful.js'
@@ -185,6 +186,7 @@ function processSpectra(
       continue
     }
 
+    if (isSpectrum2D(spectrum)) nameJeolScheme(spectrum)
     const isAxisUnknown =
       isSpectrum2D(spectrum) && isIndirectAxisUnknown(spectrum)
     if (isAxisUnknown) {

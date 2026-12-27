@@ -4,6 +4,7 @@ import { Filters2DManager } from 'nmr-processing'
 import {
   isIndirectAxisUnknown,
   nameAcquisitionScheme,
+  nameJeolScheme,
 } from '../build/parse/data/data2d/nameAcquisitionScheme.js'
 
 const SIZE = 64
@@ -61,4 +62,24 @@ test('the indirect axis of old Bruker data without FnMODE is unknown', () => {
   assert.equal(isIndirectAxisUnknown(of('States', '2_hsqc/ser')), false)
   assert.equal(isIndirectAxisUnknown(of(undefined, '2_hsqc/pdata/1/2rr', false)), false)
   assert.equal(isIndirectAxisUnknown(of(undefined, 'a.jdf')), false)
+})
+
+test('the scheme of JEOL data follows from the pulse program', () => {
+  const of = (pulseSequence, sampling) => ({
+    info: { pulseSequence, isFid: true, reverse: [true, false] },
+    originalInfo: { pulseSequence },
+    selector: { files: ['a/b.jdf'] },
+    meta: { sampling },
+  })
+  const named = program => {
+    const spectrum = of(program)
+    nameJeolScheme(spectrum)
+    assert.equal(spectrum.originalInfo.acquisitionScheme, spectrum.info.acquisitionScheme)
+    return [spectrum.info.acquisitionScheme, spectrum.info.reverse]
+  }
+  assert.deepEqual(named('cosy_pfg.jxp'), ['notPhaseSensitive', [true, false]])
+  assert.deepEqual(named('hsqc_dec_en.jxp'), ['Echo-antiecho', [true, true]])
+  assert.deepEqual(named('noesy.jxp'), [undefined, [true, false]])
+  assert.equal(isIndirectAxisUnknown(of('hsqc.jxp', 'NonUniform')), true)
+  assert.equal(isIndirectAxisUnknown(of('hsqc.jxp', 'Linear')), false)
 })

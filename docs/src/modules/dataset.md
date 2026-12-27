@@ -155,7 +155,7 @@ files or its real part are missing, because it keeps NMRium from opening the raw
 correction left much signal below zero. Do not rely on their peaks.
 
 `doubtful_axis` lists 2D spectra whose files do not say how the second axis was measured (Bruker
-data from before `FnMODE`). They have no peaks, and the second axis of their picture is a guess.
+data from before `FnMODE`, and JEOL data with non-uniform sampling). They have no peaks, and the second axis of their picture is a guess.
 
 The previews need a browser and a page that shows NMRium. `BASE_NMRIUM_URL` is the address of
 that page, and `SNAPSHOT_BROWSER=chromium` uses Chromium instead of Firefox.
