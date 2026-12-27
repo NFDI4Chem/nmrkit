@@ -29,7 +29,7 @@ class UsageError(Exception):
 
 
 # Modules that move files or tables around, but do not decide what an anonymised copy holds.
-NOT_IN_VERSION = {"grouping.py", "importer.py", "reader.py", "storage.py", "tables.py"}
+NOT_IN_VERSION = {"compounds.py", "grouping.py", "importer.py", "labels.py", "reader.py", "storage.py", "tables.py"}
 RULES = Path(__file__).with_name("rules.json")
 
 

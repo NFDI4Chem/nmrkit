@@ -149,6 +149,61 @@ the local `original/index.csv`. It cannot see
 that a row in the bucket is newer, so start from the latest tables, and let only one
 person or job upload at a time.
 
+## Structures behind the compound numbers of a paper
+
+Raw data published with papers sits in folders such as `3aa` or `Compound 4 (denigrin G)`. This command says what
+such labels stand for:
+
+```bash
+python -m app.cli dataset labels 3aa 3ab --pdf si.pdf --structures unpacked-zip/
+```
+
+It uses, in this order: structure files and ChemDraw XML drawings that carry the number; the systematic name printed
+with the number, read by OPSIN; and a trivial name, looked up in PubChem through the Cheminformatics Microservice
+(not with `--offline`). A name's structure has to fit the molecular formula that the paper states for the number.
+If sources disagree, or PubChem has several structures under a name, there is no structure and the last column says why.
+
+Importers call `match_paper()` in `labels.py`. The command needs Java, `py2opsin` and `pdftotext` (poppler-utils).
+
+## Compounds and their samples
+
+```bash
+python -m app.cli dataset compounds --bucket my-bucket
+```
+
+The index has one row per sample, and a compound can have several samples. This command builds two
+tables from the index in the bucket. Run it again after every import.
+
+| File | Content |
+|------|---------|
+| `original/compounds.csv` | One row per compound: a `C` id, name, CAS number, structure, and all its samples |
+| `original/compound-samples.csv` | One row per compound and sample, and how they were matched |
+
+- A compound is one full InChIKey, so stereoisomers are separate compounds. `same_skeleton` lists
+  the compounds that share the first block of the key.
+- InChI cannot state every kind of stereochemistry, and some sources leave it out. Where the names of
+  samples with one InChIKey state different stereoisomers, such as (Rp), (Sp) and rac, each is a compound
+  of its own. The column `stereo` tells them apart, and samples that do not say stay in a compound
+  without it. So `inchikey` alone is not unique; use `compound_id`.
+- Non-standard InChIKeys are converted to standard ones, which needs RDKit.
+- A sample with several compounds is listed under each of them. `compounds_in_sample` says how many.
+- A sample without a structure joins the compound with its CAS number. If there is none, the CAS
+  number becomes a compound without a structure.
+- `--look-up` sends such CAS numbers to the [Cheminformatics Microservice](https://api.naturalproducts.net/latest/docs),
+  which asks PubChem. The answers are kept in `original/cas-structures.csv` with the date and the
+  service's version, and later runs read them from there. Do not use it for CAS numbers that must stay private.
+- Ethane and propane are ignored: nmrXiv samples of extracts and unknown fractions carry them as
+  placeholders. The list is `PLACEHOLDERS` in `compounds.py`.
+- Samples without any of this are in `compound-samples.csv` without a compound id.
+
+`review` says where a source's SMILES, InChI and InChIKey do not describe the same structure, for example
+because one is the mirror image of the other. Both stay as the source gives them. If several samples
+give different SMILES, one that fits the InChIKey is shown. This check needs RDKit.
+It also says where stereochemistry comes only from a sample name, or where names and structure disagree.
+
+Compound ids are random and stay the same between runs, so keep `compounds.csv`. They are not
+written to `anonymised/` or `standardised/`.
+
 ## Where the ids are explained
 
 | File | Content |
