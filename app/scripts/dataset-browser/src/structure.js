@@ -51,3 +51,12 @@ export function thumbnail(smiles) {
 
     return small.get(smiles);
 }
+
+/** A drawing that fills the window, for structures too large to read in a small one. */
+export function wholeSvg(structure) {
+    const width = 1200;
+    const height = 700;
+    const svg = structureSvg(structure, width, height);
+
+    return svg.replace(/width="[^"]*" height="[^"]*" viewBox="[^"]*"/, `viewBox="${closeUp(atomPlaces(svg), width, height)}"`);
+}

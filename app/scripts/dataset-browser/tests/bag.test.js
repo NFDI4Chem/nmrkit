@@ -78,6 +78,13 @@ describe('experiments', () => {
         expect(closed(undefined)).toEqual([]);
     });
 
+    it('marks a combined measurement that was not separated', () => {
+        const bag = bagWith(files);
+        const dataset = (folder) => ({ folder, variables: [variable('nuclear magnetic resonance pulse sequence', 'noah3_BSD++.nus'), variable('nmr spectrum by dimensionality', '2')] });
+        const found = experimentsOf(bag, [dataset(`${id}/1`), dataset(`${id}/10`)]);
+        expect(found.map((e) => [e.technique, e.unsplit])).toEqual([['NOAH', false], ['NOAH', true]]);
+    });
+
     it('leaves out the raw signal only if there is a processed spectrum', () => {
         const bag = bagWith(files);
         const both = onlyExperiment(bag, `${id}/1`);

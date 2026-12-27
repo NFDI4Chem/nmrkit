@@ -105,6 +105,7 @@ export function onlyStored(nmrium, path) {
 }
 
 const TECHNIQUES = [
+    [/noah/i, 'NOAH'],
     [/hsqc/i, 'HSQC'],
     [/hmqc/i, 'HMQC'],
     [/hmbc/i, 'HMBC'],
@@ -154,6 +155,8 @@ export function experimentsOf(bag, datasets, notInViewer = '', doubtfulPhase = '
             place,
             closed: closed.has(place),
             doubtful: doubtful.has(place),
+            // Several experiments in one signal. Without its processed parts it shows only stripes.
+            unsplit: /noah/i.test(pulse) && !bag.entries.some((e) => PROCESSED.test(e.path) && isIn(normalizePath(e.path), `data/${path}`)),
             variables: dataset.variables,
         };
     });

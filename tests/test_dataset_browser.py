@@ -20,7 +20,7 @@ DATASET = {
     "standardised/index.csv": f"\ufeffid,experiments,nuclei\n{SID},1,1H\n{OTHER},1,1H\n",
     f"standardised/{SID}/bagit.txt": "BagIt-Version: 1.0\n",
     f"standardised/{SID}/data/{SID}/1/fid": "signal",
-    "original/index.csv": f"\ufeffid,source,source_path,compound_name,cas\n{SID},lab,/home/someone,menthol,89-78-1\n",
+    "original/index.csv": f"\ufeffid,source,source_path,compound_name,cas,licence,credit\n{SID},lab,/home/someone,menthol,89-78-1,CC0,Ada\n",
     "original/compounds.csv": f"\ufeffcompound_id,name,cas,sample_ids\nC2345678A,menthol,89-78-1,{SID}\n",
     "original/compound-samples.csv": f"\ufeffcompound_id,sample_id,source,note\nC2345678A,{SID},lab,\n,{OTHER},lab,mentions menthol\n",
     f"original/{SID}/source.json": "secret",
@@ -77,6 +77,7 @@ class BrowserTest(unittest.TestCase):
     def test_names_compounds_only_when_asked(self):
         samples, groups = self.client.get("/api/samples"), self.client.get("/api/groups")
         self.assertEqual([(s["id"], s["collection"]) for s in samples.json()], [(SID, "lab"), (OTHER, "")])
+        self.assertEqual([s["licence"] for s in samples.json()], ["CC0", ""])
         self.assertEqual([(g["compound"], g["sample"]) for g in groups.json()], [("C2345678A", SID), ("", OTHER)])
         self.assertNotIn("menthol", samples.text + groups.text)
         answers = self.client.get("/api/answers")
@@ -100,7 +101,7 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(self.client.get("/api/samples/index.csv/files").status_code, 422)
 
     def test_gives_the_peaks_of_the_atoms(self):
-        self.assertEqual(self.client.get("/api/compounds/C2345678A/assignments").json(), {"molfile": "", "signals": []})
+        self.assertEqual(self.client.get("/api/compounds/C2345678A/assignments").json(), {"molfile": "", "signals": [], "note": ""})
         self.assertEqual(self.client.get("/api/compounds/index/assignments").status_code, 422)
         mol = Chem.MolFromSmiles("COc1ccccc1")
         rdDepictor.Compute2DCoords(mol)
@@ -117,6 +118,8 @@ class BrowserTest(unittest.TestCase):
             f"C2345678A,{SID},automatic,13C,0,55.1\n".encode()))
         found = self.serve(FolderStore(self.root)).get("/api/compounds/C2345678A/assignments").json()
         self.assertEqual(found["molfile"], report["molfile"])
+        path.write_text(json.dumps({"molfile": "", "samples": [{"notes": ["too large"]}]}))
+        self.assertEqual(self.client.get("/api/compounds/C2345678A/assignments").json()["note"], "too large")
         self.assertEqual([(s["origin"], s["atoms"], s["shift"], s["status"]) for s in found["signals"]],
                          [("quick check", [2], 159.6, "good"), ("quick check", [0], None, "not found"),
                           ("author", [3, 7], 113.9, "good")])

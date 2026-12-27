@@ -111,6 +111,9 @@ export function combine(results) {
     return markRaw({ ...first, owners, state: markRaw({ ...first.state, data: { ...first.state.data, spectra: coloured }, view: { spectra: { activeTab: first.state.data.spectra[0].info.nucleus } } }) });
 }
 
+/** Whether NMRium can show the spectrum next to others. */
+export const canJoin = ({ path, closed, unsplit }) => Boolean(path) && !closed && !unsplit;
+
 const RAISED = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹' };
 
 /** "1H-13C" as "¹H-¹³C". */

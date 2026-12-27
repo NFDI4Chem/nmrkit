@@ -25,3 +25,7 @@
 .mark-on {
     @apply border-teal-600 bg-teal-600 text-white hover:text-white;
 }
+
+.structure-large > svg {
+    @apply mx-auto h-[80vh] w-full;
+}

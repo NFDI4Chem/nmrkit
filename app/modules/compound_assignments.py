@@ -68,9 +68,12 @@ def assignments(report: dict, author_rows: list[dict]) -> dict:
             group = groups[order[int(row["atom"])]]
             signals.append({"sample": row["sample_id"], "nucleus": row["nucleus"], "shift": float(row["shift"]),
                             "atoms": [n for n, g in enumerate(groups) if g == group], "origin": "author", "status": "good"})
-    return {"molfile": report["molfile"], "signals": signals}
+    return {"molfile": report["molfile"], "signals": signals, "note": ""}
 
 
 def of_compound(report: bytes | None, author_rows: list[dict]) -> dict:
     parsed = json.loads(report) if report else {}
-    return assignments(parsed, author_rows) if parsed.get("molfile") else {"molfile": "", "signals": []}
+    if parsed.get("molfile"):
+        return assignments(parsed, author_rows)
+    notes = [note for sample in parsed.get("samples", []) for note in sample.get("notes", [])]
+    return {"molfile": "", "signals": [], "note": notes[0] if notes else ""}

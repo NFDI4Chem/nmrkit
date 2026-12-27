@@ -25,7 +25,7 @@
                     </span>
                 </li>
             </ul>
-            <p v-else class="mt-1 text-gray-500">Not recorded</p>
+            <p v-else class="mt-1" :class="{ 'text-gray-500': !known.credit }">{{ known.credit || 'Not recorded' }}</p>
         </div>
 
         <template v-if="showNames">
@@ -59,9 +59,9 @@
             <h4 class="font-bold">Licence</h4>
             <p class="mt-1">
                 <a v-if="webLink(metadata.license)" :href="webLink(metadata.license)" class="text-teal-700 underline" v-bind="external">{{ metadata.licenseName || metadata.license }}</a>
-                <span v-else :class="{ 'text-gray-500': !metadata.licenseName }">{{ metadata.licenseName || 'Not recorded' }}</span>
+                <span v-else :class="{ 'text-gray-500': !licence }">{{ licence || 'Not recorded' }}</span>
             </p>
-            <p v-if="sharing" class="text-xs text-amber-800 first-letter:uppercase">{{ sharing }}</p>
+            <p v-if="known.sharing" class="text-xs text-amber-800 first-letter:uppercase">{{ known.sharing }}</p>
         </div>
     </section>
 </template>
@@ -77,8 +77,8 @@ import { structureSvg } from './structure.js';
 const props = defineProps({
     /** From the viewer's loadBagMetadata. */
     metadata: { type: Object, required: true },
-    /** What the licence means for passing the sample on. */
-    sharing: { type: String, default: '' },
+    /** The sample in the tables, which know the licence and authors also where an older bag does not. */
+    known: { type: Object, default: () => ({}) },
     /** Whether the compound is not known, so that the page does not name what the bag says. */
     unknown: { type: Boolean, default: false },
     /** Whether the person wants to see what the compound is. */
@@ -86,6 +86,7 @@ const props = defineProps({
 });
 
 const external = { target: '_blank', rel: 'noopener noreferrer' };
-const doi = computed(() => normalizeDoi(props.metadata.doi));
+const doi = computed(() => normalizeDoi(props.metadata.doi || props.known.doi));
+const licence = computed(() => props.metadata.licenseName || props.known.licence);
 const affiliation = ({ affiliation: value }) => (typeof value === 'object' ? value?.name : value);
 </script>

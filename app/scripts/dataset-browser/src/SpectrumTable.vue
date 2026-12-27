@@ -5,7 +5,7 @@
                 <h3 class="text-sm font-bold">Samples and spectra</h3>
                 <p class="text-xs text-gray-500">Click a mark to see one spectrum, or a sample or type to see all of its spectra.</p>
             </div>
-            <button type="button" class="chip" :class="{ 'chip-on': shown.size === all.length }" @click="$emit('show', all)">Show all {{ all.length }}</button>
+            <button type="button" class="chip" :class="{ 'chip-on': shown.size === all.filter(canJoin).length }" @click="$emit('show', all)">Show all {{ all.length }}</button>
         </div>
         <div class="max-h-52 overflow-auto">
             <table class="w-full text-sm">
@@ -24,6 +24,7 @@
                         <th scope="row" class="px-3 py-1 text-left font-normal">
                             <button type="button" class="group text-left leading-tight disabled:opacity-60" :disabled="!sample.spectra.length" :title="`Show the spectra of ${sample.id}`" @click="$emit('show', sample.spectra)">
                                 <span class="font-mono text-xs font-semibold group-hover:text-teal-700 group-hover:underline">{{ sample.id }}</span>
+                                <span v-if="names[sample.id]" class="block text-xs text-gray-800 [overflow-wrap:anywhere]">{{ names[sample.id] }}</span>
                                 <span class="block text-xs text-gray-500">{{ sampleFacts(sample.row) }}</span>
                             </button>
                             <span v-if="sample.error" class="block text-xs text-red-700">{{ sample.error }}</span>
@@ -35,7 +36,7 @@
                                     :key="spectrum.key"
                                     type="button"
                                     class="mark"
-                                    :class="{ 'mark-on': shown.has(spectrum), 'opacity-40': spectrum.closed || !spectrum.path }"
+                                    :class="{ 'mark-on': shown.has(spectrum), 'opacity-40': !canJoin(spectrum) }"
                                     :aria-pressed="shown.has(spectrum)"
                                     :aria-label="`${spectrum.title} ${spectrum.place} of ${sample.id}`"
                                     :title="`${spectrum.title}, folder ${spectrum.place}`"
@@ -58,11 +59,13 @@
 
 <script setup>
 import { computed } from 'vue';
-import { sampleFacts, typesOf } from './spectra.js';
+import { canJoin, sampleFacts, typesOf } from './spectra.js';
 
 const props = defineProps({
     /** From openSample. */
     samples: { type: Array, required: true },
+    /** What the sources call the samples, where that is not the name of the compound. */
+    names: { type: Object, default: () => ({}) },
     /** The spectra on the screen, or on their way there. */
     shown: { type: Set, required: true },
 });

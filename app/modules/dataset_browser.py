@@ -31,7 +31,7 @@ from app.modules.dataset.registry import ID_RE
 WEB = Path(__file__).parents[1] / "scripts" / "dataset-browser" / "dist"
 HOSTS = ["localhost", "127.0.0.1"]
 CHUNK = 1 << 20
-LABEL_COLUMNS = ["compound_name", "cas", "formula", "smiles", "inchikey"]
+LABEL_COLUMNS = ["compound_name", "cas", "formula", "smiles", "inchikey", "credit", "doi"]
 COMPOUND_COLUMNS = ["name", "other_names", "cas", "formula", "smiles", "inchikey", "review"]
 # NMRium compiles code at run time, hence unsafe-eval. The page may only talk to this server.
 CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; "
@@ -203,8 +203,12 @@ def create_app(store, author: str = "", web: Path = WEB) -> FastAPI:
     @app.get("/api/samples")
     def samples():
         described = {PurePosixPath(k).stem for k in store.list("metadata/")}
-        collections = {row["id"]: row.get("source") or "" for row in read_table(store, "original/index.csv")}
-        return [{**row, "collection": collections.get(row["id"], ""), "described": row["id"] in described}
+        origin = {row["id"]: row for row in read_table(store, "original/index.csv")}
+
+        def of(row: dict, column: str) -> str:
+            return origin.get(row["id"], {}).get(column) or ""
+
+        return [{**row, "collection": of(row, "source"), "licence": of(row, "licence"), "described": row["id"] in described}
                 for row in read_table(store, "standardised/index.csv") if ID_RE.match(row["id"])]
 
     @app.get("/api/groups")

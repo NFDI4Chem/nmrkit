@@ -9,7 +9,7 @@
                     <p v-if="compound?.inchikey" class="break-all font-mono text-xs text-gray-500">{{ compound.inchikey }}</p>
                     <p v-if="compound?.review" class="text-sm text-amber-800">To check: {{ compound.review }}</p>
                 </header>
-                <SpectrumTable v-if="all.length" :samples="samples" :shown="shown" @show="show" />
+                <SpectrumTable v-if="all.length" :samples="samples" :names="names" :shown="shown" @show="show" />
             </div>
         </div>
 
@@ -59,7 +59,7 @@
                             This sample is a mixture. It also holds
                             <template v-for="(other, index) in others" :key="other.id">{{ index ? ', ' : '' }}<a :href="`#${other.id}`" class="text-teal-700 underline">{{ other.name }}</a></template>.
                         </p>
-                        <RecordInfo v-if="current.metadata" :metadata="current.metadata" :sharing="current.row.sharing" :unknown="group.unknown" :show-names="showNames" />
+                        <RecordInfo v-if="current.metadata" :metadata="current.metadata" :known="{ ...label, ...current.row }" :unknown="group.unknown" :show-names="showNames" />
                         <BagCheck v-if="current.bag" :key="current.id" :bag="current.bag" :size="megabytes([current.bag])" />
                     </div>
                     <MetadataForm :id="current.id" :key="current.id" class="min-w-0 p-4" :compound="label" @dirty="setDirty" @saved="$emit('saved', current.id)" />
@@ -80,7 +80,7 @@ import SpectrumTable from './SpectrumTable.vue';
 import SpectrumViewer from './SpectrumViewer.vue';
 import { hasBoth } from './bag.js';
 import { unknownName } from './filters.js';
-import { combine, eachOf, inOrder, loadSpectrum, openSample, sampleFacts, sizeOf, withinBudget } from './spectra.js';
+import { canJoin, combine, eachOf, inOrder, loadSpectrum, openSample, sampleFacts, sizeOf, withinBudget } from './spectra.js';
 import StructureMap from './StructureMap.vue';
 import { loadAssignments } from './api.js';
 import { signalsAt } from './assignments.js';
@@ -136,6 +136,12 @@ const facts = computed(() => {
     // The id is the title already when there is no name.
     return [formula && formatFormula(formula), cas, (name || props.group.unknown) && props.group.id, samplesOf].filter(Boolean).join(' · ');
 });
+/** The samples that their source calls something else, which can be another stereoisomer. */
+const names = computed(() => {
+    const found = props.group.samples.map((s) => [s.id, props.answers?.samples[s.id]?.compound_name]);
+
+    return new Set(found.map(([, name]) => name)).size > 1 ? Object.fromEntries(found) : {};
+});
 const others = computed(() =>
     props.groups
         .filter((g) => g.id !== props.group.id && g.samples.some((s) => s.id === current.value.id))
@@ -175,7 +181,7 @@ function show(spectra) {
 async function showMany(spectra, evenLarge = false) {
     const mine = start('Loading spectra…');
     asked.value = spectra;
-    const wanted = inOrder(spectra.filter((s) => s.path && !s.closed));
+    const wanted = inOrder(spectra.filter(canJoin));
     const [now, later] = evenLarge ? [wanted, []] : withinBudget(wanted);
     shown.value = new Set(now);
     const found = [];
@@ -203,10 +209,12 @@ async function showMany(spectra, evenLarge = false) {
         return;
     }
     const closed = spectra.filter((s) => s.closed || !s.path);
+    const unsplit = spectra.filter((s) => s.path && s.unsplit);
     const doubtful = now.filter((s) => s.doubtful);
     const names = (list) => list.map((s) => `${s.sample} ${s.place}`).join(', ');
     notes.value = [
         ...(closed.length ? [`NMRium cannot open ${names(closed)}.`] : []),
+        ...(unsplit.length ? [`Left out, because it is a combined measurement (NOAH) that was not separated into its spectra: ${names(unsplit)}.`] : []),
         ...(doubtful.length ? [`The automatic phasing looks wrong, so peaks are unreliable: ${names(doubtful)}.`] : []),
         ...problems,
     ];
@@ -227,6 +235,7 @@ async function showOne(spectrum) {
             const result = await loadSpectrum(spectrum, withRaw.value);
             if (mine === turn.value) {
                 notes.value = [
+                    ...(spectrum.unsplit ? ['This is a combined measurement (NOAH) that was not separated into its spectra, so it shows no usable peaks.'] : []),
                     ...(spectrum.doubtful ? ['The automatic phasing of this spectrum looks wrong, so its peaks are unreliable.'] : []),
                     ...result.warnings,
                 ];
