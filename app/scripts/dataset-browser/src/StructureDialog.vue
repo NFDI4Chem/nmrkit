@@ -5,8 +5,9 @@
             <button type="button" class="rounded-md border border-gray-300 px-3 py-1.5 text-sm hover:border-teal-600" @click="dialog.close()">Close</button>
         </div>
         <div class="grid items-start gap-4" :class="{ 'lg:grid-cols-[minmax(0,5fr)_minmax(0,4fr)]': signals.length }">
-            <AtomDrawing :structure="structure" :signals="signals" :focus="focus" :width="signals.length ? 480 : 1200" :height="signals.length ? 400 : 650" @point="$emit('point', $event)" @keep="$emit('keep', $event)" />
-            <PeakTable v-if="signals.length" class="h-[70vh] rounded-md border border-gray-200" :signals="signals" :focus="focus" @point="$emit('point', $event)" @keep="$emit('keep', $event)" />
+            <AtomDrawing :structure="structure" :signals="signals" :focus="focus" :arrows="arrows" :width="signals.length ? 480 : 1200" :height="signals.length ? 400 : 650" @point="$emit('point', $event)" @keep="$emit('keep', $event)" />
+            <div v-if="signals.length && $slots.default" class="flex h-[70vh] flex-col rounded-md border border-gray-200"><slot></slot></div>
+            <PeakTable v-else-if="signals.length" class="h-[70vh] rounded-md border border-gray-200" :signals="signals" :focus="focus" @point="$emit('point', $event)" @keep="$emit('keep', $event)" />
         </div>
     </dialog>
 </template>
@@ -20,6 +21,7 @@ defineProps({
     structure: { type: String, required: true },
     signals: { type: Array, required: true },
     focus: { type: Object, default: null },
+    arrows: { type: Array, default: () => [] },
 });
 defineEmits(['close', 'point', 'keep']);
 

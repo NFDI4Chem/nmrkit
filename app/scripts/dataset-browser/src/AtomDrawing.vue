@@ -3,6 +3,10 @@
         <!-- eslint-disable-next-line vue/no-v-html -->
         <div class="[&>svg]:h-auto [&>svg]:w-full" @pointerover="over" @click="click" v-html="drawing.svg"></div>
         <svg class="pointer-events-none absolute inset-0 h-full w-full" :viewBox="drawing.viewBox" aria-hidden="true">
+            <g v-for="arrow in lines" :key="arrow.key" :opacity="arrow.opacity" :stroke="arrow.color" fill="none" data-arrow>
+                <path :d="arrow.path" :stroke-width="arrow.width" :stroke-dasharray="arrow.dashed ? '3 2' : undefined" stroke-linecap="round" />
+                <polygon v-if="arrow.head" :points="arrow.head" :fill="arrow.color" stroke="none" />
+            </g>
             <g v-for="atom in atoms" :key="atom.n" :opacity="lit && !lit.has(atom.n) ? 0.45 : 1">
                 <circle v-if="atom.miss" :cx="atom.x" :cy="atom.y" r="7" :fill="atom.miss.color" />
                 <circle v-if="lit?.has(atom.n)" :cx="atom.x" :cy="atom.y" r="8.5" :fill="atom.color ?? '#6b7280'" fill-opacity="0.3" :stroke="atom.color ?? '#6b7280'" stroke-width="1.5" />
@@ -16,6 +20,8 @@
 /** The structure with numbered atoms. An atom lights up with the others of its signal. */
 import { computed } from 'vue';
 import { peakRows, signalsAt } from './assignments.js';
+import { arrowPath } from './arrows.js';
+import { TYPES } from './correlations.js';
 import { COLORS, missOf } from './origins.js';
 import { numbered } from './structure.js';
 
@@ -25,6 +31,8 @@ const props = defineProps({
     signals: { type: Array, required: true },
     /** What is lit up: { atoms, signals }. */
     focus: { type: Object, default: null },
+    /** From arrowsOf. */
+    arrows: { type: Array, default: () => [] },
     width: { type: Number, required: true },
     height: { type: Number, required: true },
 });
@@ -40,11 +48,19 @@ const atoms = computed(() => {
 
         return {
             ...atom,
-            color: COLORS[['author', 'quick check'].find((origin) => origins.has(origin))],
+            color: COLORS[['author', 'quick check', 'predicted'].find((origin) => origins.has(origin))],
             miss: missOf(carbon.find((row) => row.atoms.includes(atom.n))?.off ?? null),
         };
     });
 });
+
+const lines = computed(() =>
+    props.arrows.flatMap((arrow) => {
+        const [from, to] = [arrow.from, arrow.to].map((n) => drawing.value.atoms.find((atom) => atom.n === n));
+
+        return from && to ? [{ ...arrow, ...arrowPath(from, to, arrow.type), color: TYPES[arrow.type].color }] : [];
+    }),
+);
 
 /** The number, farther away from an atom with a ring around it. */
 const place = ({ n, x, y, labelX, labelY }) => {

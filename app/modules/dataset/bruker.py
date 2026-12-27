@@ -48,6 +48,13 @@ def is_tuning_curve(proc: Path, rules: dict) -> bool:
     return procs.is_file() and parameter(read_text(procs), "SPECTYP") in rules["skip_processed_types"]
 
 
+def is_text(path: Path) -> bool:
+    """Some programs store a spectrum as XML under Bruker's names. It carries the title, so it cannot be copied."""
+    with open(path, "rb") as f:
+        start = f.read(64)
+    return len(start) == 64 and all(b in b"\t\r\n" or 32 <= b < 127 for b in start.removeprefix(b"\xef\xbb\xbf"))
+
+
 def build_bruker(src: Path, dst: Path, rules: dict, notes: list[str], excluded=lambda path: False) -> bool:
     """Write a clean copy of one experiment; False if it holds no spectrum."""
     data = set(rules["bruker_data_files"])
@@ -65,7 +72,9 @@ def build_bruker(src: Path, dst: Path, rules: dict, notes: list[str], excluded=l
             if not f.is_file() or excluded(f):
                 continue
             if f.name in data:
-                if f.stat().st_size:
+                if f.stat().st_size and is_text(f):
+                    notes.append(f"data file holds text instead of a signal, left out ({f.name})")
+                elif f.stat().st_size:
                     has_data = True
                     plan.append((f, b / f.name))
                 else:

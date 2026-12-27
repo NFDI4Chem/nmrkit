@@ -2,7 +2,7 @@ from typing import List, Annotated, Union
 from app.core.config import LWREG_CONFIG
 from fastapi import APIRouter, HTTPException, Body, Query, status
 from lwreg.utils import (
-    initdb,
+    _initdb,  # initdb asks for confirmation on the terminal, which a server does not have
     bulk_register,
     query,
     retrieve,
@@ -85,7 +85,7 @@ async def initialise_database(
     ### Returns
     `true` if initialization was successful, `null` if confirm was `false`.
     """
-    return initdb(config=LWREG_CONFIG, confirm=confirm)
+    return _initdb(config=LWREG_CONFIG, confirm=True) if confirm else None
 
 
 @router.post(
@@ -191,7 +191,7 @@ async def register_compounds(
     except Exception as e:
         raise HTTPException(
             status_code=422,
-            detail="Registration failed: ALL_DUPLICATE_ENTRIES " + e.message,
+            detail="Registration failed: ALL_DUPLICATE_ENTRIES " + str(e),
         )
 
 
@@ -241,7 +241,7 @@ async def query_compounds(
         res = query(smiles=smi, config=LWREG_CONFIG)
         return res
     except Exception as e:
-        raise HTTPException(status_code=500, detail="Internal Server Error" + e.message)
+        raise HTTPException(status_code=500, detail="Internal Server Error" + str(e))
 
 
 @router.post(
@@ -294,4 +294,4 @@ async def retrieve_compounds(
         res = retrieve(ids=ids, config=LWREG_CONFIG)
         return res
     except Exception as e:
-        raise HTTPException(status_code=500, detail="Internal Server Error" + e.message)
+        raise HTTPException(status_code=500, detail="Internal Server Error" + str(e))

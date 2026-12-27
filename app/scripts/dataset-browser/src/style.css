@@ -27,7 +27,7 @@
 }
 
 .tab {
-    @apply -mb-px rounded-t-md border border-transparent px-3 py-1.5 text-sm font-semibold text-gray-600 hover:text-teal-700;
+    @apply -mb-px rounded-t-md border whitespace-nowrap border-transparent px-2 py-1.5 text-sm font-semibold text-gray-600 hover:text-teal-700;
 }
 
 .tab-on {

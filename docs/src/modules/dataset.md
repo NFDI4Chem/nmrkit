@@ -13,6 +13,7 @@ copies that folder to object storage.
 python -m app.cli dataset add    path/to/samples/* --source my-collection --root nmr-data
 python -m app.cli dataset run    --all --root nmr-data
 python -m app.cli dataset verify --all --root nmr-data
+python -m app.cli dataset bag    --all --root nmr-data
 ```
 
 | Command | What it does |
@@ -21,6 +22,11 @@ python -m app.cli dataset verify --all --root nmr-data
 | `run` | Builds `anonymised/<id>/`, checks it, and publishes it only if it is clean. Finished samples are skipped |
 | `check` | Searches published copies for leaks again |
 | `verify` | Opens published copies with **nmr-cli**, the reader behind NMRium, and counts the spectra |
+| `import` | Brings the samples of a repository into an S3 bucket |
+| `rebuild` | Builds anonymised copies again from the originals in a bucket |
+| `bag` | Packages the originals as BagIt bags in `standardised/`, like nmrXiv's. Bags that are up to date are skipped |
+| `bag-bucket` | Does the same for the samples of an S3 bucket, one at a time |
+| `validate` | Checks the bags: checksums, completeness, and whether the description fits the files |
 | `sync` | Compares the folder with an S3 bucket. With `--upload` it uploads what differs. It never deletes |
 | `list` | Shows which id is which compound |
 | `browse` | Opens a web app to look at standardised samples and add metadata |
@@ -29,7 +35,7 @@ The exit code is 0 when everything is clean, 1 when a sample has a problem and 2
 usage error.
 
 The commands need Python only. Formula, SMILES, InChI and InChIKey are filled in when
-RDKit is installed. `verify` runs `nmr-cli`; set `NMR_CLI` if it is started another way,
+RDKit is installed. `verify` and `bag` run `nmr-cli`; set `NMR_CLI` if it is started another way,
 for example `NMR_CLI="node app/scripts/nmr-cli/build/index.js"`.
 
 ## Collections with mixed folders
@@ -96,6 +102,96 @@ Deleting an entry rebuilds the copy without it, but values it wrote to `index.cs
 - a JCAMP export comes from another spectrometer run than the Bruker data beside it;
 - copies of one raw signal have different processed spectra. Only the first is kept.
 
+## Bags
+
+`bag` makes the bags that nmrXiv would publish, so its BagIt viewer opens them. They are
+built from `original/` and **name the compound: train on `anonymised/` only.**
+
+```
+standardised/index.csv                  facts, sizes and checksums, one row per bag
+standardised/collections.json           what a person states for a whole source
+standardised/<id>/
+  bagit.txt  bag-info.txt  manifest-sha256.txt  tagmanifest-sha256.txt
+  data/<sample name>/
+    10_1h/  12_hsqc/                    one folder per experiment, the files as received
+    <InChIKey>.sdf                      the structure
+    nmrxiv-meta/<id>.nmrium             the spectra for NMRium, with peaks
+    nmrxiv-meta/bio-schema.json         compound, authors, licence, DOI and each experiment
+    nmrxiv-meta/CITATION.cff
+    nmrxiv-meta/images/                 a preview of each spectrum
+```
+
+- **nmrXiv samples** keep the bag nmrXiv published, unchanged.
+- **Facts** come from the source. What the source does not say, such as an author or a DOI,
+  is left out, never guessed.
+- **Peaks** are picked by `nmr-cli` the way nmrXiv does it: `ranges` in 1D and `zones` in 2D
+  spectra. They are automatic, not reviewed, and small signals can be missing. `logs` in the
+  `.nmrium` file names each spectrum they were picked for. Integrals come from the original files.
+- **Corrections** in `corrections.json` are applied. A corrected solvent is mentioned in the
+  description.
+- **No bag** is made for samples that are `held` or `withheld`, or without a spectrum that opens.
+
+Bags are folders, not zip files, so that one experiment can be loaded alone.
+
+For data that was never published, state author and licence in `standardised/collections.json`:
+
+```json
+{
+  "my-collection": {
+    "licence": "CC0-1.0",
+    "publisher": "Unpublished",
+    "authors": [{ "given": "Ada", "family": "Example", "affiliation": "A University", "orcid": "" }]
+  }
+}
+```
+
+`not_in_viewer` in the index lists experiments that are in the bag but that NMRium does not
+open, mainly 2D Varian data. If NMRium does not open a JCAMP file, a simpler copy with the same
+points is put beside it (`-readable-1.jdx`). A processed spectrum is left out when its parameter
+files or its real part are missing, because it keeps NMRium from opening the raw signal.
+
+The previews need a browser and a page that shows NMRium. `BASE_NMRIUM_URL` is the address of
+that page, and `SNAPSHOT_BROWSER=chromium` uses Chromium instead of Firefox.
+
+For a dataset that is too large to keep on one disk, build the bags against the bucket:
+
+```bash
+python -m app.cli dataset bag-bucket my-bucket --source chemotion --root work
+```
+
+`--root` is only a working folder. Bags that are up to date are skipped, so a run can be
+stopped and started again. An older bag is replaced only when the new one is valid.
+
+Do not edit a bag: that breaks its checksums. The dataset browser keeps what people add in
+`metadata/`, which `sync` ignores.
+
+## Importing from a repository
+
+```bash
+python -m app.cli dataset import nmrxiv --bucket my-bucket --root work --limit 20
+python -m app.cli dataset rebuild --source nmrxiv --bucket my-bucket --root work
+```
+
+`import` works against the bucket directly. For each sample it gives an id, builds the
+anonymised copy, uploads both folders and merges the rows into the shared tables. Samples
+that are already in the bucket's index are skipped, so it can be stopped and started again.
+`--root` is only a working folder. `rebuild` makes the anonymised copies again after the
+rules changed; `--blocked` takes the blocked and held samples instead.
+
+What the source says about a sample goes into `original/index.csv`: structure, `licence`
+word for word, `credit`, `doi` and the record's `version`. Two columns limit its use:
+
+- `sharing`: the anonymised copy may be used internally only, for example under a
+  no-derivatives licence. It is repeated in `anonymised/index.csv`.
+- `anonymised` is `held` when no copy may be made; `note` says why. `rebuild <id>` makes one anyway.
+
+| Source | Samples |
+|--------|---------|
+| `nmrxiv` | The BagIt archives in nmrXiv's public bucket, stored as they are. Only samples that nmrXiv lists as public, and whose release date is not in the future |
+
+To add a source, write a class with `samples()` and `fetch()` in
+`app/modules/dataset/sources/` and name it in `SOURCES`. The base class explains both.
+
 ## Object storage
 
 ```bash
@@ -107,12 +203,40 @@ python -m app.cli dataset sync my-bucket --root nmr-data --upload
 `sync` compares size and MD5, and needs `boto3`. Files that exist only in the bucket are
 listed, and the exit code is then 1.
 
-`original/index.csv`, `original/evidence.csv` and `anonymised/index.csv` hold rows for
-every collection, and an upload replaces the whole file. `sync` therefore does not upload
-one of them when the bucket's copy lists samples that are not in
-the local `original/index.csv`. It cannot see
-that a row in the bucket is newer, so start from the latest tables, and let only one
-person or job upload at a time.
+The three `index.csv` files and `original/evidence.csv` hold rows for every collection.
+`sync` changes only the rows of the samples in the local copy of a table, and removes those
+of samples that were blocked or withheld. It cannot see that a row in the bucket is newer,
+so start from the latest tables.
+
+## Compounds and their samples
+
+```bash
+python -m app.cli dataset compounds --bucket my-bucket
+```
+
+The index has one row per sample, and a compound can have several samples. This command builds two
+tables from the index in the bucket. Run it again after every import.
+
+| File | Content |
+|------|---------|
+| `original/compounds.csv` | One row per compound: a `C` id, name, CAS number, structure, and all its samples |
+| `original/compound-samples.csv` | One row per compound and sample, and how they were matched |
+
+- A compound is one full InChIKey, so stereoisomers are separate compounds. `same_skeleton` lists
+  the compounds that share the first block of the key.
+- Non-standard InChIKeys are converted to standard ones, which needs RDKit.
+- A sample with several compounds is listed under each of them. `compounds_in_sample` says how many.
+- A sample without a structure joins the compound with its CAS number. If there is none, the CAS
+  number becomes a compound without a structure.
+- `--look-up` sends such CAS numbers to the [Cheminformatics Microservice](https://api.naturalproducts.net/latest/docs),
+  which asks PubChem. The answers are kept in `original/cas-structures.csv` with the date and the
+  service's version, and later runs read them from there. Do not use it for CAS numbers that must stay private.
+- Ethane and propane are ignored: nmrXiv samples of extracts and unknown fractions carry them as
+  placeholders. The list is `PLACEHOLDERS` in `compounds.py`.
+- Samples without any of this are in `compound-samples.csv` without a compound id.
+
+Compound ids are random and stay the same between runs, so keep `compounds.csv`. They are not
+written to `anonymised/` or `standardised/`.
 
 ## Browsing and adding metadata
 
@@ -144,7 +268,18 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   Blue dashed lines come from the quick check, from `quickcheck/reports/`: a program matched them with
   predicted shifts, and nobody checked them. Yellow to red discs show 13C shifts that are 3, 6 or 10 ppm
   off the prediction.
+- **Correlations** shows which atoms the COSY, HSQC and HMBC peaks connect: as arrows on the structure,
+  and as a list or a matrix of carbons against hydrogens. The peaks are the 2D peaks stored in the bag,
+  picked by a program. Each is matched with the shifts assigned in the same sample, within 0.05 ppm for ¹H
+  and 0.8 ppm for ¹³C. A peak that fits several atoms is shown with all of them, a peak that fits none is
+  only counted, and nothing is drawn that has no measured peak. Matches over more than 3 bonds are often wrong.
 - **Quick check** shows its verdict for each sample and nucleus, and the peaks it could not explain.
+- **Prediction** at the top gives the ¹³C and ¹H shifts of a structure you draw, from the table that
+  [`hose build`](./hose.md) stored in `hose/`. For each shift it says how many spheres and compounds it
+  rests on. This needs Java, `jpype1` and `pystow`. The first prediction downloads the table (112 MB) and
+  keeps it unpacked (670 MB) in `~/.cache/nmrkit`, or in the folder named by `NMRKIT_CACHE`. The structure
+  is not sent anywhere, and predictions are never saved. The page also draws ¹H and ¹³C spectra from the
+  shifts. Line width (1 Hz) and couplings (7 Hz, 8 Hz in aromatic rings, 12 Hz across a double bond) are assumed.
 - **Statistics** at the top links to the page given with `--statistics-url` or the variable
   `DATASET_STATISTICS_URL`, and **Diversity analysis** opens `hose/report.html` of the dataset.
   Without them the links are not shown.
@@ -179,6 +314,7 @@ a running `browse`.
 | `original/evidence.csv` | Every compound name and CAS number found, and in which files |
 | `original/<id>/source.json` | Origin and a checksum for every file |
 | `original/<id>/anonymise-report.json` | Which source experiment became which number |
+| `standardised/index.csv` | The same, with size and checksums of each bag |
 | `anonymised/index.csv` | Nuclei, pulse programs, solvent, field. No compound information |
 
 `review` lists what a person should look at before the spectra are validated: conflicting
@@ -209,8 +345,20 @@ Everything else is left out.
 7. The finished copy is checked again: every line must be allowed, and no known name, CAS
    number, run code or structure may remain. One hit blocks the sample.
 
-Bruker and JCAMP-DX are supported, also inside zip files. JEOL and Varian/Agilent samples
-are blocked with a message.
+Bruker, Varian/Agilent, JEOL Delta and JCAMP-DX are supported, also inside zip files, and zip
+files within those. In the copy they look like this:
+
+| Format | Files | What is rebuilt |
+|--------|-------|-----------------|
+| Bruker | `<n>/fid`, `<n>/acqus`, `<n>/pdata/...` | Parameter files, as above |
+| Varian/Agilent | `<n>/fid`, `<n>/procpar` | `procpar`, from the listed parameters. Processed data (`datdir`) is left out |
+| JEOL Delta | `jeol/<n>.jdf` | Header texts are blanked, parameters filtered, the text copy of all settings dropped. The signal is unchanged |
+| JCAMP-DX | `jcamp/<n>.jdx` | Everything but the listed fields |
+
+nmr-cli cannot open 2D Varian data yet, so `verify` reports those samples.
+
+Only measured spectra are wanted. Files whose path says simulated, predicted or calculated
+are left out.
 
 ## Reproducibility
 

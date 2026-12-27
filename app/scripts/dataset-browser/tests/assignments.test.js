@@ -86,3 +86,26 @@ it('puts the number of an atom away from its bonds', () => {
         expect(Math.hypot(x - labelX, y - labelY)).toBeLessThan(13);
     }
 });
+
+it('keeps the wedges of a molfile from RDKit', () => {
+    const molfile = `
+     RDKit          2D
+
+  7  6  0  0  0  0  0  0  0  0999 V2000
+    1.5086    1.6381    0.0000 C   0  0
+    1.1803    0.1745    0.0000 C   0  0
+    2.2837   -0.8417    0.0000 O   0  0
+   -0.2514   -0.2730    0.0000 C   0  0
+   -0.5797   -1.7367    0.0000 C   0  0
+   -1.3548    0.7431    0.0000 C   0  0
+   -2.7865    0.2956    0.0000 O   0  0
+  1  2  1  0
+  2  3  1  0
+  2  4  1  0
+  4  5  1  1
+  4  6  1  0
+  6  7  1  0
+M  END
+`;
+    expect(structureSvg(molfile, 200, 200)).toContain('<polygon');
+});

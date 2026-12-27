@@ -5,6 +5,8 @@ const PLAIN = { suppressChiralText: true, suppressCIPParity: true, suppressESR: 
 
 // RDKit marks double bonds without E or Z this way, also where there is none, as in =C(CH3)2. They would be drawn crossed.
 const CROSSED = /^((?: *\d+){2}  2)  3/gm;
+// RDKit leaves the chiral flag at 0, and the picture would then lose its wedges.
+const CHIRAL_FLAG = /^((?:[ \d]{3}){4})  0(?=.*V2000)/m;
 
 /** The structure (SMILES or molfile) as SVG, or '' if it cannot be drawn, as with a SMARTS. */
 export function structureSvg(structure, width, height) {
@@ -12,7 +14,7 @@ export function structureSvg(structure, width, height) {
         if (!structure) {
             return '';
         }
-        const molecule = structure.includes('\n') ? Molecule.fromMolfile(structure.replace(CROSSED, '$1  0')) : Molecule.fromSmiles(structure);
+        const molecule = structure.includes('\n') ? Molecule.fromMolfile(structure.replace(CROSSED, '$1  0').replace(CHIRAL_FLAG, '$1  1')) : Molecule.fromSmiles(structure);
 
         return molecule.toSVG(width, height, undefined, PLAIN);
     } catch {

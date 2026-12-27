@@ -1,0 +1,34 @@
+import { expect, it } from 'vitest';
+import { Molecule } from 'openchemlib';
+import { predictedRows, supportOf } from '../src/prediction.js';
+import { predictedSignals, predictedState } from '../src/predictedSpectra.js';
+
+it('marks predicted shifts as predicted and tells what they rest on', () => {
+    const signal = { shift: 160.7, atoms: [6], compounds: 26, origins: { dataset: 2, nmrshiftdb2: 25 } };
+    const [row, proton] = predictedRows({ signals: { '13C': [signal], '1H': [{ ...signal, shift: 6.8, atoms: [4, 5] }] } });
+    expect(row.signals[0]).toMatchObject({ nucleus: '13C', atoms: [6], shift: 160.7, origin: 'predicted' });
+    expect([row.key, proton.key]).toEqual(['13C 0', '1H 0']);
+    expect(supportOf(row)).toBe('26 compounds: 2 of ours, 25 in nmrshiftdb2');
+    expect(supportOf({ compounds: 1, origins: { dataset: 1 } })).toBe('1 compound: 1 of ours');
+});
+
+it('splits a hydrogen signal by the hydrogens next to it, with assumed couplings', () => {
+    const molfile = Molecule.fromSmiles('CCOc1ccccc1').toMolfile();
+    const found = {
+        molfile,
+        signals: {
+            '1H': [
+                { shift: 1.4, atoms: [0], hydrogens: 3 },
+                { shift: 4.0, atoms: [1], hydrogens: 2 },
+                { shift: 7.27, atoms: [5, 7], hydrogens: 2 },
+            ],
+            '13C': [{ shift: 14.8, atoms: [0] }],
+        },
+    };
+    const of = (nucleus) => predictedSignals(found, nucleus).map(({ nbAtoms, js }) => [nbAtoms, ...js.map((j) => `${j.multiplicity}${j.coupling ?? ''}`)]);
+    expect(of('1H')).toEqual([[3, 't7'], [2, 'q7'], [2, 'd8', 'd8']]);
+    expect(of('13C')).toEqual([[1]]);
+    const { state, owners } = predictedState(found, 400);
+    expect(state.data.spectra.map(({ info, ranges, data }) => [info.nucleus, ranges.values.length, data.x.length])).toEqual([['1H', 3, 131072], ['13C', 1, 131072]]);
+    expect([...owners.values()].every((o) => o.sample === 'prediction')).toBe(true);
+});

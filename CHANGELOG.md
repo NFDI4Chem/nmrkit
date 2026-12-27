@@ -1,5 +1,46 @@
 # Changelog
 
+## [1.4.0](https://github.com/NFDI4Chem/nmrkit/compare/v1.3.0...v1.4.0) (2026-10-21)
+
+
+### Features
+
+* assignment validation against nmrshiftdb2 quickcheck ([#147](https://github.com/NFDI4Chem/nmrkit/issues/147)) ([7576c98](https://github.com/NFDI4Chem/nmrkit/commit/7576c98ba1927206202c599b17336ed29f7cb530))
+* include atom shifts in nmrshift predictions ([#148](https://github.com/NFDI4Chem/nmrkit/issues/148)) ([d1c221f](https://github.com/NFDI4Chem/nmrkit/commit/d1c221f54c16947fbe61550c0436e6214906c64e))
+* **nmr-cli:** update packages for NMRium v3.1 ([124f340](https://github.com/NFDI4Chem/nmrkit/commit/124f34006fbdef59aa092c1dba205dbf54203b93))
+
+
+### Bug Fixes
+
+* **nmr-cli:** build as ESM to restore nmr-processing exports ([#150](https://github.com/NFDI4Chem/nmrkit/issues/150)) ([2f3b11f](https://github.com/NFDI4Chem/nmrkit/commit/2f3b11fa3fa7dda170adeaf29a599c76d5f27715))
+
+## [1.3.0](https://github.com/NFDI4Chem/nmrkit/compare/v1.2.0...v1.3.0) (2026-09-29)
+
+
+### Features
+
+* add include/exclude file filters to parse-spectra ([#138](https://github.com/NFDI4Chem/nmrkit/issues/138)) ([2a200ab](https://github.com/NFDI4Chem/nmrkit/commit/2a200ab47595ae0f63bd19325d7da0edd55cb018))
+* **nmr-cli:** add nmr-correlation as a new command ([#140](https://github.com/NFDI4Chem/nmrkit/issues/140)) ([63d1e48](https://github.com/NFDI4Chem/nmrkit/commit/63d1e48c8ff4f307523d4f6d69c7b642e10f3861))
+
+
+### Bug Fixes
+
+* correct GitHub contributors badge link and minor text adjustments in README ([2ac511c](https://github.com/NFDI4Chem/nmrkit/commit/2ac511cb47af4a8d9bfe8c46433b7efee3e9ed67))
+* update miniconda3 version and improve nodejs installation proces… ([#145](https://github.com/NFDI4Chem/nmrkit/issues/145)) ([17a322f](https://github.com/NFDI4Chem/nmrkit/commit/17a322f8ca89b8584da74efa14b2aec34afb1fef))
+
+## [1.2.0](https://github.com/NFDI4Chem/nmrkit/compare/v1.1.1...v1.2.0) (2026-08-19)
+
+
+### Features
+
+* update NMRium core packages to match the latest wrapper production version ([4e683a5](https://github.com/NFDI4Chem/nmrkit/commit/4e683a580441e3f3b39565f0b588ed4aee86b227))
+
+
+### Bug Fixes
+
+* **docker:** add multi-arch (amd64/arm64) Docker build support ([#130](https://github.com/NFDI4Chem/nmrkit/issues/130)) ([d095b6d](https://github.com/NFDI4Chem/nmrkit/commit/d095b6d14111a4e482588b0c4f2450149da5c3ff))
+* Increase memory limit for Node.js in Docker containers to handle… ([#132](https://github.com/NFDI4Chem/nmrkit/issues/132)) ([5fd0705](https://github.com/NFDI4Chem/nmrkit/commit/5fd070565f86ebc3430045324bfdf2b21bbf4bf9))
+
 ## [0.2.0](https://github.com/NFDI4Chem/nmrkit/compare/v0.1.0...v0.2.0) (2026-07-15)
 
 
