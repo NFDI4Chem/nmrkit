@@ -108,6 +108,8 @@ def group_natural(paths: list[str], zip_of: Callable[[str], str]) -> dict[Place,
         whole = name if name.lower() in {"fid", "ser", "acqus"} or "/pdata/" in path else clean(name)
         cleaned.setdefault("/".join([*map(clean, folders), whole]), []).append(path)
     for place, files in group(list(cleaned)).items():
+        if place.key == ".":  # experiments without any folder around them
+            place = Place(zip_of(cleaned[files[0]][0]).rsplit(".", 1)[0])
         same = next((p for p in found if p.key.lower() == place.key.lower()), place)
         found[same] = found.get(same, []) + [path for f in files for path in cleaned[f]]
     return found
