@@ -1,6 +1,6 @@
 """NMRKit command line.
 
-Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,sync,list,labels,compounds} --root ROOT ...
+Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,sync,list,labels,zenodo-structures,compounds} --root ROOT ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
@@ -12,7 +12,7 @@ from pathlib import Path
 
 from app.modules import dataset
 from app.modules.dataset import anonymise, compounds, grouping, importer, labels, reader, registry, storage
-from app.modules.dataset.sources import SOURCES
+from app.modules.dataset.sources import SOURCES, zenodo
 from app.modules.dataset.common import RULES, UsageError, load_rules
 
 
@@ -104,6 +104,13 @@ def add_dataset_commands(groups) -> None:
     match.add_argument("--structures", nargs="*", type=Path, default=[], help="structure files, or folders with some")
     match.add_argument("--offline", action="store_true", help="do not look trivial names up in PubChem")
     match.set_defaults(func=labels.run, rules=RULES)
+
+    fill = commands.add_parser("zenodo-structures", help="look again for the structures of samples imported from Zenodo",
+                               description=zenodo.fill_in.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    fill.add_argument("--bucket", required=True)
+    fill.add_argument("--cache", required=True, type=Path, help="as for the import; may hold structures.csv and papers/<record>/*.pdf")
+    fill.add_argument("--dry-run", action="store_true", help="only show what would be filled in")
+    fill.set_defaults(func=zenodo.fill_in, rules=RULES)
 
     table = commands.add_parser("compounds", help="list the compounds in an S3 bucket, each with its samples",
                                 description=compounds.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
