@@ -48,7 +48,7 @@ COMPOUND = {
     "ao4c05909": r"(amantamide \w)_1/",
     "ao6c04642": r"Echinodin \w \((\d)\)",
     "cs2c03228": r".*?/(1h\(D\))-",
-    "cs3c01294": r".*?/GntC-SI-(\d+)-NMR-raw/",
+    "cs3c01294": r".*?/GntC-(SI-\d+)-NMR-raw/",
     "cs5c06140": r"[^/]+/([A-Z]{3}-[IV]+-\d+[A-Z]?(?:-2)?)(?=[/_-])",
     "ic2c00651": r".*/(?:Mono Selenides|Spiroselenuranes)/[^/]* (\d)(?=/)",
     "ic801793p": r"[^/]+/1[34][CN]-(\w+)",
