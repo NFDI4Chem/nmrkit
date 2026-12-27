@@ -271,7 +271,7 @@ python -m app.cli dataset formulas --bucket my-bucket --root work
 ```
 
 Structure elucidation needs the molecular formula, which `anonymised/` leaves out. This writes it to
-`formulas/index.csv` in the bucket, by sample id, for samples with one compound and enough spectra.
+`formulas/index.csv` in the bucket, by sample id, for samples with one compound, an HSQC (or HMQC) and an HMBC.
 Anything else that points to the compound stays out, and the anonymised copies do not change.
 
 | Column | Content |
@@ -279,10 +279,20 @@ Anything else that points to the compound stays out, and the anonymised copies d
 | `formula` | The whole compound, without charge and with deuterium as H |
 | `largest_part` | For salts and solvates: the formula of the largest part. Empty otherwise |
 | `heavy_atoms` | Atoms other than hydrogen, in the largest part |
-| `level` | 1: 1H, HSQC and HMBC. 2: 13C too. 3: COSY too. 4: DEPT, APT or an edited HSQC too |
-| `bruker_level` | The level that the Bruker data alone reach, 0 for none |
-| `spectra` | Which of these spectra the sample has |
+| `usable` | `yes` if the sample meets the rules below; `after processing` if only the processed spectra are missing |
+| `missing` | The rules it does not meet |
+| `spectra` | 1H, 13C, multiplicity, COSY, HSQC, HMBC: which of them the sample has, in any format |
 | `note` | Charge, deuterium, number of parts, or structure data that disagree |
+
+The rules are those by which the benchmark of [Ailsa](https://doi.org/10.26434/chemrxiv.15014849/v1) was chosen:
+
+- Bruker data with processed spectra, all in one sample;
+- HSQC or HMQC, and HMBC;
+- a 13C spectrum that shows all carbons (13C, UDEFT, DEPTQ, APT or JMOD);
+- a source of multiplicities (DEPT, DEPTQ, APT, JMOD or an edited HSQC);
+- one compound without salts or solvates, of C, H, N, O, P, F, Cl, Br and I, with fewer than 40 heavy atoms.
+
+Whether the 13C spectrum really shows all carbons is not checked. 1H and COSY are not required.
 
 Run it again after an import, after `compounds`. The table is replaced as a whole.
 

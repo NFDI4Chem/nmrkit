@@ -37,7 +37,7 @@ WORKERS = 48
 JCAMP_HEAD = 8000  # bytes; the parameters come before the points
 READER = "2"  # raise it when a spectrum is read differently, so that a later run reads all of them again
 COLUMNS = ["reader", "id", "source", "path", "etag", "format", "counted", "dimension", "nuclei", "experiment", "program", "solvent", "mhz",
-           "temperature", "scans", "probe"]
+           "temperature", "scans", "probe", "processed"]
 ALL = "all"
 SHOWN = 15  # labels of a long list that are kept for each source; the others are counted as OTHER
 OTHER, NOT_STATED = "Other", "Not stated"
@@ -188,6 +188,7 @@ def spectra_of(files: dict[str, tuple[int, str]]) -> dict[str, tuple[str, str, s
 def read_spectra(s3, bucket: str, files: dict, sources: dict[str, str], known: list[dict]) -> list[dict]:
     before = {(r["path"], r["etag"]): r for r in known if r.get("reader") == READER}
     spectra = {path: s for path, s in spectra_of(files).items() if s[0] in sources}  # a new sample may not be in the tables yet
+    processed = {"/".join(k.split("/")[:3]) for k in files if re.search(r"/pdata/[^/]+/(?:1r|2rr)$", k)}
     with_raw = {sid for sid, kind, _, _ in spectra.values() if kind != "JCAMP only"}
 
     def get(key: str, last: int | None = None) -> bytes:
@@ -215,7 +216,8 @@ def read_spectra(s3, bucket: str, files: dict, sources: dict[str, str], known: l
             else:
                 facts = jcamp_facts(text(key, JCAMP_HEAD))
             row = {"reader": READER, "path": path, "etag": etag, "format": kind, **facts}
-        return {**row, "id": sid, "source": sources[sid], "counted": "yes" if kind != "JCAMP only" or sid not in with_raw else ""}
+        return {**row, "id": sid, "source": sources[sid], "counted": "yes" if kind != "JCAMP only" or sid not in with_raw else "",
+                "processed": "yes" if path in processed else ""}
 
     with ThreadPoolExecutor(WORKERS) as pool:
         return list(pool.map(one, sorted(spectra.items())))

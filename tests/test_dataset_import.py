@@ -519,16 +519,21 @@ if __name__ == "__main__":
 
 
 class Formulas(unittest.TestCase):
-    def test_levels(self):
-        def spectrum(experiment, program="", nuclei="1H-13C"):
-            return {"experiment": experiment, "program": program, "nuclei": nuclei}
+    def test_rules(self):
+        def shows(experiment, program="", nuclei="1H-13C"):
+            return formulas.shows({"experiment": experiment, "program": program, "nuclei": nuclei})
 
-        self.assertEqual(formulas.shows(spectrum("HSQC", "hsqcedetgpsisp2.3")), {"HSQC", "DEPT"})
-        self.assertEqual(formulas.shows(spectrum("HSQC", "hsqcetgpsi2")), {"HSQC"})
-        self.assertEqual(formulas.shows(spectrum("HMQC")), {"HSQC"})
-        self.assertEqual(formulas.shows(spectrum("HMBC", nuclei="1H-15N")), set())
-        self.assertEqual([formulas.level(s) for s in ({"1H", "13C", "COSY"}, {"1H", "HSQC", "HMBC", "COSY"},
-                                                      {"1H", "HSQC", "HMBC", "COSY", "13C"})], [0, 1, 3])
+        self.assertEqual(shows("HSQC", "hsqcedetgpsisp2.3"), {"HSQC", "multiplicity"})
+        self.assertEqual(shows("HSQC", "hsqcetgpsi2"), {"HSQC"})
+        self.assertEqual(shows("HMQC"), {"HSQC"})
+        self.assertEqual(shows("HMBC", nuclei="1H-15N"), set())
+        self.assertEqual(shows("DEPT", "deptsp135", "13C"), {"multiplicity"})
+        self.assertEqual(shows("DEPT", "deptqgpsp", "13C"), {"multiplicity", "13C"})
+        self.assertEqual(shows("APT", "jmod", "13C"), {"multiplicity", "13C"})
+        full = {"HSQC", "HMBC", "13C", "multiplicity"}
+        self.assertEqual(formulas.lacking(full, full, full, "C10H16O", False, 11), [])
+        self.assertEqual(formulas.lacking({"multiplicity"}, {"multiplicity", "HMBC"}, full - {"13C"}, "C40H60KS", True, 40), [
+            "HSQC is not Bruker data", "HMBC needs processing", "no 13C", "contains K, S", "40 or more heavy atoms", "several parts"])
 
     @unittest.skipUnless(importlib.util.find_spec("rdkit"), "needs RDKit")
     def test_list(self):
@@ -544,9 +549,9 @@ class Formulas(unittest.TestCase):
 
         index = [{"id": i, "anonymised": state} for i, state in (("N1", "clean"), ("N2", "blocked"), ("N3", "clean"), ("N4", "clean"))]
         links = [{"compound_id": "C1", "sample_id": i, "compounds_in_sample": n} for i, n in (("N4", "1"), ("N1", "1"), ("N2", "1"), ("N3", "2"))]
-        spectra = [{"id": i, "experiment": e, "program": "", "nuclei": "", "format": "Bruker" if e != "HMBC" or i == "N1" else "JEOL"}
-                   for i in ("N1", "N2", "N3", "N4") for e in ("1H", "HSQC", "HMBC")]
+        spectra = [{"id": i, "experiment": e, "program": "jmod", "nuclei": "", "format": "Bruker", "processed": "yes" if i == "N1" else ""}
+                   for i in ("N1", "N2", "N3", "N4") for e in ("APT", "HSQC", "HMBC")]
         rows = formulas.list_formulas(index, [{"compound_id": "C1", "smiles": "CCO", "formula": "C2H6O", "inchi": "", "name": "ethanol"}], links, spectra)
         # neither blocked samples nor mixtures; and nothing but the listed columns
-        self.assertEqual([(r["id"], r["formula"], r["level"], r["bruker_level"]) for r in rows], [("N1", "C2H6O", 1, 1), ("N4", "C2H6O", 1, 0)])
+        self.assertEqual([(r["id"], r["formula"], r["usable"]) for r in rows], [("N1", "C2H6O", "yes"), ("N4", "C2H6O", "after processing")])
         self.assertEqual((list(rows[0]), rows[0]["heavy_atoms"]), (formulas.COLUMNS, 3))

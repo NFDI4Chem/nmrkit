@@ -4,15 +4,21 @@ Structure elucidation usually starts from the spectra and the formula, but the a
 formula. This list gives it by sample id, in formulas/index.csv, outside anonymised/. It holds no names,
 structures, compound ids or sources, and does not say which samples are of the same compound.
 
-Listed are samples with a clean anonymised copy, one compound, and at least level 1:
+Listed are samples with a clean anonymised copy, one compound, and an HSQC (or HMQC) and an HMBC spectrum.
+`usable` is "yes" for those that meet the rules by which the benchmark of Ailsa was chosen (Nainala et al.
+2026, https://doi.org/10.26434/chemrxiv.15014849/v1), and "after processing" for those that would if their
+raw Bruker data were processed first, because Ailsa reads processed spectra. `missing` says what is lacking.
+The rules are:
 
-  1   1H, HSQC and HMBC
-  2   the same and 13C
-  3   the same and COSY
-  4   the same and the CH, CH2 and CH3 groups: DEPT, APT or an edited HSQC
+  - Bruker data, all in the one sample
+  - HSQC or HMQC, and HMBC
+  - a 13C spectrum that shows all carbons: 13C, UDEFT, DEPTQ, APT or JMOD, but not DEPT
+  - the CH, CH2 and CH3 groups: DEPT, DEPTQ, APT, JMOD or an edited HSQC
+  - only C, H, N, O, P, F, Cl, Br and I, and fewer than 40 heavy atoms
+  - a single compound, so no salts or solvates
 
-HMQC counts as HSQC. All spectra of a level are in the one sample. `bruker_level` is the level that its
-Bruker data alone reach, 0 for none; `level` counts Varian, JEOL and JCAMP data too.
+1H and COSY are not required, but `spectra` lists them. Whether the 13C spectrum really shows all carbons
+is not checked here.
 
 `formula` is the whole compound, without its charge and with deuterium as H. For salts and solvates
 `largest_part` is the part that the spectra mostly show, and `heavy_atoms` counts that part. `note` says what to look at.
@@ -29,29 +35,41 @@ from app.modules.dataset.storage import connect
 from app.modules.dataset.tables import read_table, table_bytes
 
 TABLE = "formulas/index.csv"
-COLUMNS = ["id", "formula", "largest_part", "heavy_atoms", "level", "bruker_level", "spectra", "note"]
-LEVELS = [{"1H", "HSQC", "HMBC"}, {"13C"}, {"COSY"}, {"DEPT"}]  # what each level adds to the one before
-ORDER = ["1H", "13C", "DEPT", "COSY", "HSQC", "HMBC"]
-SAME_USE = {"HMQC": "HSQC", "APT": "DEPT"}
+MULTIPLICITY = "multiplicity"
+COLUMNS = ["id", "formula", "largest_part", "heavy_atoms", "usable", "missing", "spectra", "note"]
+ORDER = ["1H", "13C", MULTIPLICITY, "COSY", "HSQC", "HMBC"]
+NEEDED = {"HSQC": "HSQC", "HMBC": "HMBC", "13C": "13C", MULTIPLICITY: "source of multiplicities"}
+AILSA_ELEMENTS = {"C", "H", "N", "O", "P", "F", "Cl", "Br", "I"}
+TOO_LARGE = 40  # heavy atoms
+TO_PROCESS = "needs processing"
 EDITED = re.compile(r"hsqc\w*ed|ed\w*hsqc|hsqcdept|hsqcad", re.I)  # hsqcedetgp and gHSQCAD show CH2 with the other sign
 NOT_CARBON = re.compile("15N|19F|31P")  # such an HSQC or HMBC says nothing about the carbon skeleton
 
 
 def shows(spectrum: dict) -> set[str]:
-    """What a spectrum contributes to a level."""
-    name = spectrum["experiment"]
-    if name in {"HSQC", "HMQC", "HMBC"} and NOT_CARBON.search(spectrum["nuclei"]):
-        return set()
-    return {SAME_USE.get(name, name)} | ({"DEPT"} if name == "HSQC" and EDITED.search(spectrum["program"]) else set())
+    """What a spectrum contributes."""
+    name, program = spectrum["experiment"], spectrum["program"]
+    if name in {"HSQC", "HMQC", "HMBC"}:
+        if NOT_CARBON.search(spectrum["nuclei"]):
+            return set()
+        return {"HSQC" if name == "HMQC" else name} | ({MULTIPLICITY} if name == "HSQC" and EDITED.search(program) else set())
+    if name in {"DEPT", "APT"}:  # DEPT itself does not show carbons without hydrogen
+        return {MULTIPLICITY} | ({"13C"} if name == "APT" or re.search("deptq", program, re.I) else set())
+    return {name}
 
 
-def level(there: set[str]) -> int:
-    reached = 0
-    for added in LEVELS:
-        if not added <= there:
-            break
-        reached += 1
-    return reached
+def lacking(ready: set[str], raw: set[str], there: set[str], formula: str, parts: bool, heavy: int) -> list[str]:
+    """Which rules a sample does not meet.
+
+    `ready` is what its processed Bruker spectra show, `raw` what all its Bruker data show, and `there` what all formats show.
+    """
+    out = [f"{name} {TO_PROCESS}" if key in raw else f"{name} is not Bruker data" if key in there else f"no {name}"
+           for key, name in NEEDED.items() if key not in ready]
+    if others := sorted(set(atoms(formula)) - AILSA_ELEMENTS):
+        out.append(f"contains {', '.join(others)}")
+    if heavy >= TOO_LARGE:
+        out.append(f"{TOO_LARGE} or more heavy atoms")
+    return out + ["several parts"] * parts
 
 
 def hill(content: Counter) -> str:
@@ -98,26 +116,30 @@ def formula_of(compound: dict) -> tuple[str, str, str]:
 
 
 def list_formulas(index: list[dict], compounds: list[dict], links: list[dict], spectra: list[dict]) -> list[dict]:
-    everything, bruker = defaultdict(set), defaultdict(set)
+    everything, raw, ready = defaultdict(set), defaultdict(set), defaultdict(set)
     for spectrum in spectra:
         everything[spectrum["id"]] |= shows(spectrum)
         if spectrum["format"] == "Bruker":
-            bruker[spectrum["id"]] |= shows(spectrum)
+            raw[spectrum["id"]] |= shows(spectrum)
+            if spectrum["processed"]:
+                ready[spectrum["id"]] |= shows(spectrum)
     clean = {r["id"] for r in index if r["anonymised"] == "clean"}
     by_id = {c["compound_id"]: c for c in compounds}
     known: dict[str, tuple[str, str, str]] = {}
     rows = []
     for link in sorted(links, key=lambda x: x["sample_id"]):
         sid, cid = link["sample_id"], link["compound_id"]
-        if sid not in clean or cid not in by_id or link["compounds_in_sample"] != "1" or not level(everything[sid]):
+        if sid not in clean or cid not in by_id or link["compounds_in_sample"] != "1" or not {"HSQC", "HMBC"} <= everything[sid]:
             continue
         if cid not in known:
             known[cid] = formula_of(by_id[cid])
         formula, largest, note = known[cid]
         if formula:
-            rows.append({"id": sid, "formula": formula, "largest_part": largest,
-                         "heavy_atoms": sum(n for e, n in atoms(largest or formula).items() if e != "H"), "level": level(everything[sid]),
-                         "bruker_level": level(bruker[sid]), "spectra": ";".join(s for s in ORDER if s in everything[sid]), "note": note})
+            heavy = sum(n for e, n in atoms(largest or formula).items() if e != "H")
+            missing = lacking(ready[sid], raw[sid], everything[sid], formula, bool(largest), heavy)
+            usable = "yes" if not missing else "after processing" if all(m.endswith(TO_PROCESS) for m in missing) else ""
+            rows.append({"id": sid, "formula": formula, "largest_part": largest, "heavy_atoms": heavy, "usable": usable,
+                         "missing": "; ".join(missing), "spectra": ";".join(x for x in ORDER if x in everything[sid]), "note": note})
     return rows
 
 
@@ -128,7 +150,9 @@ def run(a, rules, s3=None) -> int:
         raise UsageError(f"{a.bucket} needs original/index.csv and original/compounds.csv; run import and compounds first")
     rows = list_formulas(index, compounds, links, load_spectra(s3, a.bucket, a.root, index))
     s3.put_object(Bucket=a.bucket, Key=TABLE, Body=table_bytes(rows, COLUMNS))
-    print(f"{len(rows)} samples in {a.bucket}/{TABLE}")
-    for n in range(1, len(LEVELS) + 1):
-        print(f"  level {n} or higher: {sum(r['level'] >= n for r in rows)}, with Bruker data alone {sum(r['bruker_level'] >= n for r in rows)}")
+    print(f"{len(rows)} samples in {a.bucket}/{TABLE}, {sum(r['usable'] == 'yes' for r in rows)} of them usable for Ailsa "
+          f"by the rules of its benchmark, and {sum(r['usable'] == 'after processing' for r in rows)} more after processing")
+    for reason, count in Counter(x for r in rows for x in r["missing"].split("; ") if x and not x.startswith("contains")).most_common():
+        print(f"  {count:5} {reason}")
+    print(f"  {sum('contains' in r['missing'] for r in rows):5} contain other elements")
     return 0
