@@ -34,7 +34,7 @@ from app.modules.dataset.storage import connect
 from app.modules.dataset.tables import read_table, table_bytes
 from app.modules.hose import diversity, evaluate, registry, report, sources, table
 from app.modules.hose.automatic import SPHERES_NEEDED, match_sample
-from app.modules.hose.codes import MAX_ATOMS, make_codes
+from app.modules.hose.codes import KINDS, MAX_ATOMS, hybridisation, make_codes
 from app.modules.hose.scales import Scales
 from app.modules.hose.structures import Numbered, number, of_compound, overlay
 from app.modules.quickcheck.bucket_peaks import PEAKS, read_json
@@ -49,13 +49,13 @@ MIXED_UP = 0.1  # share of such shifts above which an author's assignment is not
 COMPOUND_COLUMNS = ["compound_id", "molregno", "name", "formula", "inchikey", "stereo", "smiles", "sources", "samples", "carbons",
                     "author_13C", "author_1H", "automatic_13C", "automatic_1H", "scaffold", "group", "group_size",
                     "nearest_compound", "nearest_similarity", "environments", "own_environments", "review"]
-SHIFT_COLUMNS = ["compound_id", "sample_id", "origin", "nucleus", "atom", "equivalent_atoms", "shift", "solvent", "file",
+SHIFT_COLUMNS = ["compound_id", "sample_id", "origin", "nucleus", "atom", "equivalent_atoms", "hybridisation", "shift", "solvent", "file",
                  "code_3D", "code_2D"]
 SCHEMA = """
-create table atoms (compound_id text, atom integer, equivalents integer, hydrogens integer, code_3d text, code_2d text,
+create table atoms (compound_id text, atom integer, equivalents integer, hydrogens integer, hybridisation text, code_3d text, code_2d text,
     primary key (compound_id, atom)) without rowid;
 create table shifts (origin text, compound_id text, reference text, skeleton text, nucleus text, atom integer,
-    shift real, solvent text, code_3d text, code_2d text);
+    shift real, solvent text, hybridisation text, code_3d text, code_2d text);
 """
 
 
@@ -92,6 +92,10 @@ def per_signal(groups: list[int], shifts: list[tuple[int, str, float]]) -> list[
     for atom, nucleus, ppm in shifts:
         joined[groups[atom], nucleus].append(ppm)
     return [(groups.index(group), nucleus, round(median(values), 3)) for (group, nucleus), values in joined.items()]
+
+
+def of_pair(codes: tuple[str, str]) -> str:
+    return hybridisation(codes[KINDS.index("2D")])
 
 
 def number_all(rows: list[dict], jobs: int) -> dict[str, Numbered]:
@@ -262,14 +266,14 @@ def build(a, rules, s3=None) -> int:
     for cid, found in codes.items():
         s = structures[cid]
         sizes = Counter(s.groups)
-        db.executemany("insert into atoms values (?, ?, ?, ?, ?, ?)",
-                       [(cid, atom, sizes[s.groups[atom]], s.mol.GetAtomWithIdx(atom).GetTotalNumHs(), *pair) for atom, pair in found.items()])
-    db.executemany("insert into shifts values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        db.executemany("insert into atoms values (?, ?, ?, ?, ?, ?, ?)",
+                       [(cid, atom, sizes[s.groups[atom]], s.mol.GetAtomWithIdx(atom).GetTotalNumHs(), of_pair(pair), *pair) for atom, pair in found.items()])
+    db.executemany("insert into shifts values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                    [(s["origin"], s["compound_id"], s["sample_id"], structures[s["compound_id"]].skeleton, s["nucleus"], s["atom"], s["shift"],
-                     s["solvent"], *codes[s["compound_id"]][s["atom"]]) for s in shifts])
-    db.executemany("insert into shifts values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                   [(REFERENCE, "", e["id"], e["skeleton"], nucleus, atom, ppm, solvent, *by_smiles[e["smiles"]][atom])
-                    for e in entries for atom, nucleus, ppm, solvent in e["shifts"]])
+                     s["solvent"], of_pair(pair), *pair) for s in shifts for pair in [codes[s["compound_id"]][s["atom"]]]])
+    db.executemany("insert into shifts values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                   [(REFERENCE, "", e["id"], e["skeleton"], nucleus, atom, ppm, solvent, of_pair(pair), *pair)
+                    for e in entries for atom, nucleus, ppm, solvent in e["shifts"] for pair in [by_smiles[e["smiles"]][atom]]])
     size = write_lookup(db, tables)
     print(f"lookup table: {size} rows", flush=True)
 
@@ -296,7 +300,7 @@ def build(a, rules, s3=None) -> int:
     part.replace(root / DATABASE)
 
     extended = [{**s, "equivalent_atoms": structures[s["compound_id"]].groups.count(structures[s["compound_id"]].groups[s["atom"]]),
-                 "code_3D": codes[s["compound_id"]][s["atom"]][0], "code_2D": codes[s["compound_id"]][s["atom"]][1]} for s in shifts]
+                 "hybridisation": of_pair(codes[s["compound_id"]][s["atom"]]), "code_3D": codes[s["compound_id"]][s["atom"]][0], "code_2D": codes[s["compound_id"]][s["atom"]][1]} for s in shifts]
     outputs = {"compounds.csv": table_bytes(rows, COMPOUND_COLUMNS), "shifts.csv.gz": csv_gz(extended, SHIFT_COLUMNS),
                "summary.json": json.dumps(summary, indent=1).encode(),
                "report.html": report.page(summary).encode()}

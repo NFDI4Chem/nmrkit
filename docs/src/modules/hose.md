@@ -34,9 +34,15 @@ Tables in `corpus.sqlt`, beside those of lwreg:
 | Table | Content |
 |-------|---------|
 | `compounds` | Compound id, registry number (`molregno`), InChIKey, SMILES. Atom numbers count from 0 in this SMILES |
-| `atoms` | Every carbon with both codes, its hydrogens and the number of equivalent atoms |
+| `atoms` | Every carbon with both codes, its hybridisation, its hydrogens and the number of equivalent atoms |
 | `shifts` | Every measured value with its origin, compound (or nmrshiftdb2 entry), atom and codes |
-| `lookup` | Code to shift for 1 to 6 spheres: number of constitutions behind it, median, quartiles, range |
+| `lookup` | Code to shift for 1 to 6 spheres: hybridisation, number of constitutions behind it, median, quartiles, range |
+
+`hybridisation` is `sp3`, `sp2`, `aromatic` or `sp`, in `atoms`, `shifts`, `lookup` and the cumulative table, there also for
+COCONUT. It is read from the code: the first sphere shows the number of neighbours and aromatic bonds. So a row never mixes
+hybridisations, not even with one sphere. It agrees with RDKit for all but 0.02% of 1.3 million carbons, mostly isonitriles, carbanions
+and metal complexes. In rows of 3D codes, 3% of the aromatic carbons count as `sp2`, because nmrshiftdb2's generator does not see some
+heterocycles as aromatic.
 
 Stereoisomers have their own numbers, also where only the column `stereo` tells them apart: planar chirality,
 for example, is not in the SMILES or InChIKey. Such isomers share all their codes.
@@ -47,7 +53,7 @@ The registry is written anew by each build, so registry numbers can change. Refe
 
 | Origin | Meaning |
 |--------|---------|
-| `author` | Assigned by the people who measured the sample: NMReData files, and SD files exported from MestReNova |
+| `author` | Assigned by the people who measured the sample: NMReData files, SD files exported from MestReNova, and BMRB entries |
 | `automatic` | Peaks from the [quick check](./quickcheck), matched with the atoms by this program. No person checked them |
 | `nmrshiftdb2` | Assigned spectra of nmrshiftdb2. Calculated spectra and automatic assignments are left out |
 
@@ -68,8 +74,13 @@ Before matching, every spectrum is brought onto the TMS scale, and moved only on
   assignments of such samples.
 
 [`dataset review`](./review) writes both lists. Each build reads them again, and changes no spectrum. Assignments made
-by authors stay on the author's scale.
-It therefore favours what the reference already knows. Filter by `origin` if you need values set by people only.
+by authors stay on the author's scale, except those of BMRB, which states the scale: ¹³C shifts against DSS are lowered by 2.66 ppm.
+Left out are BMRB shifts that may belong to another atom (ambiguity code 4 and higher), unless these atoms have about the same shift.
+
+A file with an author's assignment is not used if more than a tenth of its shifts are further than 20 ppm (¹³C) or 2 ppm (¹H)
+from what nmrshiftdb2 has for the same surroundings (4 spheres or more, in other compounds). Then atoms must be mixed up.
+
+Automatic matching favours what the reference already knows. Filter by `origin` if you need values set by people only.
 
 Assignments inside `.mnova` files are not read, because the format is closed. Export the
 spectrum from MestReNova as NMReData or SD file.

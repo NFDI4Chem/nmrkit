@@ -32,9 +32,11 @@ class Scales:
         folders = any(s["name"].startswith(f"{sample}/") for s in picked["spectra"])
         certain = [s for s in picked["spectra"] if (sample, experiment_of(s["name"], sample, folders)) not in self.uncertain]
         known = self.review.apply(sample, {**picked, "spectra": certain})["spectra"]
+        self.counts["left out: under two compounds"] += len(certain) - len(known)
+        self.counts["left out: doubtful phase"] += sum(bool(s.get("doubtful_phase")) for s in known)
+        known = [s for s in known if not s.get("doubtful_phase")]
         kept = [s for s in known if "evidence" in s or s["nucleus"] != "13C" or s["solvent"] not in NO_SOLVENT_CARBON]
         self.counts["left out: scale uncertain"] += len(picked["spectra"]) - len(certain)
-        self.counts["left out: under two compounds"] += len(certain) - len(known)
         self.counts["left out: 13C in water, scale unknown"] += len(known) - len(kept)
         self.counts["moved by the review's list"] += sum("evidence" in s for s in kept)
         return kept

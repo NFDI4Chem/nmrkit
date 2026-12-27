@@ -56,6 +56,11 @@ def fake_codes(structures, jobs):
 
 
 class Codes(unittest.TestCase):
+    def test_hybridisation(self):
+        found = [codes.hybridisation(c) for c in ("C-4-6;CCC/", "C-3-5;*C*NC/*C", "C-3;=OCN", "C-3-6;CCC/*C*C", "C-2;%CC", "C-1-;%N+/C", "C-3+-3;*C*CC")]
+        self.assertEqual(found, ["sp3", "aromatic", "sp2", "sp2", "sp", "sp", "aromatic"])
+        self.assertEqual(codes.hybridisation(codes.cut("C-3-5;*C*NC/*C", 1)), "aromatic")
+
     def test_cutting(self):
         self.assertEqual(codes.cut("C-4;HHC(=OO/,H)A/B", 2), "C-4;HHC/=OO")
         self.assertEqual(codes.cut("C-4;HHHH", 3), "C-4;HHHH//")

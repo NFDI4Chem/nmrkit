@@ -20,7 +20,7 @@ from pathlib import Path
 from app.modules.dataset.common import UsageError
 from app.modules.dataset.storage import connect
 from app.modules.hose import coconut, evaluate
-from app.modules.hose.codes import KINDS, SPHERES, cut
+from app.modules.hose.codes import KINDS, SPHERES, cut, hybridisation
 from app.modules.hose.table import Prediction, Table, median_of, quantile
 
 CUMULATIVE = "cumulative"
@@ -28,9 +28,9 @@ DATABASE = "cumulative.sqlt"
 MEASURED_ENOUGH = 4
 RANGE = ("compounds", "shift", "low", "q1", "q3", "high")
 COLUMNS = ("nucleus", "kind", "spheres", "code", "nmrshiftdb2_compounds", "nmrshiftdb2_shift", "dataset_compounds", "dataset_shift",
-           *(f"measured_{c}" for c in RANGE), *(f"coconut_{c}" for c in RANGE))
+           *(f"measured_{c}" for c in RANGE), *(f"coconut_{c}" for c in RANGE), "hybridisation")
 SCHEMA = f"""create table {CUMULATIVE} (nucleus text, kind text, spheres integer, code text,
-    {', '.join(f"{c} {'integer' if c.endswith('compounds') else 'real'}" for c in COLUMNS[4:])},
+    {', '.join(f"{c} {'integer' if c.endswith('compounds') else 'real'}" for c in COLUMNS[4:-1])}, hybridisation text,
     primary key ({', '.join(COLUMNS[:4])})) without rowid"""
 CUT = "array_to_string(list_slice(string_split(code, '/'), 1, {}), '/')"  # as codes.cut does with a code of six spheres
 
@@ -99,7 +99,7 @@ def rows(corpus: Path, signals: Path, folder: Path) -> Iterator[tuple]:
                     left join (select * from k where basis = 'nmrshiftdb2') n on n.code = a.code
                     left join (select * from k where basis = 'dataset') d on d.code = a.code order by 4""")
                 while batch := result.fetchmany(100_000):
-                    yield from batch
+                    yield from ((*row, hybridisation(row[3])) for row in batch)
 
 
 def without_own(tests: list[tuple], signals: Path, folder: Path, least: int = 3) -> list[Prediction | None]:
