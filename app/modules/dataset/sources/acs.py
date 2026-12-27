@@ -108,6 +108,7 @@ class WebFile(io.RawIOBase):
 
 
 def download(file: dict, target: Path) -> Path:
+    expected = file["computed_md5"] or file["supplied_md5"]  # Figshare has not computed one for every file
     for attempt in range(TRIES):
         digest = hashlib.md5()
         try:
@@ -119,7 +120,7 @@ def download(file: dict, target: Path) -> Path:
             if attempt == TRIES - 1:
                 raise
         else:
-            if digest.hexdigest() == file["computed_md5"]:
+            if digest.hexdigest() == expected:
                 return target
         time.sleep(2 * 2**attempt)  # Figshare sometimes cuts a file short, several times in a row
     raise OSError(f"{file['name']} did not arrive intact")
