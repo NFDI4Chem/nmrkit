@@ -76,6 +76,14 @@ def test_solvent_and_scale(label, solvent, moved, expected):
     assert rules(sample(label, solvent, moved)) == expected
 
 
+def test_labelled_solvent_is_hard_to_overrule():
+    facts = sample("CDCl3", "CDCl3", -0.12)
+    facts["experiments"]["1"]["signal"]["solvents"] = {"CDCl3": [77.04, 427.0], "C6D6": [128.1, 2068.0]}
+    assert rules(facts) == []
+    facts["experiments"]["1"]["signal"]["solvents"]["CDCl3"] = [77.9, 4.0]
+    assert rules(facts) == ["wrong-solvent"]
+
+
 def test_wrong_calibration():
     assert rules(sample("CDCl3", "CDCl3", -1.15, SF=BASE * (1 + 1e-7))) == ["scale-off"]
 
@@ -210,11 +218,22 @@ def test_corrections_bring_spectra_to_tms():
     assert row(sample("CDCl3", "CDCl3", 2.54)) == [("1", pytest.approx(-2.54, abs=0.03), "yes", "DSS scale")]
 
     locked = sample("CDCl3", "DMSO-d6", 5.24, SF=BASE)
-    locked["experiments"]["2"] = {"nucleus": "1H", "solvent": "CDCl3", "SF": 400.0, "BF1": 400.0, "program": "zg30"}
+    locked["experiments"]["2"] = {"nucleus": "1H", "solvent": "CDCl3", "SF": 400.0, "BF1": 400.0, "program": "zg30", "signal": {"range": [6.1, 12.4]}}
     locked["experiments"]["3"] = {**locked["experiments"]["1"], "program": "dept135", "signal": {}}
     found = {r[0]: r for r in row(locked)}
     assert found["1"][1:] == (pytest.approx(-5.24, abs=0.03), "yes", "locked on another solvent")
     assert found["2"][1] == pytest.approx(-4.76, abs=0.1) and found["3"][1] == found["1"][1]
+
+
+@pytest.mark.parametrize("label, reach, certain", [("CDCl3", [6.1, 12.4], "yes"), ("CDCl3", [0.9, 8.2], None), ("CDCl3", [], "no"), ("DMSO", [6.1, 12.4], "yes")])
+def test_proton_scale_needs_its_own_evidence(label, reach, certain):
+    facts = sample(label, "DMSO-d6", 5.24, SF=BASE)  # "DMSO": the label has been corrected, the scale has not
+    facts["experiments"]["2"] = {"nucleus": "1H", "solvent": "CDCl3", "SF": 400.0, "BF1": 400.0, "program": "zg30", "signal": {"range": reach}}
+    assert rules(facts)[0] == "wrong-lock"
+    rows = {r["experiment"]: r for r in corrections(facts)}
+    assert rows["1"]["reason"] == "locked on another solvent" and rows.get("2", {}).get("certain") == certain
+    if certain:
+        assert rows["2"]["add_ppm"] == pytest.approx(-4.76, abs=0.1)
 
 
 def test_dept_follows_the_carbon_spectrum_beside_it():

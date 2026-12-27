@@ -40,7 +40,8 @@ The files hold ids and structures' formulas, no compound names. Never copy them 
 `review/scales.csv` is a list; no spectrum is changed. Add `add_ppm` to the shifts of a spectrum if `certain` is
 `yes`. The evidence is the solvent signal, a known lock error, or the distance between the zeros of ¹³C and ¹H.
 Rows with `no` need a look at the spectrum first. Offsets below 0.3 ppm are not listed, because good laboratories
-differ by as much. The list covers 1D spectra; a wrong lock moves the 2D spectra of the sample as well.
+differ by as much. A ¹H spectrum is listed for a wrong lock only if its own signals do not contradict the move, because
+it may have been measured in another tube. The list covers 1D spectra; a wrong lock moves the 2D spectra of the same tube too.
 
 ## Limits
 

@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import re
 
-from app.modules.review.rules import CLOSE, DSS, PLAIN, SHOWS_SOLVENT, carbon_scale, recognised, shared_scale
+from app.modules.review.rules import CLOSE, DSS, PLAIN, SHOWS_SOLVENT, carbon_scale, chosen_lock, recognised, shared_scale
 from app.modules.review.solvents import SOLVENTS, lock_shift, standard_name
 
 COLUMNS = ["id", "experiment", "nucleus", "add_ppm", "certain", "reason", "evidence", "stored_solvent", "solvent", "stored_sf", "bf1"]
 WORTH = 0.3  # ppm; good laboratories differ by as much for one solvent
 CLEAR = 30  # solvent line over noise, for a scale that is off for no known reason
+LOWEST, HIGHEST = -0.7, 17.0  # ppm; where 1H signals of ordinary compounds end
+LIKELY = 3.0  # nearly every 1H spectrum has a signal below this
 FAR = 3.0  # ppm; an unexplained offset beyond this may be a chance pattern
 REASONS = {"not-calibrated": "never calibrated", "wrong-lock": "locked on another solvent", "dss-scale": "DSS scale",
            "scale-off": "calibrated to a wrong value", "wrong-solvent": "never calibrated"}
@@ -24,6 +26,21 @@ def same_scale(one: dict, other: dict) -> bool:
     if not one.get("BF1") or one["BF1"] != other.get("BF1") or one.get("solvent") != other.get("solvent"):
         return False
     return abs((one.get("SF") or one["BF1"]) / (other.get("SF") or other["BF1"]) - 1) < 1e-7  # without SF nobody calibrated
+
+
+def proton_needs(fact: dict, ppm: float) -> bool | None:
+    """Whether the 1H signals make sense only after the move (None: cannot be told). The 1H spectrum may have been
+    measured in another tube, and the solvent cannot tell: a wrong lock puts its signal just where the chosen solvent
+    would have it."""
+    reach = (fact.get("signal") or {}).get("range")
+    if not reach:
+        return None
+    low, high = reach
+    if low + ppm < LOWEST or high + ppm > HIGHEST:
+        return False
+    if ppm < 0 or low < LOWEST:
+        return True
+    return False if low < LIKELY else None
 
 
 def corrections(facts: dict, note: str = "") -> list[dict]:
@@ -51,7 +68,8 @@ def corrections(facts: dict, note: str = "") -> list[dict]:
         finding, _ = carbon_scale(name, f)
         rule = finding.rule if finding else "not-calibrated" if abs(off - s.default) < 0.1 else ""
         if rule == "wrong-lock":
-            locks.add((standard_name(f.get("solvent")), solvent))
+            label = standard_name(f.get("solvent"))
+            locks.add((label if label and label != solvent else chosen_lock(solvent, off, f), solvent))
         explained = min(abs(off - s.default), abs(off + DSS), abs(off - s.default + DSS)) < CLOSE or rule == "wrong-lock"
         certain = explained or (abs(off) < FAR and height > CLEAR and f["program"].lower().startswith(PLAIN))
         reason = REASONS.get(rule, "small calibration error")
@@ -62,9 +80,14 @@ def corrections(facts: dict, note: str = "") -> list[dict]:
         label, solvent = next(iter(locks))
         moved = lock_shift(label) - SOLVENTS[solvent].lock
         for name, f in flat.items():
-            if f["nucleus"] == "1H" and standard_name(f.get("solvent")) == label:
+            if f["nucleus"] == "1H" and standard_name(f.get("solvent")) in (label, solvent):
                 own = (f["SF"] / f["BF1"] - 1) * 1e6 if f.get("SF") and f.get("BF1") else 0.0  # what calibration has already moved
-                add(name, f, own - moved, abs(own) < WORTH, REASONS["wrong-lock"], f"the 13C spectrum of the sample shows {solvent}", solvent)
+                needs = proton_needs(f, own - moved)
+                if needs is False:
+                    continue
+                sure = abs(own) < WORTH and needs is True
+                add(name, f, own - moved, sure, REASONS["wrong-lock"], f"the 13C spectrum of the sample shows {solvent}"
+                    + (", and the 1H signals agree" if sure else ", but the 1H spectrum may be of another tube"), solvent)
     scale = shared_scale(facts["experiments"])
     if not seen and scale and scale.rule == "dss-scale":
         add(scale.experiment, carbons[scale.experiment], DSS, True, REASONS["dss-scale"],

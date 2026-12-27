@@ -16,6 +16,7 @@ SAME_LINE = 0.15  # ppm
 MANY = 200
 Range = tuple[float, float]
 SPIKE = 10  # times the points after it
+CLEAR_PROTON = 25  # times the median
 PPM, SECOND = 26, 28  # units in JEOL files
 
 
@@ -108,6 +109,12 @@ def count_lines(ppm: np.ndarray, size: np.ndarray, solvent: list[Range]) -> int:
     return len(lines)
 
 
+def proton_range(ppm: np.ndarray, size: np.ndarray) -> list[float]:
+    """Lowest and highest shift with a clear signal; tells whether a 1H scale can be right at all."""
+    clear = ppm[size > CLEAR_PROTON * np.median(size)]
+    return [round(float(clear.min()), 2), round(float(clear.max()), 2)] if len(clear) else []
+
+
 def signal_facts(raw: bytes, acqus: dict, reference: float) -> dict:
     """Of the raw signal of a 1D experiment. `reference` is the frequency of 0 ppm in MHz."""
     facts, z = read_fid(raw, acqus)
@@ -117,9 +124,11 @@ def signal_facts(raw: bytes, acqus: dict, reference: float) -> dict:
     carbon = acqus.get("NUC1") == "13C"
     size = magnitude(z, width, 1.5 if carbon else 0.3)
     facts["height"] = round(float(size.max() / np.median(size)), 1)
+    hz = np.linspace(width / 2, -width / 2, len(size))
+    ppm = (hz + (carrier - reference) * 1e6) / reference
+    if acqus.get("NUC1") == "1H":
+        facts["range"] = proton_range(ppm, magnitude(z, width, 0.3, narrow=True))
     if carbon:
-        hz = np.linspace(width / 2, -width / 2, len(size))
-        ppm = (hz + (carrier - reference) * 1e6) / reference
         narrow = magnitude(z, width, 1.5, narrow=True)
         facts["solvents"] = solvent_lines(ppm, narrow, width / len(size))
         hidden = [(at - 0.9, at + 0.9) for at, _ in facts["solvents"].values()] + [(-3.0, 3.0)]  # and the reference
@@ -180,4 +189,6 @@ def jeol_facts(blob: bytes) -> dict:
         found["solvents"] = solvent_lines(ppm, size, width / len(size))
         hidden = [(at - 0.9, at + 0.9) for at, _ in found["solvents"].values()] + [(-3.0, 3.0)]
         found["lines"] = count_lines(ppm, size, hidden)
+    if axes[0] == "1H":
+        found["range"] = proton_range(ppm, size)
     return {**facts, "signal": found}

@@ -132,6 +132,7 @@ GAMMA = {"1H": 1.0, "13C": 0.25145020, "15N": 0.10132912, "19F": 0.94094011, "31
 ELEMENT = {"19F": "F", "31P": "P", "29Si": "Si", "11B": "B"}
 PLAIN = ("zg", "udeft", "s2pul", "carbon", "single_pulse", "single pulse")  # pulse programs in which every carbon, and so the solvent, shows upright
 SHOWS_SOLVENT = (*PLAIN, "jmod", "apt", "deptq")
+COMMON = ("CDCl3", "DMSO-d6", "CD3OD", "acetone-d6", "CD2Cl2")  # solvents people have set by default
 VISIBLE = 12  # solvent line over noise
 CALIBRATED = 0.6  # ppm; 13C of the same solvent differs by up to 0.5 between good laboratories
 CLOSE = 0.35
@@ -159,7 +160,8 @@ def recognised(fact: dict) -> tuple[str, float] | None:
         off = ppm - s.carbon
         moved = named - s.lock if named is not None else 0.0
         reasons = min(abs(off), abs(off - s.default), abs(off - s.default - moved), abs(off - s.default + DSS), abs(off + DSS))
-        likely = height * (1.0 if reasons < CALIBRATED else 0.12) * (3.0 if name == label else 1.0)
+        # three carbons may stand like the lines of a solvent by chance, so a visible labelled solvent is hard to overrule
+        likely = height * (1.0 if reasons < CALIBRATED else 0.12) * (10.0 if name == label else 1.0)
         options.append((likely, reasons, name, off))
     if not options:
         return None
@@ -170,6 +172,17 @@ def recognised(fact: dict) -> tuple[str, float] | None:
 def calibrated(fact: dict) -> bool:
     """Whether anybody moved the scale: the reference frequency is then no longer the spectrometer's own."""
     return bool(fact.get("SF")) and abs(fact["SF"] / fact["BF1"] - 1) > 1e-8
+
+
+def chosen_lock(solvent: str, off: float, fact: dict) -> str:
+    """The solvent the spectrometer was set to, if a wrong one explains where the scale lies. Needed where the label
+    has been corrected since."""
+    if abs(off) < 1.5 or calibrated(fact):
+        return ""
+    s = SOLVENTS[solvent]
+    misses = {name: abs(off - s.default - (lock_shift(name) - s.lock)) for name in COMMON if name != solvent}
+    best = min(misses, key=misses.get)
+    return best if misses[best] < CLOSE else ""
 
 
 def carbon_scale(name: str, fact: dict) -> tuple[Finding | None, str]:
@@ -196,6 +209,8 @@ def carbon_scale(name: str, fact: dict) -> tuple[Finding | None, str]:
             return Finding("", "not-calibrated", where, name, round(off, 2)), solvent
         if min(abs(off + DSS), abs(off - s.default + DSS)) < CLOSE:
             return Finding("", "dss-scale", where, name, round(off, 2)), solvent
+        if chosen := chosen_lock(solvent, off, fact):
+            return Finding("", "wrong-lock", f"{where}, as if locked on {chosen}", name, round(off, 2)), solvent
         if not calibrated(fact):
             return Finding("", "not-calibrated", where, name, round(off, 2)), solvent
         return Finding("", "scale-off", where, name, round(off, 2)), solvent
