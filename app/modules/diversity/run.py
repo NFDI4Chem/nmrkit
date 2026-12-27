@@ -150,7 +150,7 @@ def three_d(store: Store, compounds: list[Compound], shifts: list[tuple]) -> tup
         for atom, (description, crowd) in shapes.around(mol).items():
             original = originals[atom]
             if original in kinds:
-                crowding[kinds[original], min(crowd // 2, 5)] += 1
+                crowding[kinds[original], min(crowd, 5)] += 1
             if (c.key, original) in ppm and original in c.codes:
                 assigned.append((c.codes[original], c.skeleton, float(np.median(ppm[c.key, original])), description))
     tests = [{"spheres": n, "groups": shapes.shift_against_geometry([(cut(pair[STEREO], n), s, p, d) for pair, s, p, d in assigned])} for n in (2, 3, 4)]

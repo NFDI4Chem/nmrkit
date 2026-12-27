@@ -40,15 +40,18 @@ def open_stereo(mol: Chem.Mol) -> int:
     return sum(s.specified == Chem.StereoSpecified.Unspecified for s in Chem.FindPotentialStereo(mol))
 
 
-def _embed(mol: Chem.Mol, count: int) -> list[int]:
+def _embed(mol: Chem.Mol, count: int) -> bool:
     settings = rdDistGeom.ETKDGv3()
     settings.randomSeed, settings.timeout, settings.pruneRmsThresh = SEED, SECONDS, 0.3
     settings.useSmallRingTorsions = True
-    if not rdDistGeom.EmbedMultipleConfs(mol, 1, settings):
+    if rdDistGeom.EmbedMultipleConfs(mol, 1, settings):
+        rdDistGeom.EmbedMultipleConfs(mol, count, settings)
+    if not mol.GetNumConformers():
         # strained rings, as in cyclophanes, are not as flat as ETKDG expects; the force field decides alone there
         settings.useBasicKnowledge = settings.useExpTorsionAnglePrefs = False
         settings.useRandomCoords = settings.ignoreSmoothingFailures = True
-    return list(rdDistGeom.EmbedMultipleConfs(mol, count, settings))
+        rdDistGeom.EmbedMultipleConfs(mol, count, settings)
+    return mol.GetNumConformers() > 0
 
 
 def conformers(smiles: str) -> dict:
