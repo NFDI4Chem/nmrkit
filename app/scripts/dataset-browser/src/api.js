@@ -37,6 +37,7 @@ export const predictShifts = (smiles) =>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ smiles }),
     });
+export const loadStatus = () => json('/status');
 export const loadVotes = () => json('/votes');
 export const saveVote = (compound, vote) =>
     json(`/compounds/${compound}/vote`, {

@@ -27,7 +27,11 @@
                 </button>
             </div>
             <StructureSearch v-if="searching" :last="structure" @close="searching = false" @found="structure = $event" />
-            <div v-if="filtering" class="grid grid-cols-2 gap-2">
+            <div v-if="filtering" class="grid grid-cols-2 gap-2 [&>select]:!px-1.5 [&>select]:!text-[13px]">
+                <select v-for="{ key, any, choices: values } in reviews" :key="key" v-model="filter[key]" class="field !mt-0" :aria-label="any.replace('Any ', '')">
+                    <option value="">{{ any }}</option>
+                    <option v-for="c in values" :key="c.value" :value="c.value">{{ c.label }} ({{ c.count }})</option>
+                </select>
                 <select v-model="filter.nuclei" class="field !mt-0" aria-label="Spectrum">
                     <option value="">Any spectrum</option>
                     <option v-for="c in nuclei" :key="c.value" :value="c.value">{{ c.value }} ({{ c.count }})</option>
@@ -49,12 +53,6 @@
                     <option value="">Any metadata</option>
                     <option value="no">Without metadata</option>
                     <option value="yes">With metadata</option>
-                </select>
-                <select v-model="filter.vote" class="field !mt-0" aria-label="Votes">
-                    <option value="">Any vote</option>
-                    <option value="up">Thumbs up</option>
-                    <option value="down">Thumbs down</option>
-                    <option value="none">No vote</option>
                 </select>
             </div>
             <div class="flex items-center justify-between gap-2 text-xs text-gray-500">
@@ -91,8 +89,8 @@
                         <span v-if="similarity(group) !== undefined" class="block text-xs font-medium text-teal-700">{{ Math.round(similarity(group) * 100) }}% similar</span>
                         <span v-if="compoundOf(group)?.review" class="block text-xs text-amber-800" :title="compoundOf(group).review">To check</span>
                     </span>
-                    <ThumbIcon v-if="voters(votes, group.id, 'down').length" down class="shrink-0 text-red-700" />
-                    <ThumbIcon v-else-if="voters(votes, group.id, 'up').length" class="shrink-0 text-green-700" />
+                    <ThumbIcon v-if="voters(review.votes, group.id, 'down').length" down class="shrink-0 text-red-700" />
+                    <ThumbIcon v-else-if="voters(review.votes, group.id, 'up').length" class="shrink-0 text-green-700" />
                 </button>
             </li>
             <li v-if="shown.length > limit" class="p-3">
@@ -110,7 +108,7 @@ import { formatFormula } from '@viewer/bag/chem.js';
 import { collectionName } from './collections.js';
 import StructureSearch from './StructureSearch.vue';
 import ThumbIcon from './ThumbIcon.vue';
-import { MODES, choices, filterGroups, unknownName, voters } from './filters.js';
+import { MODES, REVIEW, choices, filterGroups, isReviewed, unknownName, voters } from './filters.js';
 import { structureSvg, thumbnail } from './structure.js';
 
 const props = defineProps({
@@ -119,8 +117,8 @@ const props = defineProps({
     answers: { type: Object, default: null },
     selected: { type: String, default: null },
     loading: { type: Boolean, default: false },
-    /** For each compound, who gave which vote. */
-    votes: { type: Object, default: () => ({}) },
+    /** From the server, for each compound: { votes: who gave which, status: { check, assigned } }. */
+    review: { type: Object, required: true },
     /** Whether the list can be folded away. */
     foldable: { type: Boolean, default: false },
 });
@@ -135,14 +133,23 @@ const limit = ref(PAGE);
 const searching = ref(false);
 const filtering = ref(false);
 const structure = shallowRef(null); // the last structure search: { structure, mode, found }
-const filter = reactive({ text: '', collection: '', nuclei: '', solvent: '', described: '', several: '', vote: '' });
+const filter = reactive({ text: '', collection: '', nuclei: '', solvent: '', described: '', several: '', check: '', assigned: '', vote: '' });
 const filters = computed(() => Object.entries(filter).filter(([name, value]) => name !== 'text' && value).length);
 const nuclei = computed(() => choices(props.samples, 'nuclei'));
 const solvents = computed(() => choices(props.samples, 'solvent'));
 const collections = computed(() => choices(props.samples, 'collection'));
 const foundCompounds = computed(() => structure.value && new Map(structure.value.found.map((f, index) => [f.compound, index])));
-const shown = computed(() => filterGroups(props.groups, filter, props.answers, foundCompounds.value, props.votes));
-const downs = computed(() => props.groups.filter((g) => voters(props.votes, g.id, 'down').length).length);
+const shown = computed(() => filterGroups(props.groups, filter, props.answers, foundCompounds.value, props.review));
+const reviews = computed(() => {
+    const known = props.groups.filter((g) => !g.unknown);
+
+    return Object.entries(REVIEW).map(([key, { any, choices: values }]) => ({
+        key,
+        any,
+        choices: values.map(([value, label]) => ({ value, label, count: known.filter((g) => isReviewed(props.review, g.id, key, value)).length })),
+    }));
+});
+const downs = computed(() => reviews.value.find(({ key }) => key === 'vote').choices.find(({ value }) => value === 'down').count);
 const summary = computed(() => {
     const known = (groups) => groups.filter((g) => !g.unknown).length;
     const unknown = shown.value.length - known(shown.value);

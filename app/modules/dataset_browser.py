@@ -294,14 +294,31 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         except UsageError as error:
             raise HTTPException(422, str(error))
 
-    @app.get("/api/compounds/{cid}/assignments")
-    def assignments(cid: CompoundId):
-        """The structure and the peaks of its atoms. Like the answers, not asked for while names are hidden."""
+    def author_shifts() -> dict[str, list[dict]]:
         with reading:
             if "authors" not in index:
                 table = read(store, "hose/shifts.csv.gz")
                 index["authors"] = compound_assignments.read_author_shifts(table) if table else {}
-        return compound_assignments.of_compound(read(store, f"quickcheck/reports/{cid}.json"), index["authors"].get(cid, []))
+        return index["authors"]
+
+    @app.get("/api/status")
+    def status():
+        """For each compound the verdict of the quick check, and who assigned its peaks."""
+        checked = {row["compound_id"]: row for row in read_table(store, "quickcheck/index.csv")}
+        authors = author_shifts()
+
+        def assigned(cid: str) -> str:
+            if cid in authors:
+                return "authors"
+            row = checked.get(cid, {})
+            return "automatic" if any(int(row.get(f"{n}_found") or 0) for n in compound_assignments.NUCLEI) else "none"
+
+        return {cid: {"check": checked.get(cid, {}).get("verdict") or "", "assigned": assigned(cid)} for cid in {*checked, *authors}}
+
+    @app.get("/api/compounds/{cid}/assignments")
+    def assignments(cid: CompoundId):
+        """The structure and the peaks of its atoms. Like the answers, not asked for while names are hidden."""
+        return compound_assignments.of_compound(read(store, f"quickcheck/reports/{cid}.json"), author_shifts().get(cid, []))
 
     @app.get("/api/compounds/{cid}/quickcheck.html")
     def report(cid: CompoundId):

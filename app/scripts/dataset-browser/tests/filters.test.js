@@ -30,11 +30,21 @@ describe('compounds', () => {
 
     it('finds the compounds that anybody voted down, and those without a vote', () => {
         const votes = { C1: { ada: { vote: 'up' }, bob: { vote: 'down' } }, C2: { ada: { vote: 'up' } }, C3: {} };
-        const voted = (vote) => filterGroups(groups, { ...none, vote }, null, null, votes).map((g) => g.id);
+        const voted = (vote) => filterGroups(groups, { ...none, vote }, null, null, { votes, status: {} }).map((g) => g.id);
         expect(voted('down')).toEqual(['C1']);
         expect(voted('up')).toEqual(['C2', 'C1']);
         expect(voted('none')).toEqual(['C3']);
         expect(voted('')).toHaveLength(4);
+    });
+
+    it('finds compounds by verdict and by who assigned their peaks', () => {
+        const status = { C1: { check: 'does not fit', assigned: 'automatic' }, C2: { check: 'fits', assigned: 'authors' } };
+        const review = (filter) => filterGroups(groups, { ...none, ...filter }, null, null, { votes: {}, status }).map((g) => g.id);
+        expect(review({ check: 'does not fit' })).toEqual(['C1']);
+        expect(review({ assigned: 'authors' })).toEqual(['C2']);
+        expect(review({ assigned: 'none' })).toEqual(['C3']);
+        expect(review({ assigned: 'automatic', check: 'fits' })).toEqual([]);
+        expect(review({ assigned: 'automatic', collection: 'lab' })).toEqual(['C1']);
     });
 
     it('lists each with its samples, and samples without a known compound last', () => {

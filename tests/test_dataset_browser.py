@@ -188,6 +188,18 @@ class BrowserTest(unittest.TestCase):
         self.assertFalse((self.root / "metadata").exists())
         self.assertEqual(self.save(cas="89-78-1").status_code, 200)
 
+    def test_sorts_compounds_by_verdict_and_by_who_assigned_them(self):
+        files = {k: v.encode() for k, v in DATASET.items()}
+        client = self.serve(BucketStore(FakeS3(files), "b"))
+        self.assertEqual(client.get("/api/status").json(), {})
+        files["quickcheck/index.csv"] = b"compound_id,verdict,13C_found,1H_found\nC2345678A,fits,0,4\nC2345678B,does not fit,0,\nC2345678C,fits,3,3\n"
+        files["hose/shifts.csv.gz"] = gzip.compress(b"compound_id,origin\nC2345678C,author\nC2345678A,automatic\n")
+        client = self.serve(BucketStore(FakeS3(files), "b"))
+        self.assertEqual(client.get("/api/status").json(), {
+            "C2345678A": {"check": "fits", "assigned": "automatic"},
+            "C2345678B": {"check": "does not fit", "assigned": "none"},
+            "C2345678C": {"check": "fits", "assigned": "authors"}})
+
     def test_keeps_the_votes_of_each_person(self):
         s3 = FakeS3({k: v.encode() for k, v in DATASET.items()})
         served = TestClient(create_app(BucketStore(s3, "b"), "Ada", web=self.web, user_header="X-User"), base_url="http://localhost:8765")

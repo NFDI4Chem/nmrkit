@@ -41,7 +41,7 @@
                 :answers="shownAnswers"
                 :selected="group?.id"
                 :loading="loading"
-                :votes="votes.votes"
+                :review="review"
                 @select="select"
                 @around="around = $event"
             />
@@ -76,7 +76,7 @@ import AppLogo from '@viewer/components/AppLogo.vue';
 import CompoundList from './CompoundList.vue';
 import CompoundPage from './CompoundPage.vue';
 import PredictionPage from './PredictionPage.vue';
-import { loadAnswers, loadGroups, loadSamples, loadSettings, loadVotes } from './api.js';
+import { loadAnswers, loadGroups, loadSamples, loadSettings, loadStatus, loadVotes } from './api.js';
 import { groupByCompound } from './filters.js';
 
 const PREDICTION = 'prediction'; // its address, beside those of the compounds
@@ -86,6 +86,8 @@ const links = shallowRef([]);
 const answers = shallowRef(null);
 const settings = ref({}); // which pages to link
 const votes = shallowRef({ me: '', votes: {} });
+const status = shallowRef({}); // for each compound, its verdict and who assigned its peaks
+const review = computed(() => ({ votes: votes.value.votes, status: status.value })); // one object, not a new one for each drawing
 const around = shallowRef({}); // the compounds before and after this one in the list
 const showNames = ref(localStorage.getItem('hide-names') !== 'yes');
 const selected = ref(null);
@@ -130,7 +132,7 @@ async function load() {
     loading.value = true;
     error.value = null;
     try {
-        [samples.value, links.value, votes.value] = await Promise.all([loadSamples(), loadGroups(), loadVotes()]);
+        [samples.value, links.value, votes.value, status.value] = await Promise.all([loadSamples(), loadGroups(), loadVotes(), loadStatus()]);
         selected.value = idInAddress();
         void loadNames();
     } catch (e) {
