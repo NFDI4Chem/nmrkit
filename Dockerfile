@@ -12,6 +12,7 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends \
     software-properties-common \
     openjdk-17-jre \
+    poppler-utils \
     curl \
     build-essential \
     gcc \

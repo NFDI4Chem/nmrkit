@@ -142,6 +142,22 @@ the local `original/index.csv`. It cannot see
 that a row in the bucket is newer, so start from the latest tables, and let only one
 person or job upload at a time.
 
+## Structures behind the compound numbers of a paper
+
+Raw data published with papers sits in folders such as `3aa` or `Compound 4 (denigrin G)`. This command says what
+such labels stand for:
+
+```bash
+python -m app.cli dataset labels 3aa 3ab --pdf si.pdf --structures unpacked-zip/
+```
+
+It uses, in this order: structure files and ChemDraw XML drawings that carry the number; the systematic name printed
+with the number, read by OPSIN; and a trivial name, looked up in PubChem through the Cheminformatics Microservice
+(not with `--offline`). A name's structure has to fit the molecular formula that the paper states for the number.
+If sources disagree, or PubChem has several structures under a name, there is no structure and the last column says why.
+
+Importers call `match_paper()` in `labels.py`. The command needs Java, `py2opsin` and `pdftotext` (poppler-utils).
+
 ## Compounds and their samples
 
 ```bash

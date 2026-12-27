@@ -1,6 +1,6 @@
 """NMRKit command line.
 
-Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,sync,list,compounds} --root ROOT ...
+Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,sync,list,labels,compounds} --root ROOT ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from app.modules import dataset
-from app.modules.dataset import anonymise, compounds, grouping, importer, reader, registry, storage
+from app.modules.dataset import anonymise, compounds, grouping, importer, labels, reader, registry, storage
 from app.modules.dataset.sources import SOURCES
 from app.modules.dataset.common import RULES, UsageError, load_rules
 
@@ -97,6 +97,15 @@ def add_dataset_commands(groups) -> None:
     plan.add_argument("--config", required=True, type=Path)
     plan.add_argument("--out", required=True, type=Path)
     plan.set_defaults(func=grouping.plan, rules=RULES)
+
+    match = commands.add_parser("labels", help="find the structures behind the compound numbers of a paper",
+                                description=labels.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    match.add_argument("labels", nargs="+", help="as in the folder names, e.g. 3aa or 'Compound 4 (denigrin G)'")
+    match.add_argument("--doi", default="", help="of the paper")
+    match.add_argument("--pdf", nargs="*", type=Path, default=[], help="supporting information")
+    match.add_argument("--structures", nargs="*", type=Path, default=[], help="structure files, or folders with some")
+    match.add_argument("--offline", action="store_true", help="do not look trivial names up in PubChem")
+    match.set_defaults(func=labels.run, rules=RULES)
 
     table = commands.add_parser("compounds", help="list the compounds in an S3 bucket, each with its samples",
                                 description=compounds.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
