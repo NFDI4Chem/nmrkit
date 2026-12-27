@@ -399,7 +399,8 @@ def build_bag(row: dict, home: Path, bag: Path, readers: Readers, rules: dict, f
     if note := relabel(payload, folders, fix, rules):
         study["description"] = (study.get("description", "") + note).strip()
     twod = {name: as_list(info.get("nucleus")) for name, _, info in experiments if info.get("dimension") == 2}
-    known, doubtful = scales.shifts_for([] if fix.get("rereference") else scale or [], folders, twod, payload)
+    oned = {name: as_list(info.get("nucleus"))[0] for name, _, info in experiments if info.get("dimension") == 1 and info.get("nucleus")}
+    known, doubtful = scales.shifts_for([] if fix.get("rereference") else scale or [], folders, twod, payload, oned)
     hints = {**hydrogens(study), "experiments": known}
     write_structures(payload, study.get("molecules", []))
     nmrium, seen = read_bag(bag, readers, hints)

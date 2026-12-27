@@ -16,6 +16,8 @@ SCALES = "review/scales.csv"
 WRONG_LOCK = "locked on another solvent"
 SAME_MAGNET = 5  # ppm; the frequencies at 0 ppm of spectra from one magnet differ by less
 LEAST = 0.1  # ppm; not worth moving a 2D spectrum for
+LEAST_UNLISTED = {"1H": 0.04}  # ppm; if the list says nothing about the 1D spectra
+LEAST_UNLISTED_OTHER = 0.3
 
 
 def by_sample(rows: list[dict]) -> dict[str, list[dict]]:
@@ -26,15 +28,26 @@ def by_sample(rows: list[dict]) -> dict[str, list[dict]]:
 
 
 def zeros(folder: Path, nuclei: list[str]) -> dict[str, float]:
-    """The frequency (MHz) at 0 ppm on each axis of a Bruker 2D spectrum, by nucleus.
+    """The frequency (MHz) at 0 ppm on each axis of a Bruker spectrum, by nucleus; "F1" is the second axis
+    of a spectrum with the same nucleus on both. An axis of couplings has no such frequency and is left out.
 
     NMRium takes the base frequency for a raw signal without processing parameters."""
     out = {}
     for nucleus, sources in zip(nuclei, ((("pdata/1/procs", "SF"), ("acqus", "BF1")), (("pdata/1/proc2s", "SF"), ("acqu2s", "BF1")))):
         name, key = next((s for s in sources if (folder / s[0]).is_file()), (None, None))
-        if name and (zero := number(parameter(read_text(folder / name), key))):
+        zero = number(parameter(read_text(folder / name), key)) if name else 0
+        if not zero:
+            continue
+        if nucleus not in out:
             out[nucleus] = zero
+        elif abs(zero - carrier(folder)) / zero * 1e6 > 0.01:  # J spectra have 0 Hz at the carrier
+            out["F1"] = zero
     return out
+
+
+def carrier(folder: Path) -> float:
+    """The frequency (MHz) in the middle of the second axis."""
+    return number(parameter(read_text(folder / "acqu2s"), "SFO1")) if (folder / "acqu2s").is_file() else 0
 
 
 def number(text: str | None) -> float:
@@ -58,11 +71,29 @@ def shift_of(zero: float, rows: list[dict]) -> float | None:
     return median(found) if found and max(found) - min(found) < 2 * LEAST else None
 
 
-def shifts_for(rows: list[dict], folders: dict[str, str], twod: dict[str, list[str]], payload: Path) -> tuple[dict[str, dict], list[str]]:
+def uncalibrated(folder: Path, axis: str, nuclei: list[str]) -> bool:
+    """Whether 0 ppm on an axis of a 2D spectrum is where the spectrometer puts it by default."""
+    second = axis == "F1" or axis != nuclei[0]
+    acquired, processed = ("acqu2s", "proc2s") if second else ("acqus", "procs")
+    if not (folder / acquired).is_file():
+        return False
+    base = number(parameter(read_text(folder / acquired), "BF1"))
+    file = folder / "pdata/1" / processed
+    zero = number(parameter(read_text(file), "SF")) if file.is_file() else base
+    return bool(base) and abs(zero - base) / base * 1e6 < 0.005
+
+
+def as_measured(folder: Path, nucleus: str) -> dict:
+    """A 1D spectrum with a right scale, as a row of the list would say it."""
+    return {"add_ppm": "0", "stored_sf": str(zeros(folder, [nucleus]).get(nucleus, "")), "bf1": ""}
+
+
+def shifts_for(rows: list[dict], folders: dict[str, str], twod: dict[str, list[str]], payload: Path,
+               oned: dict[str, str]) -> tuple[dict[str, dict], list[str]]:
     """What nmr-cli should know about each experiment, and the experiments whose scale stays doubtful.
 
     `folders` maps the experiments, as the list names them, to their folders in the bag; `twod` holds the nuclei
-    of the 2D ones. The list has 1D spectra only, and a 2D spectrum of the same magnet is moved to fit them.
+    of the 2D ones, `oned` the nucleus of the others. The list has 1D spectra only, and a 2D spectrum of the same magnet is moved to fit them.
     After a wrong lock it moves only if both the 1H and the 13C spectrum had that lock, because otherwise it may
     have been measured in another tube.
     """
@@ -78,9 +109,30 @@ def shifts_for(rows: list[dict], folders: dict[str, str], twod: dict[str, list[s
     lock = {r["nucleus"] for r in sure if r["reason"] == WRONG_LOCK}
     for folder, nuclei in twod.items():
         axes = zeros(payload / folder, nuclei)
-        shift = {n: shift_of(axes[n], [r for r in sure if r["nucleus"] == n]) for n in axes if any(r["nucleus"] == n for r in sure)}
-        if lock and lock != {"1H", "13C"} or None in shift.values():
+        same = len(nuclei) == 2 and nuclei[0] == nuclei[1]
+        moves = {}
+        listed = {r["nucleus"] for r in rows}
+        for axis, zero in axes.items():
+            nucleus = nuclei[0] if axis == "F1" else axis
+            if nucleus in listed:
+                fitting, least = [r for r in sure if r["nucleus"] == nucleus], LEAST
+            elif not uncalibrated(payload / folder, axis, nuclei):
+                continue  # somebody set its zero, and the peaks mostly fit better without a change
+            else:
+                fitting = [as_measured(payload / name, nucleus) for name, n in oned.items() if n == nucleus]
+                least = LEAST_UNLISTED.get(nucleus, LEAST_UNLISTED_OTHER)
+            add = shift_of(zero, fitting)
+            if add is None and nucleus in listed and fitting:
+                doubtful.add(folder)
+            moves[axis] = round(add, 3) if add is not None and abs(add) >= least else 0
+        if lock and lock != {"1H", "13C"}:
             doubtful.add(folder)
-        elif shift := {n: round(add, 3) for n, add in shift.items() if add is not None and abs(add) >= LEAST}:
-            hints[folder] = {"shift": shift}
+        if folder in doubtful or not any(moves.values()):
+            continue
+        shift = {axis: add for axis, add in moves.items() if add or axis == "F1"}
+        if same and moves.get(nuclei[0]) and "F1" not in moves:
+            shift["F1"] = 0  # couplings, or a zero of its own
+        if shift.get("F1") == shift.get(nuclei[0]):
+            shift.pop("F1", None)
+        hints[folder] = {"shift": shift}
     return hints, sorted(doubtful)

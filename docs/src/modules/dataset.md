@@ -146,6 +146,8 @@ standardised/<id>/
   filter of the spectrum (`shiftX`, `shift2DX`, `shift2DY`). The files stay as they were received,
   and `logs` says what was added, so it can be taken back. 2D spectra of the same magnet move with
   the 1D ones. After a wrong lock they do so only if both the 1H and the 13C spectrum had it.
+  An axis of a 2D spectrum that was never calibrated is moved to the 1D spectra of the same magnet
+  as well, from 0.04 ppm for 1H and 0.3 ppm for other nuclei. An axis with a zero of its own stays.
 - **Corrections** in `corrections.json` are applied. A corrected solvent is mentioned in the
   description.
 - **No bag** is made for samples that are `held` or `withheld`, or without a spectrum that opens.

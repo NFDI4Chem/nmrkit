@@ -3,7 +3,10 @@ import { isSpectrum2D } from './data/data2d/isSpectrum2D.js'
 
 /** What is known about a spectrum from elsewhere. */
 export interface ExperimentHints {
-  /** ppm to add to the scale of a nucleus, for example { "13C": -2.66 } */
+  /**
+   * ppm to add to the scale of a nucleus, for example { "13C": -2.66 }; "F1" is
+   * for the second axis of a 2D spectrum, if it differs from the first
+   */
   shift?: Record<string, number>
   /** the solvent it was measured in, if the label of the file is wrong or missing */
   solvent?: string
@@ -44,7 +47,7 @@ export function moveScale(
     : [['shiftX', spectrum.info.nucleus]]
   const moved: string[] = []
   for (const [name, nucleus] of axes) {
-    const add = shift[nucleus]
+    const add = (name === 'shift2DY' ? shift.F1 : undefined) ?? shift[nucleus]
     if (!add) continue
 
     addShift(spectrum.filters, name, add)
