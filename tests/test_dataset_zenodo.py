@@ -140,6 +140,18 @@ class Records(unittest.TestCase):
         self.assertEqual((sample.name, sample.inchikey), ("phenol", "ISWSIDIOOBJBQZ-UHFFFAOYSA-N"))
         self.assertEqual(sample.review, "structure from the paper's Table 1")
 
+    def test_name_only_with_a_structure(self):
+        record = {"id": 1, "doi": "10.5281/zenodo.1", "metadata": {"license": {"id": "cc-by-4.0"}}}
+        beside = zenodo.labels.Match("compound 8", name="References")
+        self.assertEqual(zenodo.describe(record, "8", "compound 8", [], beside, None).name, "")
+        self.assertEqual(zenodo.describe(record, "3", "Complex 3", [], None, None).name, "")
+        self.assertEqual(zenodo.describe(record, "a", "anti-dihydroxylimonene", [], None, None).name, "anti-dihydroxylimonene")
+        beside.inchikey, beside.name = "X", "menthol"
+        self.assertEqual(zenodo.describe(record, "8", "compound 8", [], beside, None).name, "menthol")
+
+    def test_lost_comma(self):
+        self.assertEqual(zenodo.LOST_COMMA.sub(r"\1,", "3ah 4-(2-oxo-1 3-dioxolan-4-yl)"), "3ah 4-(2-oxo-1,3-dioxolan-4-yl)")
+
     def test_jcamp_of_another_method(self):
         source = self.source({"3a/a.jdx": "##TITLE=x\n##DATA TYPE=INFRARED SPECTRUM\n", "3b/b.jdx": "##TITLE=x\n##DATA TYPE= NMR SPECTRUM\n"})
         found = {s.path: s for s in source.samples(set())}

@@ -52,6 +52,8 @@ WORTH_IT = 0.4  # between the two, the part of the archive that has to be needed
 OPEN_LICENCES = {"cc-zero", "cc0-1.0", "cc-by-4.0", "cc-by-sa-4.0", "cc-by-nc-4.0", "mit-license", "mit"}
 SHARING = {"-nd": "no derivatives: internal use only", "-sa": "share alike: pass copies on only under the same licence",
            "-nc": "non-commercial use only"}
+LOST_COMMA = re.compile(r"(?<=[-(\[])(\d+'?) (?=\d+'?-)")  # 1 3-dioxolane: a comma that a file system did not take
+NO_NAME = re.compile(r"(?:\d+ )?(?:additional|complex|compound|figure|references|method|anti|syn|noe)(?: \w)?", re.I)
 _lock = threading.Lock()
 _downloads = ThreadPoolExecutor(CONNECTIONS)
 _next = [0.0]
@@ -252,8 +254,11 @@ class Zenodo(Source):
             files = [p.relative_to(home) for p in sorted(home.rglob("*")) if p.is_file()]
             papers = sorted((self.cache / "papers" / rid).glob("*.pdf"))
             folders = {titles[label]: [e for _, g in parts for e in g.experiments] for label, parts in found.items()}
-            return labels.match_paper(record["doi"], [*(home / p for p in files if p.suffix.lower() == ".pdf"), *papers],
-                                      [home / p for p in files if p.suffix.lower() != ".pdf"], list(dict.fromkeys(titles.values())), folders=folders)
+            whole = {title: LOST_COMMA.sub(r"\1,", title) for title in titles.values()}
+            matches = labels.match_paper(record["doi"], [*(home / p for p in files if p.suffix.lower() == ".pdf"), *papers],
+                                         [home / p for p in files if p.suffix.lower() != ".pdf"], list(dict.fromkeys(whole.values())),
+                                         folders={whole[title]: experiments for title, experiments in folders.items()})
+            return {title: matches[name] for title, name in whole.items() if name in matches}
 
     def samples(self, known: set[str] = frozenset()) -> Iterator[Sample]:
         finished = self.cache / "finished.txt"  # records whose samples were all in the bucket when last read
@@ -346,7 +351,9 @@ def describe(record: dict, label: str, title: str, parts: list[tuple[str, Group]
     about = record["metadata"]
     licence = (about.get("license") or {}).get("id") or ""
     found = labels.read_label(title)
-    name = (given or {}).get("name") or (match.name if match else "") or found.name
+    name = (given or {}).get("name") or name_in(match) or found.name
+    if NO_NAME.fullmatch(name):
+        name = ""
     names = [title, label, name, found.name, *(g.label for _, g in parts), *(g.title for _, g in parts)]
     papers = [r["identifier"] for r in about.get("related_identifiers", []) if r["identifier"].startswith("10.")]
     sample = Sample(
@@ -364,6 +371,11 @@ def describe(record: dict, label: str, title: str, parts: list[tuple[str, Group]
     for column, value in structure_of(record, label, match, given).items():
         setattr(sample, column, value)
     return sample
+
+
+def name_in(match: labels.Match | None) -> str:
+    """The name that documents give a compound, if they give its structure too: otherwise it can be any text beside the number."""
+    return match.name if match and match.inchikey else ""
 
 
 def structure_of(record: dict, label: str, match: labels.Match | None, given: dict | None) -> dict[str, str]:
@@ -404,7 +416,7 @@ def fill_in(a, rules, s3=None) -> int:
             facts = structure_of(record, label, match, given)
             if "inchikey" in facts:
                 found += 1
-                names[row["id"]] = (given or {}).get("name") or (match.name if match else "") or row["compound_name"]
+                names[row["id"]] = (given or {}).get("name") or name_in(match) or row["compound_name"]
                 changed.append({**row, **facts, "compound_name": names[row["id"]]})
         print(f"{rid}  {found} of {len(samples)} found", flush=True)
     if a.dry_run or not changed:
