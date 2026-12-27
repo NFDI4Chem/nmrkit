@@ -37,7 +37,8 @@ Tables in `corpus.sqlt`, beside those of lwreg:
 | `shifts` | Every measured value with its origin, compound (or nmrshiftdb2 entry), atom and codes |
 | `lookup` | Code to shift for 1 to 6 spheres: number of constitutions behind it, median, quartiles, range |
 
-One compound is one full InChIKey, so stereoisomers have their own numbers. To browse the registry with
+Stereoisomers have their own numbers, also where only the column `stereo` tells them apart: planar chirality,
+for example, is not in the SMILES or InChIKey. Such isomers share all their codes. To browse the registry with
 `/registration`, set `REGISTRATION_FILE` to a copy of the file (see [Registration](./registration)).
 
 ## Where the shifts come from

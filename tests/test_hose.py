@@ -155,6 +155,17 @@ class Diversity(unittest.TestCase):
         self.assertEqual((first["atoms"], first["codes"], first["in_one_compound"], first["not_in_reference"]), (3, 2, 1, 1))
 
 
+class Registry(unittest.TestCase):
+    def test_isomers_with_one_structure_keep_their_own_number(self):
+        pytest.importorskip("lwreg")
+        rows = [{"compound_id": c, "name": c, "inchikey": "K", "smiles": ETHANOL, "stereo": s} for c, s in (("C1", "Rp"), ("C2", "Sp"), ("C3", "rac"))]
+        with tempfile.TemporaryDirectory() as root:
+            db, numbers, refused = build.registry.register(Path(root) / "r.sqlt", [(r, build.of_compound(r)) for r in rows])
+            self.assertEqual((len(set(numbers.values())), refused), (3, []))
+            self.assertEqual(db.execute("select stereo from compounds order by compound_id").fetchall(), [("Rp",), ("Sp",), ("rac",)])
+            db.close()
+
+
 class Build(unittest.TestCase):
     def setUp(self):
         pytest.importorskip("lwreg")
