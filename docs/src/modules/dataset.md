@@ -119,6 +119,7 @@ word for word, `credit`, `doi` and the record's `version`. Two columns limit its
 
 | Source | Samples |
 |--------|---------|
+| `bmrb` | Measured spectra of small molecules (entries `bmse...`), one sample for each sample that the entry describes. Entries without spectra are left out |
 | `nmrxiv` | The BagIt archives in nmrXiv's public bucket, stored as they are. Only samples that nmrXiv lists as public, and whose release date is not in the future |
 
 To add a source, write a class with `samples()` and `fetch()` in
