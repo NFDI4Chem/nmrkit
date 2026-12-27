@@ -285,7 +285,7 @@ Anything else that points to the compound stays out, and the anonymised copies d
 | `missing` | The rules it does not meet |
 | `spectra` | 1H, 13C, multiplicity, COSY, HSQC, HMBC: which of them the sample has, in any format |
 | `raw_only` | Those that the Bruker data hold only as a raw signal, without a processed spectrum |
-| `note` | Charge, deuterium, number of parts, or structure data that disagree |
+| `note` | Charge, deuterium, number of parts, spectra left out, or structure data that disagree |
 
 The rules are those by which the benchmark of [Ailsa](https://doi.org/10.26434/chemrxiv.15014849/v1) was chosen:
 
@@ -296,6 +296,9 @@ The rules are those by which the benchmark of [Ailsa](https://doi.org/10.26434/c
 - one compound without salts or solvates, of C, H, N, O, P, F, Cl, Br and I, with fewer than 40 heavy atoms.
 
 Whether the 13C spectrum really shows all carbons is not checked. 1H and COSY are not required.
+
+Spectra listed in `review/disputed.csv` (columns `id` and `experiment`), which occur under two different compounds, are
+left out if the bucket has that file. `note` names them.
 
 Run it again after an import, after `compounds`. The table is replaced as a whole.
 

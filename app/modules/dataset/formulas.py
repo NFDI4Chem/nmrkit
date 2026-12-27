@@ -17,6 +17,9 @@ sample holds no processed data. The rules are:
   - only C, H, N, O, P, F, Cl, Br and I, and fewer than 40 heavy atoms
   - a single compound, so no salts or solvates
 
+Spectra that occur under two different compounds are left out: one of the two is wrong, and nobody knows which.
+They are listed in review/disputed.csv, if the bucket has it, and `note` names them.
+
 1H and COSY are not required, but `spectra` lists them. Whether the 13C spectrum really shows all carbons
 is not checked here.
 
@@ -35,6 +38,7 @@ from app.modules.dataset.storage import connect
 from app.modules.dataset.tables import read_table, table_bytes
 
 TABLE = "formulas/index.csv"
+DISPUTED = "review/disputed.csv"  # sample id and experiment
 MULTIPLICITY = "multiplicity"
 COLUMNS = ["id", "formula", "largest_part", "heavy_atoms", "usable", "missing", "spectra", "raw_only", "note"]
 ORDER = ["1H", "13C", MULTIPLICITY, "COSY", "HSQC", "HMBC"]
@@ -110,9 +114,14 @@ def formula_of(compound: dict) -> tuple[str, str, str]:
     return hill(content), largest, "; ".join(notes)
 
 
-def list_formulas(index: list[dict], compounds: list[dict], links: list[dict], spectra: list[dict]) -> list[dict]:
+def list_formulas(index: list[dict], compounds: list[dict], links: list[dict], spectra: list[dict], disputed: list[dict]) -> list[dict]:
+    left_out = defaultdict(set)
+    for r in disputed:
+        left_out[r["id"]].add(r["experiment"])
     everything, bruker, ready = defaultdict(set), defaultdict(set), defaultdict(set)
     for spectrum in spectra:
+        if spectrum["path"].split("/", 2)[2] in left_out[spectrum["id"]]:
+            continue
         everything[spectrum["id"]] |= shows(spectrum)
         if spectrum["format"] == "Bruker":
             bruker[spectrum["id"]] |= shows(spectrum)
@@ -130,6 +139,8 @@ def list_formulas(index: list[dict], compounds: list[dict], links: list[dict], s
             known[cid] = formula_of(by_id[cid])
         formula, largest, note = known[cid]
         if formula:
+            if left_out[sid]:
+                note = "; ".join(filter(None, [note, f"left out, also under another compound: {', '.join(sorted(left_out[sid]))}"]))
             heavy = sum(n for e, n in atoms(largest or formula).items() if e != "H")
             missing = lacking(bruker[sid], everything[sid], formula, bool(largest), heavy)
             rows.append({"id": sid, "formula": formula, "largest_part": largest, "heavy_atoms": heavy, "usable": "" if missing else "yes",
@@ -143,7 +154,7 @@ def run(a, rules, s3=None) -> int:
     index, compounds, links = [read_table(s3, a.bucket, f"original/{name}.csv")[0] for name in ("index", "compounds", "compound-samples")]
     if not index or not compounds:
         raise UsageError(f"{a.bucket} needs original/index.csv and original/compounds.csv; run import and compounds first")
-    rows = list_formulas(index, compounds, links, load_spectra(s3, a.bucket, a.root, index))
+    rows = list_formulas(index, compounds, links, load_spectra(s3, a.bucket, a.root, index), read_table(s3, a.bucket, DISPUTED)[0])
     usable = [r for r in rows if r["usable"]]
     s3.put_object(Bucket=a.bucket, Key=TABLE, Body=table_bytes(rows, COLUMNS))
     print(f"{len(rows)} samples in {a.bucket}/{TABLE}, {len(usable)} of them usable for Ailsa by the rules "

@@ -557,10 +557,12 @@ class Formulas(unittest.TestCase):
 
         index = [{"id": i, "anonymised": state} for i, state in (("N1", "clean"), ("N2", "blocked"), ("N3", "clean"), ("N4", "clean"))]
         links = [{"compound_id": "C1", "sample_id": i, "compounds_in_sample": n} for i, n in (("N4", "1"), ("N1", "1"), ("N2", "1"), ("N3", "2"))]
-        spectra = [{"id": i, "experiment": e, "program": "jmod", "nuclei": "", "format": "Bruker", "processed": "yes" if i == "N1" else ""}
+        spectra = [{"id": i, "path": f"anonymised/{i}/{e}", "experiment": e, "program": "jmod", "nuclei": "", "format": "Bruker", "processed": "yes" if i == "N1" else ""}
                    for i in ("N1", "N2", "N3", "N4") for e in ("APT", "HSQC", "HMBC")]
-        rows = formulas.list_formulas(index, [{"compound_id": "C1", "smiles": "CCO", "formula": "C2H6O", "inchi": "", "name": "ethanol"}], links, spectra)
+        disputed = [{"id": "N4", "experiment": "APT"}]
+        rows = formulas.list_formulas(index, [{"compound_id": "C1", "smiles": "CCO", "formula": "C2H6O", "inchi": "", "name": "ethanol"}], links, spectra, disputed)
         # neither blocked samples nor mixtures; and nothing but the listed columns
         self.assertEqual([(r["id"], r["formula"], r["usable"], r["raw_only"]) for r in rows],
-                         [("N1", "C2H6O", "yes", ""), ("N4", "C2H6O", "yes", "13C;multiplicity;HSQC;HMBC")])
+                         [("N1", "C2H6O", "yes", ""), ("N4", "C2H6O", "", "HSQC;HMBC")])
+        self.assertEqual((rows[0]["note"], rows[1]["note"]), ("", "left out, also under another compound: APT"))
         self.assertEqual((list(rows[0]), rows[0]["heavy_atoms"]), (formulas.COLUMNS, 3))
