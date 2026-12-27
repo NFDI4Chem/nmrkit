@@ -231,13 +231,13 @@ class Cumulative(unittest.TestCase):
             root = Path(name)
             db = sqlite3.connect(root / "corpus.sqlt")
             build.write_lookup(db, {b: table.of([("x", "S1", (self.A, self.A), "13C", 20.0)]) for b in ("all", "dataset")})
-            duckdb.execute(f"copy (select * from (values ('S1', '{self.A}', 30.0::float), ('S1', '{self.A}', 32.0::float), ('S2', '{self.B}', 40.0::float)) "
+            duckdb.execute(f"copy (select * from (values ('S1', '{self.A}', 30.0::float), ('S1', '{self.A}', 32.0::float), ('S2', '{self.B}', 40.02::float)) "
                            f"v(skeleton, code, shift)) to '{root / 'c.parquet'}' (format parquet)")
             rows = [dict(zip(cumulative.COLUMNS, r)) for r in cumulative.rows(root / "corpus.sqlt", root / "c.parquet", root)]
             found = {(r["kind"], r["spheres"], r["code"]): r for r in rows}
             both = found["2D", 1, "C-4;CO"]
             self.assertEqual((both["measured_shift"], both["dataset_compounds"], both["nmrshiftdb2_compounds"]), (20.0, 1, 0))
-            self.assertEqual((both["coconut_compounds"], both["coconut_shift"]), (2, 35.5))  # each constitution once
+            self.assertEqual((both["coconut_compounds"], both["coconut_shift"], both["coconut_high"]), (2, 35.51, 40.02))  # each constitution once
             self.assertEqual(found["2D", 6, self.B]["measured_compounds"], 0)
             self.assertEqual(found["3D", 1, "C-4;CO"]["coconut_compounds"], 0)
             stored = sqlite3.connect(":memory:")
@@ -245,9 +245,9 @@ class Cumulative(unittest.TestCase):
             stored.executemany(f"insert into cumulative values ({', '.join('?' * len(cumulative.COLUMNS))})", [tuple(r.values()) for r in rows])
             lookup = cumulative.CumulativeTable(stored)
             self.assertEqual([(p.shift, p.origin, p.spheres) for p in (lookup.predict("13C", (c, c)) for c in (self.A, self.B))],
-                             [(20.0, "measured", 6), (40.0, "coconut", 6)])
+                             [(20.0, "measured", 6), (40.02, "coconut", 6)])
             left_out = cumulative.without_own([("x", "S1", (self.A, self.A), "13C", 20.0)], root / "c.parquet", root, least=1)
-            self.assertEqual((left_out[0].shift, left_out[0].spheres), (40.0, 2))
+            self.assertEqual((round(left_out[0].shift, 2), left_out[0].spheres), (40.02, 2))
             db.close()
 
 

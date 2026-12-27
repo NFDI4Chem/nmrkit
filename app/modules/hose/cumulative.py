@@ -86,7 +86,7 @@ def rows(corpus: Path, signals: Path, folder: Path) -> Iterator[tuple]:
                 with_coconut = nucleus == "13C" and kind == "2D"
                 source = f"read_parquet('{signals}')" if with_coconut else f"(select * from read_parquet('{signals}') limit 0)"
                 result = db.execute(f"""
-                    with own as (select {CUT.format(spheres)} code, skeleton, median(shift) shift from {source} group by all),
+                    with own as (select {CUT.format(spheres)} code, skeleton, median(shift)::double shift from {source} group by all),
                     c as (select code, count(*) n, median(shift) shift, min(shift) low, quantile_cont(shift, 0.25) q1,
                           quantile_cont(shift, 0.75) q3, max(shift) high from own group by code),
                     k as (select * from m where nucleus = '{nucleus}' and kind = '{kind}' and spheres = {spheres}),
