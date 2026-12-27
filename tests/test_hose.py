@@ -156,6 +156,9 @@ class Diversity(unittest.TestCase):
 
 
 class Registry(unittest.TestCase):
+    def test_large_compounds_are_kept(self):
+        self.assertEqual(build.of_compound({"smiles": "C" * 150, "inchi": "", "inchikey": ""}).mol.GetNumAtoms(), 150)
+
     def test_isomers_with_one_structure_keep_their_own_number(self):
         pytest.importorskip("lwreg")
         rows = [{"compound_id": c, "name": c, "inchikey": "K", "inchi": "", "smiles": ETHANOL, "stereo": s} for c, s in (("C1", "Rp"), ("C2", "Sp"), ("C3", "rac"))]
