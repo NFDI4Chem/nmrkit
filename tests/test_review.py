@@ -217,6 +217,14 @@ def test_corrections_bring_spectra_to_tms():
     assert found["2"][1] == pytest.approx(-4.76, abs=0.1) and found["3"][1] == found["1"][1]
 
 
+def test_dept_follows_the_carbon_spectrum_beside_it():
+    facts = sample("MeOD", "CD3OD", -1.40, SF=None)
+    main = facts["experiments"]["1"]
+    facts["experiments"]["2"] = {**main, "program": "deptsp135", "signal": {"solvents": {"CD3OD": [47.8, 20.0]}}}
+    facts["experiments"]["3"] = {**main, "program": "deptsp135", "signal": {}, "SF": BASE * (1 + 1e-6)}
+    assert {r["experiment"]: r["add_ppm"] for r in corrections(facts)} == {"1": pytest.approx(1.40, abs=0.03), "2": pytest.approx(1.40, abs=0.03)}
+
+
 def test_source_alone_does_not_make_a_correction_certain():
     facts = {"id": "N1", "experiments": {"1": {"nucleus": "13C", "program": "zgpg30", "solvent": "D2O", "BF1": BASE, "SF": BASE}}}
     assert [(r["add_ppm"], r["certain"]) for r in corrections(facts, "1H DSS, 13C DSS")] == [(-2.66, "no")]

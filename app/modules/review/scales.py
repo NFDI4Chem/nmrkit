@@ -21,8 +21,9 @@ REASONS = {"not-calibrated": "never calibrated", "wrong-lock": "locked on anothe
 
 def same_scale(one: dict, other: dict) -> bool:
     """Same instrument, same lock solvent and the same zero."""
-    return bool(one.get("SF") and other.get("SF")) and one.get("BF1") == other.get("BF1") and one.get("solvent") == other.get("solvent") \
-        and abs(one["SF"] / other["SF"] - 1) < 1e-7
+    if not one.get("BF1") or one["BF1"] != other.get("BF1") or one.get("solvent") != other.get("solvent"):
+        return False
+    return abs((one.get("SF") or one["BF1"]) / (other.get("SF") or other["BF1"]) - 1) < 1e-7  # without SF nobody calibrated
 
 
 def corrections(facts: dict, note: str = "") -> list[dict]:
@@ -35,9 +36,10 @@ def corrections(facts: dict, note: str = "") -> list[dict]:
                      "stored_sf": f.get("SF") or "", "bf1": f.get("BF1") or ""})
 
     flat = {n: f for n, f in facts["experiments"].items() if not f.get("two_d")}
+    solvent_in = {n: recognised(f) for n, f in flat.items() if f["nucleus"] == "13C" and f.get("program", "").lower().startswith(SHOWS_SOLVENT)}
     carbons = {n: f for n, f in flat.items() if f["nucleus"] == "13C"}
     for name, f in carbons.items():
-        found = recognised(f) if f.get("program", "").lower().startswith(SHOWS_SOLVENT) else None
+        found = solvent_in.get(name)
         if not found:
             continue
         seen = True
@@ -73,7 +75,7 @@ def corrections(facts: dict, note: str = "") -> list[dict]:
     done = {row["experiment"] for row in rows}
     for known in [row for row in rows if row["nucleus"] == "13C" and row["certain"] == "yes"]:
         for name, f in carbons.items():  # a DEPT shows no solvent, but shares the scale of the 13C spectrum beside it
-            if name not in done and not recognised(f) and same_scale(f, carbons[known["experiment"]]):
+            if name not in done and not solvent_in.get(name) and same_scale(f, carbons[known["experiment"]]):
                 add(name, f, known["add_ppm"], True, known["reason"], f"same scale as {known['experiment']}", known["solvent"])
                 done.add(name)
     return rows
