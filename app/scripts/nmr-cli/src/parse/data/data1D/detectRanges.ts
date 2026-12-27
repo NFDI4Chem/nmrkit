@@ -1,4 +1,7 @@
 import { xFindClosestIndex } from 'ml-spectra-processing'
+import { detectCarbons } from './detectCarbons.js'
+import { scaleProtons } from './scaleProtons.js'
+import type { Hints } from '../../hints.js'
 import { isProton } from '../../utility/isProton.js'
 import { Spectrum1D } from '@zakodium/nmrium-core'
 import {
@@ -66,6 +69,10 @@ interface AutoDetectOptions {
   to?: number
   minMaxRatio?: number
   lookNegative?: number
+  /** what is known about the compound */
+  hints?: Hints
+  /** the solvent, if the label of the file is wrong or missing */
+  solventName?: string
 }
 
 export function detectRanges(
@@ -74,9 +81,19 @@ export function detectRanges(
 ) {
   const { from, to, minMaxRatio = 0.05, lookNegative = false } = options
   const {
-    info: { nucleus, solvent, originFrequency },
+    info: { nucleus, originFrequency },
     data,
   } = spectrum
+  // some files bring a list of peaks of another nucleus
+  const [first, last] = [data.x[0], data.x[data.x.length - 1]]
+  spectrum.ranges.values = spectrum.ranges.values.filter(
+    ({ from, to }) => to > Math.min(first, last) && from < Math.max(first, last)
+  )
+  if (nucleus === '13C') {
+    detectCarbons(spectrum, options.solventName)
+    return
+  }
+
   let { x, re } = data
   const windowFromIndex = from ? xFindClosestIndex(x, from) : undefined
   const windowToIndex = to ? xFindClosestIndex(x, to) : undefined
@@ -114,7 +131,6 @@ export function detectRanges(
   const ranges = xyAutoRangesPicking(
     { x, y: re },
     {
-      impurities: nucleus === '13C' ? { solvent: solvent || '' } : undefined,
       peakPicking: peakPickingOptions,
       ranges: rangesOptions,
     }
@@ -124,7 +140,11 @@ export function detectRanges(
     mapRanges(ranges, spectrum)
   )
 
-  updateRangesRelativeValues(spectrum)
+  if (isProtonic && String(spectrum.info.experiment ?? '1d') === '1d') {
+    scaleProtons(spectrum, options.hints ?? {}, options.solventName)
+  } else {
+    updateRangesRelativeValues(spectrum)
+  }
 }
 
 const defaultPeakPickingOptions: OptionsXYAutoPeaksPicking = {

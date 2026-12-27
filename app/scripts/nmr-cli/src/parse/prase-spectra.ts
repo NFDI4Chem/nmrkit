@@ -6,7 +6,7 @@ import {
   type NmriumState,
 } from '@zakodium/nmrium-core'
 import init from '@zakodium/nmrium-core-plugins'
-import playwright, { type Page } from 'playwright'
+import playwright, { type Browser, type Page } from 'playwright'
 import { FileCollection } from 'file-collection'
 import { FileOptionsArgs } from '../index.js'
 import { isSpectrum2D } from './data/data2d/isSpectrum2D.js'
@@ -20,10 +20,13 @@ import {
 } from './data/data2d/nameAcquisitionScheme.js'
 import { detectZones } from './data/data2d/detectZones.js'
 import { isPhaseDoubtful } from './data/data1D/isPhaseDoubtful.js'
+import { hintsFor, moveScale, type Hints } from './hints.js'
 import { detectRanges } from './data/data1D/detectRanges.js'
 import { Filters1DManager, Filters2DManager } from 'nmr-processing'
 import { type ArgumentsCamelCase } from 'yargs'
-import { createWriteStream } from 'node:fs'
+import { createWriteStream, readFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+import { pipeline } from 'node:stream/promises'
 import { JsonStreamStringify } from 'json-stream-stringify'
 import { FifoLogger } from 'fifo-logger'
 
@@ -87,10 +90,13 @@ async function loadIntoNMRium(page: Page, version: unknown, spectra: any[]) {
 
   // in parts and as text: the browser gives up on one message with a large 2D spectrum
   for (let start = 0; start < nmrium.length; start += PART_LENGTH) {
-    await page.evaluate(part => {
-      const state = window as unknown as { parts?: string[] }
-      state.parts = [...(state.parts ?? []), part]
-    }, nmrium.slice(start, start + PART_LENGTH))
+    await page.evaluate(
+      part => {
+        const state = window as unknown as { parts?: string[] }
+        state.parts = [...(state.parts ?? []), part]
+      },
+      nmrium.slice(start, start + PART_LENGTH)
+    )
   }
   await page.evaluate(() => {
     const state = window as unknown as { parts?: string[] }
@@ -104,36 +110,44 @@ async function loadIntoNMRium(page: Page, version: unknown, spectra: any[]) {
   await page.locator('text=Loading').waitFor({ state: 'hidden' })
 }
 
+/** NMRium in a browser. It stays open, because opening it takes longer than most pictures. */
+let opened: { browser: Browser; page: Page } | null = null
+
+async function openNMRium() {
+  if (opened?.browser.isConnected()) return opened.page
+
+  const browser = await launchBrowser()
+  try {
+    const context = await browser.newContext(
+      playwright.devices['Desktop Chrome HiDPI']
+    )
+    const page = await context.newPage()
+    await page.goto(generateNMRiumURL())
+    await page.locator('text=Loading').waitFor({ state: 'hidden' })
+    opened = { browser, page }
+    return page
+  } catch (e) {
+    await browser.close().catch(() => {})
+    throw e
+  }
+}
+
+async function closeNMRium() {
+  const browser = opened?.browser
+  opened = null
+  await browser?.close().catch(() => {})
+}
+
 async function captureSpectraViewAsBase64(
   nmriumState: Partial<NmriumState>,
   logger: FifoLogger
 ): Promise<Snapshot[]> {
   const { data: { spectra } = { spectra: [] }, version } = nmriumState
 
-  if (!spectra?.length) return []
-
-  const url = generateNMRiumURL()
   const snapshots: Snapshot[] = []
-  let browser = await launchBrowser()
-  let page: Page | null = null
-
-  for (const spectrum of spectra) {
+  for (const spectrum of spectra ?? []) {
     try {
-      // recreate browser if it has crashed
-      if (!browser.isConnected()) {
-        browser = await launchBrowser()
-        page = null
-      }
-
-      if (!page) {
-        const context = await browser.newContext(
-          playwright.devices['Desktop Chrome HiDPI']
-        )
-        page = await context.newPage()
-        await page.goto(url)
-        await page.locator('text=Loading').waitFor({ state: 'hidden' })
-      }
-
+      const page = await openNMRium()
       const view = page.locator('#nmrSVG .container')
       await loadIntoNMRium(page, version, [toDraw(spectrum)])
       const snapshot = await view.screenshot()
@@ -147,20 +161,17 @@ async function captureSpectraViewAsBase64(
         { id: spectrum.id, stage: 'snapshot', details: toMessage(e) },
         `Failed to capture snapshot for spectrum: ${spectrum.id}`
       )
-      // browser crashed — close and recreate for next spectrum
-      await browser.close().catch(() => {})
-      browser = await launchBrowser()
-      page = null
+      // the next spectrum gets a new browser
+      await closeNMRium()
     }
   }
-
-  await browser.close().catch(() => {})
   return snapshots
 }
 
 interface ProcessSpectraOptions {
   autoDetection: boolean
   autoProcessing: boolean
+  hints?: Hints
 }
 
 function processSpectra(
@@ -168,7 +179,7 @@ function processSpectra(
   options: ProcessSpectraOptions,
   logger: FifoLogger
 ) {
-  const { autoDetection = false, autoProcessing = false } = options
+  const { autoDetection = false, autoProcessing = false, hints = {} } = options
   for (let index = 0; index < data.spectra.length; index++) {
     const inputSpectrum = data.spectra[index]
     const is2D = isSpectrum2D(inputSpectrum)
@@ -186,6 +197,7 @@ function processSpectra(
       continue
     }
 
+    const known = hintsFor(inputSpectrum, hints)
     if (isSpectrum2D(spectrum)) nameJeolScheme(spectrum)
     const isAxisUnknown =
       isSpectrum2D(spectrum) && isIndirectAxisUnknown(spectrum)
@@ -202,6 +214,7 @@ function processSpectra(
           correctStripShift(spectrum)
           nameAcquisitionScheme(spectrum)
         }
+        const moved = moveScale(spectrum, known.shift)
         isSpectrum2D(spectrum)
           ? Filters2DManager.reapplyFilters(spectrum)
           : Filters1DManager.reapplyFilters(spectrum)
@@ -209,6 +222,12 @@ function processSpectra(
           { id: inputSpectrum.id, stage: 'processing' },
           `Processed spectrum: ${inputSpectrum.id}`
         )
+        if (moved.length > 0) {
+          logger.info(
+            { id: inputSpectrum.id, stage: 'processing' },
+            `Moved the scale of ${moved.join(' and ')} for spectrum: ${inputSpectrum.id}`
+          )
+        }
         if (!isSpectrum2D(spectrum) && isPhaseDoubtful(spectrum)) {
           logger.warn(
             { id: inputSpectrum.id, stage: 'processing' },
@@ -225,7 +244,9 @@ function processSpectra(
 
     if (autoDetection && spectrum.info.isFt && !isAxisUnknown) {
       try {
-        isSpectrum2D(spectrum) ? detectZones(spectrum) : detectRanges(spectrum)
+        isSpectrum2D(spectrum)
+          ? detectZones(spectrum)
+          : detectRanges(spectrum, { hints, solventName: known.solvent })
         logger.info(
           { id: inputSpectrum.id, stage: 'detection' },
           `Detected peaks for spectrum: ${inputSpectrum.id}`
@@ -244,15 +265,12 @@ function processSpectra(
   }
 }
 
-function outputResult(result: any, outputPath?: string) {
+async function outputResult(result: any, outputPath?: string) {
   const stream = new JsonStreamStringify(result)
 
   if (outputPath) {
-    const writeStream = createWriteStream(outputPath)
-    stream.pipe(writeStream)
-    writeStream.on('finish', () => {
-      process.stderr.write(`Output written to: ${outputPath}\n`)
-    })
+    await pipeline(stream, createWriteStream(outputPath))
+    process.stderr.write(`Output written to: ${outputPath}\n`)
   } else {
     stream.pipe(process.stdout)
   }
@@ -269,10 +287,18 @@ async function processAndSerialize(
     d: autoDetection = false,
     o,
     r,
+    hints: hintsPath,
   } = options
 
   if (nmriumState.data) {
-    processSpectra(nmriumState.data, { autoDetection, autoProcessing }, logger)
+    const hints: Hints = hintsPath
+      ? JSON.parse(readFileSync(hintsPath, 'utf8'))
+      : {}
+    processSpectra(
+      nmriumState.data,
+      { autoDetection, autoProcessing, hints },
+      logger
+    )
   }
 
   const images: Snapshot[] = enableSnapshot
@@ -293,7 +319,7 @@ async function processAndSerialize(
     }
   }
   const logs = logger.getLogs()
-  outputResult({ nmriumState: { data, version }, images, logs }, o)
+  await outputResult({ nmriumState: { data, version }, images, logs }, o)
 }
 
 function buildWebSource(url: string) {
@@ -322,7 +348,7 @@ async function loadSpectrumFromURL(
     logger,
   })
 
-  processAndSerialize(state, options, logger)
+  await processAndSerialize(state, options, logger)
 }
 
 function loadFileCollection(
@@ -355,7 +381,7 @@ async function loadSpectrumFromFilePath(
     linkToFiles(state.data, fileCollection)
   }
 
-  processAndSerialize(state, options, logger)
+  await processAndSerialize(state, options, logger)
 }
 
 /**
@@ -373,24 +399,54 @@ function linkToFiles(data: NmriumData, { files }: FileCollection) {
   }
 }
 
-function parseSpectra(argv: ArgumentsCamelCase<FileOptionsArgs>) {
+async function parseSpectra(argv: ArgumentsCamelCase<FileOptionsArgs>) {
   const logger = new FifoLogger()
 
   const { u, dir } = argv
-  // Handle parsing the spectra file logic based on argv options
-  if (u) {
-    loadSpectrumFromURL({ u, ...argv }, logger)
-  }
+  try {
+    // Handle parsing the spectra file logic based on argv options
+    if (u) {
+      await loadSpectrumFromURL({ u, ...argv }, logger)
+    }
 
-  if (dir) {
-    loadSpectrumFromFilePath({ dir, ...argv }, logger)
+    if (dir) {
+      await loadSpectrumFromFilePath({ dir, ...argv }, logger)
+    }
+  } finally {
+    await closeNMRium()
   }
+}
+
+/**
+ * Parse one folder after the other in the same process. Starting nmr-cli and a
+ * browser takes longer than most folders. Reads lines of JSON from stdin with
+ * the options of 'parse-spectra', for example {"dir": "...", "o": "...", "p": true},
+ * and answers each with a line, {"done": true} or {"error": "..."}.
+ */
+async function serveSpectra() {
+  // stdout is for the answers only
+  console.log = console.error
+  for await (const line of createInterface({ input: process.stdin })) {
+    if (!line.trim()) continue
+
+    let answer: object = { done: true }
+    try {
+      const options = JSON.parse(line)
+      if (!options.dir || !options.o) throw new Error('dir and o are required')
+      await loadSpectrumFromFilePath(options, new FifoLogger())
+    } catch (e) {
+      answer = { error: toMessage(e) }
+    }
+    process.stdout.write(`${JSON.stringify(answer)}\n`)
+  }
+  await closeNMRium()
 }
 
 export {
   loadSpectrumFromFilePath,
   loadSpectrumFromURL,
   parseSpectra,
+  serveSpectra,
   processSpectra,
   parsingOptions,
   core,

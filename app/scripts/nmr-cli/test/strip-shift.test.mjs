@@ -33,6 +33,15 @@ test('a default OFFSET in data that were never processed does not move the spect
   assert.equal(unprocessed.filters[1].value.shift, 0.02)
 })
 
+test('both axes of a homonuclear spectrum have the same middle', () => {
+  const noesy = spectrum(6000)
+  Object.assign(noesy.info, { isFid: true, nucleus: ['1H', '1H'], frequencyOffset: [3000, 2350], originFrequency: [500, 500] })
+  noesy.meta = {}
+  noesy.filters = []
+  correctStripShift(noesy)
+  assert.deepEqual(noesy.filters.map(f => [f.name, f.value.shift.toFixed(2)]), [['shift2DY', '1.30']])
+})
+
 test('a 1H spectrum with much signal below zero has a doubtful phase', () => {
   const re = value => Float64Array.from({ length: 100 }, (_, i) => (i === 50 ? 100 : i === 60 ? value : 0.1))
   const of = (value, experiment = '1d') => ({

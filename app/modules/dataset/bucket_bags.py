@@ -28,7 +28,8 @@ from app.modules.dataset.bags import (
 )
 from app.modules.dataset.common import UsageError
 from app.modules.dataset.corrections import load_corrections
-from app.modules.dataset.reader import reader_command
+from app.modules.dataset.reader import Readers, reader_command
+from app.modules.dataset.scales import SCALES, by_sample
 from app.modules.dataset.storage import WORKERS, connect, md5, remote_files
 from app.modules.dataset.tables import merge_table, read_table
 
@@ -90,7 +91,6 @@ def read_collections(s3, bucket: str) -> dict[str, dict]:
 
 def bag_bucket(a, rules, s3=None) -> int:
     s3 = s3 or connect()
-    command = reader_command()
     Path(a.root).mkdir(parents=True, exist_ok=True)
     originals = read_table(s3, a.bucket, ORIGINAL)[0]
     add_structures(originals, read_table(s3, a.bucket, COMPOUNDS)[0], read_table(s3, a.bucket, COMPOUND_SAMPLES)[0])
@@ -98,9 +98,11 @@ def bag_bucket(a, rules, s3=None) -> int:
     old = {r["id"]: r for r in read_table(s3, a.bucket, BAGS)[0]}
     fixes = read_corrections(s3, a.bucket, {r["id"] for r in originals}, rules)
     stated = read_collections(s3, a.bucket)
+    listed = by_sample(read_table(s3, a.bucket, SCALES)[0])
     chosen = choose(a, originals)
     todo = [r for r in chosen if a.force or not is_current(
-        old.get(r["id"], {}), fingerprint(r, fixes.get(r["id"], {}), stated.get(r["source"], {})))]
+        old.get(r["id"], {}), fingerprint(r, fixes.get(r["id"], {}), stated.get(r["source"], {}), listed.get(r["id"], [])))]
+    todo.sort(key=lambda r: not r["smiles"])  # samples with a structure first: they are of more use
     counts = {"built": 0, "failed": 0, "current": len(chosen) - len(todo)}
     finished: list[dict] = []
     for sid in sorted(set(old) - {r["id"] for r in originals if r["anonymised"] not in WITHOUT_BAG}):
@@ -112,7 +114,8 @@ def bag_bucket(a, rules, s3=None) -> int:
             print(f"{len(finished)} rows written to {BAGS}", flush=True)
             finished.clear()
 
-    with ThreadPoolExecutor(WORKERS) as transfers, ThreadPoolExecutor(max(1, a.jobs)) as pool:
+    with (Readers(reader_command()) as readers, ThreadPoolExecutor(WORKERS) as transfers,
+          ThreadPoolExecutor(max(1, a.jobs)) as pool):
 
         def one(row: dict) -> tuple[dict, list[str]]:
             sid = row["id"]
@@ -126,7 +129,7 @@ def bag_bucket(a, rules, s3=None) -> int:
 
                 list(transfers.map(fetch, there))
                 made, problems = make_bag(root, row, public.get(sid, {}), fixes.get(sid, {}), stated.get(row["source"], {}),
-                                          command, rules)
+                                          listed.get(sid, []), readers, rules)
                 if not problems:
                     upload(s3, transfers, a.bucket, root, sid, there)
                 return made, problems

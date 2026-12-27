@@ -333,7 +333,7 @@ class Bags(unittest.TestCase):
             for name, body in files.items():
                 z.writestr(name, body)
         row = {"id": "N22222222", "source": "nmrxiv", "sharing": "internal only"}
-        made, problems = bags.make_bag(self.root, row, {}, {}, {}, [], {})
+        made, problems = bags.make_bag(self.root, row, {}, {}, {}, [], None, {})
         self.assertEqual((problems, made["not_in_viewer"], made["sharing"]), ([], "1_1h", "internal only"))
         bag = self.root / "standardised/N22222222"
         self.assertEqual({p.relative_to(bag).as_posix(): p.read_bytes() for p in bag.rglob("*") if p.is_file()}, files)

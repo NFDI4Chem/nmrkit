@@ -66,20 +66,24 @@ $$ ##TITLE= menthol
 READER = """
 import base64, json, sys, uuid
 from pathlib import Path
-folder = Path(sys.argv[sys.argv.index("--dir-path") + 1])
-picks = "--auto-detection" in sys.argv
-assert "--capture-snapshot" in sys.argv and (picks or NOISY)
-if NOISY and picks:
-    sys.exit(1)
-name = lambda p: p.relative_to(folder.parent).as_posix()
-one = [p for p in folder.rglob("procpar") if "HSQC" not in p.read_text()]  # like nmr-cli, no 2D Varian
-single = [p for p in folder.rglob("*") if p.suffix in {".jdx", ".jdf"} and "BLOCKS" not in p.read_text("latin-1")]
-found = sorted([*folder.rglob("acqus"), *single, *one], reverse=True)[BROKEN:]
-spectra = [{"id": str(uuid.uuid4()), "selector": {"files": [name(p)]}, "ranges": {"values": [{"from": 1, "to": 2}] if picks else []}, "info": {
-    "nucleus": "1H", "dimension": 1, "experiment": "1d", "name": "x" if p in single else name(p.parent)}} for p in found]
-print(json.dumps({"nmriumState": {"version": 1, "data": {"spectra": spectra,
-    "sources": [{"id": str(uuid.uuid4()), "entries": [{"relativePath": name(p)} for p in folder.rglob("*") if p.is_file()]}],
-}}, "logs": [], "images": [{"id": s["id"], "image": base64.b64encode(b"png").decode()} for s in spectra]}))
+assert sys.argv[1:] == ["serve-spectra"]
+for line in sys.stdin:
+    asked = json.loads(line)
+    folder, picks = Path(asked["dir"]), "d" in asked
+    assert asked["s"] and (picks or NOISY)
+    if NOISY and picks:
+        sys.exit(1)
+    name = lambda p: p.relative_to(folder.parent).as_posix()
+    one = [p for p in folder.rglob("procpar") if "HSQC" not in p.read_text()]  # like nmr-cli, no 2D Varian
+    single = [p for p in folder.rglob("*") if p.suffix in {".jdx", ".jdf"} and "BLOCKS" not in p.read_text("latin-1")]
+    found = sorted([*folder.rglob("acqus"), *single, *one], reverse=True)[BROKEN:]
+    spectra = [{"id": str(uuid.uuid4()), "selector": {"files": [name(p)]}, "ranges": {"values": [{"from": 1, "to": 2}] if picks else []}, "info": {
+        "nucleus": "1H", "dimension": 1, "experiment": "1d", "name": "x" if p in single else name(p.parent)}} for p in found]
+    Path(asked["o"]).write_text(json.dumps({"nmriumState": {"version": 1, "data": {"spectra": spectra,
+        "sources": [{"id": str(uuid.uuid4()), "entries": [{"relativePath": name(p)} for p in folder.rglob("*") if p.is_file()]}],
+    }}, "logs": [], "hints": json.loads(Path(asked["hints"]).read_text()),
+        "images": [{"id": s["id"], "image": base64.b64encode(b"png").decode()} for s in spectra]}))
+    print(json.dumps({"done": True}), flush=True)
 """
 
 
@@ -601,6 +605,43 @@ class Case(unittest.TestCase):
         self.assertEqual(study["citations"], [{"title": "Total, New Synthesis", "doi": "10.1021/acs.x"}])
         row["credit"] += ", 10.1021/acs.x.s003"  # nothing says which of the two holds this sample
         self.assertNotIn("doi", publication.study_of(row, Path(".")))
+
+    def test_published_facts_of_a_bmrb_entry(self):
+        row = {"id": "N", "source": "bmrb", "source_path": "bmse000001/sample_1", "original_name": "x", "doi": "10.13018/BMSE000001", "smiles": "C",
+               "licence": 'public domain (bmrb.io: "...")', "credit": "Ada Example; Rebecca Del Conte", "version": "2017-12-19",
+               "extra_clues": "bmse000001;NMR quality control of fragment libraries for screening"}
+        study = publication.study_of(row, Path("."))
+        self.assertEqual([(a["given"], a["family"]) for a in study["authors"]], [("Ada", "Example"), ("Rebecca", "Del Conte")])
+        self.assertEqual([c["doi"] for c in study["citations"]], ["10.1007/s10858-020-00327-9", "10.1093/nar/gkac1050"])
+        self.assertEqual(publication.bio_schema(study, [])["license"]["url"], "https://bmrb.io")
+        cff = publication.citation_cff(study)
+        self.assertIn('license-url: "https://bmrb.io"', cff)
+        self.assertNotIn("license: ", cff)
+
+    def test_published_facts_of_a_zenodo_record(self):
+        row = {"id": "N", "source": "zenodo", "source_path": "123/1d", "original_name": "1d", "doi": "10.5281/zenodo.123", "smiles": "C",
+               "licence": "cc-zero", "credit": "Example, Ada; Müller, Max (paper: 10.1000/x)", "version": "2021-07-06T17:18:39+00:00"}
+        study = publication.study_of(row, Path("."))
+        self.assertEqual([(a["given"], a["family"]) for a in study["authors"]], [("Ada", "Example"), ("Max", "Müller")])
+        self.assertEqual((study["licence"], study["url"]), ("CC0-1.0", "https://zenodo.org/records/123"))
+        self.assertEqual(study["citations"][0]["doi"], "10.1000/x")
+        self.assertIn("license: ", publication.citation_cff(study))
+
+    def test_hydrogens_of_one_known_compound(self):
+        def count(*smiles):
+            return bags.hydrogens({"molecules": [{"smiles": s} for s in smiles]})
+        self.assertEqual(count("CCO.Cl"), {"hydrogens": 6, "exchangeable": 1})
+        self.assertEqual((count("CCO", "C"), count("")), ({}, {}))
+
+    def test_solvent_of_a_single_experiment_is_corrected(self):
+        self.experiment("2", data=b"\5\6\7\x08")
+        _, _, row, _ = self.add_and_run()
+        self.correct(solvents={"2": "DMSO"})
+        code, text = self.bag()
+        self.assertEqual(code, 0, text)
+        home = next((self.root / "standardised" / row["id"] / "data").iterdir())
+        said = {p.parent.name[0]: bags.parameter(p.read_text(), "SOLVENT") for p in home.glob("*/acqus")}
+        self.assertEqual(said, {"1": "CDCl3", "2": "DMSO"})
 
     def test_techniques(self):
         def technique(**info):
