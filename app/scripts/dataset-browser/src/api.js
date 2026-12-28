@@ -95,3 +95,11 @@ export const saveMetadata = (id, revision, fields) =>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ revision, fields }),
     });
+export const loadChallenge = () => json('/challenge');
+export const loadSuggestions = () => json('/suggestions');
+export const saveSuggestion = (sample, suggestion) =>
+    json(`/samples/${sample}/suggestion`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(suggestion),
+    });

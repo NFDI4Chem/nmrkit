@@ -65,7 +65,7 @@ class FakeS3:
             raise self.exceptions.NoSuchKey
         body = io.BytesIO(self.files[Key])
         body.iter_chunks = lambda size: iter(lambda: body.read(size), b"")
-        return {"ContentLength": len(self.files[Key]), "Body": body}
+        return {"ContentLength": len(self.files[Key]), "Body": body, "ETag": hashlib.md5(self.files[Key]).hexdigest()}
 
     def put_object(self, Bucket, Key, Body, ContentType):
         self.files[Key] = Body

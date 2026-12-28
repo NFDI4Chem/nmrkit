@@ -2,7 +2,8 @@
 
 The server keeps the storage keys and hands the browser only what the app needs. It reads
 standardised/, metadata/, the tables in original/, the peak assignments in quickcheck/ and
-hose/ and the results in ailsa/, and writes nothing but metadata/<id>.json, votes/<person>.json and
+hose/ and the results in ailsa/, and writes nothing but metadata/<id>.json, votes/<person>.json, checks/<person>.json,
+suggestions/<person>.json and
 assignments/<compound id>/<sample id>/<person>.json.
 It has no login, so it only listens on this computer. A server in front of it that has one can
 pass on who is logged in, in the header named by --user-header.
@@ -35,7 +36,7 @@ from rdkit import Chem
 from rdkit.Chem.rdMolDescriptors import CalcMolFormula
 
 # These load RDKit. Two requests that load it at the same moment, in two threads, leave it half loaded.
-from app.modules import ailsa_runs, compound_assignments
+from app.modules import ailsa_runs, challenge, compound_assignments
 from app.modules.compound_search import CompoundSearch
 from app.modules.dataset import storage
 from app.modules.dataset.common import CAS_RE, UsageError, is_junk, valid_cas
@@ -160,6 +161,10 @@ def votes_key(person: str) -> str:
 
 def confirmed_key(person: str) -> str:
     return f"checks/{quote(person, safe='')}.json"
+
+
+def suggestions_key(person: str) -> str:
+    return f"suggestions/{quote(person, safe='')}.json"
 
 
 def users_key(cid: str, sid: str, person: str) -> str:
@@ -344,6 +349,15 @@ class Confirmation(BaseModel, extra="forbid", str_strip_whitespace=True):
     structure: Annotated[str, Field(max_length=5000)] = ""  # SMILES of the right one
     note: Annotated[str, Field(max_length=2000)] = ""
     inchikey: Annotated[str, Field(max_length=27)] = ""  # of the structure they saw
+
+
+class Suggestion(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """A structure that a person suggests for a sample without a compound. It changes nothing in the dataset."""
+
+    structure: Annotated[str, Field(max_length=5000)]  # SMILES; empty takes it back
+    sure: Literal["sure", "likely", "guess", ""] = ""
+    note: Annotated[str, Field(max_length=2000)] = ""
+    saw_paper: bool = False  # whether the page had shown them which paper the sample is from
 
 
 class Assignment(BaseModel, extra="forbid", str_strip_whitespace=True):
@@ -713,6 +727,54 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
                 mine["checks"][cid] = {**check, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
             store.write(confirmed_key(name), json.dumps(mine, indent=1, ensure_ascii=False).encode())
         return {"me": name, "check": mine["checks"].get(cid)}
+
+    def unsolved() -> dict[str, dict]:
+        tables = ["original/index.csv", "standardised/index.csv", challenge.FORMULAS]
+        return kept.versioned("unsolved", tables, lambda: challenge.unsolved(*(read_table(store, table) for table in tables)), later=True)[1]
+
+    @app.get("/api/challenge")
+    def challenge_samples(request: Request):
+        """The samples without a compound. The formulas are what their papers print."""
+        return unpacked_for(request, packed(unsolved()), "application/json")
+
+    def suggested() -> dict[str, dict]:
+        """What everyone suggested: for each person, by sample."""
+        files = [json.loads(data or "{}") for data in pool.map(lambda key: read(store, key), store.list("suggestions/"))]
+        return {theirs["person"]: theirs["suggestions"] for theirs in files if theirs.get("person")}
+
+    def seen_by(name: str, everyone: dict[str, dict], sid: str) -> dict:
+        """The suggestions for a sample. Those of others are only counted until the person has given one, so that nobody follows them."""
+        given = {person: theirs[sid] for person, theirs in everyone.items() if sid in theirs}
+        mine = given.pop(name, None)
+        return {"mine": mine, "others": len(given), "theirs": given if mine else {}}
+
+    @app.get("/api/suggestions")
+    def suggestions(request: Request):
+        name, everyone = person(request), suggested()
+        return {"me": name, "people": {person: len(theirs) for person, theirs in everyone.items() if theirs},
+                "samples": {sid: seen_by(name, everyone, sid) for sid in {sid for theirs in everyone.values() for sid in theirs}}}
+
+    @app.put("/api/samples/{sid}/suggestion")
+    def suggest(sid: SampleId, given: Suggestion, request: Request):
+        """Kept like the checks, in a file for each person. It is a proposal: the sample stays without a compound."""
+        name = person(request)
+        if not name:
+            raise HTTPException(403, "The server does not know who you are, so it cannot save this")
+        sample = unsolved().get(sid)
+        if given.structure and sample is None:
+            raise HTTPException(404, "This sample is not one of those without a compound")
+        new = {**right_structure(given.structure), "sure": given.sure, "note": given.note, "saw_paper": given.saw_paper,
+               "formula_in_paper": sample["formula"]} if given.structure else None
+        with writing:
+            mine = json.loads(read(store, suggestions_key(name)) or "{}") or {"format": 1, "person": name, "suggestions": {}}
+            before = mine["suggestions"].pop(sid, None)
+            if new:
+                # Who has seen the paper cannot unsee it.
+                new["saw_paper"] = new["saw_paper"] or bool(before and before["saw_paper"])
+                mine["suggestions"][sid] = {**new, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+            store.write(suggestions_key(name), json.dumps(mine, indent=1, ensure_ascii=False).encode())
+        everyone = suggested()
+        return {"me": name, "people": {person: len(theirs) for person, theirs in everyone.items() if theirs}, "sample": seen_by(name, everyone, sid)}
 
     @app.get("/api/ailsa")
     def ailsa():

@@ -7,8 +7,9 @@
                 <h1 class="sr-only text-lg font-bold sm:not-sr-only">Dataset browser</h1>
             </div>
             <nav class="order-last flex w-full flex-wrap gap-x-2.5 gap-y-1 text-xs sm:order-none sm:ml-auto sm:w-auto sm:gap-x-4 sm:text-sm font-semibold text-gray-700" aria-label="Pages">
-                <a :href="`#${group?.id ?? lastGroup ?? ''}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': !predicting && !checking && !ailsa }">Compounds</a>
+                <a :href="`#${group?.id ?? lastGroup ?? ''}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': !predicting && !checking && !ailsa && !challenge }">Compounds</a>
                 <a :href="`#${CHECK}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': checking }">Check</a>
+                <a :href="`#${CHALLENGE}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': challenge }">Solve</a>
                 <template v-if="settings.prediction">
                     <a :href="`#${PREDICTION}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': predicting }">Prediction</a>
                 </template>
@@ -29,8 +30,9 @@
 
         <PredictionPage v-if="visited" v-show="predicting" />
         <CheckPage v-if="checking" :id="checking.id" :loading="loading" :groups="groups" :answers="shownAnswers" :status="status" :votes="votes" @select="select($event ? `${CHECK}/${$event}` : CHECK)" @assigned="onAssigned" />
+        <ChallengePage v-if="challenge" :id="challenge.id" :loading="loading" :samples="samples" @select="select(`${CHALLENGE}/${$event}`)" />
         <AilsaPage v-if="ailsa" :case-id="ailsa.id" :samples="samples" :answers="shownAnswers" :show-names="showNames" />
-        <div v-show="!predicting && !checking && !ailsa" class="grid min-h-0 flex-1" :class="folded ? 'lg:grid-cols-[2.75rem_minmax(0,1fr)]' : 'lg:grid-cols-[20rem_minmax(0,1fr)]'">
+        <div v-show="!predicting && !checking && !ailsa && !challenge" class="grid min-h-0 flex-1" :class="folded ? 'lg:grid-cols-[2.75rem_minmax(0,1fr)]' : 'lg:grid-cols-[20rem_minmax(0,1fr)]'">
             <div v-if="folded" class="border-b border-gray-200 bg-white p-1.5 lg:border-b-0 lg:border-r">
                 <button ref="unfold" type="button" class="fold" aria-label="Show the list of compounds" title="Show the list of compounds" aria-expanded="false" data-collapse @click="fold(false)">»</button>
             </div>
@@ -79,6 +81,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import AppLogo from '@viewer/components/AppLogo.vue';
 import AilsaPage from './AilsaPage.vue';
+import ChallengePage from './ChallengePage.vue';
 import CheckPage from './CheckPage.vue';
 import CompoundList from './CompoundList.vue';
 import CompoundPage from './CompoundPage.vue';
@@ -88,6 +91,7 @@ import { groupByCompound } from './filters.js';
 
 const PREDICTION = 'prediction'; // its address, beside those of the compounds
 const CHECK = 'check'; // alone, or before the id of a compound: check/C2345678A
+const CHALLENGE = 'challenge'; // alone, or before the id of a sample: challenge/N2345678A
 const AILSA = 'ailsa'; // alone, or before a run: ailsa/CASE001
 
 const samples = ref([]);
@@ -114,6 +118,7 @@ const predicting = computed(() => selected.value === PREDICTION);
 /** What follows the name of a page in the address; null on another page. */
 const pageOf = (name) => (selected.value === name || selected.value?.startsWith(`${name}/`) ? { id: selected.value.slice(name.length + 1) } : null);
 const checking = computed(() => pageOf(CHECK));
+const challenge = computed(() => pageOf(CHALLENGE));
 const ailsa = computed(() => pageOf(AILSA));
 const visited = ref(false); // then the page stays, with the structure drawn on it
 const lastGroup = ref(null);

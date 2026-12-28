@@ -33,6 +33,7 @@
                     <li v-for="{ key, sample, about, text } in reasons" :key="key"><span v-if="samples?.length > 1" class="mr-1 font-mono text-xs">{{ sample }}</span><b v-if="about">{{ about }}</b> {{ text }}</li>
                 </ul>
                 <SolventBar v-if="all.length" :class="{ 'order-3': checking }" :solvents="solvents" :total="samples.length" :chosen="solvent" @choose="chooseSolvent" />
+                <slot name="beside" />
                 <div v-if="all.length" class="rounded-lg border border-gray-200 bg-white" :class="{ 'order-3': checking }">
                     <div class="flex flex-wrap gap-1 px-2 pt-1.5" :class="tab ? 'border-b border-gray-200' : 'pb-1.5'">
                         <button v-for="{ key, name } in tabs" :key="key" type="button" class="tab" :class="{ 'tab-on': tab === key }" :aria-expanded="tab === key" @click="chosen = tab === key ? null : key">
@@ -60,6 +61,9 @@
                     {{ count(waiting.length, 'large spectrum', 'large spectra') }} not loaded.
                     <button type="button" class="font-semibold text-teal-700 underline" @click="showMany(asked, true)">Load ({{ megabytes(waiting) }})</button>
                 </p>
+                <div v-if="checking?.single && single.length > 1" class="flex flex-wrap gap-1.5" role="group" aria-label="Spectra">
+                    <button v-for="spectrum in single" :key="spectrum.label" type="button" class="chip" :class="{ 'chip-on': shown.has(spectrum) }" :aria-pressed="shown.has(spectrum)" @click="show([spectrum])">{{ spectrum.title }}</button>
+                </div>
                 <label v-if="active && tab !== 'assign' && hasBoth(active.files)" class="flex items-center gap-2 text-sm text-gray-700">
                     <input v-model="withRaw" type="checkbox" class="h-4 w-4 accent-teal-600" @change="showOne(active)" />
                     Show the raw signal too
@@ -161,7 +165,8 @@ const props = defineProps({
     /** The compounds before and after this one in the list: { previous, next }. */
     around: { type: Object, default: () => ({}) },
     showNames: { type: Boolean, default: true },
-    /** On the page for checking compounds: { doubts }, what somebody found wrong with the samples. Then only what helps to decide is shown. */
+    /** On the page for checking compounds: { doubts }, what somebody found wrong with the samples. Then only what helps to decide is shown.
+     * With `single`, one spectrum at a time, as for samples without a compound. */
     checking: { type: Object, default: null },
 });
 const emit = defineEmits(['dirty', 'saved', 'select', 'voted', 'assigned']);
@@ -238,6 +243,7 @@ watch(tab, (now) => {
 
 const available = computed(() => props.group.samples.filter((s) => !s.missing));
 const all = computed(() => samples.value?.flatMap((s) => s.spectra) ?? []);
+const single = computed(() => inOrder(all.value.filter((s) => s.path)));
 const compound = computed(() => props.answers?.compounds[props.group.id]);
 const label = computed(() => props.answers?.samples[current.value.id] ?? null);
 const title = computed(() => {
@@ -471,7 +477,9 @@ onMounted(async () => {
                 return; // it shows one spectrum at a time
             }
         }
-        if (opened.length && !left) {
+        if (props.checking?.single && single.value.length) {
+            show([single.value.find(canJoin) ?? single.value[0]]);
+        } else if (opened.length && !left) {
             await showMany(all.value);
         }
     } catch (e) {

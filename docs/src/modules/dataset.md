@@ -333,6 +333,13 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   `checks/<you>.json` in the dataset and changes nothing else: a right structure is a proposal. If the structure of a
   compound changes later, it has to be checked again. A daily goal, days in a row and levels count every verdict the same.
   The page also works on a phone.
+- **Solve** at the top shows the samples whose compound nobody knows, one after the other, the easiest first, for people to
+  suggest the molecule. Where the paper prints a formula, the page shows it and says what a drawing has too much or too little;
+  a suggestion that does not fit is saved all the same, because the formula can be wrong. **Hint** shows the paper and
+  the compound's number in it, which is noted with the suggestion. What others suggested shows once you have given
+  a suggestion yourself. Suggestions go to `suggestions/<you>.json` and change no compound. The formulas come from
+  `challenge/formulas.csv`, which `python -m app.cli dataset challenge TABLE --bucket BUCKET` writes. Like `original/`,
+  it says what the compounds are, so keep it away from training data.
 - **Prediction** at the top gives the ¹³C and ¹H shifts of a structure you draw. It uses the
   [cumulative table](./hose.md#the-cumulative-table), `hose/cumulative.sqlt.gz`, or `hose/corpus.sqlt.gz` if
   there is none. For each shift it says how many spheres and compounds it rests on, and the HOSE code that
