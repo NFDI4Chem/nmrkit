@@ -262,7 +262,7 @@ six spheres, shift.
 python -m app.cli hose nmrexp --source NMRexp_with_ids.parquet --root work --without test-group.csv
 ```
 
-It needs `csp5`, `pandas` and `pyarrow` (`pip install csp5 pandas pyarrow`). It writes one Parquet file for each 10,240 compounds to `work/nmrexp/`, with a `.json` that counts what became of the lists. The
+It needs `csp5`, `pandas` and `pyarrow` (`pip install csp5 pandas pyarrow`; with NumPy 1, take a `pyarrow` below 20). It writes one Parquet file for each 10,240 compounds to `work/nmrexp/`, with a `.json` that counts what became of the lists. The
 compounds come in a random order, so the first parts are a fair sample. A part takes about 4 minutes on 4 cores, all 127 about
 8 hours. Finished parts are not made again. The shifts are those of the papers, never CSP5's.
 
