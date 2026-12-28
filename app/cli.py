@@ -99,6 +99,8 @@ def add_dataset_commands(groups) -> None:
     table = commands.add_parser("compounds", help="list the compounds in an S3 bucket, each with its samples",
                                 description=compounds.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     table.add_argument("--bucket", required=True)
+    table.add_argument("--look-up", action="store_true",
+                       help="send CAS numbers without a structure to the Cheminformatics Microservice and PubChem")
     table.set_defaults(func=compounds.run, rules=RULES)
 
 
