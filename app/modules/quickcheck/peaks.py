@@ -12,7 +12,7 @@ from app.modules.dataset.common import UsageError
 from app.modules.dataset.reader import find_spectra
 from app.modules.quickcheck.downward import SAME, downward_lines, processed, without_tiny
 
-PICKER_VERSION = "4"  # raise it when peaks have to be picked again
+PICKER_VERSION = "5"  # raise it when peaks have to be picked again
 TIMEOUT_SECONDS = 600
 NUCLEI = ("13C", "1H")
 
