@@ -173,6 +173,7 @@ def add_dataset_commands(groups) -> None:
     quick.add_argument("--limit", type=int, help="only the first of the chosen compounds")
     quick.add_argument("--force", action="store_true", help="pick peaks again that were picked before")
     quick.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="samples to read at the same time")
+    quick.add_argument("--peaks-only", action="store_true", help="collect the peaks in quickcheck/peaks/ and stop")
     quick.set_defaults(func=run_quickcheck, rules=RULES)
 
     table = commands.add_parser("compounds", help="list the compounds in an S3 bucket, each with its samples",
@@ -195,7 +196,15 @@ def add_hose_commands(groups) -> None:
     build.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     build.add_argument("--nmrshiftdb2", type=Path, metavar="FILE", help="nmrshiftdb2withsignals.sd; downloaded if not given")
     build.add_argument("--without-nmrshiftdb2", action="store_true", help="use the dataset's own spectra only")
+    build.add_argument("--csp5", action="store_true",
+                       help="match peaks with atoms by the shifts that the neural network CSP5 expects; needs the csp5 package")
     build.set_defaults(func=run_hose("build"), rules=RULES)
+
+    group = commands.add_parser("testgroup", help="choose, once, the papers and compounds that every error is measured on")
+    group.add_argument("--bucket", required=True)
+    group.add_argument("--root", required=True, help="the folder that hose build used; its corpus.sqlt is read")
+    group.add_argument("--upload", action="store_true", help="store the list as hose/test-group.csv in the bucket")
+    group.set_defaults(func=run_hose("testgroup"), rules=RULES)
 
     cumulative = commands.add_parser("cumulative", help="one table of the measured shifts and the predicted ones of the COCONUT natural products")
     cumulative.add_argument("--root", required=True, help="the folder that hose build used; its corpus.sqlt is read")
