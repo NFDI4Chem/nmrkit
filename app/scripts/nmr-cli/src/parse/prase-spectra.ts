@@ -12,6 +12,15 @@ import { FileOptionsArgs } from '../index.js'
 import { isSpectrum2D } from './data/data2d/isSpectrum2D.js'
 import { initiateDatum2D } from './data/data2d/initiateDatum2D.js'
 import { initiateDatum1D } from './data/data1D/initiateDatum1D.js'
+import {
+  correctCutAxis,
+  correctNucleus,
+  correctSqueezedAxis,
+  correctVarianSense,
+  correctZero,
+} from './data/correctAxis.js'
+import { alignDiagonal } from './data/data2d/alignDiagonal.js'
+import { correctAxisEnds } from './data/data2d/correctAxisEnds.js'
 import { correctStripShift } from './data/data2d/correctStripShift.js'
 import {
   isIndirectAxisUnknown,
@@ -236,6 +245,12 @@ function processSpectra(
     const is2D = isSpectrum2D(inputSpectrum)
     let spectrum = null
 
+    if (correctNucleus(inputSpectrum)) {
+      logger.info(
+        { id: inputSpectrum.id, stage: 'parsing' },
+        `Corrected the nucleus for spectrum: ${inputSpectrum.id}`
+      )
+    }
     try {
       spectrum = is2D
         ? initiateDatum2D(inputSpectrum)
@@ -250,6 +265,19 @@ function processSpectra(
 
     const known = hintsFor(inputSpectrum, hints)
     if (isSpectrum2D(spectrum)) nameJeolScheme(spectrum)
+    const isMeasured = Boolean(known.shift?.[String(spectrum.info.nucleus)])
+    const isCorrected = [
+      correctCutAxis(spectrum),
+      correctSqueezedAxis(spectrum),
+      !isSpectrum2D(spectrum) && correctVarianSense(spectrum),
+      Boolean(correctZero(spectrum, isMeasured)),
+    ].some(Boolean)
+    if (isCorrected) {
+      logger.info(
+        { id: inputSpectrum.id, stage: 'parsing' },
+        `Corrected the axis for spectrum: ${inputSpectrum.id}`
+      )
+    }
     const isAxisUnknown =
       isSpectrum2D(spectrum) && isIndirectAxisUnknown(spectrum)
     if (isAxisUnknown) {
@@ -266,9 +294,19 @@ function processSpectra(
           nameAcquisitionScheme(spectrum)
         }
         const moved = moveScale(spectrum, known.shift)
-        isSpectrum2D(spectrum)
-          ? Filters2DManager.reapplyFilters(spectrum)
-          : Filters1DManager.reapplyFilters(spectrum)
+        if (isSpectrum2D(spectrum) && alignDiagonal(spectrum) && !isCorrected) {
+          logger.info(
+            { id: inputSpectrum.id, stage: 'parsing' },
+            `Corrected the axis for spectrum: ${inputSpectrum.id}`
+          )
+        }
+        if (isSpectrum2D(spectrum)) {
+          const wasRaw = !spectrum.info.isFt
+          Filters2DManager.reapplyFilters(spectrum)
+          if (wasRaw && spectrum.info.isFt) correctAxisEnds(spectrum)
+        } else {
+          Filters1DManager.reapplyFilters(spectrum)
+        }
         logger.info(
           { id: inputSpectrum.id, stage: 'processing' },
           `Processed spectrum: ${inputSpectrum.id}`
