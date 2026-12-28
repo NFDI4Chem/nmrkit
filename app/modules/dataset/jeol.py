@@ -118,6 +118,17 @@ def clean_jdf(blob: bytes, rules: dict, notes: list[str]) -> bytes:
     return bytes(head) + block + bytes(new_start - HEADER_SIZE - len(block)) + data
 
 
+def with_solvent(clean: bytes, name: str) -> bytes:
+    """The clean file with another solvent label. A file without the parameter stays as it is."""
+    start = pointers(clean)[0] + 16
+    out = bytearray(clean)
+    for i, (parameter, kind, _) in enumerate(records(clean)):
+        if parameter == "solvent" and kind == 0:
+            at = start + i * PARAMETER_SIZE + 16
+            out[at:at + 16] = name.encode("ascii").ljust(16, b" ")[:16]
+    return bytes(out)
+
+
 def signal(blob: bytes) -> bytes:
     check_file(blob)
     _, _, start, length = pointers(blob)

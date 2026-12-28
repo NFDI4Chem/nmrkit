@@ -68,6 +68,10 @@ rebuild never loses a correction, and a changed entry rebuilds its sample.
 `original/<id>/` itself is never changed. The file names compounds, so keep it with the
 data and out of the repository.
 
+`solvent` is written into the Bruker, JEOL and JCAMP files of the clean copy. Varian files
+keep their own label. When only some spectra carry a wrong label, name them:
+`"solvents": {"2": "DMSO-d6", "jeol/1.jdf": "CDCl3"}`.
+
 ```json
 {
   "samples": {
