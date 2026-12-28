@@ -24,7 +24,10 @@ export function supportOf({ compounds, origins, origin }) {
     if (origin === 'coconut') {
         return `${compounds} ${compounds === 1 ? 'natural product' : 'natural products'} in COCONUT, whose shifts are predicted`;
     }
-    const known = [origins.dataset && `${origins.dataset} of ours`, origins.nmrshiftdb2 && `${origins.nmrshiftdb2} in nmrshiftdb2`].filter(Boolean);
+    if (origin === 'dft8k') {
+        return `${compounds} ${compounds === 1 ? 'compound' : 'compounds'} in DFT8K, whose shifts are calculated`;
+    }
+    const known = [origins.dataset && `${origins.dataset} of ours`, origins.nmrshiftdb2 && `${origins.nmrshiftdb2} in nmrshiftdb2`, origins.nmrexp && `${origins.nmrexp} in NMRexp`].filter(Boolean);
 
     return `${compounds} ${compounds === 1 ? 'compound' : 'compounds'}${known.length ? `: ${known.join(', ')}` : ''}`;
 }

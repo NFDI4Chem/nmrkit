@@ -327,8 +327,9 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   [cumulative table](./hose.md#the-cumulative-table), `hose/cumulative.sqlt.gz`, or `hose/corpus.sqlt.gz` if
   there is none. For each shift it says how many spheres and compounds it rests on, and the HOSE code that
   was found in the table. 9 of 10 such predictions are closer to the measured shift than the value under **±**. **COCONUT** marks shifts that rest on natural products whose shifts were predicted
-  themselves. The structure is drawn with all its hydrogens. This needs Java, `jpype1` and `pystow`. The server
-  downloads the table (212 MB) when it starts and keeps it unpacked (1.4 GB) in `~/.cache/nmrkit`, or in the
+  themselves. **DFT8K** marks
+  ¹H shifts that were calculated. The structure is drawn with all its hydrogens. This needs Java, `jpype1` and `pystow`. The server
+  downloads the table (over 300 MB) when it starts and keeps it unpacked (over 2 GB) in `~/.cache/nmrkit`, or in the
   folder named by `NMRKIT_CACHE`. The structure
   is not sent anywhere, and predictions are never saved. The page also draws ¹H and ¹³C spectra from the
   shifts. Line width (1 Hz) and couplings (7 Hz, 8 Hz in aromatic rings, 12 Hz across a double bond) are assumed.

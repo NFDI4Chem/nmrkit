@@ -10,7 +10,7 @@
                     <button type="submit" class="rounded-md bg-teal-600 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50" :disabled="busy || !smiles.trim()">Predict</button>
                     <p v-if="busy" class="text-sm text-gray-500">Predicting… The first time takes a minute.</p>
                     <InfoTip class="ml-auto" about="the prediction">
-                        <p>The shifts come from measured shifts of similar atoms, in our dataset and in nmrshiftdb2. Where those know the surroundings of a carbon too little, they come from the natural products in COCONUT.</p>
+                        <p>The shifts come from measured shifts of similar atoms, in our dataset, in nmrshiftdb2 and in NMRexp, which holds peak lists from papers. Where those know the surroundings of an atom too little, they come from calculated or predicted shifts, which are marked.</p>
                         <p>Nothing is saved, and the structure is not sent to any other service.</p>
                     </InfoTip>
                 </div>
@@ -39,6 +39,7 @@
                     <p><b>±</b>: 9 of 10 such predictions are closer than this to the measured shift.</p>
                     <p><b>Spheres</b>: how many bonds around the atom are the same in the compounds it rests on, 6 at most. With 3 or fewer the shift is only a rough guide.</p>
                     <p><b>COCONUT</b>: the shift rests on natural products whose own shifts were predicted, not measured.</p>
+                    <p><b>DFT8K</b>: the shift rests on shifts that were calculated from the structure, not measured.</p>
                     <p><b>HOSE code</b>: the surroundings of the atom, sphere by sphere, that were found in the table. For a hydrogen it is the code of its carbon.</p>
                     <p>Hydrogens on O, N and S are not predicted.</p>
                 </InfoTip>
@@ -74,7 +75,8 @@
                                     <span v-if="row.rough" class="ml-1 rounded bg-amber-100 px-1 text-xs text-amber-900">rough</span>
                                 </td>
                                 <td class="px-2 py-1 text-right text-gray-600" :title="supportOf(row)">
-                                    <span v-if="row.origin === 'coconut'" class="mr-1 rounded bg-violet-100 px-1 text-xs text-violet-900">COCONUT</span>{{ row.compounds }}
+                                    <span v-if="row.origin === 'coconut'" class="mr-1 rounded bg-violet-100 px-1 text-xs text-violet-900">COCONUT</span>
+                                    <span v-if="row.origin === 'dft8k'" class="mr-1 rounded bg-violet-100 px-1 text-xs text-violet-900">DFT8K, calculated</span>{{ row.compounds }}
                                 </td>
                                 <td class="min-w-72 px-3 py-1 font-mono text-xs text-gray-700 [overflow-wrap:anywhere]">{{ row.hose }}</td>
                             </tr>
