@@ -265,6 +265,9 @@ class Command(unittest.TestCase):
         add_downward(result, ["a/1_13c/pdata/1/1i", *files], files.get)
         self.assertEqual([round(p) for p in result["peaks"]], [141, 131, 61, 31])
         self.assertLess(result["intensities"][0], -14000)
+        result.update(peaks=[141.02, 131.0, 61.0, 31.3], intensities=[-9.0, 18000.0, 18000.0, 7.0], marked=[31.3])
+        add_downward(result, list(files), files.get)  # nmr-cli has listed one of them, and marked the other
+        self.assertEqual(result["peaks"], [141.02, 131.0, 61.0, 31.3])
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / "pdata/1").mkdir(parents=True)
             for name, content in files.items():

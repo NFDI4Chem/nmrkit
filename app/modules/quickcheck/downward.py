@@ -1,7 +1,7 @@
-"""Lines of a 13C spectrum that point down, which the peak picking overlooks.
+"""Lines of a 13C spectrum that point down and that the peak picking may overlook.
 
 APT and DEPTQ show carbons with an even number of hydrogens, and those with an odd number, on opposite sides of zero, and
-the CH2 of a DEPT-135 point down. The bags hold the upward lines only, so half of the carbons would seem to be missing.
+the CH2 of a DEPT-135 point down. Older bags hold the upward lines only, so half of the carbons would seem to be missing.
 Many of these spectra carry the name of an ordinary pulse program, so the lines themselves have to tell.
 """
 

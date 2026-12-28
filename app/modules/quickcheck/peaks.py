@@ -10,9 +10,9 @@ from pathlib import Path, PurePosixPath
 from app.modules.dataset.bruker import parameter
 from app.modules.dataset.common import UsageError
 from app.modules.dataset.reader import find_spectra
-from app.modules.quickcheck.downward import downward_lines, processed
+from app.modules.quickcheck.downward import SAME, downward_lines, processed
 
-PICKER_VERSION = "2"  # raise it when peaks have to be picked again
+PICKER_VERSION = "3"  # raise it when peaks have to be picked again
 TIMEOUT_SECONDS = 600
 NUCLEI = ("13C", "1H")
 
@@ -102,13 +102,13 @@ def shifts_of(spectrum: dict) -> list[float]:
 
 
 def with_downward(peaks: list[float], folder: Path, pulse_sequence: str) -> list[float]:
-    """The peaks of a 13C spectrum with the lines that point down, which nmr-cli leaves out. `folder` is Bruker's."""
+    """The peaks of a 13C spectrum with the lines that point down and that nmr-cli leaves out. `folder` is Bruker's."""
     real = next((p for p in sorted(folder.glob("pdata/*/1r")) if p.with_name("procs").exists()), None)
     spectrum = processed(real.read_bytes(), real.with_name("procs").read_text(encoding="latin1")) if real else None
     if not spectrum:
         return peaks
     found = [shift for shift, _ in downward_lines(*spectrum, pulse_sequence, peaks)]
-    return sorted({*peaks, *(p for p in found if all(abs(p - q) > 0.05 for q in peaks))}, reverse=True)
+    return sorted({*peaks, *(p for p in found if all(abs(p - q) > SAME for q in peaks))}, reverse=True)
 
 
 def pick_peaks(folder: Path, command: list[str]) -> dict:

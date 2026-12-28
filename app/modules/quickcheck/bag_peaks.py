@@ -2,8 +2,8 @@
 
 Bags of version 4 and later hold peaks picked from the noise level, with solvent signals marked and the certain
 scale corrections of the review done. So nothing has to be picked again, nor moved. nmrXiv's published bags are
-kept as nmrXiv made them; for those the quick check picks the peaks itself. The bags list upward lines only; the
-downward lines of APT, DEPTQ and DEPT-135 are read from the processed spectrum beside them.
+kept as nmrXiv made them; for those the quick check picks the peaks itself. Bags built before nmr-cli picked the
+downward lines of APT, DEPTQ and DEPT-135 list upward lines only; the others are read from the processed spectrum.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from pathlib import PurePosixPath
 from app.modules.dataset.bags import TAKEN, numbers
 from app.modules.dataset.common import natural
 from app.modules.dataset.storage import remote_files
-from app.modules.quickcheck.downward import downward_lines, processed
+from app.modules.quickcheck.downward import SAME, downward_lines, processed
 from app.modules.quickcheck.peaks import NUCLEI, first
 
 VERSION = 4  # of the bags
@@ -110,7 +110,7 @@ def spectrum_of(spectrum: dict, names: dict[int, str], doubtful: set[str]) -> di
 
 
 def add_downward(result: dict, files: list[str], read) -> None:
-    """Adds the 13C lines that point down, which the bag does not list, with their negative heights.
+    """Adds the 13C lines that point down and that the bag does not list, with their negative heights.
 
     `read` gives the bytes of a file in the bag.
     """
@@ -119,8 +119,9 @@ def add_downward(result: dict, files: list[str], read) -> None:
         return
     shifts, heights = spectrum
     known = dict(zip(result["peaks"], result["intensities"]))
+    listed = [p for p, tall in known.items() if (tall or 0) < 0] + result.get("marked", [])  # lines beside them belong to the same signal
     for shift, tall in downward_lines(shifts + result.get("added", 0.0), heights, str(first(result["pulse_sequence"])), result["peaks"]):
-        if all(abs(shift - p) > 0.05 for p in known):
+        if all(abs(shift - p) > SAME for p in listed) and shift not in known:
             known[shift] = tall
     result["peaks"] = sorted(known, reverse=True)
     result["intensities"] = [known[p] for p in result["peaks"]]
