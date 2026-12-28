@@ -13,6 +13,7 @@ from app.modules.dataset import compounds, registry
 from app.modules.dataset.common import UsageError
 from app.modules.dataset.storage import remote_files
 from app.modules.dataset.tables import read_table, table_bytes
+from app.modules.quickcheck.bag_peaks import spectrum_of
 from app.modules.quickcheck import bucket_peaks, run
 from app.modules.quickcheck.compare import (FITS, LOOK, MISMATCH, UNCLEAR, Measured, Signal, compare, judge_compound, judge_sample,
                                             merge_peaks)
@@ -216,6 +217,24 @@ class Command(unittest.TestCase):
         first, second = read_table(self.s3, "b", run.SAMPLES)[0]
         self.assertEqual((first["verdict"], first["compound_id"], second["sample_id"]), (UNCLEAR, self.cid, "NBBBBBBBB"))
         self.assertIn("NCCCCCCCC", first["note"])
+
+    def test_wrong_axes_and_nuclei_in_bags_are_put_right(self):
+        def peaks(folder, file, deltas, meta=None, shift=0, **info):
+            spectrum = {"info": {"nucleus": "1H", "dimension": 1, "isFt": True, "solvent": "CDCl3", **info}, "meta": meta or {},
+                        "selector": {"files": [f"x/{folder}/{file}"]}, "ranges": {"values": [{"signals": [{"delta": d, "kind": "signal"} for d in deltas]}]},
+                        "filters": [{"name": "shiftX", "value": {"shift": shift}}] if shift else []}
+            result = spectrum_of(spectrum, {}, set())
+            return result and (result["nucleus"], [round(p, 1) for p in result["peaks"]], result.get("axis_corrected"), result.get("added"))
+
+        self.assertEqual(peaks("1_13c", "pdata/1/1r", [77.2]), ("13C", [77.2], None, 0.0))
+        self.assertIsNone(peaks("1_19f", "pdata/1/1r", [-110.0]))
+        varian = {"pulseSequence": "s2pul", "frequencyOffset": 11000, "baseFrequency": 100}
+        self.assertEqual(peaks("2_13c", "fid", [142.8], **varian), ("13C", [77.2], "mirrored", 0.0))
+        spectrum = {"nucleus": "13C", "spectralWidth": 312.5}
+        meta = {"dataAxisStart": 225.0, "dataAxisStop": -25.0}
+        self.assertEqual(peaks("3_13c", "a.jdf", [102.75], meta, **spectrum), ("13C", [77.2], "stretched", 0.0))
+        self.assertEqual(peaks("3_13c", "a.jdf", [101.5 + 1], meta, shift=1, **spectrum), ("13C", [77.2], "stretched", 1))
+        self.assertEqual(peaks("3_13c", "a.jdf", [77.2], meta, spectralWidthClipped=250.0, **spectrum), ("13C", [77.2], None, 0.0))
 
     def test_peaks_come_from_a_new_bag(self):
         objects = self.s3.objects("b")

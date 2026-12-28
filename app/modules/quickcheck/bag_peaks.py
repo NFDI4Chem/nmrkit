@@ -8,6 +8,7 @@ kept as nmrXiv made them; for those the quick check picks the peaks itself.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import PurePosixPath
 
 from app.modules.dataset.bags import TAKEN, numbers
@@ -16,7 +17,8 @@ from app.modules.dataset.storage import remote_files
 from app.modules.quickcheck.peaks import NUCLEI, first
 
 VERSION = 4  # of the bags
-READER_VERSION = "2"  # raise it when bags have to be read again
+READER_VERSION = "4"  # raise it when bags have to be read again
+CORRELATED = {"hsqc": ["13C", "1H"], "hmqc": ["13C", "1H"], "hmbc": ["13C", "1H"], "cosy": ["1H", "1H"]}
 
 
 def is_usable(row: dict) -> bool:
@@ -51,11 +53,40 @@ def height(peaks: list[dict], key: str) -> float | None:
     return max((p[key] for p in peaks or [] if isinstance(p.get(key), (int, float))), key=abs, default=None)
 
 
+def nucleus_of(info: dict, folder: str) -> str | None:
+    """The nucleus by the folder's name, which follows acqus. The viewer file calls some 13C spectra 1H (converted data without SF in procs)."""
+    named = re.search(r"_(\d+)([a-z]+)$", folder)
+    return f"{named[1]}{named[2].capitalize()}" if named else info.get("nucleus")
+
+
+def corrected_axis(spectrum: dict):
+    """A function that puts right a shift nmr-cli has read on a wrong axis, and what was wrong. None if the axis is right.
+
+    Two kinds of files are read wrongly: Varian data converted to Bruker's format run the other way round, and JEOL
+    spectra without x_sweep_clipped (Delta 4.3) are shown over the full width, though their edges have been cut off.
+    """
+    info, meta, files = spectrum["info"], spectrum.get("meta") or {}, spectrum["selector"]["files"]
+    if str(info.get("pulseSequence")).lower() == "s2pul" and any(PurePosixPath(f).name == "fid" for f in files) \
+            and not any(PurePosixPath(f).name == "procpar" for f in files) and info.get("frequencyOffset"):
+        centre = info["frequencyOffset"] / info["baseFrequency"]
+        return lambda x: 2 * centre - x, "mirrored"
+    left, right, width = meta.get("dataAxisStart"), meta.get("dataAxisStop"), info.get("spectralWidth")
+    if any(f.lower().endswith(".jdf") for f in files) and not info.get("isFid") and not info.get("spectralWidthClipped") \
+            and all(isinstance(v, (int, float)) for v in (left, right, width)) and left > right:
+        stretched = width / (left - right)
+        if stretched > 1.02:
+            return lambda x: right + (x - right) / stretched, "stretched"
+    return None
+
+
 def correlations_of(spectrum: dict, names: dict[int, str], doubtful: set[str]) -> dict | None:
-    """The peaks of an HSQC or HMQC spectrum as [1H shift, 13C shift, height]. In edited spectra the sign tells CH2 from CH and CH3."""
+    """The peaks of an HSQC, HMQC, HMBC or COSY spectrum as [1H shift, 13C shift, height]; for a COSY the second is 1H too.
+
+    In edited HSQC spectra the sign tells CH2 from CH and CH3.
+    """
     info = spectrum["info"]
     nuclei = info.get("nucleus")
-    if info.get("experiment") not in {"hsqc", "hmqc"} or not isinstance(nuclei, list) or sorted(nuclei) != ["13C", "1H"]:
+    if not isinstance(nuclei, list) or sorted(nuclei) != CORRELATED.get(info.get("experiment")):
         return None
     axes = ("x", "y") if nuclei[0] == "1H" else ("y", "x")
     name, folder = place(spectrum, names)
@@ -67,24 +98,34 @@ def correlations_of(spectrum: dict, names: dict[int, str], doubtful: set[str]) -
 
 def spectrum_of(spectrum: dict, names: dict[int, str], doubtful: set[str]) -> dict | None:
     info = spectrum["info"]
-    if info.get("dimension", 1) != 1 or info.get("nucleus") not in NUCLEI or not info.get("isFt"):
+    if info.get("dimension", 1) != 1 or not info.get("isFt"):
         return None
     files = spectrum["selector"]["files"]
     name, folder = place(spectrum, names)
+    nucleus = nucleus_of(info, folder)
+    if nucleus not in NUCLEI:
+        return None
+    added = sum(f["value"]["shift"] for f in spectrum.get("filters") or [] if f["name"] == "shiftX")
+    axis = corrected_axis(spectrum)
     signals = [s for r in (spectrum.get("ranges") or {}).get("values") or [] for s in r.get("signals") or []]
-    signals = [(round(float(s["delta"]), 3), s) for s in signals if isinstance(s.get("delta"), (int, float))]
+    signals = [(float(s["delta"]), s) for s in signals if isinstance(s.get("delta"), (int, float))]
+    if axis:  # the review found the correction in the bag on the right axis
+        signals = [(axis[0](shift - added) + added, s) for shift, s in signals]
+    signals = [(round(shift, 3), s) for shift, s in signals]
     heights = {}
     for shift, signal in signals:
         found = [h for h in (heights.get(shift), height(signal.get("peaks"), "y")) if h is not None]
         heights[shift] = max(found, key=abs, default=None)
     peaks = sorted(heights, reverse=True)
-    result = {"nucleus": info["nucleus"], "solvent": str(first(info.get("solvent")) or ""), "experiment": info.get("experiment") or "",
+    result = {"nucleus": nucleus, "solvent": str(first(info.get("solvent")) or ""), "experiment": info.get("experiment") or "",
               "pulse_sequence": info.get("pulseSequence") or "", "frequency": first(info.get("originFrequency")),
               "name": name, "bag_folder": folder,
               "peaks": peaks, "intensities": [heights[p] for p in peaks],
               "marked": sorted({p for p, s in signals if s.get("kind") != "signal"}, reverse=True)}
-    added = sum(f["value"]["shift"] for f in spectrum.get("filters") or [] if f["name"] == "shiftX")
-    if added:
+    if axis:
+        result.update(axis_corrected=axis[1], added=round(added, 3), evidence=f"the axis in the standardised bag is {axis[1]}; put right here",
+                      marked=[])  # solvent signals were looked for in the wrong place
+    elif added:
         result.update(added=round(added, 3), evidence="scale corrected in the standardised bag")
     elif not any(f.lower().endswith((".jdx", ".dx", "procpar")) for f in files):
         result["added"] = 0.0  # the review has looked at the solvent signal

@@ -29,7 +29,7 @@ nmrshiftdb2 website, and needs assigned shifts.
 | `quickcheck/samples.csv` | One row per sample of each compound, with its own verdict |
 | `quickcheck/reports/<compound>.html` | The report to read: structure, spectra against prediction, all signals |
 | `quickcheck/reports/<compound>.json` | The same as data |
-| `quickcheck/peaks/<sample>.json` | The peaks, with the signed height of each and the ¹H,¹³C peaks of HSQC spectra where they come from a bag. A new run uses them again unless the sample or its bag changed. `--peaks-only` writes just these |
+| `quickcheck/peaks/<sample>.json` | The peaks, with the signed height of each and the peaks of HSQC, HMBC and COSY spectra where they come from a bag. A new run uses them again unless the sample or its bag changed. `--peaks-only` writes just these |
 
 The reports name the compounds and contain predicted shifts, which are marked as such. Never copy
 them into `anonymised/` or use the predicted shifts as data.
@@ -38,6 +38,8 @@ them into `anonymised/` or use the predicted shifts as data.
 
 1. The peaks of every 1D ¹³C and ¹H spectrum are read from the sample's bag in `standardised/`, if it has version 4
    or later: they are picked from the noise level, solvent signals are marked, and the review's scale corrections are done.
+   Three faults of the bags are put right on the way: ¹³C spectra named ¹H (the folder's name tells), Varian data
+   converted to Bruker's format (mirrored) and JEOL spectra of Delta 4.3 (stretched). `axis_corrected` marks the last two.
    For other samples nmr-cli picks them from the anonymised copy (`parse-spectra -p -d`, as nmrXiv does).
    2D spectra are not used, nor are ¹H spectra that `standardised/index.csv` lists under `doubtful_phase`,
    nor spectra that `dataset review` found under two compounds (`review/disputed.csv`). The report names them.
