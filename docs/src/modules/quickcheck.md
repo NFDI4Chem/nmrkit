@@ -39,7 +39,9 @@ them into `anonymised/` or use the predicted shifts as data.
 1. The peaks of every 1D ¹³C and ¹H spectrum are read from the sample's bag in `standardised/`, if it has version 4
    or later: they are picked from the noise level, solvent signals are marked, and the review's scale corrections are done.
    The bags are read as they are; the nucleus is taken from the name of the folder.
-   For other samples nmr-cli picks them from the anonymised copy (`parse-spectra -p -d`, as nmrXiv does).
+   They list upward lines only. Downward ¹³C lines (APT, DEPTQ, DEPT-135) are read from the processed spectrum `1r` and added
+   with negative intensities. Raw signals without a processed spectrum, JEOL and JCAMP-DX files are not covered.
+   For other samples nmr-cli picks them from the anonymised copy (`parse-spectra -p -d`, as nmrXiv does), and the downward ¹³C lines are added in the same way.
    2D spectra are not used, nor are ¹H spectra that `standardised/index.csv` lists under `doubtful_phase`,
    nor spectra that `dataset review` found under two compounds (`review/disputed.csv`). The report names them.
 2. The richest ¹³C and ¹H spectrum of the sample is taken. DEPT spectra add carbons it does not show.
