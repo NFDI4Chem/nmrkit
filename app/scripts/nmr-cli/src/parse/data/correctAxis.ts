@@ -116,7 +116,10 @@ export function correctSqueezedAxis({ info, meta, data }: any): boolean {
  * - JCAMP-DX of SpinWorks: the frequencies of the zero and the carrier are right.
  * - Converted Bruker files: OFFSET can be the middle instead of the left edge.
  */
-export function correctZero({ info, meta, data, filters, selector }: any) {
+export function correctZero(
+  { info, meta, data, filters, selector }: any,
+  isMeasured = false
+) {
   if (info.dimension !== 1) return 0
 
   let middle = middleOf(info)
@@ -125,7 +128,7 @@ export function correctZero({ info, meta, data, filters, selector }: any) {
     const [rfl, rfp, width, reference] = ['rfl', 'rfp', 'sw', 'reffrq'].map(
       key => Number([meta?.[key]].flat()[0] ?? Number.NaN)
     )
-    if (rfl) right = ((rfp || 0) - rfl + width / 2) / reference
+    if (rfl && !isMeasured) right = ((rfp || 0) - rfl + width / 2) / reference
   } else if (String(meta?.ORIGIN).startsWith('SpinWorks') && info.isFt) {
     middle = (data.x[0] + data.x.at(-1)) / 2
     right = ((Number(meta.SFO1) - Number(meta.SF)) / Number(meta.SF)) * 1e6

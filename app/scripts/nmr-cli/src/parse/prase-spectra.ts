@@ -265,11 +265,12 @@ function processSpectra(
 
     const known = hintsFor(inputSpectrum, hints)
     if (isSpectrum2D(spectrum)) nameJeolScheme(spectrum)
+    const isMeasured = Boolean(known.shift?.[String(spectrum.info.nucleus)])
     const isCorrected = [
       correctCutAxis(spectrum),
       correctSqueezedAxis(spectrum),
       !isSpectrum2D(spectrum) && correctVarianSense(spectrum),
-      Boolean(correctZero(spectrum)),
+      Boolean(correctZero(spectrum, isMeasured)),
     ].some(Boolean)
     if (isCorrected) {
       logger.info(

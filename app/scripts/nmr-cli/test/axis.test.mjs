@@ -96,6 +96,8 @@ test('the zero of Varian and SpinWorks files goes into the shift filter', () => 
   assert.ok(Math.abs(correctZero(displaced) - 15.64) < 0.01)
   assert.equal(displaced.filters[0].name, 'shiftX')
   assert.equal(correctZero(varian(known, 6)), 0)
+  // the listed correction already says how far the stored scale is off
+  assert.equal(correctZero(varian(known, -9.64), true), 0)
 
   const spinworks = {
     info: { dimension: 1, isFt: true }, filters: [], selector: { files: ['a/spectrum.dx'] },
