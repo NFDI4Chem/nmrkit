@@ -79,6 +79,7 @@ export const saveVote = (compound, vote) =>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ vote }),
     });
+export const loadAilsa = () => json('/ailsa');
 export const loadChecks = () => json('/checks');
 export const saveCheck = (compound, check) =>
     json(`/compounds/${compound}/check`, {

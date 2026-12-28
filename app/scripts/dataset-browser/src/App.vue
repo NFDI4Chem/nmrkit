@@ -7,11 +7,12 @@
                 <h1 class="sr-only text-lg font-bold sm:not-sr-only">Dataset browser</h1>
             </div>
             <nav class="order-last flex w-full flex-wrap gap-x-2.5 gap-y-1 text-xs sm:order-none sm:ml-auto sm:w-auto sm:gap-x-4 sm:text-sm font-semibold text-gray-700" aria-label="Pages">
-                <a :href="`#${group?.id ?? lastGroup ?? ''}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': !predicting && !checking }">Compounds</a>
+                <a :href="`#${group?.id ?? lastGroup ?? ''}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': !predicting && !checking && !ailsa }">Compounds</a>
                 <a :href="`#${CHECK}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': checking }">Check</a>
                 <template v-if="settings.prediction">
                     <a :href="`#${PREDICTION}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': predicting }">Prediction</a>
                 </template>
+                <a v-if="settings.ailsa" :href="`#${AILSA}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': ailsa }">AILSA</a>
                 <a v-if="settings.statistics" :href="settings.statistics" class="hover:text-teal-700" target="_blank" rel="noopener noreferrer">Statistics ↗</a>
                 <a v-if="settings.diversity" href="/api/diversity.html" class="hover:text-teal-700" target="_blank" rel="noopener">Diversity ↗</a>
             </nav>
@@ -28,7 +29,8 @@
 
         <PredictionPage v-if="visited" v-show="predicting" />
         <CheckPage v-if="checking" :id="checking.id" :loading="loading" :groups="groups" :answers="shownAnswers" :status="status" :votes="votes" @select="select($event ? `${CHECK}/${$event}` : CHECK)" @assigned="onAssigned" />
-        <div v-show="!predicting && !checking" class="grid min-h-0 flex-1" :class="folded ? 'lg:grid-cols-[2.75rem_minmax(0,1fr)]' : 'lg:grid-cols-[20rem_minmax(0,1fr)]'">
+        <AilsaPage v-if="ailsa" :case-id="ailsa.id" :show-names="showNames" />
+        <div v-show="!predicting && !checking && !ailsa" class="grid min-h-0 flex-1" :class="folded ? 'lg:grid-cols-[2.75rem_minmax(0,1fr)]' : 'lg:grid-cols-[20rem_minmax(0,1fr)]'">
             <div v-if="folded" class="border-b border-gray-200 bg-white p-1.5 lg:border-b-0 lg:border-r">
                 <button ref="unfold" type="button" class="fold" aria-label="Show the list of compounds" title="Show the list of compounds" aria-expanded="false" data-collapse @click="fold(false)">»</button>
             </div>
@@ -76,6 +78,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import AppLogo from '@viewer/components/AppLogo.vue';
+import AilsaPage from './AilsaPage.vue';
 import CheckPage from './CheckPage.vue';
 import CompoundList from './CompoundList.vue';
 import CompoundPage from './CompoundPage.vue';
@@ -85,6 +88,7 @@ import { groupByCompound } from './filters.js';
 
 const PREDICTION = 'prediction'; // its address, beside those of the compounds
 const CHECK = 'check'; // alone, or before the id of a compound: check/C2345678A
+const AILSA = 'ailsa'; // alone, or before a run: ailsa/CASE001
 
 const samples = ref([]);
 const links = shallowRef([]);
@@ -107,7 +111,10 @@ const group = computed(
     () => groups.value.find((g) => g.id === selected.value) ?? groups.value.find((g) => g.samples.some((s) => s.id === selected.value)),
 );
 const predicting = computed(() => selected.value === PREDICTION);
-const checking = computed(() => (selected.value === CHECK || selected.value?.startsWith(`${CHECK}/`) ? { id: selected.value.slice(CHECK.length + 1) } : null));
+/** What follows the name of a page in the address; null on another page. */
+const pageOf = (name) => (selected.value === name || selected.value?.startsWith(`${name}/`) ? { id: selected.value.slice(name.length + 1) } : null);
+const checking = computed(() => pageOf(CHECK));
+const ailsa = computed(() => pageOf(AILSA));
 const visited = ref(false); // then the page stays, with the structure drawn on it
 const lastGroup = ref(null);
 watch(predicting, (now) => (visited.value ||= now));
