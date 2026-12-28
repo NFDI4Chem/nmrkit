@@ -1,7 +1,7 @@
 """NMRKit command line.
 
 Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,list,compounds,quickcheck} --root ROOT ...
-       python -m app.cli hose {build,cumulative,predict} ...
+       python -m app.cli hose {build,cumulative,predict,learn} ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
@@ -31,6 +31,9 @@ def run_quickcheck(a, rules) -> int:
 
 
 HOSE_HELP = "Results go to hose/ in the bucket: compounds.csv, shifts.csv.gz, corpus.sqlt.gz and summary.json. See docs/src/modules/hose.md."
+
+
+NETWORKS = ["flat", "3D", "3D and solvent", "3D, without automatic matches"]  # as in hose/network/training.py, which needs torch
 
 
 def run_hose(name: str):
@@ -192,6 +195,18 @@ def add_hose_commands(groups) -> None:
     cumulative.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     cumulative.add_argument("--coconut", type=Path, metavar="FILE", help="the Parquet file with the shifts; downloaded if not given")
     cumulative.set_defaults(func=run_hose("cumulative"), rules=RULES)
+
+    learn = commands.add_parser("learn", help="test whether a neural network learns shifts from 3D surroundings, and compare it with the table")
+    learn.add_argument("--database", required=True, help="corpus.sqlt, written by hose build with the test group")
+    learn.add_argument("--root", required=True, help="folder for the results and for what a second run can use again")
+    learn.add_argument("--geometries", type=Path, metavar="FILE", help="conformers.sqlt of hose diversity; what is not in it is calculated")
+    learn.add_argument("--nmrshiftdb2", type=Path, metavar="FILE", help="nmrshiftdb2withsignals.sd; downloaded if not given")
+    learn.add_argument("--csp5", type=Path, metavar="FILE", help="also compare with CSP5; its predictions are kept in this file, csp5.sqlt of hose build will do")
+    learn.add_argument("--variants", nargs="+", choices=NETWORKS, default=NETWORKS, metavar="NAME", help=f"networks to train: {'; '.join(NETWORKS)}")
+    learn.add_argument("--epochs", type=int, default=12)
+    learn.add_argument("--seeds", type=int, default=1, help="trainings of each network, whose predictions are averaged")
+    learn.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    learn.set_defaults(func=run_hose("learn"), rules=RULES)
 
     predict = commands.add_parser("predict", help="predict the 13C and 1H shifts of a structure")
     predict.add_argument("smiles")
