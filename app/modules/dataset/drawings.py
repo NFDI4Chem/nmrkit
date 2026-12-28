@@ -147,17 +147,18 @@ def read_page(pdf: Path, page: int, folder: Path, formulas: list[str]) -> list[t
 
     small = cv2.imread(str(picture(pdf, page, SIZES[0], folder)))
     drawings, boxes = segment_chemical_structures(small, expand=True, return_bboxes=True)
-    found = []
+    found, seen = [], set()
     for image, box in list(zip(drawings, boxes))[:MOST_DRAWINGS]:
         if min(image.shape[:2]) < SMALLEST_DRAWING:
             continue
         smiles, confidence = read(image)
         if len(smiles) <= LONGEST and molecule(smiles) is not None:
             found.append((smiles, confidence, box))
-        if len(skeletons([s for s, _, _ in found])) > 1:
+        # another drawing cannot save a page with an impossible structure, or one that does not fit the formula
+        seen = skeletons([s for s, _, _ in found])
+        if len(seen) > 1 or "odd" in seen or seen and formulas and promising(*found[-1][:2], formulas):
             break
     answer = [(s, "", c) for s, c, _ in found]
-    seen = skeletons([s for s, _, _ in found])
     n = max(range(len(found)), key=lambda i: found[i][1], default=0)
     if len(seen) == 1 and not promising(*found[n][:2], formulas):
         large = cv2.imread(str(picture(pdf, page, SIZES[1], folder)))
