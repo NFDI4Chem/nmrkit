@@ -299,6 +299,11 @@ class BrowserTest(unittest.TestCase):
         files["standardised/index.csv"] = f"id,experiments,nuclei,moved_scale\n{SID},2,1H;13C,2_13c\n{OTHER},1,1H,\n".encode()
         self.client = self.serve(BucketStore(FakeS3(files), "b"))
         self.assertEqual(shown(), (17.9, 0.1, [29.9], [57.9]))
+        # The check may not have noticed what the bag corrected; the solvent is in its place all the same
+        report = json.loads(files["quickcheck/reports/C2345678A.json"])
+        report["samples"][0]["13C"]["moved"] = 0
+        files["quickcheck/reports/C2345678A.json"] = json.dumps(report).encode()
+        self.assertEqual(shown(), (19.4, 0, [31.4], [57.9]))
 
     def test_keeps_the_votes_of_each_person(self):
         s3 = FakeS3({k: v.encode() for k, v in DATASET.items()})
