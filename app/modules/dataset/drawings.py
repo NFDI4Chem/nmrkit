@@ -28,6 +28,7 @@ import random
 import re
 import subprocess
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -203,6 +204,12 @@ def fetch(source: Acs, doi: str, folder: Path) -> list[Path]:
     return [download(f, folder / f"{f['id']}.pdf") for f in files]
 
 
+def keep(target: Path, readings: list[Reading]) -> None:
+    waiting = target.with_suffix(".tmp")
+    waiting.write_text(json.dumps([dataclasses.asdict(r) for r in readings]), encoding="utf-8")
+    waiting.rename(target)
+
+
 def read(a, rules, s3=None, source: Acs | None = None, reader=read_page) -> int:
     s3 = s3 or connect()
     source = source or load_source(a.source, a.cache)
@@ -210,6 +217,7 @@ def read(a, rules, s3=None, source: Acs | None = None, reader=read_page) -> int:
     todo = [(doi, rows) for doi, rows in samples_of(s3, a, source).items() if not place(source, a, doi).is_file()
             and int(hashlib.md5(doi.encode()).hexdigest(), 16) % parts == part - 1][:a.limit]
     print(f"{len(todo)} papers to read", flush=True)
+    end = time.monotonic() + 60 * a.minutes if a.minutes else float("inf")
     failed = 0
     with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor(1) as ahead:
         def prepare(n: int):
@@ -228,8 +236,17 @@ def read(a, rules, s3=None, source: Acs | None = None, reader=read_page) -> int:
                 pages = {x: (pdf, p, labels.formulas_in(texts[p])) for pdf, texts in reversed(files) for x, p in own_pages(texts, set(numbers)).items()}
                 keys = {x: labels.number_key(x) for x in pages}
                 printed = labels.mentions("\n".join(t for _, texts in files for t in texts), set(keys.values()))
-                readings = []
+                target = place(source, a, doi)
+                begun = target.with_suffix(".begun")  # what an earlier run read before its time was up
+                readings = [Reading(**r) for r in json.loads(begun.read_text(encoding="utf-8"))] if begun.is_file() else []
+                before = {r.label for r in readings}
                 for x, (pdf, page, formulas) in pages.items():
+                    if x in before:
+                        continue
+                    if time.monotonic() > end:
+                        keep(begun, readings)
+                        print(f"{doi}  time is up after {len(readings)} samples", flush=True)
+                        return 1 if failed else 0
                     formulas = list(dict.fromkeys(formulas + [f for m in printed.get(keys[x], []) for f in m.formulas[:3]]))
                     seen = reader(pdf, page, folder, formulas)
                     readings += [Reading(sid, x, pdf.stem, page + 1, seen, formulas) for sid in numbers[x]]
@@ -237,9 +254,8 @@ def read(a, rules, s3=None, source: Acs | None = None, reader=read_page) -> int:
                 failed += 1
                 print(f"FAILED  {doi}: {type(e).__name__}: {str(e)[:200]}", flush=True)
                 continue
-            target = place(source, a, doi)
-            target.with_suffix(".tmp").write_text(json.dumps([dataclasses.asdict(r) for r in readings]), encoding="utf-8")
-            target.with_suffix(".tmp").rename(target)
+            keep(target, readings)
+            begun.unlink(missing_ok=True)
             for file in folder.iterdir():
                 file.unlink()
             print(f"{doi}  {len(readings)} of {len(rows)} samples have a page of their own", flush=True)

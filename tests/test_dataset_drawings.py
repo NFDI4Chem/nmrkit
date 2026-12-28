@@ -13,6 +13,7 @@ from app.modules.dataset.drawings import (
     skeletons,
     structure_of,
 )
+from app.modules.dataset.sources import acs
 from app.modules.dataset.tables import read_table
 from tests.test_dataset_acs import imported, rows  # noqa: F401
 
@@ -64,7 +65,7 @@ def test_one_structure_for_two_numbers():
 
 
 def test_read_and_accept(imported, monkeypatch, tmp_path):  # noqa: F811
-    _, s3, run = imported
+    web, s3, run = imported
     source = run()
     before = rows(s3)
     asked = []
@@ -74,7 +75,15 @@ def test_read_and_accept(imported, monkeypatch, tmp_path):  # noqa: F811
         return [(ANISOLE, ANISOLE, 0.5)] if formulas else [(PHENYL, PHENYL, 0.9)]
 
     monkeypatch.setattr(drawings, "page_texts", lambda pdf: ["contents", "13C NMR of 3a, HRMS C8H7NO", "13C NMR of 3b"])
-    a = argparse.Namespace(source="acs-joc", papers=None, known=False, part="1/1", limit=None, bucket="b", cache=None, dry_run=None, leave_out=None)
+    a = argparse.Namespace(source="acs-joc", papers=None, known=False, part="1/1", limit=None, minutes=None, bucket="b", cache=None, dry_run=None, leave_out=None)
+    clock = iter([0, 0, 100])  # the time is up after the first page
+    monkeypatch.setattr(drawings.time, "monotonic", lambda: next(clock))
+    a.minutes = 1
+    assert drawings.read(a, None, s3=s3, source=source, reader=reader) == 0 and len(asked) == 1
+    monkeypatch.undo()
+    monkeypatch.setattr(acs, "ask", web.ask)
+    monkeypatch.setattr(drawings, "page_texts", lambda pdf: ["contents", "13C NMR of 3a, HRMS C8H7NO", "13C NMR of 3b"])
+    a.minutes = None
     assert drawings.read(a, None, s3=s3, source=source, reader=reader) == 0
     assert asked == [(1, ["C8H7NO"]), (2, [])]
     assert drawings.read(a, None, s3=s3, source=source, reader=reader) == 0 and len(asked) == 2  # the paper is in the cache

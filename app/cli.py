@@ -133,6 +133,7 @@ def add_dataset_commands(groups) -> None:
     drawn.add_argument("--known", action="store_true", help="test with samples that have a structure; changes nothing in the bucket")
     drawn.add_argument("--part", default="1/1", metavar="K/N", help="read every Nth paper, for several runs at once")
     drawn.add_argument("--limit", type=int, metavar="N", help="read at most N papers")
+    drawn.add_argument("--minutes", type=float, help="stop reading after this time; the next run goes on at the same page")
     drawn.add_argument("--leave-out", type=Path, metavar="FILE", help="ids of samples that must not get a structure")
     drawn.add_argument("--dry-run", type=Path, metavar="CSV", help="write the accepted structures to this table and change nothing")
     drawn.add_argument("--cache", type=Path, required=True, help="folder where the readings are kept, the same as for match")
