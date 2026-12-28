@@ -16,7 +16,7 @@ from app.modules.review import run
 from app.modules.review.axes import diagonal, displacement
 from app.modules.review.rules import RULES, check_sample, placeholders, shared_signals
 from app.modules.review.scales import corrections, with_measured
-from app.modules.review.signals import jeol_facts, signal_facts
+from app.modules.review.signals import is_mirrored, jeol_facts, magnitude, read_fid, signal_facts
 from app.modules.review.solvents import SOLVENTS, standard_name
 from app.modules.review.structures import Structure, element_counts, structure_problems
 from tests.test_dataset_import import FakeS3
@@ -250,6 +250,15 @@ def test_measured_scales_replace_the_own_ones():
     found = with_measured(own, [row, {**row, "experiment": "9"}, {**row, "nucleus": "13C"}], facts)
     assert [(r["id"], r["add_ppm"]) for r in found] == [("N0", "2.42"), ("N1", "2.42")]
     assert found[1]["reason"] == "measured by hand" and found[1]["stored_solvent"] == "CDCl3"
+
+
+def test_mirrored_signal():
+    raw, acqus = carbon("CDCl3")
+    finished = magnitude(read_fid(raw, acqus)[1], WIDTH, 1.0)
+    assert not is_mirrored(raw, acqus, finished)
+    assert is_mirrored(raw, acqus, finished[::-1])
+    turned = signal_facts(raw, acqus, BASE, mirrored=True)
+    assert turned["mirrored"] and turned["solvents"].get("CDCl3", (0, 0))[1] < 10  # 77 ppm lies at 123 now
 
 
 def test_dept_follows_the_carbon_spectrum_beside_it():

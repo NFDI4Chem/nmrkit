@@ -115,9 +115,31 @@ def proton_range(ppm: np.ndarray, size: np.ndarray) -> list[float]:
     return [round(float(clear.min()), 2), round(float(clear.max()), 2)] if len(clear) else []
 
 
-def signal_facts(raw: bytes, acqus: dict, reference: float) -> dict:
+def is_mirrored(raw: bytes, acqus: dict, real: np.ndarray, bins: int = 2048) -> bool:
+    """Whether the raw signal gives the mirror image of the finished spectrum `real`. Varian data converted to Bruker files
+    can turn the other way round; the finished spectrum is then the right one."""
+    _, z = read_fid(raw, acqus)
+    if z is None or len(real) < bins or not np.any(real):
+        return False
+    size = magnitude(z, number(acqus, "SW_h"), 1.0)
+    if len(size) < bins:
+        return False
+
+    def outline(y: np.ndarray) -> np.ndarray:
+        y, each = np.abs(y - np.median(y)), len(y) // bins
+        y = np.sqrt(y[:each * bins].reshape(bins, each).max(axis=1))
+        return (y - y.mean()) / (y.std() or 1)
+
+    seen, wanted = outline(size), outline(real)
+    straight, turned = (max(float(np.mean(np.roll(s, by) * wanted)) for by in range(-8, 9)) for s in (seen, seen[::-1]))
+    return turned > straight + 0.1
+
+
+def signal_facts(raw: bytes, acqus: dict, reference: float, mirrored: bool = False) -> dict:
     """Of the raw signal of a 1D experiment. `reference` is the frequency of 0 ppm in MHz."""
     facts, z = read_fid(raw, acqus)
+    if mirrored and z is not None:
+        z, facts["mirrored"] = z.conj(), True
     width, carrier = number(acqus, "SW_h"), number(acqus, "SFO1")
     if z is None or not width or not carrier or not reference:
         return facts
@@ -136,9 +158,13 @@ def signal_facts(raw: bytes, acqus: dict, reference: float) -> dict:
     return facts
 
 
+def real_part(raw: bytes, procs: dict) -> np.ndarray:
+    return values(raw, procs.get("BYTORDP") == "1", procs.get("DTYPP") == "2")
+
+
 def processed_facts(raw: bytes, procs: dict) -> dict:
     """Share of the area below the baseline in a processed 1D spectrum: next to nothing if the phase is right."""
-    y = values(raw, procs.get("BYTORDP") == "1", procs.get("DTYPP") == "2")
+    y = real_part(raw, procs)
     if not len(y) or not y.any():
         return {"empty": True}
     y = y - np.median(y)

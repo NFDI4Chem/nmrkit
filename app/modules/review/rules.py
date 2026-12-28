@@ -65,6 +65,10 @@ RULES = {
     "temperature": Rule(
         NOTE, "Impossible temperature",
         "No solution is measured there: the temperature unit was off or the value was never set.", "Treat the temperature as unknown."),
+    "mirrored-signal": Rule(
+        ERROR, "Raw signal is the mirror image of the finished spectrum",
+        "Varian data converted to Bruker files can turn the other way round. Processed again, all shifts are wrong.",
+        "Take the complex conjugate of the raw signal before the Fourier transform."),
     "empty-signal": Rule(
         ERROR, "Signal file without a signal", "There is nothing to process.", "Leave the spectrum out."),
     "no-signal": Rule(
@@ -130,7 +134,7 @@ RULES = {
 
 GAMMA = {"1H": 1.0, "13C": 0.25145020, "15N": 0.10132912, "19F": 0.94094011, "31P": 0.40480742, "29Si": 0.19867187, "11B": 0.32083974, "2H": 0.15350609}
 ELEMENT = {"19F": "F", "31P": "P", "29Si": "Si", "11B": "B"}
-PLAIN = ("zg", "udeft", "s2pul", "carbon", "single_pulse", "single pulse")  # pulse programs in which every carbon, and so the solvent, shows upright
+PLAIN = ("zg", "udeft", "s2pul", "s1pul", "carbon", "single_pulse", "single pulse")  # pulse programs in which every carbon, and so the solvent, shows upright
 SHOWS_SOLVENT = (*PLAIN, "jmod", "apt", "deptq")
 COMMON = ("CDCl3", "DMSO-d6", "CD3OD", "acetone-d6", "CD2Cl2")  # solvents people have set by default
 VISIBLE = 12  # solvent line over noise
@@ -259,6 +263,8 @@ def check_signal(name: str, f: dict) -> list[Finding]:
         found.append(Finding("", "empty-signal", "only zeros, or not readable", name))
     elif signal.get("height") is not None and signal["height"] < 7 and processed.get("height", 0) < 12:
         found.append(Finding("", "no-signal", f"highest point {signal['height']:.0f} times the median, {f.get('NS') or 0:.0f} scans", name, signal["height"]))
+    if signal.get("mirrored"):
+        found.append(Finding("", "mirrored-signal", "low and high shifts are exchanged", name))
     if program.startswith("zg") and f["nucleus"] in ("1H", "13C") and processed.get("height", 0) > 50 and processed["negative"] > 0.25:
         found.append(Finding("", "phase", f"{processed['negative']:.0%} of the area is below the baseline", name, processed["negative"]))
     if signal.get("spike", 0) > 20:

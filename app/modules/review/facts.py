@@ -10,7 +10,7 @@ from app.modules.dataset.bruker import parse_parameters
 from app.modules.dataset.common import Blocked
 from app.modules.dataset.varian import parse_procpar
 from app.modules.review.axes import picked_facts
-from app.modules.review.signals import jeol_facts, number, processed_facts, signal_facts
+from app.modules.review.signals import is_mirrored, jeol_facts, number, processed_facts, real_part, signal_facts
 
 VERSION = "2"  # raise it when the facts change
 MAX_SIGNAL_BYTES = 64 * 2**20
@@ -46,9 +46,11 @@ def bruker_facts(name: str, files: dict, read) -> dict:
         return fact
     base = fact["BF1"]
     reference = fact["SF"] if base and fact["SF"] and abs(fact["SF"] / base - 1) < 5e-5 else base
-    if signal and reference and files[signal][0] <= MAX_SIGNAL_BYTES:
-        fact["signal"] = signal_facts(read(signal), acqus, reference)
     real = f"{name}/pdata/{processed[0]}/1r" if processed else ""
+    if signal and reference and files[signal][0] <= MAX_SIGNAL_BYTES:
+        blob, converted = read(signal), fact["program"].lower().startswith(("s1pul", "s2pul"))  # Varian's names
+        mirrored = converted and real in files and is_mirrored(blob, acqus, real_part(read(real), procs))
+        fact["signal"] = signal_facts(blob, acqus, reference, mirrored)
     if real in files:
         fact["processed"] = processed_facts(read(real), procs)
     return fact
