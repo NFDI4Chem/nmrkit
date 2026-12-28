@@ -147,9 +147,11 @@ def rows(corpus: Path, sources: Sources, folder: Path) -> Iterator[tuple]:
                 measured = known.format("all")
                 if flat and sources.nmrexp:
                     measured = by_code(f"(select skeleton, code, shift from s where nucleus = '{nucleus}' union all from {nmrexp})", spheres)
+                # One after the other: together they need more memory and disk than most computers have.
+                for name, source in (("a", measured), ("x", by_code(nmrexp, spheres)), ("f", by_code(dft8k, spheres)), ("c", by_code(predicted, spheres))):
+                    db.execute(f"create or replace table {name} as from {source}")
                 result = db.execute(f"""
-                    with a as (from {measured}), x as (from {by_code(nmrexp, spheres)}), f as (from {by_code(dft8k, spheres)}),
-                    c as (from {by_code(predicted, spheres)}), codes as (select code from a union select code from f union select code from c)
+                    with codes as (select code from a union select code from f union select code from c)
                     select '{nucleus}', '{kind}', {spheres}, codes.code,
                         coalesce(n.n, 0), n.shift, coalesce(d.n, 0), d.shift, coalesce(x.n, 0), round(x.shift, 3),
                         {numbers('a')}, {numbers('f')}, {numbers('c', 2)}
