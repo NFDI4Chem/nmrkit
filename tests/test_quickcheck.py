@@ -231,6 +231,9 @@ class Command(unittest.TestCase):
         cross = {"x": {"delta": 55.0}, "y": {"delta": 3.8}, "peaks": [{"z": -4.0}]}
         spectra.append({"info": {"nucleus": ["13C", "1H"], "dimension": 2, "experiment": "hsqc"},
                         "selector": {"files": ["anisole/8_hsqc/ser"]}, "zones": {"values": [{"signals": [cross]}]}})
+        pair = {"x": {"delta": 3.8}, "y": {"delta": 7.0}}
+        spectra += [{"info": {"nucleus": ["1H", "1H"], "dimension": 2, "experiment": kind}, "selector": {"files": [f"anisole/{kind}/ser"]},
+                     "zones": {"values": [{"signals": [pair]}]}} for kind in ("cosy", "noesy")]
         objects["original/NAAAAAAAA/anonymise-report.json"] = json.dumps({"experiments": {"x.zip: x/7": "1", "x.zip: x/9": "2", "x.zip: x/a.jdx": "jcamp/1.jdx",
                                                                                           "x.zip: x/8": "left out"}}).encode()
         objects["standardised/NAAAAAAAA/data/anisole/nmrxiv-meta/NAAAAAAAA.nmrium"] = json.dumps({"nmriumState": {"data": {"spectra": spectra}}}).encode()
@@ -247,7 +250,7 @@ class Command(unittest.TestCase):
             self.assertEqual([(s["name"], s.get("added"), s.get("doubtful_phase")) for s in stored["spectra"]],
                              [("NAAAAAAAA/1", -1.4, None), ("NAAAAAAAA/2", 0.0, True), ("1", None, None)])
             self.assertEqual(stored["spectra"][0]["intensities"][:2], [-5.0, None])
-            self.assertEqual([(c["bag_folder"], c["peaks"]) for c in stored["correlations"]], [("8_hsqc", [[3.8, 55.0, -4.0]])])
+            self.assertEqual([(c["bag_folder"], c["peaks"]) for c in stored["correlations"]], [("8_hsqc", [[3.8, 55.0, -4.0]]), ("cosy", [[3.8, 7.0, None]])])
             self.assertEqual(self.quickcheck(), 0)
             result = json.loads(objects[f"quickcheck/reports/{self.cid}.json"])["samples"][0]
             self.assertEqual((result["13C"]["moved"], result["13C"]["solvent"], result["13C"]["unexplained"]), (-1.4, "DMSO-d6", []))

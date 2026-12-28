@@ -20,6 +20,7 @@ SEEN = {
 SAME_DEPT, SAME_HSQC = 0.3, 0.6  # ppm in 13C; an HSQC has fewer points
 NEARER = 0.15  # ppm by which another 13C peak may be closer to an HSQC peak
 WEAK = 0.15  # of the strongest DEPT peak
+ONE_BOND = {"hsqc", "hmqc"}
 FEWEST = 2  # peaks; spectra with fewer say nothing
 
 
@@ -55,7 +56,7 @@ def evidence(peaks: list[float], spectra: list[dict], correlations: list[dict]) 
         for s in carbon:
             if kind := dept_kind(s):
                 depts.setdefault(kind, s)
-    usable = [c for c in correlations if not c["doubtful_axis"] and len(c["peaks"]) >= FEWEST]
+    usable = [c for c in correlations if c["experiment"] in ONE_BOND and not c["doubtful_axis"] and len(c["peaks"]) >= FEWEST]
     hsqc = max(usable, key=lambda c: (is_edited(c), len(c["peaks"])), default=None)
     found = {}
     for peak in peaks:

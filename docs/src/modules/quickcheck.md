@@ -29,7 +29,7 @@ nmrshiftdb2 website, and needs assigned shifts.
 | `quickcheck/samples.csv` | One row per sample of each compound, with its own verdict |
 | `quickcheck/reports/<compound>.html` | The report to read: structure, spectra against prediction, all signals |
 | `quickcheck/reports/<compound>.json` | The same as data |
-| `quickcheck/peaks/<sample>.json` | The peaks, with the signed height of each and the ¹H,¹³C peaks of HSQC spectra where they come from a bag. A new run uses them again unless the sample or its bag changed. `--peaks-only` writes just these |
+| `quickcheck/peaks/<sample>.json` | The peaks, with the signed height of each and the peaks of HSQC, HMBC and COSY spectra where they come from a bag. A new run uses them again unless the sample or its bag changed. `--peaks-only` writes just these |
 
 The reports name the compounds and contain predicted shifts, which are marked as such. Never copy
 them into `anonymised/` or use the predicted shifts as data.

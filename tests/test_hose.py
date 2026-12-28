@@ -252,7 +252,7 @@ class Multiplicity(unittest.TestCase):
                 "frequency": 100.0 if nucleus == "13C" else 400.0, "peaks": peaks, "added": 0.0, **more}
 
     def hsqc(self, *peaks, program="hsqcedetgpsisp2.3"):
-        return {"pulse_sequence": program, "doubtful_axis": False, "peaks": [list(p) for p in peaks]}
+        return {"experiment": "hsqc", "pulse_sequence": program, "doubtful_axis": False, "peaks": [list(p) for p in peaks]}
 
     def likely(self, peak, spectra, correlations=()):
         return multiplicity.evidence([20.0, 50.0], spectra, list(correlations))[peak].against.index(0.0)

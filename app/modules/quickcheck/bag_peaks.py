@@ -16,7 +16,8 @@ from app.modules.dataset.storage import remote_files
 from app.modules.quickcheck.peaks import NUCLEI, first
 
 VERSION = 4  # of the bags
-READER_VERSION = "2"  # raise it when bags have to be read again
+READER_VERSION = "3"  # raise it when bags have to be read again
+CORRELATED = {"hsqc": ["13C", "1H"], "hmqc": ["13C", "1H"], "hmbc": ["13C", "1H"], "cosy": ["1H", "1H"]}
 
 
 def is_usable(row: dict) -> bool:
@@ -52,10 +53,13 @@ def height(peaks: list[dict], key: str) -> float | None:
 
 
 def correlations_of(spectrum: dict, names: dict[int, str], doubtful: set[str]) -> dict | None:
-    """The peaks of an HSQC or HMQC spectrum as [1H shift, 13C shift, height]. In edited spectra the sign tells CH2 from CH and CH3."""
+    """The peaks of an HSQC, HMQC, HMBC or COSY spectrum as [1H shift, 13C shift, height]; for a COSY the second is 1H too.
+
+    In edited HSQC spectra the sign tells CH2 from CH and CH3.
+    """
     info = spectrum["info"]
     nuclei = info.get("nucleus")
-    if info.get("experiment") not in {"hsqc", "hmqc"} or not isinstance(nuclei, list) or sorted(nuclei) != ["13C", "1H"]:
+    if not isinstance(nuclei, list) or sorted(nuclei) != CORRELATED.get(info.get("experiment")):
         return None
     axes = ("x", "y") if nuclei[0] == "1H" else ("y", "x")
     name, folder = place(spectrum, names)

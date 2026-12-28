@@ -112,6 +112,32 @@ What this does to predictions depends on the compounds, with mean errors in ppm,
 So the table gets broader, not better where it was good already. The last row favours CSP5, as it chose the signals.
 CSP5 learned from nmrshiftdb2 and from peak lists in papers, so agreement with these is not independent evidence for it.
 
+#### HMBC and COSY
+
+With `--csp5`, HMBC and COSY spectra help where two atoms are expected at nearly the same shift. Atoms matched beyond doubt are the
+starting points: a peak that links such an atom with an open one speaks for the atoms near it. A link is evidence, not proof. Each
+one, and each that is missing, counts by how often it was seen between matched atoms of 4,849 samples:
+
+| Bonds between the two | 1 | 2 | 3 | 4 | 5 | 6 or more |
+|---|---|---|---|---|---|---|
+| HMBC peak seen | 13% | 40% | 52% | 6% | 3% | 2% |
+| COSY peak seen | | 18% | 50% | 8% | 2% | 1% |
+
+The links of a pairing count at 60% together, as they are not independent, and can never outweigh a large difference in shift. An HMBC
+or COSY that shows hardly any of the links expected between matched atoms is not used, nor are spectra with a doubtful axis.
+Before that, a 2D spectrum (HSQC too) is moved onto the scale of the 1D spectrum if it clearly fits better then, as many were
+referenced on their own.
+
+| | Matches ¹³C | Matches ¹H | Same as the author ¹³C | Same as the author ¹H |
+|---|---|---|---|---|
+| 4,849 samples without authors' assignments, before | 23,455 | 9,177 | | |
+| with HMBC and COSY | 24,896 | 10,664 | | |
+| 1,279 samples with authors' assignments, before | 4,185 | 2,382 | 98.6% of 846, BMRB 93.0% of 2,999 | 97.8% of 494, BMRB 93.0% of 1,589 |
+| with HMBC and COSY | 4,369 | 2,597 | 98.9% of 853, BMRB 92.7% of 3,125 | 97.7% of 530, BMRB 92.7% of 1,726 |
+
+So they add matches of about the same quality. Even if all other atoms were known, they would settle little more: carbons closer than about
+0.5 ppm are not told apart in an HMBC either.
+
 The column `method` in `shifts` says by whose expected shifts a peak was matched: `CSP5` or `HOSE`.
 
 ### Scales and what is left out
