@@ -6,7 +6,6 @@ import {
   correctSqueezedAxis,
   correctVarianSense,
   correctZero,
-  halfWidthMissing,
 } from '../build/parse/data/correctAxis.js'
 
 test('a processed JEOL spectrum with cut edges gets the ends that its header states', () => {
@@ -80,6 +79,9 @@ test('a 13C axis made with the frequency of 1H is stretched to its real width', 
   assert.equal(correctSqueezedAxis(spectrum), true)
   assert.ok(Math.abs(spectrum.data.x[0] + 17.8) < 0.1)
   assert.equal(spectrum.data.x[1], 218)
+  const proton = { info: { dimension: 1, nucleus: '1H' }, meta: { OFFSET: 13, SF: 150.9054, BF1: 600.14 }, data: { x: [-42.8, 13] } }
+  assert.equal(correctSqueezedAxis(proton), true)
+  assert.ok(Math.abs(proton.data.x[0] + 1.03) < 0.05)
   spectrum.meta.SF = 125.7577
   assert.equal(correctSqueezedAxis(spectrum), false)
 })
@@ -103,13 +105,13 @@ test('the zero of Varian and SpinWorks files goes into the shift filter', () => 
   assert.ok(Math.abs(correctZero(spinworks) - 164.5) < 0.1)
 })
 
-test('a spectrum whose OFFSET is its middle is displaced only if its peaks say so', () => {
-  const of = (...deltas) => ({
+test('a processed spectrum whose OFFSET is its middle moves by half its width', () => {
+  const of = (left, file = 'pdata/1/1r') => ({
     info: { dimension: 1, isFid: false, nucleus: '13C', spectralWidth: 240, frequencyOffset: 12500, baseFrequency: 125 },
-    meta: { OFFSET: 100 },
-    ranges: { values: deltas.map(delta => ({ signals: [{ delta }] })) },
+    meta: { OFFSET: 100 }, filters: [], selector: { files: [`a/1_13c/${file}`] },
+    data: { x: [left - 240, left] },
   })
-  assert.equal(halfWidthMissing(of(-103, -43, 7)), 120)
-  assert.equal(halfWidthMissing(of(20, 77, 130)), 0)
-  assert.equal(halfWidthMissing({ ...of(-103, -43, 7), meta: { OFFSET: 219 } }), 0)
+  assert.equal(correctZero(of(100)), 120)
+  assert.equal(correctZero(of(220, 'fid')), 0) // the axis of a raw signal does not follow OFFSET
+  assert.equal(correctZero({ ...of(220), meta: { OFFSET: 220 } }), 0)
 })

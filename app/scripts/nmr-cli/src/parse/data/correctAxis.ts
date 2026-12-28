@@ -84,7 +84,7 @@ export function correctNucleus({ info, meta }: any): boolean {
   if (info.nucleus === measured) return false
 
   const ratio = Number(meta.SF ?? meta.BF1) / Number(meta.BF1)
-  if (Math.abs(ratio - 1) > 0.001 && !hasProtonFrequency(meta, measured)) {
+  if (Math.abs(ratio - 1) > 0.001 && !hasOtherFrequency(meta, measured)) {
     return false
   }
   info.nucleus = measured
@@ -92,13 +92,14 @@ export function correctNucleus({ info, meta }: any): boolean {
 }
 
 /**
- * Some converted 13C spectra have the frequency of 1H as SF in procs. Their
- * width in ppm is then four times too small.
+ * Some converted spectra have the frequency of another nucleus as SF in procs:
+ * 13C with that of 1H, or the reverse. Their width in ppm is then four times too
+ * small or too large.
  */
 export function correctSqueezedAxis({ info, meta, data }: any): boolean {
   if (info.dimension !== 1 || info.isFid) return false
   const [left, sf, bf1] = [meta?.OFFSET, meta?.SF, meta?.BF1].map(Number)
-  if (!Number.isFinite(left) || !hasProtonFrequency(meta, info.nucleus)) {
+  if (!Number.isFinite(left) || !hasOtherFrequency(meta, info.nucleus)) {
     return false
   }
   data.x = data.x.map((x: number) => left - ((left - x) * sf) / bf1)
@@ -113,6 +114,7 @@ export function correctSqueezedAxis({ info, meta, data }: any): boolean {
  * - Varian: rfl and rfp hold where the reference line is. The carrier is only
  *   right if reffrq is the frequency at 0 ppm.
  * - JCAMP-DX of SpinWorks: the frequencies of the zero and the carrier are right.
+ * - Converted Bruker files: OFFSET can be the middle instead of the left edge.
  */
 export function correctZero({ info, meta, data, filters, selector }: any) {
   if (info.dimension !== 1) return 0
@@ -127,29 +129,21 @@ export function correctZero({ info, meta, data, filters, selector }: any) {
   } else if (String(meta?.ORIGIN).startsWith('SpinWorks') && info.isFt) {
     middle = (data.x[0] + data.x.at(-1)) / 2
     right = ((Number(meta.SFO1) - Number(meta.SF)) / Number(meta.SF)) * 1e6
+  } else if (!info.isFid && isNamed(selector, '1r')) {
+    const nearby = 0.01 * Number(info.spectralWidth)
+    const left = data.x.at(-1)
+    const isMiddle = [Number(meta?.OFFSET ?? Number.NaN), left].every(
+      edge => Math.abs(edge - middle) < nearby
+    )
+    if (isMiddle) return moveZero(filters, (left - data.x[0]) / 2)
   }
   const shift = right - middle
-  if (!(Math.abs(shift) > LEAST_SHIFT)) return 0
-
-  addShift(filters, 'shiftX', shift)
-  return shift
+  return Math.abs(shift) > LEAST_SHIFT ? moveZero(filters, shift) : 0
 }
 
-/**
- * In some converted Bruker files OFFSET is the middle of the spectrum instead of
- * its left edge. Others with such an OFFSET are right, so the peaks decide: a
- * displaced spectrum has many far below zero. Returns what has to be added.
- */
-export function halfWidthMissing({ info, meta, ranges }: any): number {
-  const width = Number(info.spectralWidth)
-  const left = Number(meta?.OFFSET ?? Number.NaN)
-  if (info.dimension !== 1 || info.isFid) return 0
-  if (!(Math.abs(left - middleOf(info)) < 0.01 * width)) return 0
-
-  const lowest = info.nucleus === '13C' ? -5 : info.nucleus === '1H' ? -1.5 : -Infinity
-  const signals = ranges.values.flatMap((range: any) => range.signals ?? [])
-  const below = signals.filter((signal: any) => signal.delta < lowest).length
-  return below >= Math.max(2, signals.length / 5) ? width / 2 : 0
+function moveZero(filters: any[], shift: number): number {
+  addShift(filters, 'shiftX', shift)
+  return shift
 }
 
 function middleOf(info: any): number {
@@ -161,11 +155,14 @@ function nucleusOfMiddle(middle: number): string {
   return middle < -30 ? '19F' : '1H'
 }
 
-function hasProtonFrequency(meta: any, nucleus: string): boolean {
-  const [proton, own] = ['1H', nucleus].map(name => getGyromagneticRatio(name))
-  if (nucleus === '1H' || !proton || !own) return false
+function hasOtherFrequency(meta: any, nucleus: string): boolean {
   const ratio = Number(meta?.SF) / Number(meta?.BF1)
-  return Math.abs(ratio / Math.abs(proton / own) - 1) < 0.01
+  const own = getGyromagneticRatio(nucleus)
+  return ['1H', '13C'].some(name => {
+    const other = getGyromagneticRatio(name)
+    if (name === nucleus || !other || !own) return false
+    return Math.abs(ratio / Math.abs(other / own) - 1) < 0.01
+  })
 }
 
 function isNamed(selector: any, name: string): boolean {

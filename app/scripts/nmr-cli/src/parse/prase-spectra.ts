@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { join, isAbsolute } from 'node:path'
-import { type Spectrum1D,
+import {
   NmriumData,
   ParsingOptions,
   type NmriumState,
@@ -18,7 +18,6 @@ import {
   correctSqueezedAxis,
   correctVarianSense,
   correctZero,
-  halfWidthMissing,
 } from './data/correctAxis.js'
 import { correctAxisEnds } from './data/data2d/correctAxisEnds.js'
 import { correctStripShift } from './data/data2d/correctStripShift.js'
@@ -30,7 +29,7 @@ import {
 import { detectZones } from './data/data2d/detectZones.js'
 import { isPhaseDoubtful } from './data/data1D/isPhaseDoubtful.js'
 import { correctPhase } from './data/data1D/correctPhase.js'
-import { addShift, hintsFor, moveScale, type Hints } from './hints.js'
+import { hintsFor, moveScale, type Hints } from './hints.js'
 import { detectRanges } from './data/data1D/detectRanges.js'
 import { Filters1DManager, Filters2DManager } from 'nmr-processing'
 import { type ArgumentsCamelCase } from 'yargs'
@@ -271,12 +270,12 @@ function processSpectra(
       !isSpectrum2D(spectrum) && correctVarianSense(spectrum),
       Boolean(correctZero(spectrum)),
     ].some(Boolean)
-    const logAxis = () =>
+    if (isCorrected) {
       logger.info(
         { id: inputSpectrum.id, stage: 'parsing' },
         `Corrected the axis for spectrum: ${inputSpectrum.id}`
       )
-    if (isCorrected) logAxis()
+    }
     const isAxisUnknown =
       isSpectrum2D(spectrum) && isIndirectAxisUnknown(spectrum)
     if (isAxisUnknown) {
@@ -332,20 +331,9 @@ function processSpectra(
 
     if (autoDetection && spectrum.info.isFt && !isAxisUnknown) {
       try {
-        const pick = (one: Spectrum1D) =>
-          detectRanges(one, { hints, solventName: known.solvent })
-        if (isSpectrum2D(spectrum)) {
-          detectZones(spectrum)
-        } else {
-          pick(spectrum)
-          const missing = halfWidthMissing(spectrum)
-          if (missing && autoProcessing) {
-            addShift(spectrum.filters, 'shiftX', missing)
-            Filters1DManager.reapplyFilters(spectrum)
-            pick(spectrum)
-            logAxis()
-          }
-        }
+        isSpectrum2D(spectrum)
+          ? detectZones(spectrum)
+          : detectRanges(spectrum, { hints, solventName: known.solvent })
         logger.info(
           { id: inputSpectrum.id, stage: 'detection' },
           `Detected peaks for spectrum: ${inputSpectrum.id}`
