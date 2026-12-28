@@ -2,8 +2,8 @@
 
 Bags of version 4 and later hold peaks picked from the noise level, with solvent signals marked and the certain
 scale corrections of the review done. So nothing has to be picked again, nor moved. nmrXiv's published bags are
-kept as nmrXiv made them; for those the quick check picks the peaks itself. The bags list upward lines only; the
-downward lines of APT, DEPTQ and DEPT-135 are read from the processed spectrum beside them.
+kept as nmrXiv made them; for those the quick check picks the peaks itself. Bags built before nmr-cli picked the
+downward lines of APT, DEPTQ and DEPT-135 list upward lines only; the others are read from the processed spectrum.
 """
 
 from __future__ import annotations
@@ -15,8 +15,8 @@ from pathlib import PurePosixPath
 from app.modules.dataset.bags import TAKEN, numbers
 from app.modules.dataset.common import natural
 from app.modules.dataset.storage import remote_files
-from app.modules.quickcheck.downward import downward_lines, processed
-from app.modules.quickcheck.peaks import NUCLEI, first
+from app.modules.quickcheck.downward import SAME, downward_lines, processed, without_tiny
+from app.modules.quickcheck.peaks import NUCLEI, first, height
 
 VERSION = 4  # of the bags
 READER_VERSION = "6"  # raise it when bags have to be read again
@@ -48,11 +48,6 @@ def place(spectrum: dict, names: dict[int, str]) -> tuple[str, str]:
     folder = PurePosixPath(spectrum["selector"]["files"][0]).parts[1]
     number = folder.split("_")[0]
     return names.get(int(number), folder) if number.isdigit() else folder, folder
-
-
-def height(peaks: list[dict], key: str) -> float | None:
-    """The strongest line of a signal, with its sign."""
-    return max((p[key] for p in peaks or [] if isinstance(p.get(key), (int, float))), key=abs, default=None)
 
 
 def nucleus_of(info: dict, folder: str) -> str | None:
@@ -94,12 +89,15 @@ def spectrum_of(spectrum: dict, names: dict[int, str], doubtful: set[str]) -> di
     for shift, signal in signals:
         found = [h for h in (heights.get(shift), height(signal.get("peaks"), "y")) if h is not None]
         heights[shift] = max(found, key=abs, default=None)
+    marked = {p for p, s in signals if s.get("kind") != "signal"}
+    if nucleus == "13C":
+        heights = dict(without_tiny(list(heights.items()), marked))
     peaks = sorted(heights, reverse=True)
     result = {"nucleus": nucleus, "solvent": str(first(info.get("solvent")) or ""), "experiment": info.get("experiment") or "",
               "pulse_sequence": info.get("pulseSequence") or "", "frequency": first(info.get("originFrequency")),
               "name": name, "bag_folder": folder,
               "peaks": peaks, "intensities": [heights[p] for p in peaks],
-              "marked": sorted({p for p, s in signals if s.get("kind") != "signal"}, reverse=True)}
+              "marked": sorted(marked, reverse=True)}
     if added:
         result.update(added=round(added, 3), evidence="scale corrected in the standardised bag")
     elif not any(f.lower().endswith((".jdx", ".dx", "procpar")) for f in files):
@@ -110,7 +108,7 @@ def spectrum_of(spectrum: dict, names: dict[int, str], doubtful: set[str]) -> di
 
 
 def add_downward(result: dict, files: list[str], read) -> None:
-    """Adds the 13C lines that point down, which the bag does not list, with their negative heights.
+    """Adds the 13C lines that point down and that the bag does not list, with their negative heights.
 
     `read` gives the bytes of a file in the bag.
     """
@@ -119,8 +117,9 @@ def add_downward(result: dict, files: list[str], read) -> None:
         return
     shifts, heights = spectrum
     known = dict(zip(result["peaks"], result["intensities"]))
+    listed = [p for p, tall in known.items() if (tall or 0) < 0] + result.get("marked", [])  # lines beside them belong to the same signal
     for shift, tall in downward_lines(shifts + result.get("added", 0.0), heights, str(first(result["pulse_sequence"])), result["peaks"]):
-        if all(abs(shift - p) > 0.05 for p in known):
+        if all(abs(shift - p) > SAME for p in listed) and shift not in known:
             known[shift] = tall
     result["peaks"] = sorted(known, reverse=True)
     result["intensities"] = [known[p] for p in result["peaks"]]

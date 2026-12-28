@@ -55,7 +55,10 @@ solvent 2 2 8 0 0 2 1 0 1 64
 """
 
 
-def make_jdf(title=b"menthol", little=True) -> bytes:
+POINTS = struct.pack(">6d", 0, 0.0288, 0.0576, 0.144, 0, 0)  # measured points, big-endian in every file
+
+
+def make_jdf(title=b"menthol", little=True, values=POINTS) -> bytes:
     order = "<" if little else ">"
 
     def record(name, kind, value):
@@ -73,7 +76,6 @@ def make_jdf(title=b"menthol", little=True) -> bytes:
     head[808:814] = b"Proton"
     start = 1360 + len(block)
     signal = bytes(range(64))
-    values = struct.pack(order + "2d", 0.001, 0.002)
     struct.pack_into(">8I", head, 1220, *[start] * 8)
     struct.pack_into(">8I", head, 1252, 0, len(values), *[0] * 6)
     context = b'sample_id => "menthol"'
@@ -170,9 +172,20 @@ class Vendors(unittest.TestCase):
             self.assertNotIn(b"menthol", clean)
             self.assertNotIn(b"SHIM_Z1", clean)
             self.assertEqual(jeol.signal(clean), jeol.signal(blob))
-            self.assertIn(struct.pack(("<" if little else ">") + "2d", 0.001, 0.002), clean)
             self.assertEqual(jeol.clean_jdf(clean, self.rules, []), clean)
             self.assertEqual(jeol.facts(clean), {"nuclei": "1H", "program": "proton.jxp", "solvent": "CDCl3", "mhz": "500"})
+
+    def test_jeol_list_of_measured_points(self):
+        for little in (True, False):
+            notes = []
+            clean = jeol.clean_jdf(make_jdf(little=little), self.rules, notes)
+            start, length = struct.unpack_from(">I", clean, 1224)[0], struct.unpack_from(">I", clean, 1256)[0]
+            self.assertEqual((clean[start:start + length], notes), (POINTS, []))
+        for text in (b"menthol ", b"ABCDEFGH" * 2, b"A" * 7 + b"\0"):
+            notes = []
+            clean = jeol.clean_jdf(make_jdf(values=text), self.rules, notes)
+            self.assertNotIn(text.strip(b"\0"), clean)
+            self.assertEqual(len(notes), 1)
 
     def test_corrected_solvent_in_jeol(self):
         for little in (True, False):

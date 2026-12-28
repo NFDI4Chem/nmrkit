@@ -19,7 +19,7 @@ from app.modules.quickcheck.bag_peaks import add_downward, spectrum_of
 from app.modules.quickcheck import bucket_peaks, run
 from app.modules.quickcheck.compare import (FITS, LOOK, MISMATCH, UNCLEAR, Measured, Signal, compare, judge_compound, judge_sample,
                                             merge_peaks)
-from app.modules.quickcheck.downward import downward_lines
+from app.modules.quickcheck.downward import downward_lines, without_tiny
 from app.modules.quickcheck.peaks import solvent_lines, wanted_folders, with_downward
 from app.modules.quickcheck.structure import read_structure
 from app.modules.quickcheck.review import DISPUTED, FINDINGS, SCALES, Review
@@ -258,6 +258,9 @@ class Command(unittest.TestCase):
         clean = [(130, 900000), (60, 900000), (140, -8000), (30, -6000)]  # tiny against the picked lines
         self.assertEqual(len(downward_lines(shifts, spectrum(clean), "jmod", [130.0, 60.0])), 0)
 
+        self.assertEqual(without_tiny([(60, 90.0), (56, 70.0), (54, -1.0), (30, -5.0), (77, -900.0), (20, None)], {77}),
+                         [(60, 90.0), (56, 70.0), (30, -5.0), (77, -900.0), (20, None)])
+
         heights = spectrum(apt).astype("<i4")
         files = {"a/1_13c/pdata/1/1r": heights.tobytes(),
                  "a/1_13c/pdata/1/procs": b"##$BYTORDP= 0\n##$DTYPP= 0\n##$NC_proc= 1\n##$OFFSET= 220\n##$SF= 100\n##$SW_p= 24000\n"}
@@ -265,6 +268,9 @@ class Command(unittest.TestCase):
         add_downward(result, ["a/1_13c/pdata/1/1i", *files], files.get)
         self.assertEqual([round(p) for p in result["peaks"]], [141, 131, 61, 31])
         self.assertLess(result["intensities"][0], -14000)
+        result.update(peaks=[141.02, 131.0, 61.0, 31.3], intensities=[-9.0, 18000.0, 18000.0, 7.0], marked=[31.3])
+        add_downward(result, list(files), files.get)  # nmr-cli has listed one of them, and marked the other
+        self.assertEqual(result["peaks"], [141.02, 131.0, 61.0, 31.3])
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / "pdata/1").mkdir(parents=True)
             for name, content in files.items():

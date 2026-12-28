@@ -21,6 +21,14 @@ const TOWERS = 3 // times the next line
 const SINGLE_NEAR = 0.3 // ppm; a solvent carbon without deuterium beside it
 const SINGLE_REACH = 1.5 // ppm
 const BASELINE_WINDOW = 4 // ppm; wider than any signal
+const DOWN_ABOVE_NOISE = 10 // standard deviations; lines that point down need to be clearer
+const DOWN_SHARE = 0.2 // of the weaker upward lines
+const DOWN_WIDTH = 0.15 // ppm at which a line has fallen to less than half
+const DOWN_CLEAR = 20 // standard deviations; without a telling pulse program two lines must reach it
+const MOST_DOWN = 40 // more are noise or a wavy baseline
+const SAME_LINE = 0.5 // ppm around an upward line, where a downward one comes from a wrong phase
+const EDITED = /jmod|apt|deptq|dept(sp)?135/i
+const CH_ONLY = /dept(sp)?90/i // what points down there is left over
 const REFERENCE = 0.5 // ppm around 0, for TMS
 
 interface Line {
@@ -46,6 +54,93 @@ export function detectCarbons(spectrum: Spectrum1D, solventName?: string) {
   const sigma = medianSize(y) / 0.6745
   if (!(sigma > 0)) return
 
+  const lines = findLines(x, y, ABOVE_NOISE * sigma, frequency)
+
+  const solvent = findSolvent(solventName ?? info.solvent)
+  const pulseSequence = String(info.pulseSequence ?? '')
+  const isEdited = EDITED.test(pulseSequence)
+  const turned = y.map(value => -value)
+  const downLines = CH_ONLY.test(pulseSequence)
+    ? []
+    : findLines(x, turned, DOWN_ABOVE_NOISE * sigma, frequency)
+  const pickWith = (down: Line[], downSolvent: Line[]) => {
+    const up = [...lines]
+    const solventRanges =
+      downSolvent.length > 0 && solvent
+        ? takeStrongest(up, solvent, frequency) // C=O and CN can still point up
+        : findSolventRanges(up, solvent, frequency)
+    const kept = up.filter(
+      line =>
+        Math.abs(line.delta) > REFERENCE &&
+        standsOut(line, up, solventRanges, x, y) &&
+        ![...up, ...solventRanges].some(
+          other =>
+            Math.abs(other.delta - line.delta) < SIDE_RANGE &&
+            line.height < SIDE_HEIGHT * other.height
+        ) &&
+        !downSolvent.some(
+          other =>
+            Math.abs(other.delta - line.delta) < SAME_LINE &&
+            line.height < other.height / 4
+        )
+    )
+    const strongest = highest(kept)
+    const shown = kept.filter(
+      ({ height }) => height >= LEAST_HEIGHT * strongest
+    )
+    const found = findDownward(
+      { x, turned },
+      { up: [...shown, ...solventRanges], down, downSolvent }
+    )
+    const compound = found.filter(
+      ({ height }) =>
+        height >= LEAST_HEIGHT * Math.max(strongest, highest(found))
+    )
+    const clear = compound.filter(
+      line =>
+        line.height > DOWN_CLEAR * sigma &&
+        !downSolvent.some(
+          ({ delta }) => Math.abs(delta - line.delta) < SIDE_RANGE
+        )
+    )
+    const isTold = isEdited || clear.length >= 2
+    return {
+      isTold,
+      ranges: [
+        ...shown,
+        ...solventRanges,
+        ...(isTold && compound.length <= MOST_DOWN ? compound : []).map(
+          turnDown
+        ),
+        ...downSolvent.map(turnDown),
+      ],
+    }
+  }
+
+  // The feet of a very strong solvent can reach further below zero than its top
+  // above. It points down only if lines of the compound do so too.
+  const rest = [...downLines]
+  const downSolvent = findDownSolvent(lines, rest, solvent, frequency)
+  let picked = pickWith(rest, downSolvent)
+  if (downSolvent.length > 0 && !picked.isTold) picked = pickWith(rest, [])
+
+  const ranges = picked.ranges
+    .sort((a, b) => a.delta - b.delta)
+    .map(({ range }) => range)
+
+  spectrum.ranges.values = spectrum.ranges.values.concat(
+    mapRanges(ranges, spectrum)
+  )
+  updateRangesRelativeValues(spectrum)
+}
+
+/** The lines that point up and are higher than `limit`. */
+function findLines(
+  x: Float64Array,
+  y: Float64Array,
+  limit: number,
+  frequency: number
+): Line[] {
   const found = xyAutoRangesPicking({ x, y }, {
     identifyNMRSolvent: false,
     peakPicking: {
@@ -56,7 +151,7 @@ export function detectCarbons(spectrum: Spectrum1D, solventName?: string) {
       sensitivity: 100,
       broadWidth: 0.05,
       broadRatio: 0.0025,
-      noiseLevel: ABOVE_NOISE * sigma,
+      noiseLevel: limit,
       minMaxRatio: 0,
       maxAbsoluteRatio: 0,
       direction: 'positive',
@@ -73,7 +168,7 @@ export function detectCarbons(spectrum: Spectrum1D, solventName?: string) {
       joinOverlapRanges: false,
     },
   } as any)
-  const lines: Line[] = found
+  return found
     .map((range: any) => ({
       range,
       delta: range.signals[0].delta,
@@ -81,39 +176,80 @@ export function detectCarbons(spectrum: Spectrum1D, solventName?: string) {
     }))
     .filter(
       ({ height, delta }: Line) =>
-        height > ABOVE_NOISE * sigma &&
+        height > limit &&
         // the baseline is not known at the very ends
         delta > Math.min(x[0], x[x.length - 1]) + BASELINE_WINDOW / 2 &&
         delta < Math.max(x[0], x[x.length - 1]) - BASELINE_WINDOW / 2
     )
+}
 
-  const solventRanges = findSolventRanges(
-    lines,
-    findSolvent(solventName ?? info.solvent),
-    frequency
-  )
-  const kept = lines.filter(
+/**
+ * APT and DEPTQ show carbons with an even number of hydrogens and those with an
+ * odd one on opposite sides of zero, and the CH2 of a DEPT-135 point down. Many
+ * such spectra carry an ordinary pulse program, so the lines have to tell.
+ */
+function findDownward(
+  spectrum: { x: Float64Array; turned: Float64Array },
+  lines: { up: Line[]; down: Line[]; downSolvent: Line[] }
+): Line[] {
+  const { x, turned } = spectrum
+  const { up, down, downSolvent } = lines
+  const heights = up.map(({ height }) => height).sort((a, b) => a - b)
+  const limit = DOWN_SHARE * (heights[heights.length >> 2] ?? 0)
+
+  return down.filter(
     line =>
+      line.height > limit &&
       Math.abs(line.delta) > REFERENCE &&
-      standsOut(line, lines, solventRanges, x, y) &&
-      ![...lines, ...solventRanges].some(
-        other =>
-          Math.abs(other.delta - line.delta) < SIDE_RANGE &&
-          line.height < SIDE_HEIGHT * other.height
-      )
+      isSharp(line, x, turned) &&
+      standsOut(line, down, downSolvent, x, turned) &&
+      !up.some(({ delta, height }) => {
+        const distance = Math.abs(delta - line.delta)
+        return (
+          (distance < SAME_LINE && height > line.height / 4) ||
+          (distance < SIDE_RANGE && height > 4 * line.height)
+        )
+      })
   )
-  const strongest = Math.max(0, ...kept.map(({ height }) => height))
-  const ranges = [
-    ...kept.filter(({ height }) => height >= LEAST_HEIGHT * strongest),
-    ...solventRanges,
-  ]
-    .sort((a, b) => a.delta - b.delta)
-    .map(({ range }) => range)
+}
 
-  spectrum.ranges.values = spectrum.ranges.values.concat(
-    mapRanges(ranges, spectrum)
-  )
-  updateRangesRelativeValues(spectrum)
+function highest(lines: Line[]) {
+  return Math.max(0, ...lines.map(({ height }) => height))
+}
+
+/** Take the signal of the stated solvent out of the downward lines, if it is there and not among the upward ones. */
+function findDownSolvent(
+  up: Line[],
+  down: Line[],
+  solvent: Solvent | undefined,
+  frequency: number
+) {
+  if (!solvent || down.length === 0) return []
+
+  const above = takeSolvent([...up], solvent, frequency, 3)
+  const below = takeSolvent([...down], solvent, frequency, 3)
+  if (highest(below) <= highest(above)) return []
+
+  return takeSolvent(down, solvent, frequency, 3)
+}
+
+/** Waves of the baseline are broader than lines. */
+function isSharp({ delta, height }: Line, x: Float64Array, y: Float64Array) {
+  const at = xFindClosestIndex(x, delta)
+  const step = Math.max(1, Math.round(DOWN_WIDTH / Math.abs(x[1] - x[0])))
+  return [
+    y.slice(Math.max(0, at - 2 * step), Math.max(1, at - step)),
+    y.slice(at + step, at + 2 * step),
+  ].every(side => side.length > 0 && side.sort()[side.length >> 1] < height / 2)
+}
+
+function turnDown(line: Line): Line {
+  const { range } = line
+  const signals = range.signals.map((signal: any) => ({
+    ...signal,
+    peaks: signal.peaks.map((peak: any) => ({ ...peak, y: -peak.y })),
+  }))
+  return { ...line, range: { ...range, signals } }
 }
 
 /** Whether the signal falls clearly between a line and a stronger one beside it. */

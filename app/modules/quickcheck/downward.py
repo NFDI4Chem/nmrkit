@@ -1,7 +1,7 @@
-"""Lines of a 13C spectrum that point down, which the peak picking overlooks.
+"""Lines of a 13C spectrum that point down and that the peak picking may overlook.
 
 APT and DEPTQ show carbons with an even number of hydrogens, and those with an odd number, on opposite sides of zero, and
-the CH2 of a DEPT-135 point down. The bags hold the upward lines only, so half of the carbons would seem to be missing.
+the CH2 of a DEPT-135 point down. Older bags hold the upward lines only, so half of the carbons would seem to be missing.
 Many of these spectra carry the name of an ordinary pulse program, so the lines themselves have to tell.
 """
 
@@ -17,10 +17,18 @@ WIDTH = 0.15  # ppm at which a line has fallen to less than half; waves of the b
 SAME = 0.5  # ppm around an upward line, where a downward one comes from a wrong phase
 WIGGLES = 1.0  # ppm around a strong line, whose feet swing below zero
 LEAST = 0.05  # part of the median picked line; smaller ones are artefacts, seen in very clean spectra
+TINY = 0.03  # part of the strongest line of the compound; nmr-cli drops upward lines below it, but keeps downward ones
 MOST = 40  # so many lines are noise or a wavy baseline
 CLEAR = 20  # times the noise; without a telling pulse program, two lines have to be this strong
 NAMED = re.compile(r"jmod|apt|deptq|dept(sp)?135", re.IGNORECASE)
 CH_ONLY = re.compile(r"dept(sp)?90", re.IGNORECASE)  # what points down there is left over
+
+
+def without_tiny(lines: list[tuple[float, float | None]], marked: set[float] = frozenset()) -> list[tuple[float, float | None]]:
+    """Leaves out downward lines that are tiny against the strongest line of the compound. `lines` are shifts with heights,
+    `marked` the shifts of the solvent."""
+    strongest = max((abs(h) for shift, h in lines if h is not None and shift not in marked), default=0)
+    return [(shift, h) for shift, h in lines if h is None or h >= 0 or shift in marked or -h >= TINY * strongest]
 
 
 def processed(real: bytes, procs: str) -> tuple[np.ndarray, np.ndarray] | None:
