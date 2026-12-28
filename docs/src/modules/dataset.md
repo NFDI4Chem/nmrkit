@@ -135,6 +135,10 @@ standardised/<id>/
   out. 1H signals must reach 5 % of the compound's strongest, not of the solvent's or water's, and
   0.2 hydrogens. The peaks are automatic and not reviewed. `logs` in the `.nmrium` file names each spectrum
   they were picked for. If picking takes too long or fails, the bag has no peaks.
+- **Downward 13C lines** (APT, DEPTQ, the CH2 of a DEPT-135) are picked too, with heights below zero.
+  They must be 10 standard deviations above the noise, sharp, and not beside a strong upward line.
+  Many such spectra carry an ordinary pulse program: there, two lines of 20 standard deviations or the
+  solvent must point down. In a DEPT-90 nothing is picked below zero.
 - **Solvent**: its signals are kept, with the kind `nmrSolvent`. In 13C they are recognised by
   their pattern, also when the label is wrong. In 1H, water is marked too, and TMS as `reference`.
 - **Phase**: where a 13C spectrum processed from the raw signal is skewed or upside down, the angles

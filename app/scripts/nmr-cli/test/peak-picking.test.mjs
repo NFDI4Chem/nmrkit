@@ -49,6 +49,40 @@ test('weak carbons are found beside a strong solvent, which is marked', () => {
   assert.deepEqual(found, [[21, 'signal'], [77, 'nmrSolvent'], [128, 'signal'], [170, 'signal']])
 })
 
+const shown = spectrum =>
+  spectrum.ranges.values.flatMap(r =>
+    r.signals.map(s => [Math.round(s.delta), s.kind, Math.sign(s.peaks[0].y)])
+  )
+const pick = (lines, pulseSequence) => {
+  const spectrum = carbon(lines, 'CDCl3')
+  spectrum.info.pulseSequence = pulseSequence
+  detectCarbons(spectrum)
+  return shown(spectrum)
+}
+
+test('the downward lines of edited spectra are picked with heights below zero', () => {
+  const lines = [[21, 60], [35, -50], [128.3, 40]]
+  const expected = [[21, 'signal', 1], [35, 'signal', -1], [128, 'signal', 1]]
+  assert.deepEqual(pick(lines, 'dept135'), expected)
+  assert.deepEqual(pick(lines, 'jmod'), expected)
+  // under an ordinary name one line proves nothing, two do
+  assert.deepEqual(pick(lines, 'zgpg30'), expected.filter(([, , sign]) => sign > 0))
+  assert.deepEqual(pick([...lines, [60, -50]], 'zgpg30'), [expected[0], expected[1], [60, 'signal', -1], expected[2]])
+  // what points down in a DEPT-90 is left over
+  assert.deepEqual(pick([...lines, [60, -50]], 'dept90'), expected.filter(([, , sign]) => sign > 0))
+})
+
+test('a solvent that points down is marked, and its feet are not signals', () => {
+  const lines = [...CHLOROFORM.map(([ppm, height]) => [ppm, -height]), [21, 60], [35, -50]]
+  assert.deepEqual(pick(lines, 'jmod'), [[21, 'signal', 1], [35, 'signal', -1], [77, 'nmrSolvent', -1]])
+})
+
+test('feet of a strong line and waves of the baseline are no downward lines', () => {
+  const waves = Array.from({ length: 80 }, (_, i) => [100 + i * 0.02, -30])
+  const lines = [[21, 2000], [21.7, -100], [35, 40], [35.2, -40], ...waves]
+  assert.deepEqual(pick(lines, 'jmod').filter(([, , sign]) => sign < 0), [])
+})
+
 test('the solvent is recognised with a wrong label and a scale that is off', () => {
   const spectrum = carbon([...CHLOROFORM.map(([d, h]) => [d - 1.2, h]), [40, 60]], 'DMSO')
   detectCarbons(spectrum)
