@@ -60,16 +60,26 @@ export function nameJeolScheme(spectrum: Spectrum2D) {
 /**
  * Bruker data from before FnMODE existed do not say how the increments were taken,
  * and the JEOL reader puts the increments of non-uniform sampling side by side.
- * The position of the peaks on the indirect axis is a guess then.
+ * Where readIncrements did not find it elsewhere in the files, the position of
+ * the peaks on the indirect axis is a guess.
  */
 export function isIndirectAxisUnknown(spectrum: Spectrum2D) {
   const { info, selector, meta } = spectrum
-  const sampling = String((meta as { sampling?: unknown })?.sampling ?? '')
-  if (isRawJeol(spectrum)) return /^(nonuniform|nus)/i.test(sampling)
+  const { sampling = '', nuslist } = (meta ?? {}) as {
+    sampling?: unknown
+    nuslist?: number[]
+  }
+  if (isRawJeol(spectrum)) {
+    return /^(nonuniform|nus)/i.test(String(sampling)) && !nuslist?.length
+  }
 
   const { acquisitionScheme, isFid } = info as {
     acquisitionScheme?: unknown
     isFid?: boolean
+  }
+  // the reconstruction is for complex points, and TPPI has real ones
+  if (isFid && nuslist?.length && /^tppi$/i.test(String(acquisitionScheme))) {
+    return true
   }
   const files = (selector as { files?: string[] } | undefined)?.files ?? []
   return Boolean(

@@ -62,6 +62,8 @@ test('the indirect axis of old Bruker data without FnMODE is unknown', () => {
   assert.equal(isIndirectAxisUnknown(of('States', '2_hsqc/ser')), false)
   assert.equal(isIndirectAxisUnknown(of(undefined, '2_hsqc/pdata/1/2rr', false)), false)
   assert.equal(isIndirectAxisUnknown(of(undefined, 'a.jdf')), false)
+  const sparse = { ...of('TPPI', '2_noesy/ser'), meta: { nuslist: [0, 1, 5] } }
+  assert.equal(isIndirectAxisUnknown(sparse), true)
 })
 
 test('the scheme of JEOL data follows from the pulse program', () => {
@@ -82,4 +84,7 @@ test('the scheme of JEOL data follows from the pulse program', () => {
   assert.deepEqual(named('noesy.jxp'), [undefined, [true, false]])
   assert.equal(isIndirectAxisUnknown(of('hsqc.jxp', 'NonUniform')), true)
   assert.equal(isIndirectAxisUnknown(of('hsqc.jxp', 'Linear')), false)
+  const listed = of('hsqc.jxp', 'NonUniform')
+  listed.meta.nuslist = [0, 1, 5]
+  assert.equal(isIndirectAxisUnknown(listed), false)
 })
