@@ -117,7 +117,8 @@ def correlations_of(spectrum: dict, names: dict[int, str], doubtful: set[str]) -
             "peaks": [[*(round(float(s[axis]["delta"]), 3) for axis in axes), height(s.get("peaks"), "z")] for s in signals]}
 
 
-def spectrum_of(spectrum: dict, names: dict[int, str], doubtful: set[str]) -> dict | None:
+def spectrum_of(spectrum: dict, names: dict[int, str], doubtful: set[str], corrected: set[str] = frozenset()) -> dict | None:
+    """`corrected` names the folders whose axis bag-bucket has put right itself."""
     info = spectrum["info"]
     if info.get("dimension", 1) != 1 or not info.get("isFt"):
         return None
@@ -127,7 +128,7 @@ def spectrum_of(spectrum: dict, names: dict[int, str], doubtful: set[str]) -> di
     if nucleus not in NUCLEI or str((spectrum.get("meta") or {}).get("ORIGIN")).startswith("SpinWorks"):  # its JCAMP-DX files name no usable zero
         return None
     added = sum(f["value"]["shift"] for f in spectrum.get("filters") or [] if f["name"] == "shiftX")
-    axis = corrected_axis(spectrum, nucleus)
+    axis = None if folder in corrected else corrected_axis(spectrum, nucleus)
     signals = [s for r in (spectrum.get("ranges") or {}).get("values") or [] for s in r.get("signals") or []]
     signals = [(float(s["delta"]), s) for s in signals if isinstance(s.get("delta"), (int, float))]
     if axis:  # the review found the correction in the bag on the right axis
@@ -165,9 +166,9 @@ def bag_peaks(s3, bucket: str, row: dict) -> dict | None:
     if not viewer:
         return None
     names = names_of(sid, read(f"original/{sid}/anonymise-report.json"))
-    phase, axis = (set(filter(None, (row.get(k) or "").split(";"))) for k in ("doubtful_phase", "doubtful_axis"))
+    phase, axis, corrected = (set(filter(None, (row.get(k) or "").split(";"))) for k in ("doubtful_phase", "doubtful_axis", "corrected_axis"))
     stored = read(viewer)["nmriumState"]["data"]["spectra"]
-    spectra = [spectrum_of(s, names, phase) for s in stored]
+    spectra = [spectrum_of(s, names, phase, corrected) for s in stored]
     correlations = [correlations_of(s, names, axis) for s in stored]
     return {"sample_id": sid, "manifest_sha256": row["manifest_sha256"], "reader_version": READER_VERSION,
             "picked_with": "nmr-cli, as stored in the standardised bag", "spectra": [s for s in spectra if s],
