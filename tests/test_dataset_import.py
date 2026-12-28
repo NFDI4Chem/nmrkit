@@ -15,6 +15,7 @@ from botocore.exceptions import ClientError
 
 from app.modules.dataset import compounds, importer, jeol, registry, varian
 from app.modules.dataset.common import RULES, Blocked, UsageError, load_rules
+from app.modules.dataset.corrections import correct_solvent
 from app.modules.dataset.sources import Sample, Source, nmrxiv
 from app.modules.dataset.tables import merge_table, read_table, table_bytes
 from tests.test_dataset import ACQUS
@@ -162,6 +163,31 @@ class Vendors(unittest.TestCase):
             self.assertIn(struct.pack(("<" if little else ">") + "2d", 0.001, 0.002), clean)
             self.assertEqual(jeol.clean_jdf(clean, self.rules, []), clean)
             self.assertEqual(jeol.facts(clean), {"nuclei": "1H", "program": "proton.jxp", "solvent": "CDCl3", "mhz": "500"})
+
+    def test_corrected_solvent_in_jeol(self):
+        for little in (True, False):
+            clean = jeol.clean_jdf(make_jdf(little=little), self.rules, [])
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "jeol" / "1.jdf"
+                path.parent.mkdir()
+                path.write_bytes(clean)
+                correct_solvent(Path(folder), {"solvent": "C6D6"}, self.rules, [])
+                fixed = path.read_bytes()
+            self.assertEqual(jeol.facts(fixed), {**jeol.facts(clean), "solvent": "C6D6"})
+            self.assertEqual(jeol.signal(fixed), jeol.signal(clean))
+            self.assertEqual(len(fixed), len(clean))
+
+    def test_solvent_of_one_experiment(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            for number in "12":
+                (folder / number).mkdir()
+                (folder / number / "acqus").write_text(ACQUS.format(pulprog="zg30", solvent="CDCl3"))
+            correct_solvent(folder, {"solvents": {"2": "dmso-d6"}}, self.rules, [])
+            self.assertIn("<CDCl3>", (folder / "1" / "acqus").read_text())
+            self.assertIn("<DMSO-d6>", (folder / "2" / "acqus").read_text())
+            with self.assertRaises(Blocked):
+                correct_solvent(folder, {"solvents": {"3": "DMSO-d6"}}, self.rules, [])
 
     def test_damaged_jeol(self):
         for blob in (b"JEOL", make_jdf()[:1500]):
