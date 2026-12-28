@@ -189,3 +189,32 @@ def test_number_of_a_paper_is_no_name_of_a_compound():
     assert (without_labels(row)["compound_name"], without_labels(row)["cas"]) == ("", "")
     assert without_labels({**row, "compound_name": "methyl benzoate"})["compound_name"] == "methyl benzoate"
     assert without_labels({**row, "source": "chemotion"})["cas"] == "10-25-3"
+
+
+@pytest.mark.parametrize("text", [
+    f"{ETHYL}, 3b\nYellow solid. HRMS calcd for C19H16N2O4 337.1183",
+    f"{ETHYL}\nCompound 3b was isolated in 80% yield. HRMS calcd for C19H16N2O4 337.1183",
+])
+def test_numbers_after_a_comma_or_in_the_next_line(paper, text):
+    assert paper(text, ["3b"])["3b"].inchikey
+    assert not paper(text.replace("C19H16N2O4", "C12H11NO2"), ["3b"]).get("3b", Label()).__dict__.get("inchikey")
+
+
+def test_mass_number_in_a_formula():
+    assert labels.fits("C20H22O2", labels.formulas_in("calcd for C20H22O223Na 317.1512"))
+    assert labels.fits("C20H22O", labels.formulas_in("calcd for C20H22ONa 301.1563"))
+    assert labels.formulas_in("C20H23NaO") == ["C20H23NaO", "C20HNaO"]
+
+
+def test_ester_written_with_a_hyphen():
+    assert labels.with_hyphens("1-phenylethyl-2,2,2-triphenylacetate") == "1-phenylethyl 2,2,2-triphenylacetate"
+    assert labels.with_hyphens("dimethyl 2-phenylmalonate") == "dimethyl 2-phenylmalonate"
+
+
+def test_text_of_an_article_in_xml(tmp_path):
+    path = tmp_path / "article.xml"
+    path.write_text("<article><front><p>left out</p></front><body><sec><title>Ethyl <italic>N</italic>-phenyl\n carbamate (<bold>3b</bold>)</title>"
+                    "<p>HRMS calcd for C<sub>9</sub>H<sub>11</sub>NO<sub>2</sub>.<fig><p>A figure.</p></fig> White solid.</p></sec></body>"
+                    "<back><ref-list><ref><p>left out</p></ref></ref-list></back></article>")
+    text = labels.pdf_text(path)
+    assert [line for line in text.split("\n") if line] == ["Ethyl N-phenyl carbamate (3b)", "A figure.", "HRMS calcd for C9H11NO2. White solid."]

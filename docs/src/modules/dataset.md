@@ -147,6 +147,21 @@ supporting information and structure files and fills in name and structure where
 number is shared with an isomer or a derivative, or whose folder names disagree, stay without a structure. `--again`
 repeats it for all samples, after `labels.py` has improved.
 
+The supporting information of many J. Org. Chem. papers shows spectra and numbers only, and the names are in the
+article. With `--articles`, `match` reads articles too, and looks only at the papers it has one of:
+
+```bash
+python -m app.cli dataset articles acs-joc acs-jnatprod --bucket my-bucket --articles articles
+python -m app.cli dataset match acs-joc --bucket my-bucket --cache cache --articles articles --dry-run found.csv
+python -m app.cli dataset match acs-joc --bucket my-bucket --cache cache --articles articles --leave-out ids.txt
+```
+
+`dataset articles` gets the articles whose text PubMed Central has. Put articles you have yourself into the same folder
+as PDF files, under any name; they are recognised by the DOI on their first two pages. `--dry-run` lists what would be
+found and changes nothing, so that you can check it against the spectra, and `--leave-out` skips the samples that do not
+fit. In a trial on open articles, about half of the numbered samples of J. Org. Chem. got a structure this way. Articles
+of Org. Lett. and JACS rarely print names.
+
 Large journals go faster in parts that run at the same time, each with its own `--root`: `--part 1/4` to `--part 4/4`.
 With several imports at once, `--merge-every 1000` keeps them from rewriting the shared tables all the time.
 Journals with much raw data that is not of small molecules in solution go through `sources/selection.py`, which lists the

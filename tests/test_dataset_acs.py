@@ -187,3 +187,52 @@ def test_match_fills_in_compounds(imported, monkeypatch):
     monkeypatch.setattr(acs, "match_paper", lambda *args, **more: {})
     assert match.run(a, None, s3=s3, source=source) == 0
     assert rows(s3) == before
+
+
+def test_match_with_articles(imported, monkeypatch, tmp_path):
+    web, s3, run = imported
+    source = run()
+    before = rows(s3)
+    folder = tmp_path / "articles"
+    folder.mkdir()
+    (folder / "any name.xml").write_text(f'<article><article-id pub-id-type="doi">{DOI}</article-id><body/></article>')
+    (folder / "other.xml").write_text('<article><article-id pub-id-type="doi">10.1021/other</article-id><body/></article>')
+    read = []
+
+    def match_paper(doi, pdfs, structures, wanted, folders=None, abstract=""):
+        read[:] = [p.name for p in pdfs][:1]
+        return {"3b": labels.Match("3b", "ethanol", "CCO", "InChI=1S/x", "KEY", "C2H6O", "name in the paper: ethanol")}
+
+    monkeypatch.setattr(acs, "match_paper", match_paper)
+    a = argparse.Namespace(source="acs-joc", papers=None, again=False, bucket="b", workers=1, merge_every=10, cache=None,
+                           articles=folder, dry_run=tmp_path / "found.csv", leave_out=None)
+    assert match.run(a, None, s3=s3, source=source) == 0
+    assert read == ["any name.xml"] and rows(s3) == before
+    assert "KEY" in a.dry_run.read_text(encoding="utf-8")
+
+    a.dry_run, a.leave_out = None, tmp_path / "ids.txt"
+    a.leave_out.write_text(before["3b"]["id"])
+    assert match.run(a, None, s3=s3, source=source) == 0
+    assert rows(s3)["3b"]["inchikey"] == "" and rows(s3)["3b"]["review"].endswith("the structure found does not fit the spectra")
+    a.leave_out = None
+    assert match.run(a, None, s3=s3, source=source) == 0
+    assert rows(s3)["3b"]["inchikey"] == "KEY"
+
+
+def test_open_articles(tmp_path, monkeypatch):
+    from app.modules.dataset import articles
+
+    def ask(url):
+        if url.startswith(articles.EUROPE_PMC):
+            return io.BytesIO(json.dumps({"resultList": {"result": [{"doi": DOI.upper(), "pmcid": "PMC1"}, {"doi": "10.1021/closed"}]}}).encode())
+        if "prefix=PMC1." in url:
+            return io.BytesIO(b"<Key>PMC1.2/PMC1.2.xml</Key><Key>PMC1.10/PMC1.10.xml</Key><Key>PMC1.10/a.jpg</Key>")
+        assert url.endswith("PMC1.10/PMC1.10.xml")
+        return io.BytesIO(f'<article><article-id pub-id-type="doi">{DOI}</article-id><body/></article>'.encode())
+
+    monkeypatch.setattr(acs, "ask", ask)
+    there = articles.in_pubmed_central([DOI, "10.1021/closed"])
+    assert there == {DOI: "PMC1"}
+    # an empty <body/> stands for an article here; without any there is nothing to read
+    assert articles.take(DOI, "PMC1", tmp_path)
+    assert list(articles.articles_in(tmp_path, {DOI})) == [DOI]

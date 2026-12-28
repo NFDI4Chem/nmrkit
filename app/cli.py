@@ -11,9 +11,20 @@ import sys
 from pathlib import Path
 
 from app.modules import dataset
-from app.modules.dataset import anonymise, compounds, grouping, importer, labels, match, reader, registry, storage
-from app.modules.dataset.sources import SOURCES
+from app.modules.dataset import (
+    anonymise,
+    articles,
+    compounds,
+    grouping,
+    importer,
+    labels,
+    match,
+    reader,
+    registry,
+    storage,
+)
 from app.modules.dataset.common import RULES, UsageError, load_rules
+from app.modules.dataset.sources import SOURCES
 
 
 def add_dataset_commands(groups) -> None:
@@ -97,11 +108,21 @@ def add_dataset_commands(groups) -> None:
     pair.add_argument("source", help="one of: " + ", ".join(sorted(s for s in SOURCES if s.startswith("acs-"))))
     pair.add_argument("--papers", nargs="+", metavar="DOI", help="only these papers")
     pair.add_argument("--again", action="store_true", help="replace the compounds that an earlier run found, too")
+    pair.add_argument("--articles", type=Path, metavar="DIR", help="folder with articles (PDF, or XML from `dataset articles`); only their papers are read")
+    pair.add_argument("--dry-run", type=Path, metavar="CSV", help="write the samples that would get a structure to this table and change nothing")
+    pair.add_argument("--leave-out", type=Path, metavar="FILE", help="ids of samples whose spectra do not fit the structure found")
     pair.add_argument("--cache", type=Path, help="folder where lists and answers are kept, the same as for import")
     pair.add_argument("--bucket", required=True)
     pair.add_argument("--workers", type=int, default=6)
     pair.add_argument("--merge-every", type=int, default=1000, metavar="N", help="samples between two updates of the bucket's tables")
     pair.set_defaults(func=match.run, rules=RULES)
+
+    text = commands.add_parser("articles", help="get the open articles of papers whose samples have no structure",
+                               description=articles.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    text.add_argument("sources", nargs="+", help="names of journals in the index, such as acs-joc")
+    text.add_argument("--articles", type=Path, required=True, metavar="DIR", help="folder for the articles")
+    text.add_argument("--bucket", required=True)
+    text.set_defaults(func=articles.run, rules=RULES)
 
     plan = commands.add_parser("plan", help="write grouping.csv: which folders belong to one sample, and why",
                                description=grouping.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
