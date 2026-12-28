@@ -4,11 +4,16 @@ Folders of a paper's raw data name a compound by its number in the paper. This r
 paper once more, without touching the spectra, and fills in the compounds of samples that have none yet. Run it
 again with --again when labels.py has become better: it then replaces the compounds it found before.
 Only the tables of originals change. What was found per paper is kept in the cache, so a stopped run goes on.
+
+Some authors numbered their raw data differently from the printed paper. original/_sources/<source>/numbers.json says
+so per paper: {"<doi>": {"<number in the raw data>": "<number in the paper>"}}, or "" when the right number is not
+known. Such a sample gets no compound.
 """
 
 from __future__ import annotations
 
 import concurrent.futures as futures
+import json
 import re
 
 from app.modules.dataset.common import UsageError, norm
@@ -17,12 +22,36 @@ from app.modules.dataset.labels import atoms
 from app.modules.dataset.registry import EVIDENCE_COLUMNS, INDEX_COLUMNS
 from app.modules.dataset.sources import load_source
 from app.modules.dataset.sources.acs import NO_NUMBER, NO_STRUCTURE, Acs, label_of
-from app.modules.dataset.storage import connect
+from app.modules.dataset.storage import connect, remote_files
 from app.modules.dataset.tables import merge_table, read_table
 
 FOUND_IN = "supporting information: "
 TELLING = {"19F": "F", "31P": "P", "11B": "B", "77Se": "Se", "29Si": "Si"}  # nuclei that few compounds have
 FIELDS = ("smiles", "inchi", "inchikey", "formula")
+NUMBERS = "original/_sources/{}/numbers.json"
+WRONG_NUMBER = "the raw data use other numbers than the paper, and this one is not known"
+RENUMBERED = "number {} in the paper, by its printed 13C shifts"
+
+
+def read_numbers(s3, bucket: str, source: str) -> dict[str, dict[str, str]]:
+    """The papers whose raw data use other compound numbers than the paper."""
+    key = NUMBERS.format(source)
+    if key not in remote_files(s3, bucket, key):
+        return {}
+    return json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+
+
+def renumbered(found: dict[str, dict], numbers: dict[str, str]) -> dict[str, dict]:
+    """The matches by the numbers of the raw data, when these are not the paper's."""
+    out = dict(found)
+    for label, number in numbers.items():
+        out.pop(label, None)
+        if not number:
+            out[label] = {**dict.fromkeys((*FIELDS, "name", "evidence"), ""), "review": WRONG_NUMBER}
+        elif match := found.get(number):
+            remarks = (match["review"], RENUMBERED.format(number))
+            out[label] = {**match, "review": "; ".join(r for r in remarks if r)}
+    return out
 
 
 def suited(match: dict | None, nuclei: str) -> dict | None:
@@ -78,10 +107,12 @@ def run(a, rules, s3=None, source: Acs | None = None) -> int:
     public = {r["id"]: r for r in read_table(s3, a.bucket, PUBLIC)[0]}
     programs = {i: norm(f"{r['pulse_programs']} {r['solvent']}") for i, r in public.items()}
     items = dict(source.papers())
+    numbers = read_numbers(s3, a.bucket, source.name)
 
     def look(doi: str) -> dict[str, dict]:
-        labels = list(dict.fromkeys(x for r in papers[doi] if (x := label_of(r, a.again))))
-        return source.matches(doi, items[doi], labels, a.again) if labels else {}
+        own = numbers.get(doi, {})
+        labels = list(dict.fromkeys(y for r in papers[doi] if (x := label_of(r, a.again)) and (y := own.get(x, x))))
+        return renumbered(source.matches(doi, items[doi], labels, a.again) if labels else {}, own)
 
     changed: list[dict] = []
     failed = total = with_structure = 0
