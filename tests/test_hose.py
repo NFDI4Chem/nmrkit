@@ -86,6 +86,10 @@ class Assignments(unittest.TestCase):
         found, = assignments.read_sdf(sdf(ETHANOL, NMREDATA_SOLVENT="CDCl3\\", NMREDATA_ASSIGNMENT=lines))
         self.assertEqual((found.solvent, found.shifts), ("CDCl3", [(0, "13C", 18.1), (0, "1H", 1.2), (1, "13C", 57.8)]))
 
+    def test_a_carbon_named_for_its_hydrogens_gets_no_shift(self):
+        (found,) = assignments.read_sdf(sdf(ETHANOL, NMREDATA_ASSIGNMENT="a, 18.10, 1\\\nb, 3.65, 2, 2\\"))
+        self.assertEqual(found.shifts, [(0, "13C", 18.1)])
+
     def test_nmredata_on_drawn_hydrogens(self):
         mol = Chem.AddHs(Chem.MolFromSmiles(ETHANOL))
         AllChem.Compute2DCoords(mol)
