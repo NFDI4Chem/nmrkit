@@ -17,18 +17,20 @@ import sqlite3
 import statistics
 from collections import defaultdict
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from app.modules.dataset.common import UsageError
 from app.modules.dataset.storage import connect
-from app.modules.hose import coconut, evaluate, external, ranges
+from app.modules.hose import coconut, combined, evaluate, external, ranges
 from app.modules.hose.codes import KINDS, SPHERES, cut, hybridisation
 from app.modules.hose.table import NUCLEI, Prediction, Table, median_of, quantile
 
 CUMULATIVE = "cumulative"
+WITH_CSP5 = "cumulative with CSP5"
 DATABASE = "cumulative.sqlt"
 MEASURED_ENOUGH = 4
+ORIGINS = ("dataset", "nmrshiftdb2", "nmrexp")  # of the measured shifts
 CALCULATED_BELOW = 3  # spheres; DFT shifts count only where next to nothing is measured
 RANGE = ("compounds", "shift", "low", "q1", "q3", "high")
 COLUMNS = ("nucleus", "kind", "spheres", "code", "nmrshiftdb2_compounds", "nmrshiftdb2_shift", "dataset_compounds", "dataset_shift",
@@ -77,15 +79,17 @@ class CumulativeTable:
         self.db, self.ranges = db, ranges.read(db)
         columns = {row[1] for row in db.execute(f"pragma table_info({CUMULATIVE})")}
         self.origins = {o for o in ("dft8k", "coconut") if f"{o}_shift" in columns}  # older files have no dft8k
+        self.measured = [o for o in ORIGINS if f"{o}_shift" in columns]
 
     def longest(self, origin: str, nucleus: str, codes: tuple[str, str]) -> Prediction | None:
-        columns = ", ".join(f"{origin}_{c}" for c in ("shift", "low", "high", "compounds", "q1", "q3"))
+        columns = ", ".join([*(f"{origin}_{c}" for c in ("shift", "low", "high", "compounds", "q1", "q3")), *(f"{o}_compounds" for o in self.measured)])
         for spheres in range(SPHERES, 0, -1):
             for kind, code in zip(KINDS, codes):
                 row = self.db.execute(f"select {columns} from {CUMULATIVE} where nucleus = ? and kind = ? and spheres = ? and code = ? "
                                       f"and {origin}_compounds > 0", (nucleus, kind, spheres, cut(code, spheres))).fetchone()
                 if row:
-                    return Prediction(*row[:3], spheres, kind, *row[3:], origin=origin)
+                    known = {o: n for o, n in zip(self.measured, row[6:]) if n} if origin == "measured" else {}
+                    return Prediction(*row[:3], spheres, kind, *row[3:6], origin=origin, origins=known)
         return None
 
     def predict(self, nucleus: str, codes: tuple[str, str]) -> Prediction | None:
@@ -182,23 +186,24 @@ def without_own(db, tests: list[tuple], source: str, folder: Path, origin: str, 
     return found
 
 
-def compare(corpus: Path, sources: Sources, folder: Path) -> tuple[list[dict], dict]:
-    """Errors with and without the other sources, for signals whose own constitution is left out everywhere, and the ranges.
+def compare(corpus: Path, sources: Sources, folder: Path) -> tuple[list[dict], dict, combined.Weights]:
+    """Errors with and without the other sources, for signals whose own constitution is left out everywhere, the ranges, and the weights of CSP5.
 
     Tested on the fixed test group if the corpus has one; then the measured shifts have nothing of its papers either.
     """
-    result, within = [], {}
+    result, within, weights = [], {}, combined.Weights()
     for nucleus in NUCLEI:
-        errors, found = compare_nucleus(corpus, sources, folder, nucleus)
+        errors, found = compare_nucleus(corpus, sources, folder, nucleus, weights)
         result += errors
         within |= found
-    return result, within
+    return result, within, weights
 
 
-def compare_nucleus(corpus: Path, sources: Sources, folder: Path, nucleus: str) -> tuple[list[dict], dict]:
+def compare_nucleus(corpus: Path, sources: Sources, folder: Path, nucleus: str, weights: combined.Weights) -> tuple[list[dict], dict]:
     with sqlite3.connect(f"file:{corpus}?mode=ro", uri=True) as stored:
-        found = [((o, s, (a, b), nucleus, ppm), flag, test) for o, s, a, b, ppm, flag, test in
-                 stored.execute("select origin, skeleton, code_3d, code_2d, shift, flag, test from shifts where nucleus = ?", (nucleus,))]
+        found = [((o, s, (a, b), nucleus, ppm, key), flag, test) for o, s, a, b, ppm, flag, test, *key in
+                 stored.execute("select origin, skeleton, code_3d, code_2d, shift, flag, test, compound_id, atom, solvent from shifts where nucleus = ?", (nucleus,))]
+        network = combined.stored(stored, folder / "csp5.sqlt", nucleus) if (folder / "csp5.sqlt").exists() else {}
     fixed = any(test for *_, test in found)
     known = [signal for signal, _, test in found if test == "tested" or not fixed]  # also those that contradict others
     sure = [signal for signal, flag, test in found if not flag and not test]
@@ -207,7 +212,7 @@ def compare_nucleus(corpus: Path, sources: Sources, folder: Path, nucleus: str) 
     held_out = {signal[1] for signal, _, test in found if test == "tested"}
     seen = {s for (o, s, *_), _, _ in found if o == "nmrshiftdb2"}
     measured = Table()
-    for _, skeleton, pair, _, ppm in sure:
+    for _, skeleton, pair, _, ppm, _ in sure:
         measured.add(nucleus, pair, skeleton, ppm)
     measured.close()
     db = connected(folder)
@@ -231,7 +236,9 @@ def compare_nucleus(corpus: Path, sources: Sources, folder: Path, nucleus: str) 
         return {name: values for name, values in together.items() if name not in unused}
 
     teaching = evaluate.sample([s for s in sure if s[0] == "nmrshiftdb2"]) + [s for s in sure if s[0] == "author"]
-    within = ranges.calibrate((nucleus, p, t[4]) for p, t in zip(predicted(teaching)[CUMULATIVE], teaching) if p)
+    taught = predicted(teaching)[CUMULATIVE]
+    within = ranges.calibrate((nucleus, p, t[4]) for p, t in zip(taught, teaching) if p)
+    weights.learn(nucleus, [(p, network[key], t[4]) for p, t in zip(taught, teaching) if p and t[0] == "author" and (key := tuple(t[5])) in network])
     within = {key: ppm for key, ppm in within.items() if key[1] == nucleus}
     sets: dict[str, list[tuple]] = defaultdict(list)
     for signal in known:
@@ -246,7 +253,11 @@ def compare_nucleus(corpus: Path, sources: Sources, folder: Path, nucleus: str) 
     result = []
     for name, tests in sets.items():
         tests = evaluate.sample(tests)
-        for table, given in predicted(tests).items():
+        by_table = predicted(tests)
+        if network and tests[0][0] == "author":
+            by_table[WITH_CSP5] = [replace(p, shift=weights.shift(nucleus, p, e), within=weights.within(nucleus, p, e))
+                                   if p and (e := network.get(tuple(t[5]))) is not None else p for p, t in zip(by_table[CUMULATIVE], tests)]
+        for table, given in by_table.items():
             pairs = [(p, t[4]) for p, t in zip(given, tests) if p]
             if not pairs:
                 continue
@@ -254,7 +265,9 @@ def compare_nucleus(corpus: Path, sources: Sources, folder: Path, nucleus: str) 
             result.append({"tested_on": name, "nucleus": nucleus, "table": table, "signals": len(tests), "predicted": round(len(off) / len(tests), 4),
                            "mean_error": round(statistics.mean(off), 3), "median_error": round(statistics.median(off), 3),
                            "with_4_spheres": round(sum(p.spheres >= 4 for p, _ in pairs) / len(tests), 3),
-                           **({"inside_range": ranges.covered(within, [(nucleus, p, ppm) for p, ppm in pairs])} if table == CUMULATIVE else {})})
+                           **({"inside_range": ranges.covered(within, [(nucleus, p, ppm) for p, ppm in pairs])} if table == CUMULATIVE else {}),
+                           **({"inside_range": round(sum(o <= p.within for o, (p, _) in zip(off, pairs) if p.within) / max(1, sum(p.within is not None for p, _ in pairs)), 3)}
+                              if table == WITH_CSP5 else {})})
     return result, within
 
 
@@ -278,8 +291,10 @@ def cumulative(a, rules, s3=None) -> int:
     db.execute("create table about (key text primary key, value text)")
     counts = db.execute(f"select count(*), sum(measured_compounds > 0), sum(coconut_compounds > 0), "
                         f"sum(measured_compounds > 0 and coconut_compounds > 0) from {CUMULATIVE}").fetchone()
-    errors, within = compare(corpus, sources, root)
+    errors, within, weights = compare(corpus, sources, root)
     ranges.write(db, within)
+    if weights.weights:
+        weights.write(db)
     summary = {"rows": counts[0], "measured": counts[1], "coconut": counts[2], "in_both": counts[3], "prediction": errors,
                "coconut_source": coconut.URL, "nmrexp_and_dft8k_source": external.SOURCE if a.nmrexp or a.dft8k else "", "measured_enough": MEASURED_ENOUGH}
     db.executemany("insert into about values (?, ?)", [(k, json.dumps(v)) for k, v in summary.items()])

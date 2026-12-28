@@ -1,4 +1,6 @@
 """Matching by what CSP5 expects, tested with made-up expectations, without the csp5 package."""
+import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,7 +15,7 @@ pytest.importorskip("scipy")
 import numpy as np
 from rdkit import Chem
 
-from app.modules.hose import csp5, likelihood, table
+from app.modules.hose import combined, csp5, likelihood, predict, table
 from app.modules.hose.csp5 import Expected
 from app.modules.hose.structures import number
 
@@ -122,3 +124,54 @@ class Stored(unittest.TestCase):
             self.assertIsNone(kept.get("CC", "cdcl3"))
             self.assertIsNone(kept.get("C1", "cdcl3"))
             kept.db.close()
+
+
+class Combined(unittest.TestCase):
+    @staticmethod
+    def made(shift, spheres):
+        return table.Prediction(shift, shift, shift, spheres, "2D", 1, shift, shift)
+
+    def test_the_better_of_the_two_counts_more(self):
+        weights = combined.Weights()
+        weights.learn("13C", [(self.made(20.0, 6), 21.0, 20.0)] * 40 + [(self.made(30.0, 3), 21.0, 21.5)] * 40 + [(self.made(9.0, 1), 5.0, 9.0)] * 3)
+        self.assertEqual(weights.weights, {("13C", 6): 0.0, ("13C", 3): 0.9})
+        self.assertAlmostEqual(weights.shift("13C", self.made(30.0, 3), 20.0), 21.0)
+        self.assertEqual(weights.shift("13C", self.made(30.0, 1), 20.0), 20.0)  # too little known with 1 sphere
+        self.assertEqual(weights.within("13C", self.made(20.0, 6), 21.2), 0.0)
+        self.assertIsNone(weights.within("13C", self.made(20.0, 6), 20.1))
+        db = sqlite3.connect(":memory:")
+        self.assertIsNone(combined.Weights.read(db))
+        weights.write(db)
+        self.assertEqual(combined.Weights.read(db), weights)
+
+    def test_kept_expectations_belong_to_atom_and_solvent(self):
+        with tempfile.TemporaryDirectory() as name:
+            corpus, path = sqlite3.connect(":memory:"), Path(name) / "csp5.sqlt"
+            corpus.execute("create table compounds (compound_id text, smiles text)")
+            corpus.execute("create table shifts (origin text, compound_id text, atom int, solvent text, nucleus text)")
+            corpus.execute("insert into compounds values ('a', 'CO')")
+            corpus.executemany("insert into shifts values (?, 'a', 0, ?, '13C')", [("author", "CDCl3"), ("author", "DMSO"), ("automatic", "D2O")])
+            kept = sqlite3.connect(path)
+            kept.execute("create table predictions (smiles text, solvent text, version text, found text)")
+            kept.execute("insert into predictions values ('CO', 'cdcl3', '1', ?)", (json.dumps({"13C": {"0": [[50.0, 1.0]]}}),))
+            kept.commit()
+            kept.close()
+            self.assertEqual(combined.stored(corpus, path, "13C"), {("a", 0, "CDCl3"): 50.0})
+
+    def test_prediction_gives_both_shifts(self):
+        class Known:
+            basis = "cumulative"
+
+            def predict(self, nucleus, codes):
+                return Combined.made(60.0 if nucleus == "13C" else 3.6, 6)
+
+        weights = combined.Weights({("13C", 6): 0.5, ("1H", 6): 0.5}, {("13C", 4): 7.0})
+        expected = {"13C": {0: Expected(50.0, 1.0)}, "1H": {0: Expected(3.5, 0.1)}}
+        with mock.patch.object(predict, "make_codes", lambda wanted, jobs: [("", {0: ("C-4;a/b/c/d/e/f",) * 2})]), \
+                mock.patch.object(combined, "expected", lambda smiles, solvent: expected):
+            found = predict.spectrum("CO", Known(), weights)
+            alone = predict.spectrum("CO", Known())
+        carbon, hydrogen = found["signals"]["13C"][0], found["signals"]["1H"][0]
+        self.assertEqual([carbon[k] for k in ("shift", "table_shift", "csp5_shift", "within", "far")], [55.0, 60.0, 50.0, 7.0, True])
+        self.assertEqual((hydrogen["shift"], hydrogen["far"]), (3.55, False))
+        self.assertEqual((alone["signals"]["13C"][0]["shift"], "far" in alone["signals"]["13C"][0]), (60.0, False))
