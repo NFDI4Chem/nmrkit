@@ -96,6 +96,8 @@ test('the zero of Varian and SpinWorks files goes into the shift filter', () => 
   assert.ok(Math.abs(correctZero(displaced) - 15.64) < 0.01)
   assert.equal(displaced.filters[0].name, 'shiftX')
   assert.equal(correctZero(varian(known, 6)), 0)
+  // a reference line outside the spectrum is a leftover
+  assert.equal(correctZero(varian({ ...known, rfl: [-19.44, NaN], rfp: [0, NaN] }, 5)), 0)
   // the listed correction already says how far the stored scale is off
   assert.equal(correctZero(varian(known, -9.64), true), 0)
 
