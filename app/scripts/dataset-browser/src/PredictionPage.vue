@@ -36,7 +36,7 @@
                 <h3 class="font-bold">Shifts</h3>
                 <span class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">predicted</span>
                 <InfoTip class="ml-auto" about="the shifts">
-                    <p><b>Range</b>: half of the known values lie in it.</p>
+                    <p><b>±</b>: 9 of 10 such predictions are closer than this to the measured shift.</p>
                     <p><b>Spheres</b>: how many bonds around the atom are the same in the compounds it rests on, 6 at most. With 3 or fewer the shift is only a rough guide.</p>
                     <p><b>COCONUT</b>: the shift rests on natural products whose own shifts were predicted, not measured.</p>
                     <p><b>HOSE code</b>: the surroundings of the atom, sphere by sphere, that were found in the table. For a hydrogen it is the code of its carbon.</p>
@@ -51,7 +51,7 @@
                             <tr>
                                 <th scope="col" class="px-3 py-1 font-semibold">Atoms</th>
                                 <th scope="col" class="px-2 py-1 text-right font-semibold">ppm</th>
-                                <th scope="col" class="px-2 py-1 text-right font-semibold">Range</th>
+                                <th scope="col" class="px-2 py-1 text-right font-semibold">±</th>
                                 <th scope="col" class="px-2 py-1 font-semibold">Spheres</th>
                                 <th scope="col" class="px-2 py-1 text-right font-semibold">Compounds</th>
                                 <th scope="col" class="px-3 py-1 font-semibold">HOSE code</th>
@@ -68,7 +68,7 @@
                             >
                                 <td class="px-3 py-1">{{ row.nucleus === '1H' ? 'H on' : 'C' }} {{ row.atoms.map((n) => n + 1).join(', ') }}</td>
                                 <td class="px-2 py-1 text-right font-semibold">{{ ppm(row.shift, row) }}</td>
-                                <td class="whitespace-nowrap px-2 py-1 text-right text-gray-500" :title="`All values: ${ppm(row.low, row)} to ${ppm(row.high, row)} ppm`">{{ row.compounds > 1 ? `${ppm(row.q1, row)} to ${ppm(row.q3, row)}` : '' }}</td>
+                                <td class="whitespace-nowrap px-2 py-1 text-right text-gray-500" :title="`Known values: ${ppm(row.low, row)} to ${ppm(row.high, row)} ppm`">{{ row.within == null ? '' : ppm(row.within, row) }}</td>
                                 <td class="whitespace-nowrap px-2 py-1">
                                     {{ row.spheres }}
                                     <span v-if="row.rough" class="ml-1 rounded bg-amber-100 px-1 text-xs text-amber-900">rough</span>

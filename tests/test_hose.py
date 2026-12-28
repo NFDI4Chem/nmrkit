@@ -15,9 +15,12 @@ pytest.importorskip("numpy")
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
+from app.modules.dataset.common import UsageError
 from app.modules.dataset import compounds, registry as dataset_registry
 from app.modules.dataset.tables import read_table, table_bytes
-from app.modules.hose import assignments, build, codes, cumulative, diversity, predict, table
+from app.modules.hose import (assignments, bmrb, build, codes, contradictions, cumulative, diversity, multiplicity, predict, ranges, scales, solvents,
+                              table, testgroup)
+from app.modules.quickcheck.review import Review
 from app.modules.hose.automatic import match_sample
 from app.modules.hose.structures import number, overlay
 from tests.test_dataset_import import FakeS3
@@ -55,6 +58,11 @@ def fake_codes(structures, jobs):
 
 
 class Codes(unittest.TestCase):
+    def test_hybridisation(self):
+        found = [codes.hybridisation(c) for c in ("C-4-6;CCC/", "C-3-5;*C*NC/*C", "C-3;=OCN", "C-3-6;CCC/*C*C", "C-2;%CC", "C-1-;%N+/C", "C-3+-3;*C*CC")]
+        self.assertEqual(found, ["sp3", "aromatic", "sp2", "sp2", "sp", "sp", "aromatic"])
+        self.assertEqual(codes.hybridisation(codes.cut("C-3-5;*C*NC/*C", 1)), "aromatic")
+
     def test_cutting(self):
         self.assertEqual(codes.cut("C-4;HHC(=OO/,H)A/B", 2), "C-4;HHC/=OO")
         self.assertEqual(codes.cut("C-4;HHHH", 3), "C-4;HHHH//")
@@ -142,9 +150,9 @@ class Automatic(unittest.TestCase):
         known = table.of([("x", "other", found[a], "13C", ppm) for a, ppm in shifts.items()])
         spectrum = {"nucleus": "13C", "solvent": "CDCl3", "experiment": "1d", "pulse_sequence": "", "frequency": 100.0,
                     "peaks": [171.0, 77.16, 60.3, 21.1, 14.1]}
-        matched = match_sample(structure, found, [spectrum], known)
+        matched = match_sample(structure, found, [spectrum], [], known)
         self.assertEqual({a: ppm for a, _, ppm, _ in matched}, dict(zip(sorted(found), (14.1, 60.3, 171.0, 21.1))))
-        self.assertEqual(match_sample(structure, found, [{**spectrum, "peaks": [210.0, 130.0, 120.0, 110.0]}], known), [])
+        self.assertEqual(match_sample(structure, found, [{**spectrum, "peaks": [210.0, 130.0, 120.0, 110.0]}], [], known), [])
 
 
 class Diversity(unittest.TestCase):
@@ -190,7 +198,7 @@ class Build(unittest.TestCase):
     def test_build_and_predict(self):
         with tempfile.TemporaryDirectory() as root, mock.patch.object(build, "make_codes", fake_codes), \
                 mock.patch.object(predict, "make_codes", fake_codes):
-            a = argparse.Namespace(bucket="b", root=root, upload=False, jobs=1, nmrshiftdb2=None, without_nmrshiftdb2=True)
+            a = argparse.Namespace(bucket="b", root=root, upload=False, jobs=1, nmrshiftdb2=None, without_nmrshiftdb2=True, csp5=False)
             self.assertEqual(build.build(a, {}, self.s3), 0)
             db = sqlite3.connect(Path(root) / build.DATABASE)
             ids = {c["name"]: c["compound_id"] for c in read_table(self.s3, "b", compounds.COMPOUNDS)[0]}
@@ -216,6 +224,226 @@ class Build(unittest.TestCase):
             db.close()
 
 
+class Contradictions(unittest.TestCase):
+    AROMATIC, ALKYL = ("C-3-6;*C*C/*C,*C/*C/",) * 2, ("C-4;CO/C/",) * 2
+
+    def flagged(self, *signals):
+        given = [("x", skeleton, pair, "13C", ppm) for skeleton, pair, ppm in signals]
+        return [reason for reason, _ in contradictions.flags(given, table.of(given))]
+
+    def test_the_odd_one_out_is_flagged(self):
+        others = [(s, self.AROMATIC, p) for s, p in (("A", 128.0), ("B", 129.0), ("C", 127.0))]
+        self.assertEqual(self.flagged(*others, ("D", self.AROMATIC, 28.0)), ["", "", "", contradictions.SURROUNDINGS])
+        self.assertEqual(self.flagged(*others, ("D", self.AROMATIC, 137.0)), [""] * 4)
+
+    def test_one_word_against_the_other(self):
+        pair = [("A", self.ALKYL, 65.0), ("B", self.ALKYL, 25.0)]
+        self.assertEqual(self.flagged(*pair), [contradictions.SURROUNDINGS] * 2)  # nobody knows which
+        near = ("C-4;CO/C/X",) * 2  # the same up to the second sphere
+        self.assertEqual(self.flagged(*pair, *[(s, near, 64.0) for s in "CDEF"])[:2], ["", contradictions.SURROUNDINGS])
+
+    def test_authors_against_csp5_and_the_table(self):
+        known = table.of([("x", s, self.AROMATIC, "13C", 128.0) for s in "ABC"])
+
+        def doubts(*pairs):
+            return [bool(reason) for reason, _ in contradictions.far_from_both([("D", self.AROMATIC, "13C", *p) for p in pairs], known)]
+        self.assertEqual(doubts((128.5, 129.0), (134.0, 129.0), (134.0, 133.5), (134.0, None)), [False, True, False, False])
+        self.assertEqual(doubts(*[(130.7, 128.0)] * 4), [False] * 4)  # the same distance everywhere is a matter of the scale
+
+    def test_hybridisation(self):
+        rough = ("C-3-6;*C*C/*N,*C/*C/",) * 2  # shares one sphere only
+        found = self.flagged(*[(s, self.AROMATIC, 128.0) for s in "ABCDE"], ("F", rough, 20.0))
+        self.assertEqual(found[-1], contradictions.HYBRIDISATION)
+
+
+class Multiplicity(unittest.TestCase):
+    def spectrum(self, program, peaks, nucleus="13C", **more):
+        return {"nucleus": nucleus, "experiment": "dept" if "dept" in program else "1d", "pulse_sequence": program, "solvent": "CDCl3",
+                "frequency": 100.0 if nucleus == "13C" else 400.0, "peaks": peaks, "added": 0.0, **more}
+
+    def hsqc(self, *peaks, program="hsqcedetgpsisp2.3"):
+        return {"experiment": "hsqc", "pulse_sequence": program, "doubtful_axis": False, "peaks": [list(p) for p in peaks]}
+
+    def likely(self, peak, spectra, correlations=()):
+        return multiplicity.evidence([20.0, 50.0], spectra, list(correlations))[peak].against.index(0.0)
+
+    def test_dept_and_edited_hsqc_tell_the_hydrogens(self):
+        plain, dept = self.spectrum("zgpg30", [50.0, 20.0]), self.spectrum("dept135", [20.0, 30.0])
+        edited = self.hsqc((3.5, 50.2, -5.0), (1.2, 20.1, 9.0))
+        self.assertEqual(self.likely(50.0, [plain], [edited]), 2)
+        self.assertIn(self.likely(20.0, [plain, dept], [edited]), (1, 3))
+        self.assertEqual(self.likely(50.0, [plain, dept], [self.hsqc((1.2, 20.1, 9.0), (1.0, 30.0, 9.0))]), 0)
+        self.assertEqual(multiplicity.evidence([20.0], [dept], [])[20.0].against, [0.0] * 4)  # without the plain spectrum it says nothing
+
+    def test_close_signals_are_told_apart(self):
+        """Two carbons with nearly the same expected shift, one CH2 and one CH."""
+        structure = number(Chem.MolFromSmiles("CC(C)OCC"))[0]
+        by_hydrogens = {(a.GetTotalNumHs(), a.GetIdx()): a.GetIdx() for a in structure.mol.GetAtoms() if a.GetSymbol() == "C"}
+        ch2, = [i for (h, i) in by_hydrogens if h == 2]
+        ch, = [i for (h, i) in by_hydrogens if h == 1]
+        shifts = {i: 66.0 if i == ch2 else 67.0 if i == ch else 20.0 for i in by_hydrogens.values()}
+        methyls = sorted((i for (h, i) in by_hydrogens if h == 3), key=lambda i: structure.groups.count(structure.groups[i]))
+        shifts[methyls[0]] = 10.0
+
+        pairs = {i: (str(shifts[i]),) * 2 for i in shifts}  # the shift itself stands in for the code
+
+        class Known:
+            def predict(self, nucleus, pair, without=""):
+                return table.Prediction(float(pair[0]), 0, 200, 4, "2D", 5, 0, 200) if nucleus == "13C" else None
+        plain = self.spectrum("zgpg30", [67.5, 66.6, 20.0, 10.0])
+
+        def matched(*correlations):
+            return {atom: ppm for atom, _, ppm, _ in match_sample(structure, pairs, [plain], list(correlations), Known())}
+        self.assertNotIn(ch, matched())
+        crossed = matched(self.hsqc((3.5, 67.5, -5.0), (3.9, 66.6, 5.0), (1.0, 20.0, 9.0), (1.2, 10.0, 9.0)))
+        self.assertEqual((crossed[ch2], crossed[ch]), (67.5, 66.6))
+
+
+class Bmrb(unittest.TestCase):
+    """An entry for ethanol, whose table lists the atoms in another order than the molfile, as BMRB's do."""
+
+    def entry(self, standard="DSS", bonds="1 C1 C2\n 2 C2 O3"):
+        return block(ETHANOL) + f"""
+save_chem_comp_1
+   loop_
+      _Chem_comp_atom.Atom_ID
+      _Chem_comp_atom.Type_symbol
+
+     O3 O
+     C2 C
+     C1 C
+
+   stop_
+
+   loop_
+      _Chem_comp_bond.ID
+      _Chem_comp_bond.Atom_ID_1
+      _Chem_comp_bond.Atom_ID_2
+
+     {bonds}
+
+   stop_
+
+save_
+
+save_sample_1
+   loop_
+      _Sample_component.ID
+      _Sample_component.Mol_common_name
+      _Sample_component.Type
+      _Sample_component.Sample_ID
+
+     1 'ethyl alcohol' Solute 1
+     2 D2O Solvent 1
+
+   stop_
+
+save_
+
+save_reference
+   _Chem_shift_reference.ID   1
+   loop_
+      _Chem_shift_ref.Atom_type
+      _Chem_shift_ref.Mol_common_name
+      _Chem_shift_ref.Atom_group
+
+     H {standard} 'methyl protons'
+     C {standard} 'methyl protons'
+
+   stop_
+
+save_
+
+save_shifts
+   _Assigned_chem_shift_list.Chem_shift_reference_ID   1
+   loop_
+      _Chem_shift_experiment.Experiment_ID
+      _Chem_shift_experiment.Sample_ID
+
+     1 1
+
+   stop_
+
+   loop_
+      _Atom_chem_shift.ID
+      _Atom_chem_shift.Atom_ID
+      _Atom_chem_shift.Atom_type
+      _Atom_chem_shift.Atom_isotope_number
+      _Atom_chem_shift.Val
+      _Atom_chem_shift.Ambiguity_code
+
+     1 C1 C 13 19.66 1
+     2 C2 C 13 60.66 4
+
+   stop_
+
+   loop_
+      _Ambiguous_atom_chem_shift.Ambiguous_shift_set_ID
+      _Ambiguous_atom_chem_shift.Atom_chem_shift_ID
+
+     1 1
+     1 2
+
+   stop_
+
+save_
+"""
+
+    def test_atoms_scale_and_ambiguity(self):
+        (found,) = bmrb.read_entry(self.entry())
+        self.assertEqual((found.shifts, found.solvent), ([(0, "13C", 17.0)], "D2O"))  # 60.66 could belong to another atom
+        (found,) = bmrb.read_entry(self.entry("TMS").replace("13 60.66", "13 19.90"))
+        self.assertEqual(found.shifts, [(0, "13C", 19.66), (1, "13C", 19.9)])  # as close as this, it does not matter
+        self.assertEqual(bmrb.read_entry(self.entry("dioxane")), [])  # nobody knows the scale
+
+    def test_an_atom_with_several_shifts_is_left_out(self):
+        repeated = self.entry("TMS").replace("     2 C2 C 13 60.66 4\n", "     2 C2 C 13 60.66 1\n     3 C2 C 13 19.66 1\n")
+        (found,) = bmrb.read_entry(repeated)
+        self.assertEqual(found.shifts, [(0, "13C", 19.66)])
+
+    def test_a_molfile_with_other_bonds_is_not_used(self):
+        self.assertEqual(bmrb.read_entry(self.entry(bonds="1 C1 O3\n 2 C2 O3")), [])
+
+    def test_mixed_up_assignments_are_left_out(self):
+        structure = number(Chem.MolFromSmiles(ETHANOL))[0]
+        (_, found), = fake_codes([("x", structure.smiles)], 1)
+        carbons = sorted(found)
+        reference = table.of([("nmrshiftdb2", "OTHER", found[a], "13C", ppm) for a, ppm in zip(carbons, (18.0, 58.0))])
+
+        def signals(sample, shifts):
+            return [{"sample_id": sample, "compound_id": "x", "file": "f", "nucleus": "13C", "atom": a, "shift": ppm} for a, ppm in zip(carbons, shifts)]
+        good, swapped = signals("good", (17.0, 57.0)), signals("swapped", (58.0, 18.0))
+        self.assertEqual(build.without_contradictions(good + swapped, {"x": structure}, {"x": found}, reference), good)
+
+
+class Scale(unittest.TestCase):
+    def spectrum(self, name, solvent="CDCl3", nucleus="13C"):
+        return {"name": name, "peaks": [100.0], "solvent": solvent, "nucleus": nucleus, "experiment": "1d", "pulse_sequence": "zgpg30", "frequency": 100.0}
+
+    def test_uncertain_disputed_and_unreferenced_spectra_are_left_out(self):
+        row = {"id": "N1", "experiment": "1", "nucleus": "13C", "stored_solvent": "D2O", "solvent": "", "add_ppm": "-2.66", "certain": "yes",
+               "reason": "DSS scale", "evidence": ""}
+        s = scales.Scales(Review({("N1", "1"): row}, {("N1", "3"): "N2"}), {("N1", "2")})
+        kept = s.apply("N1", {"spectra": [self.spectrum("N1/1", "D2O"), self.spectrum("N1/2"), self.spectrum("N1/3"), self.spectrum("N1/4", "D2O"),
+                                          self.spectrum("N1/5"), self.spectrum("N1/6", "D2O", "1H"), self.spectrum("2"),
+                                          {**self.spectrum("7"), "frequency": 125.0}]})  # 2 is a copy of the disputed spectrum
+        self.assertEqual([(k["name"], k["peaks"], k.get("added")) for k in kept],
+                         [("N1/1", [97.34], -2.66), ("N1/5", [100.0], 0.0), ("N1/6", [100.0], 0.0), ("7", [100.0], None)])
+        self.assertEqual(s.disputed, {"N1"})
+
+    def test_listed_samples_are_left_out(self):
+        s3 = FakeS3()
+        s3.objects("b")[scales.LEFT_OUT] = b"id,reason\nN1,another plate\n"
+        s = scales.Scales.read(s3, "b")
+        self.assertEqual(s.apply("N1", {"spectra": [self.spectrum("N1/5")]}), [])
+        self.assertEqual(len(s.apply("N2", {"spectra": [self.spectrum("N2/5")]})), 1)
+
+    def test_an_axis_that_the_reader_corrected_is_final(self):
+        s = scales.Scales(Review(), {("N1", "2")})
+        corrected = {**self.spectrum("N1/2"), "axis_corrected": "stretched", "added": -1.5}
+        self.assertEqual([(k["peaks"], k["added"]) for k in s.apply("N1", {"spectra": [corrected]})], [([100.0], -1.5)])
+
+
 class Cumulative(unittest.TestCase):
     A, B = "C-4;CO/C/N//,/", "C-4;CO/C/F//,/"  # the same for two spheres
 
@@ -239,13 +467,13 @@ class Cumulative(unittest.TestCase):
             root = Path(name)
             db = sqlite3.connect(root / "corpus.sqlt")
             build.write_lookup(db, {b: table.of([("x", "S1", (self.A, self.A), "13C", 20.0)]) for b in ("all", "dataset")})
-            duckdb.execute(f"copy (select * from (values ('S1', '{self.A}', 30.0::float), ('S1', '{self.A}', 32.0::float), ('S2', '{self.B}', 40.0::float)) "
+            duckdb.execute(f"copy (select * from (values ('S1', '{self.A}', 30.0::float), ('S1', '{self.A}', 32.0::float), ('S2', '{self.B}', 40.02::float)) "
                            f"v(skeleton, code, shift)) to '{root / 'c.parquet'}' (format parquet)")
             rows = [dict(zip(cumulative.COLUMNS, r)) for r in cumulative.rows(root / "corpus.sqlt", root / "c.parquet", root)]
             found = {(r["kind"], r["spheres"], r["code"]): r for r in rows}
             both = found["2D", 1, "C-4;CO"]
             self.assertEqual((both["measured_shift"], both["dataset_compounds"], both["nmrshiftdb2_compounds"]), (20.0, 1, 0))
-            self.assertEqual((both["coconut_compounds"], both["coconut_shift"]), (2, 35.5))  # each constitution once
+            self.assertEqual((both["coconut_compounds"], both["coconut_shift"], both["coconut_high"]), (2, 35.51, 40.02))  # each constitution once
             self.assertEqual(found["2D", 6, self.B]["measured_compounds"], 0)
             self.assertEqual(found["3D", 1, "C-4;CO"]["coconut_compounds"], 0)
             stored = sqlite3.connect(":memory:")
@@ -253,10 +481,91 @@ class Cumulative(unittest.TestCase):
             stored.executemany(f"insert into cumulative values ({', '.join('?' * len(cumulative.COLUMNS))})", [tuple(r.values()) for r in rows])
             lookup = cumulative.CumulativeTable(stored)
             self.assertEqual([(p.shift, p.origin, p.spheres) for p in (lookup.predict("13C", (c, c)) for c in (self.A, self.B))],
-                             [(20.0, "measured", 6), (40.0, "coconut", 6)])
+                             [(20.0, "measured", 6), (40.02, "coconut", 6)])
             left_out = cumulative.without_own([("x", "S1", (self.A, self.A), "13C", 20.0)], root / "c.parquet", root, least=1)
-            self.assertEqual((left_out[0].shift, left_out[0].spheres), (40.0, 2))
+            self.assertEqual((round(left_out[0].shift, 2), left_out[0].spheres), (40.02, 2))
             db.close()
+
+    def test_ranges_and_the_fixed_test_group(self):
+        duckdb = pytest.importorskip("duckdb")
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            db = sqlite3.connect(root / "corpus.sqlt")
+            db.execute("create table shifts (origin text, skeleton text, code_3d text, code_2d text, nucleus text, shift real, flag text, test text)")
+            db.executemany("insert into shifts values ('nmrshiftdb2', ?, ?, ?, '13C', ?, '', ?)",
+                           [("S1", self.A, self.A, 20.0, ""), ("S2", self.A, self.A, 21.0, ""), ("S3", self.A, self.A, 90.0, "left out"),
+                            ("S4", self.A, self.A, 21.0, "tested")])
+            db.commit()
+            duckdb.execute(f"copy (select 'S9' as skeleton, '{self.B}' as code, 40.0::float as shift) to '{root / 'c.parquet'}' (format parquet)")
+            errors, within = cumulative.compare(root / "corpus.sqlt", root / "c.parquet", root)
+            joined = next(e for e in errors if e["table"] == "cumulative")
+            self.assertEqual((joined["signals"], joined["mean_error"], joined["inside_range"]), (1, 0.5, 1.0))  # against 20.0 and 21.0
+            self.assertEqual(within["measured", "13C", 6, 0, 0], 1.0)
+            db.close()
+
+
+class Ranges(unittest.TestCase):
+    def test_nine_of_ten_lie_inside(self):
+        def made(spheres, compounds=1):
+            return table.Prediction(20.0, 20.0, 20.0, spheres, "2D", compounds, 20.0, 20.0)
+
+        found = ranges.calibrate([("13C", made(4), 20.0 + n / 100) for n in range(200)] + [("13C", made(2), 30.0)])
+        self.assertEqual(found["measured", "13C", 4, 0, 0], 1.8)
+        self.assertEqual(found["measured", "13C", 4, 4, 4], 1.8)  # no such prediction was seen: that of all with 4 spheres
+        self.assertEqual(found["measured", "13C", 2, 0, 0], 1.81)  # too few with 2 spheres: that of all
+        self.assertEqual(ranges.covered(found, [("13C", made(4), 21.0), ("13C", made(4), 25.0)]), 0.5)
+        db = sqlite3.connect(":memory:")
+        self.assertEqual(ranges.read(db), {})
+        ranges.write(db, found)
+        self.assertEqual(ranges.read(db), found)
+        self.assertEqual(ranges.with_range(found, "13C", made(4)).within, 1.8)
+        self.assertIsNone(ranges.with_range({}, "13C", made(4)).within)
+
+
+class Solvents(unittest.TestCase):
+    def test_one_name(self):
+        for written, name in (("CHLOROFORM-D", "CDCl3"), ("cdcl3", "CDCl3"), ("Dimethylsulphoxide-D6 (DMSO-D6, C2D6SO)", "DMSO-d6"), ("(CD3)2SO", "DMSO-d6"),
+                              ("Aceton", "acetone-d6"), ("Acetonitrile-D3 (CD3CN)", "CD3CN"), ("H2O+D2O", "D2O"), ("MeOD", "CD3OD"), ("ethanol", "ethanol"),
+                              ("Chloroform-d+Methanol-d4", "Chloroform-d+Methanol-d4"), ("NONE", ""), ("5", ""), (None, "")):
+            self.assertEqual(solvents.standard(written), name)
+
+
+class TestGroup(unittest.TestCase):
+    INDEX = [{"id": "NA0000001", "source": "acs-joc", "doi": "p1", "note": ""}, {"id": "NA0000002", "source": "acs-joc", "doi": "p1", "note": ""},
+             {"id": "NA0000003", "source": "acs-joc", "doi": "p2", "note": ""}, {"id": "NB0000001", "source": "bmrb", "doi": "x", "note": ""},
+             {"id": "NC0000001", "source": "npmrd", "doi": "y", "note": "C DSS; same raw signals as NB0000001"},
+             {"id": "NC0000002", "source": "npmrd", "doi": "y", "note": ""}]
+    MEMBERS = {"NA0000001": {"A"}, "NA0000002": {"B"}, "NA0000003": {"A", "C"}, "NB0000001": {"D"}, "NC0000001": {"E"}, "NC0000002": {"F"}}
+
+    def test_papers_compounds_and_shared_signals_stay_together(self):
+        with mock.patch.object(testgroup, "drawn", lambda name, share: name in {"p1", "D", "R"}):
+            group = testgroup.choose(self.INDEX, self.MEMBERS, set(), {"R", "Q"})
+        self.assertEqual(set(group.samples), {"NA0000001", "NA0000002", "NB0000001", "NC0000001"})
+        self.assertEqual(group.constitutions, {"A", "B", "D", "E", "R"})
+        self.assertTrue(group.out("A", "NA0000003") and not group.tests("A", "NA0000003"))  # known compound, but another paper
+        self.assertTrue(group.tests("R") and not group.out("Q") and not group.out("C", "NA0000003"))
+        self.assertTrue(group.out("new", "NA0000001"))
+
+    def test_the_file_is_written_once(self):
+        s3 = FakeS3()
+        group = testgroup.Group({"p1"}, {"A"}, {"NA0000001": "acs-joc"})
+        s3.objects("b")[testgroup.FILE] = table_bytes(group.rows(), testgroup.COLUMNS)
+        stored = testgroup.read(s3, "b", self.INDEX)
+        self.assertEqual((stored.papers, stored.constitutions, stored.samples), (group.papers, group.constitutions, group.samples))
+        self.assertTrue(stored.out("new", "NA0000002"))
+        with self.assertRaises(UsageError):
+            testgroup.testgroup(argparse.Namespace(bucket="b", root=".", upload=True), {}, s3)
+
+    def test_nmrxiv_samples_belong_to_their_project(self):
+        self.assertEqual(testgroup.paper({"source": "nmrxiv", "doi": "10.57992/nmrxiv.p120.s1240"}), "10.57992/nmrxiv.p120")
+        self.assertEqual(testgroup.paper({"source": "chemotion", "doi": "10.14272/X"}), "")
+
+    def test_what_is_tested_does_not_teach(self):
+        pair = ("C-4;CO/C/", "C-4;CO/C/")
+        signals = [("nmrshiftdb2", "A", pair, "13C", 20.0), ("author", "B", pair, "13C", 30.0), ("author", "C", pair, "13C", 21.0)]
+        judged, _ = build.judge(signals, [build.NO_DOUBT] * 3, ["", build.LEFT_OUT, build.TESTED])
+        row = next(r for r in judged["prediction"] if r["table"] == "all")
+        self.assertEqual((row["tested_on"], row["signals"], row["mean_error"]), ("dataset, assigned by authors", 1, 1.0))
 
 
 if __name__ == "__main__":

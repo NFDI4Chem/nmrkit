@@ -14,12 +14,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from statistics import median
 
-from app.modules.hose.codes import KINDS, SPHERES, cut
+from app.modules.hose.codes import KINDS, SPHERES, cut, hybridisation
 
 NUCLEI = ("13C", "1H")
-COLUMNS = ("nucleus", "kind", "spheres", "code", "basis", "compounds", "shift", "low", "q1", "q3", "high")
+COLUMNS = ("nucleus", "kind", "spheres", "code", "basis", "compounds", "shift", "low", "q1", "q3", "high", "hybridisation")
 SCHEMA = f"""create table lookup (nucleus text, kind text, spheres integer, code text, basis text, compounds integer,
-    shift real, low real, q1 real, q3 real, high real, primary key ({', '.join(COLUMNS[:5])})) without rowid"""
+    shift real, low real, q1 real, q3 real, high real, hybridisation text, primary key ({', '.join(COLUMNS[:5])})) without rowid"""
 
 
 def quantile(values: list[float], share: float) -> float:
@@ -40,6 +40,7 @@ class Prediction:
     q1: float
     q3: float
     origin: str = "measured"  # or coconut: from shifts that were predicted themselves
+    within: float | None = None  # ppm; 90% of such predictions are not further off, see ranges.py
     # Compounds behind a measured shift in our dataset and in nmrshiftdb2, which can both have the same one.
     origins: dict[str, int] = field(default_factory=dict, compare=False)
 
@@ -95,7 +96,7 @@ class Table:
     def rows(self, basis: str) -> Iterable[tuple]:
         for (nucleus, kind, spheres, code), (values, _) in self._values.items():
             yield (nucleus, kind, spheres, code, basis, len(values), round(median_of(values), 3), values[0],
-                   round(quantile(values, 0.25), 3), round(quantile(values, 0.75), 3), values[-1])
+                   round(quantile(values, 0.25), 3), round(quantile(values, 0.75), 3), values[-1], hybridisation(code))
 
 
 def median_of(values: list[float]) -> float:
@@ -115,16 +116,22 @@ class StoredTable:
     """The table in the file that `hose build` writes. `basis` is all, dataset or nmrshiftdb2."""
 
     def __init__(self, db: sqlite3.Connection, basis: str = "all") -> None:
+        from app.modules.hose import ranges  # which needs this module
+
         self.db, self.basis = db, basis
+        self.ranges = ranges.read(db) if basis == "all" else {}  # they were measured for the whole table
 
     def predict(self, nucleus: str, codes: tuple[str, str]) -> Prediction | None:
+        from app.modules.hose import ranges
+
         for spheres in range(SPHERES, 0, -1):
             for kind, code in zip(KINDS, codes):
                 row = self.db.execute("select shift, low, high, compounds, q1, q3 from lookup where nucleus = ? and kind = ? "
                                       "and spheres = ? and code = ? and basis = ?",
                                       (nucleus, kind, spheres, cut(code, spheres), self.basis)).fetchone()
                 if row:
-                    return Prediction(*row[:3], spheres, kind, *row[3:], origins=self._origins(nucleus, kind, spheres, cut(code, spheres)))
+                    return ranges.with_range(self.ranges, nucleus, Prediction(*row[:3], spheres, kind, *row[3:],
+                                                                              origins=self._origins(nucleus, kind, spheres, cut(code, spheres))))
         return None
 
     def _origins(self, *key) -> dict[str, int]:
