@@ -278,3 +278,50 @@ until there is a value. With the cumulative table, the origin is chosen as descr
 work the same way; nmrshiftdb2 uses the mean, Sherlock the median.
 With 3 spheres or fewer the shift is marked as rough. `--json` gives the result as data, marked `"predicted": true`.
 Do not store it among the measured spectra.
+
+## Test: a network on 3D surroundings
+
+`hose learn` tests whether a neural network learns shifts from the surroundings of atoms, and what it has to be told about them.
+It is an experiment. It does not predict for other commands, and it writes nothing to the bucket.
+
+```bash
+python -m app.cli hose learn --database corpus.sqlt --root WORK --geometries conformers.sqlt --csp5 csp5.sqlt
+```
+
+It needs `torch`, and with `--csp5` the package `csp5`. The same small network (300,000 parameters) is trained with different inputs:
+
+| Name | What it is told |
+|---|---|
+| `flat` | elements, charges, hybridisation, rings, bonds, and neighbours up to three bonds away; four rounds pass this on along the bonds |
+| `3D` | also the distances in one calculated 3D structure, and neighbours up to 5 Å away in space |
+| `3D and solvent` | also the solvent, if it is stated |
+| `3D, without automatic matches` | as `3D`, but trained only on what people assigned, because the automatic matches lean on CSP5 |
+
+- Shifts come from `corpus.sqlt`. Nothing of the test group is learned from, nor any flagged shift, as in the judged lookup table.
+- Automatic matches count half. Temperature and field are not stored with the shifts, so they are not used.
+- 3D structures come from `conformers.sqlt` of `hose diversity` (the lowest conformer). Missing ones are calculated from three attempts;
+  for nmrshiftdb2 this takes about half an hour on 4 cores.
+- `--seeds 2` trains every network twice and averages the predictions. Every finished training is kept in `WORK/runs`, so a second call goes on from there.
+- Results: `learn.json` has the errors on the signals that all methods predict, with the difference to the other methods and its 95% range
+  over compounds. `learn.sqlt` has every predicted signal; `row` is the rowid in `shifts`.
+
+CSP5 learned from nmrshiftdb2 and from peak lists in papers, so it may have seen compounds of the test group. The automatic matches were made
+with its help, so its errors on them mean little.
+
+Results of 2026-12-28, 10 passes over 889,000 shifts of 77,000 structures. Mean / median error in ppm on the test group; for the first three
+networks two trainings were averaged:
+
+| | Assigned by people ¹³C | ¹H | nmrshiftdb2 ¹³C | ¹H |
+|---|---|---|---|---|
+| Signals | 1,694 | 977 | 20,336 | 5,454 |
+| Lookup table | 2.43 / 0.88 | 0.191 / 0.104 | 2.42 / 0.82 | 0.224 / 0.090 |
+| `flat` | 2.02 / 1.04 | 0.153 / 0.079 | 1.72 / 0.80 | 0.196 / 0.100 |
+| `3D` | 1.90 / 0.89 | 0.152 / 0.081 | 1.66 / 0.77 | 0.188 / 0.095 |
+| `3D and solvent` | 1.90 / 0.93 | 0.131 / 0.066 | 1.73 / 0.83 | 0.188 / 0.092 |
+| `3D, without automatic matches` (one training) | 2.09 / 1.08 | 0.160 / 0.094 | 1.84 / 0.92 | 0.200 / 0.106 |
+| CSP5 | 1.79 / 0.65 | 0.136 / 0.060 | 1.38 / 0.40 | 0.217 / 0.090 |
+
+- 3D lowers the ¹³C error by 3 to 6%, in both trainings. For ¹H it is 4% on nmrshiftdb2 and nothing on the dataset's own spectra.
+- The solvent helps ¹H outside CDCl₃ (0.225 to 0.190 ppm), and not ¹³C. Most nmrshiftdb2 entries do not state it.
+- With 4 spheres or more the table has mostly the smaller error; with fewer, the network is far better.
+- Averaging the predictions over up to 10 conformers changed nothing clearly.
