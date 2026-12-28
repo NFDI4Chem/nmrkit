@@ -15,9 +15,11 @@ pytest.importorskip("numpy")
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
+from app.modules.dataset.common import UsageError
 from app.modules.dataset import compounds, registry as dataset_registry
 from app.modules.dataset.tables import read_table, table_bytes
-from app.modules.hose import assignments, bmrb, build, codes, contradictions, cumulative, diversity, multiplicity, predict, scales, table
+from app.modules.hose import (assignments, bmrb, build, codes, contradictions, cumulative, diversity, multiplicity, predict, ranges, scales, solvents,
+                              table, testgroup)
 from app.modules.quickcheck.review import Review
 from app.modules.hose.automatic import match_sample
 from app.modules.hose.structures import number, overlay
@@ -458,6 +460,87 @@ class Cumulative(unittest.TestCase):
             left_out = cumulative.without_own([("x", "S1", (self.A, self.A), "13C", 20.0)], root / "c.parquet", root, least=1)
             self.assertEqual((round(left_out[0].shift, 2), left_out[0].spheres), (40.02, 2))
             db.close()
+
+    def test_ranges_and_the_fixed_test_group(self):
+        duckdb = pytest.importorskip("duckdb")
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            db = sqlite3.connect(root / "corpus.sqlt")
+            db.execute("create table shifts (origin text, skeleton text, code_3d text, code_2d text, nucleus text, shift real, flag text, test text)")
+            db.executemany("insert into shifts values ('nmrshiftdb2', ?, ?, ?, '13C', ?, '', ?)",
+                           [("S1", self.A, self.A, 20.0, ""), ("S2", self.A, self.A, 21.0, ""), ("S3", self.A, self.A, 90.0, "left out"),
+                            ("S4", self.A, self.A, 21.0, "tested")])
+            db.commit()
+            duckdb.execute(f"copy (select 'S9' as skeleton, '{self.B}' as code, 40.0::float as shift) to '{root / 'c.parquet'}' (format parquet)")
+            errors, within = cumulative.compare(root / "corpus.sqlt", root / "c.parquet", root)
+            joined = next(e for e in errors if e["table"] == "cumulative")
+            self.assertEqual((joined["signals"], joined["mean_error"], joined["inside_range"]), (1, 0.5, 1.0))  # against 20.0 and 21.0
+            self.assertEqual(within["measured", "13C", 6, 0, 0], 1.0)
+            db.close()
+
+
+class Ranges(unittest.TestCase):
+    def test_nine_of_ten_lie_inside(self):
+        def made(spheres, compounds=1):
+            return table.Prediction(20.0, 20.0, 20.0, spheres, "2D", compounds, 20.0, 20.0)
+
+        found = ranges.calibrate([("13C", made(4), 20.0 + n / 100) for n in range(200)] + [("13C", made(2), 30.0)])
+        self.assertEqual(found["measured", "13C", 4, 0, 0], 1.8)
+        self.assertEqual(found["measured", "13C", 4, 4, 4], 1.8)  # no such prediction was seen: that of all with 4 spheres
+        self.assertEqual(found["measured", "13C", 2, 0, 0], 1.81)  # too few with 2 spheres: that of all
+        self.assertEqual(ranges.covered(found, [("13C", made(4), 21.0), ("13C", made(4), 25.0)]), 0.5)
+        db = sqlite3.connect(":memory:")
+        self.assertEqual(ranges.read(db), {})
+        ranges.write(db, found)
+        self.assertEqual(ranges.read(db), found)
+        self.assertEqual(ranges.with_range(found, "13C", made(4)).within, 1.8)
+        self.assertIsNone(ranges.with_range({}, "13C", made(4)).within)
+
+
+class Solvents(unittest.TestCase):
+    def test_one_name(self):
+        for written, name in (("CHLOROFORM-D", "CDCl3"), ("cdcl3", "CDCl3"), ("Dimethylsulphoxide-D6 (DMSO-D6, C2D6SO)", "DMSO-d6"), ("(CD3)2SO", "DMSO-d6"),
+                              ("Aceton", "acetone-d6"), ("Acetonitrile-D3 (CD3CN)", "CD3CN"), ("H2O+D2O", "D2O"), ("MeOD", "CD3OD"), ("ethanol", "ethanol"),
+                              ("Chloroform-d+Methanol-d4", "Chloroform-d+Methanol-d4"), ("NONE", ""), ("5", ""), (None, "")):
+            self.assertEqual(solvents.standard(written), name)
+
+
+class TestGroup(unittest.TestCase):
+    INDEX = [{"id": "NA0000001", "source": "acs-joc", "doi": "p1", "note": ""}, {"id": "NA0000002", "source": "acs-joc", "doi": "p1", "note": ""},
+             {"id": "NA0000003", "source": "acs-joc", "doi": "p2", "note": ""}, {"id": "NB0000001", "source": "bmrb", "doi": "x", "note": ""},
+             {"id": "NC0000001", "source": "npmrd", "doi": "y", "note": "C DSS; same raw signals as NB0000001"},
+             {"id": "NC0000002", "source": "npmrd", "doi": "y", "note": ""}]
+    MEMBERS = {"NA0000001": {"A"}, "NA0000002": {"B"}, "NA0000003": {"A", "C"}, "NB0000001": {"D"}, "NC0000001": {"E"}, "NC0000002": {"F"}}
+
+    def test_papers_compounds_and_shared_signals_stay_together(self):
+        with mock.patch.object(testgroup, "drawn", lambda name, share: name in {"p1", "D", "R"}):
+            group = testgroup.choose(self.INDEX, self.MEMBERS, set(), {"R", "Q"})
+        self.assertEqual(set(group.samples), {"NA0000001", "NA0000002", "NB0000001", "NC0000001"})
+        self.assertEqual(group.constitutions, {"A", "B", "D", "E", "R"})
+        self.assertTrue(group.out("A", "NA0000003") and not group.tests("A", "NA0000003"))  # known compound, but another paper
+        self.assertTrue(group.tests("R") and not group.out("Q") and not group.out("C", "NA0000003"))
+        self.assertTrue(group.out("new", "NA0000001"))
+
+    def test_the_file_is_written_once(self):
+        s3 = FakeS3()
+        group = testgroup.Group({"p1"}, {"A"}, {"NA0000001": "acs-joc"})
+        s3.objects("b")[testgroup.FILE] = table_bytes(group.rows(), testgroup.COLUMNS)
+        stored = testgroup.read(s3, "b", self.INDEX)
+        self.assertEqual((stored.papers, stored.constitutions, stored.samples), (group.papers, group.constitutions, group.samples))
+        self.assertTrue(stored.out("new", "NA0000002"))
+        with self.assertRaises(UsageError):
+            testgroup.testgroup(argparse.Namespace(bucket="b", root=".", upload=True), {}, s3)
+
+    def test_nmrxiv_samples_belong_to_their_project(self):
+        self.assertEqual(testgroup.paper({"source": "nmrxiv", "doi": "10.57992/nmrxiv.p120.s1240"}), "10.57992/nmrxiv.p120")
+        self.assertEqual(testgroup.paper({"source": "chemotion", "doi": "10.14272/X"}), "")
+
+    def test_what_is_tested_does_not_teach(self):
+        pair = ("C-4;CO/C/", "C-4;CO/C/")
+        signals = [("nmrshiftdb2", "A", pair, "13C", 20.0), ("author", "B", pair, "13C", 30.0), ("author", "C", pair, "13C", 21.0)]
+        judged, _ = build.judge(signals, [build.NO_DOUBT] * 3, ["", build.LEFT_OUT, build.TESTED])
+        row = next(r for r in judged["prediction"] if r["table"] == "all")
+        self.assertEqual((row["tested_on"], row["signals"], row["mean_error"]), ("dataset, assigned by authors", 1, 1.0))
 
 
 if __name__ == "__main__":

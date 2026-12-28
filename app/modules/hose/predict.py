@@ -42,7 +42,7 @@ def spectrum(smiles: str, table: StoredTable | CumulativeTable) -> dict:
         for nucleus in NUCLEI if hydrogens else NUCLEI[:1]:
             if p := table.predict(nucleus, codes[atoms[0]]):
                 signals[nucleus].append({
-                    "shift": p.shift, "low": p.low, "high": p.high, "q1": round(p.q1, 3), "q3": round(p.q3, 3),
+                    "shift": p.shift, "within": p.within, "low": p.low, "high": p.high, "q1": round(p.q1, 3), "q3": round(p.q3, 3),
                     "atoms": atoms, "spheres": p.spheres, "code": p.kind, "compounds": p.compounds, "origin": p.origin, "rough": p.spheres <= ROUGH,
                     **({"multiplicity": MULTIPLICITY[min(hydrogens, 3)], "hybridisation": hybridisation(codes[atoms[0]][KINDS.index("2D")])} if nucleus == "13C" else {"hydrogens": hydrogens * len(atoms)})})
     return {"predicted": True, "method": "HOSE code lookup", "table": table.basis, "smiles": structure.smiles,
@@ -64,6 +64,7 @@ def predict(a, rules, s3=None) -> int:
     print(f"PREDICTED, not measured. Atoms count from 0 in {result['smiles']}")
     for nucleus, signals in result["signals"].items():
         for s in signals:
-            print(f"{nucleus:4}{s['shift']:9.2f}  {s['low']:.2f} to {s['high']:.2f}, {s['compounds']} compounds, {s['spheres']} spheres {s['code']}"
+            give = f" ± {s['within']:.2f}" if s["within"] is not None else ""
+            print(f"{nucleus:4}{s['shift']:9.2f}{give}  {s['low']:.2f} to {s['high']:.2f}, {s['compounds']} compounds, {s['spheres']} spheres {s['code']}"
                   f"{', rough' if s['rough'] else ''}{', from predicted COCONUT shifts' if s['origin'] == 'coconut' else ''}; atoms {', '.join(map(str, s['atoms']))}")
     return 0

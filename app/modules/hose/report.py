@@ -86,11 +86,15 @@ def page(s: dict) -> str:
         parts.append(grid(["Nucleus", "Compared", "Same shift", "On one scale", "Within (ppm)"],
                           [[n, f"{m['compared']:,}", percent(m["agree"]), percent(m["agree_on_one_scale"]), m["within"]] for n, m in s["matching_against_authors"].items()], 1))
     parts.append("<h2>Prediction from the lookup table</h2><p>Error in ppm. No value of the predicted compound, or of its stereoisomers, "
-                 "is used. The last two columns are for the signals with at least four spheres in common with a known atom.</p>")
+                 "is used.{} The last two columns are for the signals with at least four spheres in common with a known atom.</p>".format(
+                     " The tested compounds and their papers are always the same ones, and none of them is in the judged tables." if s["test_group"] else ""))
     parts.append(grid(["Tested on", "Table", "Codes", "Nucleus", "Signals", "Predicted", "Mean error", "Median error", "4+ spheres", "Mean error then"],
                       [[r["tested_on"], r["table"], r["codes"], r["nucleus"], f"{r['signals']:,}", percent(r["predicted"]), r.get("mean_error", ""),
                         r.get("median_error", ""), percent(r["with_4_spheres"]) if "with_4_spheres" in r else "",
                         r.get("mean_error_with_4_spheres") or ""] for r in s["prediction"]], 4))
+    parts.append("<p>Each prediction comes with a range. It is made to hold the true shift in 90% of cases:</p>")
+    parts.append(grid(["Tested on", "Nucleus", "True shift inside", "Half of the ranges are below ± (ppm)"],
+                      [[r["tested_on"], r["nucleus"], percent(r["inside"]), r["median_range"]] for r in s["ranges"]], 2))
     near = alike["nearest_similarity"]
     parts.append(f"""<h2>Diversity of the compounds</h2>
 <p>{alike['groups']:,} groups of similar compounds, {alike['alone']:,} of them with one compound. {alike['scaffolds']:,} different ring

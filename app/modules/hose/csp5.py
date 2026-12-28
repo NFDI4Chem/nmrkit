@@ -18,6 +18,7 @@ from pathlib import Path
 from statistics import mean
 from typing import NamedTuple
 
+from app.modules.hose.solvents import standard
 from app.modules.hose.table import NUCLEI
 
 MODELS = {"13C": "CSP5q-13C", "1H": "CSP5q-1H"}  # those that give an uncertainty
@@ -39,7 +40,7 @@ class Expected(NamedTuple):
 
 
 def solvent_name(solvent: str) -> str:
-    return SOLVENTS.get((solvent or "").strip().lower(), UNKNOWN)
+    return SOLVENTS.get(standard(solvent).lower(), UNKNOWN)
 
 
 def _with_geometry(smiles: str):

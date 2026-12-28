@@ -23,7 +23,7 @@ Nothing is sent to a service: all structures stay on your computer and in the bu
 | File in `hose/` | Content |
 |------|---------|
 | `compounds.csv` | One row per compound: registry number, how many shifts are assigned, similarity group, scaffold, closest compound, its atom surroundings |
-| `shifts.csv.gz` | One row per assigned signal: compound, sample, atom, shift, solvent, origin, 3D and 2D code |
+| `shifts.csv.gz` | One row per assigned signal: compound, sample, atom, shift, solvent, origin, use in tests, 3D and 2D code |
 | `corpus.sqlt.gz` | SQLite file with the registry, atoms, shifts and lookup table |
 | `contradictions.csv` | Shifts that contradict others, of the dataset and of nmrshiftdb2 |
 | `report.html`, `summary.json` | The numbers of the build |
@@ -213,19 +213,60 @@ amides are left out.
 A prediction uses the measured shifts if they know at least 4 spheres of the atom's surroundings. Otherwise it uses
 COCONUT where that knows more spheres. `origin` in the output says which it was.
 
-¹³C errors in ppm, on signals whose own compound (and its stereoisomers) was left out of every origin:
+¹³C errors in ppm, on signals whose own compound (and its stereoisomers) was left out of every origin, build of 2026-12-28:
 
 | Tested on | Measured only | Cumulative |
 |---|---|---|
-| nmrshiftdb2, 40,000 signals | mean 2.33, median 0.83 | mean 2.02, median 0.74 |
-| Dataset, assigned by authors, 2,783 signals | 2.43, 0.79 | 2.07, 0.72 |
-| The same, compounds that nmrshiftdb2 does not have, 276 signals | 3.13, 0.91 | 2.84, 0.90 |
+| nmrshiftdb2, 40,000 signals | mean 2.25, median 0.80 | mean 1.96, median 0.72 |
+| Dataset, assigned by authors, 10,405 signals | 2.41, 0.96 | 2.14, 0.88 |
+| The same, compounds that nmrshiftdb2 does not have, 2,065 signals | 2.83, 1.00 | 2.50, 0.88 |
 
 shiftpred has learned from nmrshiftdb2, so it may have seen the tested spectra, and the first row looks better than it is.
-The last row is the fairest, but small, and NMRexp may still hold some of those compounds.
+The last row is the fairest, but NMRexp may still hold some of those compounds. Later builds report the fixed test group instead.
 
 The codes and shifts of COCONUT alone are in `coconut-codes.parquet`: skeleton (first block of the InChIKey), 2D code with
 six spheres, shift.
+
+## The fixed test group
+
+Every build is judged on the same compounds. `hose testgroup --upload` chose them once and stored the list as
+`hose/test-group.csv`; it refuses to do so again. Spectra from one paper resemble each other, so whole papers and whole
+constitutions are taken:
+
+- 5% of the papers (all samples of an nmrXiv project count as one paper), 61 in all.
+- For databases of single compounds, 5% of the constitutions, but 20% of those that authors assigned, as there are few.
+- 4% of the constitutions of nmrshiftdb2.
+- Samples with the same raw signals (BMRB and NP-MRD share some) are kept together.
+
+That makes 3,420 constitutions and 2,317 samples. The judged tables, and anything trained for this project, must have no
+shift of these constitutions from any source, and nothing from these papers. In `shifts`, the column `test` says `tested`
+or `left out`. The lookup table itself uses all shifts, so judge with `hose build`, not with the finished table.
+
+## The range of a prediction
+
+Each prediction has a range (`within` in the JSON, `±` in the text) that should hold the true shift in 90% of cases. The
+lowest and highest known shift do not do that: on the test group they held 51%, and the quartiles 25%. So known shifts are
+predicted without their own constitution, and sorted by nucleus, number of spheres, number of compounds and spread. Each
+class gets the distance that 90% of its predictions stay within. The table `ranges` holds these distances.
+
+On the test group the ranges held 91% of the shifts, for ¹³C and for ¹H. For ¹³C signals assigned by authors it was 84%, or 90%
+without the signals that contradict other sources. The range is for all signals of a class together: for the narrowest
+ranges it was 84% to 85%.
+
+## Solvents
+
+Every shift keeps its solvent, under one name (`CDCl3`, `DMSO-d6`); mixtures stay as written. nmrshiftdb2 gives a solvent
+for only one in seven of its shifts. Predictions do not use it, because it did not help on the test group. These are mean and
+median errors in ppm, for signals with a known solvent:
+
+| Signals | All solvents together | Same solvent if 3 compounds have it |
+|---|---|---|
+| ¹³C, 15,420 signals | 2.120, 0.786 | 2.127, 0.786 |
+| ¹³C, not in CDCl₃, 4,643 | 2.481, 1.081 | 2.448, 1.076 |
+| ¹H on carbon, 5,808 | 0.207, 0.095 | 0.212, 0.097 |
+
+OH and NH depend much more on the solvent, but only about 700 such shifts have a known one. They are too few for the
+test group; with each constitution left out in turn, the error goes from 1.52, 0.94 to 1.47, 0.83 with the solvent.
 
 ## How a shift is predicted
 

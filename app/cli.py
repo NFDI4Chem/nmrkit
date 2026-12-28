@@ -179,6 +179,12 @@ def add_hose_commands(groups) -> None:
                        help="match peaks with atoms by the shifts that the neural network CSP5 expects; needs the csp5 package")
     build.set_defaults(func=run_hose("build"), rules=RULES)
 
+    group = commands.add_parser("testgroup", help="choose, once, the papers and compounds that every error is measured on")
+    group.add_argument("--bucket", required=True)
+    group.add_argument("--root", required=True, help="the folder that hose build used; its corpus.sqlt is read")
+    group.add_argument("--upload", action="store_true", help="store the list as hose/test-group.csv in the bucket")
+    group.set_defaults(func=run_hose("testgroup"), rules=RULES)
+
     cumulative = commands.add_parser("cumulative", help="one table of the measured shifts and the predicted ones of the COCONUT natural products")
     cumulative.add_argument("--root", required=True, help="the folder that hose build used; its corpus.sqlt is read")
     cumulative.add_argument("--bucket", help="where --upload stores cumulative.sqlt.gz")
