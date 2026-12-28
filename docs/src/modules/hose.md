@@ -54,7 +54,7 @@ The registry is written anew by each build, so registry numbers can change. Refe
 
 | Origin | Meaning |
 |--------|---------|
-| `author` | Assigned by the people who measured the sample: NMReData files, SD files exported from MestReNova, and BMRB entries |
+| `author` | Assigned by the people who measured the sample: NMReData files, SD files exported from MestReNova, MestReNova documents, and BMRB entries |
 | `automatic` | Peaks from the [quick check](./quickcheck), matched with the atoms by this program. No person checked them |
 | `nmrshiftdb2` | Assigned spectra of nmrshiftdb2. Calculated spectra and automatic assignments are left out |
 
@@ -163,8 +163,8 @@ from what nmrshiftdb2 has for the same surroundings (4 spheres or more, in other
 
 Automatic matching favours what the reference already knows. Filter by `origin` if you need values set by people only.
 
-Assignments inside `.mnova` files are not read, because the format is closed. Export the
-spectrum from MestReNova as NMReData or SD file.
+Assignments inside `.mnova` files come from the tables that `dataset mnova` stores in `mnova/`. They are used for samples without an SD file
+of the author, if the drawing is the sample's compound and MestReNova did not assign the spectrum by itself.
 
 ## Contradictions
 
@@ -228,16 +228,17 @@ assigned shifts:
   the columns `nmrexp_…` also show them alone.
 - `--dft8k`: ¹H shifts calculated with DFT. They are used only where the measured ones know fewer than 3 spheres.
 
-The third set of CSP5, Exp22K, is nmrshiftdb2 itself. Mean and median errors on the test group with a random sample of 20,480 compounds
-of NMRexp (of 1.3 million), in ppm:
+The third set of CSP5, Exp22K, is nmrshiftdb2 itself. Mean and median errors on the test group with a random
+sample of 183,417 compounds of NMRexp (of 1.3 million), in ppm:
 
 | Tested on | ¹³C without | ¹³C with | ¹H without | ¹H with |
 |---|---|---|---|---|
-| nmrshiftdb2 | 2.414, 0.810 | 2.402, 0.800 | 0.220, 0.090 | 0.220, 0.089 |
-| Dataset, assigned by authors | 2.428, 0.876 | 2.430, 0.875 | 0.191, 0.104 | 0.189, 0.102 |
-| Dataset, matched by program | 1.978, 0.726 | 1.883, 0.674 | 0.204, 0.091 | 0.186, 0.088 |
+| nmrshiftdb2 | 2.414, 0.810 | 2.324, 0.794 | 0.220, 0.090 | 0.213, 0.085 |
+| Dataset, assigned by authors | 2.428, 0.876 | 2.399, 0.872 | 0.191, 0.104 | 0.188, 0.101 |
+| Dataset, matched by program | 1.977, 0.726 | 1.599, 0.569 | 0.203, 0.091 | 0.168, 0.078 |
 
-The last row looks better than it is, because CSP5 helped to match both the tested signals and NMRexp.
+The last row looks better than it is, because CSP5 helped to match both the tested signals and NMRexp. DFT8K changes the ¹H
+errors by 0.002 ppm at most.
 
 ¹³C errors in ppm, on signals whose own compound (and its stereoisomers) was left out of every origin, build of 2026-12-28:
 
@@ -252,6 +253,32 @@ The last row is the fairest, but NMRexp may still hold some of those compounds. 
 
 The codes and shifts of COCONUT alone are in `coconut-codes.parquet`: skeleton (first block of the InChIKey), 2D code with
 six spheres, shift.
+
+## Joined with CSP5
+
+`hose predict --csp5` also asks the neural network [CSP5](https://github.com/Goodman-lab/CSP5) and gives a weighted mean of both shifts:
+
+```bash
+python -m app.cli hose predict "CC(=O)Oc1ccccc1C(O)=O" --database work/cumulative.sqlt --csp5 --solvent CDCl3
+```
+
+The output shows the joined shift, the shift of the table and that of CSP5. `FAR APART` marks atoms where the two differ by more than
+2 ppm (¹³C) or 0.2 ppm (¹H). It needs the `csp5` package, runs on your computer, and works without a graphics card.
+
+`hose cumulative` learns how much CSP5 counts, and stores it in the tables `csp5_weights` and `csp5_ranges` of `cumulative.sqlt`. For
+that it needs `csp5.sqlt` in the `--root` folder, which `hose build --csp5` writes. It learns from the shifts that authors assigned, without the
+test group. CSP5 decides nearly alone where the table knows up to 4 spheres; with 5 or 6 the table counts at least as much for ¹³C.
+
+Mean and median errors in ppm on the authors' assignments in the test group, with a table that has 28 of the 127 parts of NMRexp:
+
+| | ¹³C | ¹H |
+|---|---|---|
+| Table | 2.14, 0.83 | 0.185, 0.098 |
+| CSP5 | 1.81, 0.73 | 0.140, 0.065 |
+| Joined | 1.71, 0.62 | 0.132, 0.062 |
+
+The gain over CSP5 is certain for ¹³C only. CSP5 may have seen some of these compounds when it was trained; the table never has them. The ranges
+are made for 90%, but held only 84% of the ¹³C and 85% of the ¹H shifts of the test group.
 
 ## Peak lists from papers (NMRexp)
 

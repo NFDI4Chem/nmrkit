@@ -18,7 +18,7 @@ from rdkit.Chem import AllChem
 from app.modules.dataset.common import UsageError
 from app.modules.dataset import compounds, registry as dataset_registry
 from app.modules.dataset.tables import read_table, table_bytes
-from app.modules.hose import (assignments, bmrb, build, codes, contradictions, cumulative, diversity, external, multiplicity, predict, ranges, scales, solvents,
+from app.modules.hose import (assignments, bmrb, build, codes, contradictions, cumulative, diversity, external, mnova, multiplicity, predict, ranges, scales, solvents,
                               table, testgroup)
 from app.modules.quickcheck.review import Review
 from app.modules.hose.automatic import match_sample
@@ -440,6 +440,23 @@ class Scale(unittest.TestCase):
         self.assertEqual([(k["peaks"], k["added"]) for k in s.apply("N1", {"spectra": [corrected]})], [([100.0], -1.5)])
 
 
+class MestReNovaDocuments(unittest.TestCase):
+    def test_only_what_an_author_assigned_to_the_samples_own_compound(self):
+        def row(sample, atom="1", hydrogen="0", nucleus="13C", shift="18.1", low="", high="", molecule="1"):
+            return {"sample_id": sample, "file": "x.mnova", "member": "", "molecule": molecule, "atom": atom, "hydrogen": hydrogen, "nucleus": nucleus,
+                    "shift": shift, "low": low, "high": high, "solvent": "CDCl3"}
+
+        block = Chem.MolToMolBlock(Chem.MolFromSmiles("CCO"))
+        assigned = [row("N1"), row("N1", hydrogen="2", nucleus="1H", shift="1.2"), row("N1", "2", shift="57.0", low="55.0", high="59.0"),
+                    row("N1", molecule="2"), row("N2"), row("N3", nucleus="15N")]
+        structures = [{**row(s), "agrees": "yes"} for s in ("N1", "N2", "N3")] + [{**row("N1", molecule="2"), "agrees": "no"}]
+        documents = [{**row(s), "automatic_assignments": "3" if s == "N2" else ""} for s in ("N1", "N2", "N3")]
+        stored = [json.dumps({"sample_id": s, "file": "x.mnova", "member": "", "document": {"molecules": [{"molfile": block}]}}) for s in ("N1", "N2", "N3", "N1")]
+        (sample, name, found), = mnova.read(assigned, structures, documents, stored)
+        self.assertEqual((sample, name, found.solvent, found.shifts), ("N1", "x.mnova", "CDCl3", [(0, "13C", 18.1), (0, "1H", 1.2)]))
+        self.assertEqual(mnova.from_bucket(FakeS3(), "b"), [])
+
+
 class Cumulative(unittest.TestCase):
     A, B = "C-4;CO/C/N//,/", "C-4;CO/C/F//,/"  # the same for two spheres
 
@@ -490,8 +507,8 @@ class Cumulative(unittest.TestCase):
             db = sqlite3.connect(root / "corpus.sqlt")
             signals = [("nmrshiftdb2", "S1", (self.A, self.A), "1H", 3.0), ("author", "S2", (self.A, self.A), "1H", 3.1)]
             build.write_lookup(db, {b: table.of(signals) for b in ("all", "nmrshiftdb2")})
-            db.execute("create table shifts (origin text, skeleton text, code_3d text, code_2d text, nucleus text, shift real, flag text, test text)")
-            db.executemany("insert into shifts values (?, ?, ?, ?, ?, ?, '', '')", [(o, s, *pair, n, ppm) for o, s, pair, n, ppm in signals])
+            db.execute("create table shifts (origin text, skeleton text, code_3d text, code_2d text, nucleus text, shift real, flag text, test text, compound_id text, atom int, solvent text)")
+            db.executemany("insert into shifts values (?, ?, ?, ?, ?, ?, '', '', 'c', 0, '')", [(o, s, *pair, n, ppm) for o, s, pair, n, ppm in signals])
             db.commit()
             for file, code, ppm in (("c", self.B, 40.0), ("n", self.A, 3.5), ("d", self.B, 5.0)):
                 duckdb.execute(f"copy (select 'S9' as skeleton, '{code}' as code, '1H' as nucleus, {ppm}::float as shift) to '{root / file}.parquet' (format parquet)")
@@ -502,7 +519,7 @@ class Cumulative(unittest.TestCase):
             self.assertEqual((both["measured_compounds"], both["measured_shift"], both["nmrexp_compounds"], both["nmrexp_shift"]), (3, 3.1, 1, 3.5))
             self.assertEqual((found["3D", 6, self.A]["measured_compounds"], found["2D", 6, self.B]["dft8k_shift"]), (2, 5.0))
             self.assertEqual(found["2D", 6, self.B]["measured_compounds"], 0)
-            errors, _ = cumulative.compare(root / "corpus.sqlt", sources, root)
+            errors, *_ = cumulative.compare(root / "corpus.sqlt", sources, root)
             self.assertEqual({e["table"]: e["mean_error"] for e in errors if e["tested_on"] == "nmrshiftdb2"},
                              {"measured": 0.1, "measured with NMRexp": 0.1, "DFT8K added": 0.1, "cumulative": 0.1})
             db.close()
@@ -523,13 +540,13 @@ class Cumulative(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
             db = sqlite3.connect(root / "corpus.sqlt")
-            db.execute("create table shifts (origin text, skeleton text, code_3d text, code_2d text, nucleus text, shift real, flag text, test text)")
-            db.executemany("insert into shifts values ('nmrshiftdb2', ?, ?, ?, '13C', ?, '', ?)",
+            db.execute("create table shifts (origin text, skeleton text, code_3d text, code_2d text, nucleus text, shift real, flag text, test text, compound_id text, atom int, solvent text)")
+            db.executemany("insert into shifts values ('nmrshiftdb2', ?, ?, ?, '13C', ?, '', ?, 'c', 0, '')",
                            [("S1", self.A, self.A, 20.0, ""), ("S2", self.A, self.A, 21.0, ""), ("S3", self.A, self.A, 90.0, "left out"),
                             ("S4", self.A, self.A, 21.0, "tested")])
             db.commit()
             duckdb.execute(f"copy (select 'S9' as skeleton, '{self.B}' as code, 40.0::float as shift) to '{root / 'c.parquet'}' (format parquet)")
-            errors, within = cumulative.compare(root / "corpus.sqlt", cumulative.Sources(root / "c.parquet"), root)
+            errors, within, _ = cumulative.compare(root / "corpus.sqlt", cumulative.Sources(root / "c.parquet"), root)
             joined = next(e for e in errors if e["table"] == "cumulative")
             self.assertEqual((joined["signals"], joined["mean_error"], joined["inside_range"]), (1, 0.5, 1.0))  # against 20.0 and 21.0
             self.assertEqual(within["measured", "13C", 6, 0, 0], 1.0)

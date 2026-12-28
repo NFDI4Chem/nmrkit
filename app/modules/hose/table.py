@@ -11,7 +11,7 @@ import bisect
 import sqlite3
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from statistics import median
 
 from app.modules.hose.codes import KINDS, SPHERES, cut, hybridisation
@@ -41,6 +41,8 @@ class Prediction:
     q3: float
     origin: str = "measured"  # or coconut: from shifts that were predicted themselves
     within: float | None = None  # ppm; 90% of such predictions are not further off, see ranges.py
+    # Compounds behind a measured shift in our dataset and in nmrshiftdb2, which can both have the same one.
+    origins: dict[str, int] = field(default_factory=dict, compare=False)
 
 
 class Table:
@@ -128,5 +130,10 @@ class StoredTable:
                                       "and spheres = ? and code = ? and basis = ?",
                                       (nucleus, kind, spheres, cut(code, spheres), self.basis)).fetchone()
                 if row:
-                    return ranges.with_range(self.ranges, nucleus, Prediction(*row[:3], spheres, kind, *row[3:]))
+                    return ranges.with_range(self.ranges, nucleus, Prediction(*row[:3], spheres, kind, *row[3:],
+                                                                              origins=self._origins(nucleus, kind, spheres, cut(code, spheres))))
         return None
+
+    def _origins(self, *key) -> dict[str, int]:
+        return dict(self.db.execute("select basis, compounds from lookup where nucleus = ? and kind = ? and spheres = ? and code = ? "
+                                    "and basis in ('dataset', 'nmrshiftdb2')", key))

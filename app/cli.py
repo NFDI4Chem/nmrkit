@@ -209,6 +209,8 @@ def add_hose_commands(groups) -> None:
     predict.add_argument("--database", required=True, help="cumulative.sqlt, written by hose cumulative, or corpus.sqlt, written by hose build")
     predict.add_argument("--table", choices=("cumulative", "all", "dataset", "nmrshiftdb2"),
                          help="the shifts to predict from; if not given, all that the file has")
+    predict.add_argument("--csp5", action="store_true", help="join the shifts of the table with those of the neural network CSP5; needs the csp5 package")
+    predict.add_argument("--solvent", default="", help="for CSP5, such as CDCl3 or DMSO-d6")
     predict.add_argument("--json", action="store_true")
     predict.set_defaults(func=run_hose("predict"), rules=RULES)
 

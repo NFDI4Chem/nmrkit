@@ -54,50 +54,9 @@ def height(peaks: list[dict], key: str) -> float | None:
 
 
 def nucleus_of(info: dict, folder: str) -> str | None:
-    """The nucleus by the folder's name, which follows acqus. The viewer file calls some 13C spectra 1H (converted data without SF in procs).
-
-    In converted JEOL data acqus itself calls every spectrum 1H; there the middle of the spectrum tells.
-    """
+    """The nucleus by the folder's name, which follows the source or, where that is wrong, bag-bucket's correction."""
     named = re.search(r"_(\d+)([a-z]+)$", folder)
-    nucleus = f"{named[1]}{named[2].capitalize()}" if named else info.get("nucleus")
-    if nucleus == "1H" and info.get("frequencyOffset") and info.get("baseFrequency"):
-        middle = info["frequencyOffset"] / info["baseFrequency"]
-        return "13C" if 60 < middle < 160 else "19F" if middle < -30 else nucleus
-    return nucleus
-
-
-def corrected_axis(spectrum: dict, nucleus: str):
-    """A function that puts right a shift nmr-cli has read on a wrong axis, and what was wrong. None if the axis is right.
-
-    Some kinds of files are read wrongly: Varian data converted to Bruker's format run the other way round, and JEOL
-    spectra without x_sweep_clipped (Delta 4.3) are shown over the full width, though their edges have been cut off;
-    Varian spectra whose zero is given by rfl and rfp alone, and converted Bruker spectra whose OFFSET is the middle and not
-    the left edge, are displaced; Bruker 13C spectra with the SF of 1H in procs are squeezed.
-    """
-    info, meta, files = spectrum["info"], spectrum.get("meta") or {}, spectrum["selector"]["files"]
-    if str(info.get("pulseSequence")).lower() == "s2pul" and any(PurePosixPath(f).name == "fid" for f in files) \
-            and not any(PurePosixPath(f).name == "procpar" for f in files) and info.get("frequencyOffset"):
-        centre = info["frequencyOffset"] / info["baseFrequency"]
-        return lambda x: 2 * centre - x, "mirrored"
-    left, right, width = meta.get("dataAxisStart"), meta.get("dataAxisStop"), info.get("spectralWidth")
-    if any(f.lower().endswith(".jdf") for f in files) and not info.get("isFid") and not info.get("spectralWidthClipped") \
-            and all(isinstance(v, (int, float)) for v in (left, right, width)) and left > right:
-        stretched = width / (left - right)
-        if stretched > 1.02:
-            return lambda x: right + (x - right) / stretched, "stretched"
-    middle = (info.get("frequencyOffset") or 0) / info["baseFrequency"] if info.get("baseFrequency") else None
-    if middle is not None and any(PurePosixPath(f).name == "procpar" for f in files):
-        rfl, rfp, width, reference = (first(meta.get(k)) for k in ("rfl", "rfp", "sw", "reffrq"))
-        if rfl and width and reference and abs(moved := ((rfp or 0) - rfl + width / 2) / reference - middle) > 0.3:
-            return lambda x: x + moved, "displaced"
-    if all(isinstance(meta.get(k), (int, float)) and meta[k] for k in ("OFFSET", "SF", "BF1")) and abs((squeezed := meta["SF"] / meta["BF1"]) - 1) > 0.02:
-        return lambda x: meta["OFFSET"] - (meta["OFFSET"] - x) * squeezed, "squeezed"
-    if middle and isinstance(meta.get("OFFSET"), (int, float)) and width and abs(meta["OFFSET"] - middle) < 0.01 * width:
-        lowest = -5 if nucleus == "13C" else -1.5  # some of these files are right, others show most signals below zero
-        shifts = [s["delta"] for r in (spectrum.get("ranges") or {}).get("values") or [] for s in r.get("signals") or []]
-        if sum(s < lowest for s in shifts) >= max(2, len(shifts) / 5):
-            return lambda x: x + width / 2, "displaced"
-    return None
+    return f"{named[1]}{named[2].capitalize()}" if named else info.get("nucleus")
 
 
 def correlations_of(spectrum: dict, names: dict[int, str], doubtful: set[str]) -> dict | None:
@@ -127,12 +86,8 @@ def spectrum_of(spectrum: dict, names: dict[int, str], doubtful: set[str]) -> di
     if nucleus not in NUCLEI or str((spectrum.get("meta") or {}).get("ORIGIN")).startswith("SpinWorks"):  # its JCAMP-DX files name no usable zero
         return None
     added = sum(f["value"]["shift"] for f in spectrum.get("filters") or [] if f["name"] == "shiftX")
-    axis = corrected_axis(spectrum, nucleus)
     signals = [s for r in (spectrum.get("ranges") or {}).get("values") or [] for s in r.get("signals") or []]
-    signals = [(float(s["delta"]), s) for s in signals if isinstance(s.get("delta"), (int, float))]
-    if axis:  # the review found the correction in the bag on the right axis
-        signals = [(axis[0](shift - added) + added, s) for shift, s in signals]
-    signals = [(round(shift, 3), s) for shift, s in signals]
+    signals = [(round(float(s["delta"]), 3), s) for s in signals if isinstance(s.get("delta"), (int, float))]
     heights = {}
     for shift, signal in signals:
         found = [h for h in (heights.get(shift), height(signal.get("peaks"), "y")) if h is not None]
@@ -143,10 +98,7 @@ def spectrum_of(spectrum: dict, names: dict[int, str], doubtful: set[str]) -> di
               "name": name, "bag_folder": folder,
               "peaks": peaks, "intensities": [heights[p] for p in peaks],
               "marked": sorted({p for p, s in signals if s.get("kind") != "signal"}, reverse=True)}
-    if axis:
-        result.update(axis_corrected=axis[1], added=round(added, 3), evidence=f"the axis in the standardised bag is {axis[1]}; put right here",
-                      marked=[])  # solvent signals were looked for in the wrong place
-    elif added:
+    if added:
         result.update(added=round(added, 3), evidence="scale corrected in the standardised bag")
     elif not any(f.lower().endswith((".jdx", ".dx", "procpar")) for f in files):
         result["added"] = 0.0  # the review has looked at the solvent signal
