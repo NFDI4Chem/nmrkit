@@ -1,7 +1,7 @@
 """NMRKit command line.
 
 Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,list,compounds,
-                                  quickcheck,browse} --root ROOT ...
+                                  quickcheck,browse,challenge} --root ROOT ...
        python -m app.cli hose {build,cumulative,predict} ...
        python -m app.cli ailsa publish RESULTS ...
 
@@ -22,12 +22,21 @@ from app.modules.dataset.sources import SOURCES
 from app.modules.dataset.common import RULES, UsageError, load_rules
 
 
+def publish_challenge(a, rules) -> int:
+    from app.modules import challenge
+    return challenge.publish(a, rules)
+
+
 def browse_samples(a, rules) -> int:
     from app.modules import dataset_browser  # the other commands work without FastAPI
     return dataset_browser.browse(a, rules)
 
 
 QUICKCHECK_HELP = "Compare the peaks of each compound's 1D spectra with predicted shifts, and store reports in quickcheck/."
+
+
+CHALLENGE_HELP = "Store the formulas that papers print for samples without a compound in challenge/formulas.csv, for the challenge page of browse. " \
+                 "Grades A and B whose mass fits are kept."
 
 
 def run_quickcheck(a, rules) -> int:
@@ -163,6 +172,13 @@ def add_dataset_commands(groups) -> None:
     browse.add_argument("--statistics-url", default=os.environ.get("DATASET_STATISTICS_URL", ""),
                         help="page with statistics of the dataset, to link at the top (or set DATASET_STATISTICS_URL)")
     browse.set_defaults(func=browse_samples, rules=RULES)
+
+    challenge = commands.add_parser("challenge", help="store the formulas of samples without a compound, for the challenge page of browse",
+                                    description=CHALLENGE_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    challenge.add_argument("table", type=Path, help="CSV with sample_id, printed_formula, neutral_formula, grade and mass_fits")
+    challenge.add_argument("--bucket", required=True)
+    challenge.add_argument("--dry-run", action="store_true", help="count, and write nothing")
+    challenge.set_defaults(func=publish_challenge, rules=RULES)
 
     quick = commands.add_parser("quickcheck", help="check for each compound whether its spectra fit its structure, and store reports",
                                 description=QUICKCHECK_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
