@@ -255,6 +255,9 @@ class Command(unittest.TestCase):
         self.assertEqual(found([(130, 9000), (60, 9000), (130.05, -8000), (60.05, -8000)]), [])  # wrong phase
         self.assertEqual(found([(130, 9000), (60, 9000)], "jmod", 4000), [])  # wavy baseline
 
+        clean = [(130, 900000), (60, 900000), (140, -8000), (30, -6000)]  # tiny against the picked lines
+        self.assertEqual(len(downward_lines(shifts, spectrum(clean), "jmod", [130.0, 60.0])), 0)
+
         heights = spectrum(apt).astype("<i4")
         files = {"a/1_13c/pdata/1/1r": heights.tobytes(),
                  "a/1_13c/pdata/1/procs": b"##$BYTORDP= 0\n##$DTYPP= 0\n##$NC_proc= 1\n##$OFFSET= 220\n##$SF= 100\n##$SW_p= 24000\n"}

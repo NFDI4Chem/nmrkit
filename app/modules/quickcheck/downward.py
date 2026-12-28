@@ -16,6 +16,7 @@ SHARE = 0.2  # and this part of the weaker upward lines; the strongest ones may 
 WIDTH = 0.15  # ppm at which a line has fallen to less than half; waves of the baseline are broader
 SAME = 0.5  # ppm around an upward line, where a downward one comes from a wrong phase
 WIGGLES = 1.0  # ppm around a strong line, whose feet swing below zero
+LEAST = 0.05  # part of the median picked line; smaller ones are artefacts, seen in very clean spectra
 MOST = 40  # so many lines are noise or a wavy baseline
 CLEAR = 20  # times the noise; without a telling pulse program, two lines have to be this strong
 NAMED = re.compile(r"jmod|apt|deptq|dept(sp)?135", re.IGNORECASE)
@@ -57,8 +58,11 @@ def is_sharp(shifts: np.ndarray, heights: np.ndarray, k: int) -> bool:
     return all(len(side) and np.median(side) < heights[k] / 2 for side in sides)
 
 
-def downward_lines(shifts: np.ndarray, heights: np.ndarray, pulse_sequence: str = "") -> list[tuple[float, float]]:
-    """Sharp lines below zero that are neither noise nor part of an upward line, as (shift, height)."""
+def downward_lines(shifts: np.ndarray, heights: np.ndarray, pulse_sequence: str = "", picked: list[float] = ()) -> list[tuple[float, float]]:
+    """Sharp lines below zero that are neither noise nor part of an upward line, as (shift, height).
+
+    `picked` are the shifts of the upward lines that were picked.
+    """
     if CH_ONLY.search(pulse_sequence) or len(heights) < 1024 or not (noise := noise_of(heights)):
         return []
     limit = NOISE * noise
@@ -72,4 +76,8 @@ def downward_lines(shifts: np.ndarray, heights: np.ndarray, pulse_sequence: str 
         if height > limit and is_sharp(shifts, -heights, k) and not near:
             found.append((round(shift, 3), -height))
     clear = NAMED.search(pulse_sequence) or sum(-h > CLEAR * noise for _, h in found) >= 2
-    return found if clear and len(found) <= MOST else []
+    if not clear or len(found) > MOST:
+        return []
+    strengths = [strength for p in picked if (strength := max((h for shift, h, _ in up if abs(shift - p) < WIDTH), default=0))]
+    least = LEAST * float(np.median(strengths)) if strengths else 0
+    return [(shift, height) for shift, height in found if -height > least]

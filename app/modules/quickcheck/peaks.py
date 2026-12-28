@@ -107,7 +107,7 @@ def with_downward(peaks: list[float], folder: Path, pulse_sequence: str) -> list
     spectrum = processed(real.read_bytes(), real.with_name("procs").read_text(encoding="latin1")) if real else None
     if not spectrum:
         return peaks
-    found = [shift for shift, _ in downward_lines(*spectrum, pulse_sequence)]
+    found = [shift for shift, _ in downward_lines(*spectrum, pulse_sequence, peaks)]
     return sorted({*peaks, *(p for p in found if all(abs(p - q) > 0.05 for q in peaks))}, reverse=True)
 
 

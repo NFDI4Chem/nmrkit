@@ -119,7 +119,7 @@ def add_downward(result: dict, files: list[str], read) -> None:
         return
     shifts, heights = spectrum
     known = dict(zip(result["peaks"], result["intensities"]))
-    for shift, tall in downward_lines(shifts + result.get("added", 0.0), heights, str(first(result["pulse_sequence"]))):
+    for shift, tall in downward_lines(shifts + result.get("added", 0.0), heights, str(first(result["pulse_sequence"])), result["peaks"]):
         if all(abs(shift - p) > 0.05 for p in known):
             known[shift] = tall
     result["peaks"] = sorted(known, reverse=True)
