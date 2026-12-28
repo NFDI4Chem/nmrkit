@@ -299,6 +299,7 @@ class Paths(BaseModel, extra="forbid"):
 
 class Structure(BaseModel, extra="forbid"):
     smiles: Annotated[str, Field(min_length=1, max_length=5000)]
+    solvent: Annotated[str, Field(max_length=50)] = ""
 
 
 class Vote(BaseModel, extra="forbid"):
@@ -439,7 +440,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
     def predict(structure: Structure):
         """Predicted 13C and 1H shifts. Nothing is stored."""
         try:
-            return prediction.predict(structure.smiles.strip())
+            return prediction.predict(structure.smiles.strip(), structure.solvent)
         except KeyError:
             raise HTTPException(404, "The dataset has no table to predict shifts from")
         except UsageError as error:

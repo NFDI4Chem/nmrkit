@@ -59,11 +59,11 @@ export const searchStructure = (structure, mode) =>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ structure, mode }),
     });
-export const predictShifts = (smiles) =>
+export const predictShifts = (smiles, solvent) =>
     json('/predict', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ smiles }),
+        body: JSON.stringify({ smiles, solvent }),
     });
 export const loadStatus = () => json('/status');
 export const saveAssignments = (compound, sample, edit) =>

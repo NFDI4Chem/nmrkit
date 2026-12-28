@@ -3,10 +3,11 @@ import gzip
 import hashlib
 import io
 import json
+import sqlite3
 import tempfile
 import time
 import unittest
-import unittest.mock
+from unittest import mock
 import zipfile
 from pathlib import Path
 
@@ -15,7 +16,10 @@ from rdkit import Chem
 from rdkit.Chem import rdDepictor
 
 from app.modules.compound_search import CompoundSearch
+from app.modules import shift_prediction
+from app.modules.dataset.common import UsageError
 from app.modules.dataset_browser import BucketStore, FolderStore, create_app, make_ready
+from app.modules.hose.combined import Weights
 from app.modules.shift_prediction import ShiftPrediction, with_hydrogens
 
 SID, OTHER = "N2345678A", "N2345678B"
@@ -167,7 +171,7 @@ class BrowserTest(unittest.TestCase):
 
     def renewed(self, arrived):
         """Ask until the table made in the background is there."""
-        with unittest.mock.patch("app.modules.dataset_browser.PAUSE", 0):
+        with mock.patch("app.modules.dataset_browser.PAUSE", 0):
             for _ in range(200):
                 if arrived():
                     return
@@ -374,13 +378,13 @@ class BrowserTest(unittest.TestCase):
         client = self.serve(BucketStore(FakeS3(files), "b"))
         old = client.get("/api/answers").json()
         files["original/compounds.csv"] = b"\xff"
-        with unittest.mock.patch("app.modules.dataset_browser.PAUSE", 0), unittest.mock.patch("sys.stderr", io.StringIO()):
+        with mock.patch("app.modules.dataset_browser.PAUSE", 0), mock.patch("sys.stderr", io.StringIO()):
             for _ in range(5):
                 self.assertEqual(client.get("/api/answers").json(), old)
                 time.sleep(0.02)
 
     def test_prepares_the_tables_and_the_search_before_anyone_asks(self):
-        with unittest.mock.patch("app.modules.dataset_browser.CompoundSearch", side_effect=CompoundSearch) as built:
+        with mock.patch("app.modules.dataset_browser.CompoundSearch", side_effect=CompoundSearch) as built:
             make_ready(self.client.app.state.prepare)
             self.assertEqual(built.call_count, 1)
             self.client.post("/api/search", json={"structure": "C", "mode": "exact"}, headers=HERE)
@@ -395,7 +399,7 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(ask(text).content, b"%016dBagIt-Version: 1.0\n" % 19)
         (self.root / "standardised" / signal).write_text("rebuilt")
         self.assertEqual(ask(signal).content, b"%016drebuilt" % 7)
-        with unittest.mock.patch("app.modules.dataset_browser.SMALL", 3):  # read one after the other
+        with mock.patch("app.modules.dataset_browser.SMALL", 3):  # read one after the other
             self.assertEqual(ask(signal, signal).content, b"%016d%016d" % (7, 7) + b"rebuiltrebuilt")
         for paths in ((signal, f"{SID}/missing"), ("index.csv",), ("../original/index.csv",), (f"{SID}/../../original/{SID}/source.json", text)):
             self.assertEqual(ask(*paths).status_code, 404, paths)
@@ -480,6 +484,26 @@ class Prediction(unittest.TestCase):
             (root / "hose/cumulative.sqlt.gz").write_bytes(gzip.compress(b"better"))
             self.assertEqual(prediction.database().read_bytes(), b"better")
             self.assertEqual(len(list(cache.iterdir())), 1)
+
+    def test_joins_the_table_with_csp5_only_where_it_can(self):
+        prediction, db, asked = ShiftPrediction(None), sqlite3.connect(":memory:"), []
+
+        def spectrum(smiles, table, weights=None, solvent=""):
+            asked.append((bool(weights), solvent))
+            if weights and smiles != "CC":
+                raise RuntimeError("no memory") if smiles == "CO" else UsageError("CSP5 needs the package torch")
+            return {"joined": bool(weights)}
+
+        with mock.patch.object(shift_prediction, "spectrum", spectrum), mock.patch.object(shift_prediction, "find_spec", return_value=None) as installed:
+            self.assertFalse(prediction.shifts(db, None, "CC", "CDCl3")["joined"])
+            installed.return_value = "here"
+            self.assertFalse(prediction.shifts(db, None, "CC", "CDCl3")["joined"])  # a table without weights
+            Weights({("13C", 6): 0.3}).write(db)
+            self.assertTrue(prediction.shifts(db, None, "CC", "CDCl3")["joined"])
+            with self.assertLogs(shift_prediction.__name__):
+                self.assertFalse(prediction.shifts(db, None, "CO", "CDCl3")["joined"])
+            self.assertFalse(prediction.shifts(db, None, "CN", "CDCl3")["joined"])
+        self.assertEqual(asked, [(False, ""), (False, ""), (True, "CDCl3"), (True, "CDCl3"), (False, ""), (True, "CDCl3"), (False, "")])
 
 
 if __name__ == "__main__":

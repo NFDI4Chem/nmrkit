@@ -2,6 +2,12 @@
 
 export const PREDICTION = 'prediction'; // where a measured signal names its sample
 
+/** The solvents that CSP5 knows. Without a name it predicts for an unknown one. */
+export const SOLVENTS = ['CDCl3', 'DMSO-d6', 'CD3OD', 'D2O', 'Acetone-d6', 'CD3CN', 'CD2Cl2', 'C6D6', 'THF-d8', 'Toluene-d8', 'DMF-d7'];
+
+/** Whether the shifts join those of the table with those of CSP5. The server may lack the network. */
+export const isJoined = (found) => Object.values(found.signals).some((signals) => signals.some((s) => s.csp5_shift != null));
+
 /**
  * The rows of the table. A row has the atoms as they are numbered, and `lit`, those to light up in the
  * drawing: for a hydrogen signal the hydrogens themselves.

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { Molecule } from 'openchemlib';
-import { predictedRows, supportOf } from '../src/prediction.js';
+import { isJoined, predictedRows, supportOf } from '../src/prediction.js';
 import { predictedSignals, predictedState } from '../src/predictedSpectra.js';
 
 it('marks predicted shifts as predicted and tells what they rest on', () => {
@@ -37,4 +37,10 @@ it('splits a hydrogen signal by the hydrogens next to it, with assumed couplings
     expect(state.data.spectra.map(({ info, ranges, data }) => [info.nucleus, ranges.values.length, data.x.length])).toEqual([['1H', 3, 131072], ['13C', 1, 131072]]);
     expect([state, predictedState(found, 400, '13C').state].map((s) => s.view.spectra.activeTab)).toEqual(['1H', '13C']);
     expect([...owners.values()].every((o) => o.sample === 'prediction')).toBe(true);
+});
+
+it('offers a solvent only where CSP5 took part', () => {
+    const signal = { shift: 20.1, atoms: [0] };
+    expect(isJoined({ signals: { '13C': [signal], '1H': [] } })).toBe(false);
+    expect(isJoined({ signals: { '13C': [signal, { ...signal, csp5_shift: 21 }], '1H': [] } })).toBe(true);
 });
