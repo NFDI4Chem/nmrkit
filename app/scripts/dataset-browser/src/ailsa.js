@@ -1,0 +1,119 @@
+/** The blind runs of AILSA: how they ended, what they took, and how to choose among them. */
+import { Molecule } from 'openchemlib';
+import { closest } from './correlations.js';
+
+export const RESULTS = {
+    first: { label: 'Right', color: '#0f766e', chip: 'bg-green-100 text-green-900' },
+    lower: { label: 'Right, not first', color: '#d97706', chip: 'bg-amber-100 text-amber-900' },
+    wrong: { label: 'Wrong', color: '#b91c1c', chip: 'bg-red-100 text-red-900' },
+    none: { label: 'No structure', color: '#6b7280', chip: 'bg-gray-200 text-gray-800' },
+};
+
+const SIZES = [
+    { label: 'Up to 7 atoms', to: 7 },
+    { label: '8 to 10', to: 10 },
+    { label: '11 to 15', to: 15 },
+    { label: 'Over 15', to: Infinity },
+];
+
+/** How many runs ended in which way; those without any are left out. */
+export const countResults = (runs) =>
+    Object.keys(RESULTS)
+        .map((key) => ({ key, count: runs.filter((run) => run.result === key).length }))
+        .filter(({ count }) => count);
+
+/** The same for each size, in heavy atoms. */
+export function bySize(runs) {
+    return SIZES.map(({ label, to }, i) => {
+        const those = runs.filter((run) => run.atoms <= to && run.atoms > (SIZES[i - 1]?.to ?? 0));
+
+        return { label, count: those.length, results: countResults(those) };
+    }).filter(({ count }) => count);
+}
+
+export const share = (count, all) => (all ? `${Math.round((100 * count) / all)}%` : '–');
+
+export function median(values) {
+    const sorted = [...values].sort((a, b) => a - b);
+    const middle = sorted.length >> 1;
+
+    return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+const ORDERS = {
+    case: (a, b) => a.case.localeCompare(b.case, 'en', { numeric: true }),
+    size: (a, b) => b.atoms - a.atoms,
+    time: (a, b) => b.minutes - a.minutes,
+    cost: (a, b) => (b.cost?.usd ?? 0) - (a.cost?.usd ?? 0),
+};
+
+export const chosen = (runs, result, order) => runs.filter((run) => !result || run.result === result).sort((a, b) => ORDERS[order](a, b) || ORDERS.case(a, b));
+
+
+export const labelOf = ({ result, rank }) => (result === 'lower' ? `Right, place ${rank}` : RESULTS[result].label);
+
+/** The stages of a run, in order, as app/modules/ailsa_record.py names them. */
+export const STAGES = {
+    start: { label: 'Getting ready', color: '#9ca3af' },
+    spectra: { label: 'Reading the spectra', color: '#257de0' },
+    search: { label: 'Searching structures', color: '#f47230' },
+    ranking: { label: 'Ranking', color: '#00b894' },
+    check: { label: 'Checking the answer', color: '#f2a600' },
+    end: { label: 'Finishing', color: '#d1d5db' },
+};
+export const stageName = ({ stage, round }) => (round ? `Search, round ${round}` : STAGES[stage].label);
+
+export const TOKENS = { input: 'Read anew', cache_write: 'Stored for reading again', cache_read: 'Read again', output: 'Written' };
+
+export const mean = (values) => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0);
+
+/** How long each stage took on average, in seconds. */
+export const meanStages = (runs) => Object.keys(STAGES).map((stage) => ({ stage, round: '', seconds: mean(runs.map((run) => run.stages?.[stage] ?? 0)) }));
+
+export const dollars = (value) => `$${value.toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+export const allTokens = ({ tokens }) => Object.values(tokens).reduce((sum, value) => sum + value, 0);
+
+/** 7973618 as "8.0 M". */
+export function short(value) {
+    if (value < 1e3) {
+        return String(value);
+    }
+
+    return value < 999.5e3 ? `${Math.round(value / 1e3)} k` : `${(value / 1e6).toFixed(1)} M`;
+}
+
+/** "4 min 5 s" */
+export function duration(seconds) {
+    if (seconds < 1) {
+        return seconds > 0 ? 'under 1 s' : '0 s';
+    }
+    const whole = Math.round(seconds);
+    const [minutes, rest] = [Math.floor(whole / 60), whole % 60];
+
+    return [minutes && `${minutes} min`, (rest || !minutes) && `${rest} s`].filter(Boolean).join(' ');
+}
+
+/** The shifts that AILSA gave to the atoms, in the form of the browser's other signals. */
+export const signalsOf = ({ signals }, sample) => signals.map((signal) => ({ ...signal, sample, origin: 'ailsa', status: 'good' }));
+
+/** The correlations that AILSA used, in the form of `correlate`. The hydrogen shift is not always noted; then it is that of the atom, if it has only one. */
+export function correlationsOf({ correlations, molfile }, signals, sample) {
+    if (!molfile) {
+        return { sure: [], ambiguous: [], unmatched: [] };
+    }
+    const molecule = Molecule.fromMolfile(molfile);
+    const shift = (atoms) => {
+        const shifts = signals.filter((s) => s.nucleus === '1H' && atoms.some((n) => s.atoms.includes(n))).map((s) => s.shift);
+
+        return shifts.length === 1 ? shifts[0] : null;
+    };
+    const all = correlations.map(({ type, from, to, at: [x, y] }, index) => ({
+        key: `${type} ${index}`,
+        type,
+        pairs: from.flatMap((a) => to.map((b) => ({ from: [a], to: [b], ...closest(molecule, type, [a], [b]) }))),
+        origins: new Set(['ailsa']),
+        peaks: [{ type, sample, at: [x ?? shift(from), y ?? (type === 'COSY' ? shift(to) : null)] }],
+    }));
+
+    return { sure: all.filter((c) => c.pairs.length === 1), ambiguous: all.filter((c) => c.pairs.length > 1), unmatched: [] };
+}

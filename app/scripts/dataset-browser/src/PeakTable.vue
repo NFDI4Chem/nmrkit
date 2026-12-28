@@ -10,10 +10,8 @@
                 <thead class="sticky top-0 z-10 bg-gray-50 text-xs text-gray-600">
                     <tr>
                         <th scope="col" class="px-3 py-1 text-left font-semibold">Atoms</th>
-                        <th scope="col" class="px-2 py-1 text-right font-semibold" title="By nmrshiftdb2, not measured">Predicted</th>
-                        <th scope="col" class="px-2 py-1 text-right font-semibold" :style="{ color: COLORS.author }">Authors</th>
-                        <th scope="col" class="px-2 py-1 text-right font-semibold" :style="{ color: COLORS['quick check'] }">Automatic</th>
-                        <th v-if="byUsers" scope="col" class="px-2 py-1 text-right font-semibold" :style="{ color: COLORS.user }">Users</th>
+                        <th scope="col" class="px-2 py-1 text-right font-semibold" :title="byAilsa ? 'From the shift table that AILSA ranks with' : 'By nmrshiftdb2, not measured'">Predicted</th>
+                        <th v-for="{ name, color } in columns" :key="name" scope="col" class="px-2 py-1 text-right font-semibold" :style="{ color }">{{ name }}</th>
                         <th scope="col" class="px-3 py-1 text-right font-semibold" title="Between the measured and the predicted shift, in ppm">Off by</th>
                     </tr>
                 </thead>
@@ -29,8 +27,8 @@
                     >
                         <td class="px-3 py-1">{{ nameOf(row) }}</td>
                         <td class="px-2 py-1 text-right text-gray-500">{{ ppm(row.predicted, row) }}</td>
-                        <td v-for="(found, index) in byUsers ? [row.author, row.check, row.user] : [row.author, row.check]" :key="index" class="px-2 py-1 text-right">
-                            {{ ppm(found.shift, row) }}<span v-if="found.count > 1" class="text-xs text-gray-500"> ×{{ found.count }}</span>
+                        <td v-for="{ name, found } in columns.map((c) => ({ name: c.name, found: row[c.key] }))" :key="name" class="px-2 py-1 text-right">
+                            {{ byAilsa ? each(row) : ppm(found.shift, row) }}<span v-if="found.count > 1 && !byAilsa" class="text-xs text-gray-500"> ×{{ found.count }}</span>
                         </td>
                         <td class="px-3 py-1 text-right">
                             <span class="rounded px-1" :style="{ background: row.nucleus === '13C' ? missOf(row.off)?.color : undefined }">{{ ppm(row.off, row) }}</span>
@@ -58,14 +56,24 @@ defineEmits(['point', 'keep']);
 const box = ref(null);
 const show = ref('all');
 const all = computed(() => peakRows(props.signals));
-const byUsers = computed(() => all.value.some((r) => r.user.shift !== null));
+const has = (key) => all.value.some((r) => r[key].shift !== null);
+const byAilsa = computed(() => has('ailsa'));
+const columns = computed(() =>
+    byAilsa.value
+        ? [{ key: 'ailsa', name: 'AILSA', color: COLORS.ailsa }]
+        : [
+              { key: 'author', name: 'Authors', color: COLORS.author },
+              { key: 'check', name: 'Automatic', color: COLORS['quick check'] },
+              ...(has('user') ? [{ key: 'user', name: 'Users', color: COLORS.user }] : []),
+          ],
+);
 const choices = computed(() =>
     [
         { key: 'all', name: 'All', rows: all.value },
         { key: '13C', name: '¹³C', rows: all.value.filter((r) => r.nucleus === '13C') },
         { key: '1H', name: '¹H', rows: all.value.filter((r) => r.nucleus === '1H') },
         { key: 'off', name: '¹³C off by ≥ 3 ppm', rows: all.value.filter((r) => r.nucleus === '13C' && missOf(r.off)) },
-        { key: 'missing', name: 'No peak', rows: all.value.filter((r) => r.author.shift === null && r.check.shift === null && r.user.shift === null) },
+        { key: 'missing', name: 'No peak', rows: all.value.filter((r) => [r.author, r.check, r.user, r.ailsa].every(({ shift }) => shift === null)) },
     ].filter((choice) => choice.key === 'all' || choice.rows.length),
 );
 const rows = computed(() => (choices.value.find((c) => c.key === show.value) ?? choices.value[0]).rows);
@@ -73,6 +81,8 @@ const isAtom = computed(() => props.focus?.key.startsWith('atom'));
 const isLit = (row) => (isAtom.value ? props.focus.signals.some((s) => row.signals.includes(s)) : props.focus?.key === row.key);
 
 const ppm = (value, { nucleus }) => (value === null ? '–' : value.toFixed(nucleus === '1H' ? 2 : 1));
+/** AILSA saw one sample, so several shifts are those of different hydrogens. */
+const each = (row) => row.signals.map((s) => ppm(s.shift, row)).join(' / ');
 const nameOf = ({ nucleus, atoms }) => `${nucleus === '1H' ? 'H on' : 'C'} ${atoms.map((n) => n + 1).join(', ')}`;
 
 // An atom under the pointer brings its rows into view.

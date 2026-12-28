@@ -14,7 +14,7 @@
             <div v-else class="flex flex-wrap items-center gap-x-2.5">
                 <b v-for="origin in origins" :key="origin" class="inline-flex items-center gap-1 capitalize" :style="{ color: COLORS[origin] }">
                     <!-- as PeakMarks draws them -->
-                    <span class="w-4 border-t-2 border-current" :class="{ 'border-dashed': origin === 'quick check' }" aria-hidden="true"></span>{{ LABELS[origin] }}
+                    <span class="w-4 border-t-2 border-current" :class="{ 'border-dashed': origin === 'quick check' || origin === 'ailsa' }" aria-hidden="true"></span>{{ LABELS[origin] }}
                 </b>
                 <template v-if="misses.length">
                     <span class="ml-1">¹³C off by</span>
@@ -22,9 +22,12 @@
                 </template>
                 <InfoTip class="ml-auto" about="the structure">
                     <p>Point at an atom to mark its peaks in the spectrum. Click to keep them marked.</p>
-                    <p><b :style="{ color: COLORS.author }">Authors</b>: assigned by the people who published the data.</p>
-                    <p><b :style="{ color: COLORS['quick check'] }">Automatic</b>: matched with predicted shifts by a program, checked by nobody.</p>
-                    <p><b :style="{ color: COLORS.user }">Users</b>: assigned in this browser. They replace automatic ones.</p>
+                    <p v-if="origins.includes('ailsa')"><b :style="{ color: COLORS.ailsa }">AILSA</b>: assigned by its agents, checked by nobody.</p>
+                    <template v-else>
+                        <p><b :style="{ color: COLORS.author }">Authors</b>: assigned by the people who published the data.</p>
+                        <p><b :style="{ color: COLORS['quick check'] }">Automatic</b>: matched with predicted shifts by a program, checked by nobody.</p>
+                        <p><b :style="{ color: COLORS.user }">Users</b>: assigned in this browser. They replace automatic ones.</p>
+                    </template>
                     <p v-if="misses.length">The discs show how far a measured ¹³C shift is from the predicted one.</p>
                 </InfoTip>
             </div>
@@ -58,7 +61,7 @@ const large = ref(false);
 const structure = computed(() => props.assigned?.molfile || props.smiles);
 const note = computed(() => props.assigned?.check?.samples.flatMap((s) => s.notes)[0]);
 const signals = computed(() => props.assigned?.signals ?? []);
-const origins = computed(() => ['author', 'user', 'quick check'].filter((origin) => signals.value.some((s) => s.origin === origin && s.shift !== null)));
+const origins = computed(() => ['author', 'user', 'quick check', 'ailsa'].filter((origin) => signals.value.some((s) => s.origin === origin && s.shift !== null)));
 const misses = computed(() => {
     const found = new Set(peakRows(signals.value.filter((s) => s.nucleus === '13C')).map((row) => missOf(row.off)));
 

@@ -58,6 +58,7 @@ export default defineConfigWithTheme<ThemeConfig>({
                 { text: 'Dataset', link: '/modules/dataset' },
                 { text: 'Quick check', link: '/modules/quickcheck' },
                 { text: 'HOSE codes and shift lookup', link: '/modules/hose' },
+                { text: 'AILSA runs', link: '/modules/ailsa' },
                 { text: 'Search (planned)', link: '/modules/search' },
                 { text: 'Training (planned)', link: '/modules/training' },
                 { text: 'Validation (planned)', link: '/modules/validation' },

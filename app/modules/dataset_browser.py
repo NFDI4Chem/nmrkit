@@ -1,8 +1,8 @@
 """A local web app to browse standardised samples and add metadata to them.
 
 The server keeps the storage keys and hands the browser only what the app needs. It reads
-standardised/, metadata/, the tables in original/ and the peak assignments in quickcheck/ and
-hose/, and writes nothing but metadata/<id>.json, votes/<person>.json and
+standardised/, metadata/, the tables in original/, the peak assignments in quickcheck/ and
+hose/ and the results in ailsa/, and writes nothing but metadata/<id>.json, votes/<person>.json and
 assignments/<compound id>/<sample id>/<person>.json.
 It has no login, so it only listens on this computer. A server in front of it that has one can
 pass on who is logged in, in the header named by --user-header.
@@ -35,7 +35,7 @@ from rdkit import Chem
 from rdkit.Chem.rdMolDescriptors import CalcMolFormula
 
 # These load RDKit. Two requests that load it at the same moment, in two threads, leave it half loaded.
-from app.modules import compound_assignments
+from app.modules import ailsa_runs, compound_assignments
 from app.modules.compound_search import CompoundSearch
 from app.modules.dataset import storage
 from app.modules.dataset.common import CAS_RE, UsageError, is_junk, valid_cas
@@ -62,6 +62,9 @@ EMPTY = b"{}"
 # The interactive page has its own scripts. They run without an origin, so they cannot reach this server either.
 INTERACTIVE = "hose/diversity.html"
 INTERACTIVE_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:"
+# The same for AILSA's pages, which bring their fonts along.
+AILSA_CSP = INTERACTIVE_CSP + "; font-src data:"
+CASE = r"^CASE\d{1,6}$"  # a run of AILSA
 DIVERSITY = "hose/report.html"  # written by hose build, shown if there is no interactive page
 SHIFTS = "hose/shifts.csv.gz"
 CHECKS = "quickcheck/index.csv"
@@ -411,8 +414,9 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
     @app.get("/api/settings")
     def settings():
-        interactive, diversity, prediction = pool.map(store.version, [INTERACTIVE, DIVERSITY, PREDICTION])
-        return {"statistics": statistics if statistics.startswith("https://") else "", "diversity": bool(interactive or diversity), "prediction": bool(prediction)}
+        interactive, diversity, prediction, ailsa = pool.map(store.version, [INTERACTIVE, DIVERSITY, PREDICTION, ailsa_runs.RUNS])
+        return {"statistics": statistics if statistics.startswith("https://") else "", "diversity": bool(interactive or diversity), "prediction": bool(prediction),
+                "ailsa": bool(ailsa)}
 
     @app.get("/api/diversity.html")
     def diversity(request: Request):
@@ -709,6 +713,28 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
                 mine["checks"][cid] = {**check, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
             store.write(confirmed_key(name), json.dumps(mine, indent=1, ensure_ascii=False).encode())
         return {"me": name, "check": mine["checks"].get(cid)}
+
+    @app.get("/api/ailsa")
+    def ailsa():
+        """The finished runs of AILSA. They name compounds, so the app does not ask while names are hidden."""
+        return Response(read(store, ailsa_runs.RUNS) or b'{"runs": []}', media_type="application/json")
+
+    def of_run(key: str, request: Request, media_type: str) -> Response:
+        data = read(store, key)
+        if data is None:
+            raise HTTPException(404, "This is not known of this run")
+        return unpacked_for(request, data, media_type)
+
+    @app.get("/api/ailsa/{case}")
+    def ailsa_run(case: Annotated[str, PathParam(pattern=CASE)], request: Request):
+        return of_run(ailsa_runs.details_key(case), request, "application/json")
+
+    @app.get("/api/ailsa/{case}/page.html")
+    def ailsa_page(case: Annotated[str, PathParam(pattern=CASE)], request: Request):
+        """The page that AILSA's own viewer made."""
+        answer = of_run(ailsa_runs.page_key(case), request, "text/html; charset=utf-8")
+        answer.headers["Content-Security-Policy"] = AILSA_CSP
+        return answer
 
     @app.get("/api/{path:path}")
     def unknown(path: str) -> Response:

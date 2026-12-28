@@ -3,6 +3,7 @@
 Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,list,compounds,
                                   quickcheck,browse} --root ROOT ...
        python -m app.cli hose {build,cumulative,predict} ...
+       python -m app.cli ailsa publish RESULTS ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
@@ -236,11 +237,37 @@ def add_hose_commands(groups) -> None:
     predict.set_defaults(func=run_hose("predict"), rules=RULES)
 
 
+def publish_ailsa(a, rules) -> int:
+    from app.modules import ailsa_runs  # only this command needs RDKit
+    return ailsa_runs.publish(a, rules)
+
+
+def add_ailsa_commands(groups) -> None:
+    group = groups.add_parser("ailsa", help="blind runs of AILSA, which finds structures from NMR spectra")
+    commands = group.add_subparsers(dest="command", required=True)
+
+    publish = commands.add_parser("publish", help="compare finished runs with the true structures and make their pages for dataset browse, with AILSA's own programs")
+    publish.add_argument("results", type=Path, help="the results folder of AILSA's blind_case_batch.py")
+    publish.add_argument("--ailsa", type=Path, required=True, help="AILSA's repository, installed in its .venv")
+    publish.add_argument("--data", type=Path, required=True, help="folder with the spectra that the runs were given, one folder for each case")
+    publish.add_argument("--cases", type=Path, required=True, help="CSV file: case, id of the sample")
+    publish.add_argument("--compounds", type=Path, required=True, help="original/compounds.csv")
+    publish.add_argument("--samples", type=Path, required=True, help="original/compound-samples.csv")
+    publish.add_argument("--out", type=Path, required=True, help="folder for the result, laid out like the dataset; it names the compounds")
+    publish.add_argument("--title", default="", help="what was tested")
+    publish.add_argument("--about", default="", help="how it was tested, in one or two sentences")
+    publish.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    publish.add_argument("--bucket")
+    publish.add_argument("--upload", action="store_true", help="store the result in ailsa/ in the bucket")
+    publish.set_defaults(func=publish_ailsa, rules=RULES)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     groups = parser.add_subparsers(dest="group", required=True)
     add_dataset_commands(groups)
     add_hose_commands(groups)
+    add_ailsa_commands(groups)
     a = parser.parse_args(argv)
     if a.command == "add" and len(a.folders) > 1 and (a.name or a.cas or a.source_path or a.clues):
         parser.error("--name, --cas, --clues and --source-path need exactly one folder")
