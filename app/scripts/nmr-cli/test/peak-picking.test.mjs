@@ -6,6 +6,7 @@ import { isPhaseDoubtful } from '../build/parse/data/data1D/isPhaseDoubtful.js'
 import { detectRanges } from '../build/parse/data/data1D/detectRanges.js'
 import { scaleProtons } from '../build/parse/data/data1D/scaleProtons.js'
 import { dropNoise } from '../build/parse/data/data2d/dropNoise.js'
+import { detectionParts } from '../build/parse/data/data2d/detectionParts.js'
 import { readAnalogueMode } from '../build/parse/prase-spectra.js'
 import { hintsFor, moveScale } from '../build/parse/hints.js'
 
@@ -208,4 +209,22 @@ test('a scale is moved by its shift filter', () => {
   moveScale(hsqc, hintsFor(hsqc, hints).shift)
   assert.deepEqual(hsqc.filters.map(f => f.value.shift), [-1.5])
   assert.deepEqual(hintsFor({ selector: { files: ['data/x/4_1h/fid'] } }, hints), {})
+})
+
+test('water at the ends of the carbon axis and its ridge do not hide the compound', () => {
+  const spectrum = (ends, ridge) => {
+    const z = Array.from({ length: 100 }, () => new Array(101).fill(0))
+    z[50][30] = 10 // 3 ppm
+    z[0][47] = ends // 4.7 ppm
+    z[60][47] = ridge
+    return { info: { nucleus: ['1H', '13C'] }, data: { rr: { z, minX: 0, maxX: 10, minY: 0, maxY: 99 } } }
+  }
+  const whole = { fromX: 0, toX: 10, fromY: 0, toY: 99 }
+  assert.deepEqual(detectionParts(spectrum(20, 20)), [whole])
+  assert.deepEqual(detectionParts(spectrum(1000, 20)), [{ ...whole, fromY: 4, toY: 95 }])
+  const parts = detectionParts(spectrum(1000, 100))
+  assert.deepEqual(parts.map(p => [p.fromX, p.toX, p.fromY]), [[0, 4.4, 4], [4.4, 5, 4], [5, 10, 4]])
+  const same = spectrum(1000, 100)
+  same.info.nucleus = ['1H', '1H']
+  assert.deepEqual(detectionParts(same), [whole])
 })
