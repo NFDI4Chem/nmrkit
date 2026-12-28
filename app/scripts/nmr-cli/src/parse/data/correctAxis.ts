@@ -67,12 +67,16 @@ function isJeol(file: string) {
 /**
  * Files converted by other programs can name the default nucleus 1H for the
  * processed spectrum (AXNUC in procs) of a 13C signal. NUC1 in acqus says what
- * was measured.
+ * was measured, unless the processed spectrum has another frequency, because
+ * then it belongs to another signal.
  */
 export function correctNucleus({ info, meta }: any): boolean {
   const measured = String(meta?.NUC1 ?? '').replaceAll(/[<>\s]/g, '')
   if (info?.dimension !== 1 || !/^\d+[A-Z][a-z]?$/.test(measured)) return false
   if (typeof info.nucleus !== 'string' || info.nucleus === measured) return false
+  if (Math.abs(Number(meta.SF ?? meta.BF1) / Number(meta.BF1) - 1) > 0.001) {
+    return false
+  }
 
   info.nucleus = measured
   return true

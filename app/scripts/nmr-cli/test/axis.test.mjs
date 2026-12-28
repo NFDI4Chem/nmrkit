@@ -45,6 +45,7 @@ test('the nucleus is the one that was measured', () => {
   const carbon = of('1H', '<13C>')
   assert.equal(correctNucleus(carbon), true)
   assert.equal(carbon.info.nucleus, '13C')
+  assert.equal(correctNucleus({ ...of('11B', '1H'), meta: { NUC1: '1H', BF1: 300.13, SF: 160.46 } }), false)
   assert.equal(correctNucleus(of('1H', '1H')), false)
   assert.equal(correctNucleus(of('13C', undefined)), false)
   assert.equal(correctNucleus(of('1H', 'off')), false)
