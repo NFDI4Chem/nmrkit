@@ -237,19 +237,19 @@ def read(a, rules, s3=None, source: Acs | None = None, reader=read_page) -> int:
                 keys = {x: labels.number_key(x) for x in pages}
                 printed = labels.mentions("\n".join(t for _, texts in files for t in texts), set(keys.values()))
                 target = place(source, a, doi)
-                begun = target.with_suffix(".begun")  # what an earlier run read before its time was up
+                begun = target.with_suffix(".begun")  # what an earlier run read before it stopped
                 readings = [Reading(**r) for r in json.loads(begun.read_text(encoding="utf-8"))] if begun.is_file() else []
                 before = {r.label for r in readings}
                 for x, (pdf, page, formulas) in pages.items():
                     if x in before:
                         continue
                     if time.monotonic() > end:
-                        keep(begun, readings)
                         print(f"{doi}  time is up after {len(readings)} samples", flush=True)
                         return 1 if failed else 0
                     formulas = list(dict.fromkeys(formulas + [f for m in printed.get(keys[x], []) for f in m.formulas[:3]]))
                     seen = reader(pdf, page, folder, formulas)
                     readings += [Reading(sid, x, pdf.stem, page + 1, seen, formulas) for sid in numbers[x]]
+                    keep(begun, readings)
             except (OSError, ValueError, subprocess.SubprocessError) as e:
                 failed += 1
                 print(f"FAILED  {doi}: {type(e).__name__}: {str(e)[:200]}", flush=True)
