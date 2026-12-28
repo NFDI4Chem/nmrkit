@@ -1,7 +1,7 @@
 /** The work of assigning the peaks of one 1D spectrum to atoms. Every change is saved at once. */
 import { computed, ref, shallowRef, watch } from 'vue';
+import { assignableSpectra } from './ahead.js';
 import { loadAssignments, saveAssignments } from './api.js';
-import { canJoin, inOrder } from './spectra.js';
 import { SAME_PEAK, assignable as assignableIn, peaksToAssign, pickPeaks, toggled, topBetween } from './users.js';
 
 const FIELDS = ['spectrum', 'nucleus', 'shift', 'atoms', 'confirms'];
@@ -25,7 +25,7 @@ export function useAssigning({ compound, me, assigned, samples, spectrum, prepar
     const pointedAt = shallowRef([]); // peaks that the program did not find
     let last = Promise.resolve();
 
-    const spectra = computed(() => (assigned.value?.molfile ? inOrder(samples.value.flatMap((s) => s.spectra).filter((s) => canJoin(s) && s.nuclei in SAME_PEAK)) : []));
+    const spectra = computed(() => (assigned.value?.molfile ? assignableSpectra(samples.value) : []));
     const current = computed(() => (spectra.value.includes(spectrum.value) ? spectrum.value : null));
     const onScreen = computed(() => (current.value && prepared.value?.state.data.spectra.find((s) => s.info.dimension === 1)) || null);
     const picked = computed(() => (onScreen.value ? pickPeaks(onScreen.value).map(rounded) : []));

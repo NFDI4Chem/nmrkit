@@ -1,18 +1,20 @@
 <template>
-    <div class="space-y-4 p-4">
-        <div class="flex flex-wrap items-start gap-4 lg:flex-nowrap">
-            <StructureMap v-if="compound?.smiles" class="shrink-0" :smiles="compound.smiles" :assigned="assigned && { ...assigned, signals }" :focus="focus" :arrows="arrows" :assignable="tab === 'assign' ? assigning.assignable.value : null" @point="pointed = $event" @keep="keep">
+    <div :class="checking ? 'space-y-3 p-3 lg:flex lg:gap-4 lg:space-y-0 lg:p-4' : 'space-y-4 p-4'">
+        <!-- While checking, structure and peaks stand below each other, so that the spectrum has the height of the screen beside them. -->
+        <div class="flex" :class="checking ? 'flex-col gap-2 lg:w-[25rem] lg:shrink-0' : 'flex-wrap items-start gap-4 lg:flex-nowrap'">
+            <StructureMap v-if="compound?.smiles" class="shrink-0" :class="{ 'order-2': checking }" :smiles="compound.smiles" :assigned="assigned && { ...assigned, signals }" :focus="focus" :arrows="arrows" :assignable="tab === 'assign' ? assigning.assignable.value : null" @point="pointed = $event" @keep="keep">
                 <template v-if="tab === 'correlations'" #default>
                     <CorrelationPanel v-model:filter="filter" v-model:as="as" class="flex-1" v-bind="panel" @point="pointed = $event" @keep="keep" />
                 </template>
             </StructureMap>
-            <div class="min-w-0 flex-1 space-y-2">
+            <div :class="checking ? 'contents' : 'min-w-0 flex-1 space-y-2'">
                 <header>
                     <div class="flex items-start gap-2">
-                        <h2 class="min-w-0 flex-1 text-xl font-bold [overflow-wrap:anywhere]" :class="{ 'font-mono': !compound?.name }">{{ title }}</h2>
-                        <VoteButtons v-if="!group.unknown" :id="group.id" :votes="votes" @voted="$emit('voted', $event)" />
-                        <button type="button" class="chip h-7 !py-0" aria-label="Previous compound" title="Previous compound in the list" :disabled="!around.previous" @click="$emit('select', around.previous)">‹</button>
-                        <button type="button" class="chip h-7 !py-0" aria-label="Next compound" title="Next compound in the list" :disabled="!around.next" @click="$emit('select', around.next)">›</button>
+                        <h2 class="min-w-0 flex-1 font-bold [overflow-wrap:anywhere]" :class="[checking ? 'text-base leading-snug' : 'text-xl', { 'font-mono': !compound?.name }]">{{ title }}</h2>
+                        <a v-if="checking" :href="`#${group.id}`" class="shrink-0 pt-1 text-xs font-semibold text-teal-700 hover:underline" title="The page of this compound, with all its spectra">Full page</a>
+                        <VoteButtons v-if="!checking && !group.unknown" :id="group.id" :votes="votes" @voted="$emit('voted', $event)" />
+                        <button v-if="!checking" type="button" class="chip h-7 !py-0" aria-label="Previous compound" title="Previous compound in the list" :disabled="!around.previous" @click="$emit('select', around.previous)">‹</button>
+                        <button v-if="!checking" type="button" class="chip h-7 !py-0" aria-label="Next compound" title="Next compound in the list" :disabled="!around.next" @click="$emit('select', around.next)">›</button>
                     </div>
                     <div class="flex flex-wrap items-center gap-x-1.5 text-sm text-gray-600">
                         <span>{{ facts }}</span>
@@ -27,12 +29,15 @@
                         <InfoTip about="what to check">{{ compound.review }}</InfoTip>
                     </div>
                 </header>
-                <SolventBar v-if="all.length" :solvents="solvents" :total="samples.length" :chosen="solvent" @choose="chooseSolvent" />
-                <div v-if="all.length" class="rounded-lg border border-gray-200 bg-white">
+                <ul v-if="checking && reasons.length" class="order-1 max-h-40 space-y-1 overflow-auto rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" aria-label="Why to check it">
+                    <li v-for="{ key, sample, about, text } in reasons" :key="key"><span v-if="samples?.length > 1" class="mr-1 font-mono text-xs">{{ sample }}</span><b v-if="about">{{ about }}</b> {{ text }}</li>
+                </ul>
+                <SolventBar v-if="all.length" :class="{ 'order-3': checking }" :solvents="solvents" :total="samples.length" :chosen="solvent" @choose="chooseSolvent" />
+                <div v-if="all.length" class="rounded-lg border border-gray-200 bg-white" :class="{ 'order-3': checking }">
                     <div class="flex flex-wrap gap-1 px-2 pt-1.5" :class="tab ? 'border-b border-gray-200' : 'pb-1.5'">
                         <button v-for="{ key, name } in tabs" :key="key" type="button" class="tab" :class="{ 'tab-on': tab === key }" :aria-expanded="tab === key" @click="chosen = tab === key ? null : key">
                             {{ name }}
-                            <Verdict v-if="key === 'check'" :verdict="assigned.check.verdict" />
+                            <Verdict v-if="key === 'check' && !checking" :verdict="assigned.check.verdict" />
                             <span v-if="tab === key" class="text-xs text-gray-500" aria-hidden="true">▴</span>
                         </button>
                     </div>
@@ -45,73 +50,77 @@
             </div>
         </div>
 
-        <p v-if="error" role="alert" class="text-sm text-red-700">{{ error }}</p>
-        <p v-if="!samples" class="text-sm text-gray-500">Opening {{ count(available.length, 'sample') }}…</p>
-        <p v-else-if="!available.length" class="text-sm text-gray-600">No spectra to open.</p>
-        <template v-else>
-            <p v-for="note in notes" :key="note" class="text-sm text-amber-700">{{ note }}</p>
-            <p v-if="waiting.length" class="text-sm text-gray-700">
-                {{ count(waiting.length, 'large spectrum', 'large spectra') }} not loaded.
-                <button type="button" class="font-semibold text-teal-700 underline" @click="showMany(asked, true)">Load ({{ megabytes(waiting) }})</button>
-            </p>
-            <label v-if="active && tab !== 'assign' && hasBoth(active.files)" class="flex items-center gap-2 text-sm text-gray-700">
-                <input v-model="withRaw" type="checkbox" class="h-4 w-4 accent-teal-600" @change="showOne(active)" />
-                Show the raw signal too
-            </label>
-            <div v-if="prepared" class="relative" @pointerdown.capture="touched = true" @wheel.capture.passive="touched = true">
-                <SpectrumViewer :key="`${turn} ${complete}`" :prepared="prepared" :list="severalKinds" :signals="focus?.signals" :moved="moved" @pick="tab === 'assign' && assigning.pick($event)" />
-                <p v-if="more || progress" role="status" class="absolute bottom-2 right-2 rounded bg-white/90 px-2 py-1 text-sm text-gray-700 shadow">
-                    <button v-if="more" type="button" class="font-semibold text-teal-700 underline" @click="showAll(more)">Show the 2D spectra too</button>
-                    <template v-else>{{ progress }}</template>
+        <div class="space-y-4" :class="{ 'min-w-0 flex-1 lg:sticky lg:top-4 lg:self-start': checking }">
+            <p v-if="error" role="alert" class="text-sm text-red-700">{{ error }}</p>
+            <p v-if="!samples" class="text-sm text-gray-500">Opening {{ count(available.length, 'sample') }}…</p>
+            <p v-else-if="!available.length" class="text-sm text-gray-600">No spectra to open.</p>
+            <template v-else>
+                <p v-for="note in notes" :key="note" class="text-sm text-amber-700">{{ note }}</p>
+                <p v-if="waiting.length" class="text-sm text-gray-700">
+                    {{ count(waiting.length, 'large spectrum', 'large spectra') }} not loaded.
+                    <button type="button" class="font-semibold text-teal-700 underline" @click="showMany(asked, true)">Load ({{ megabytes(waiting) }})</button>
                 </p>
-            </div>
-            <div v-else class="nmrium-host flex items-center justify-center rounded-lg border border-gray-200 bg-white p-6 text-center text-sm text-gray-600">
-                {{ progress || 'No spectrum to show.' }}
-            </div>
-
-            <details v-if="rows.length" class="rounded-lg border border-gray-200 bg-white px-4 py-3">
-                <summary class="cursor-pointer text-base font-bold">Measurement parameters</summary>
-                <dl class="mt-2 grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2 xl:grid-cols-4">
-                    <div v-for="row in rows" :key="row.key">
-                        <dt class="text-xs text-gray-500">{{ row.label }}</dt>
-                        <dd class="[overflow-wrap:anywhere]">{{ row.value }}</dd>
-                    </div>
-                </dl>
-            </details>
-
-            <section class="rounded-lg border border-gray-200 bg-white" aria-label="Sample details">
-                <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-gray-200 px-4 py-3">
-                    <h3 class="text-base font-bold">Sample details</h3>
-                    <select v-if="samples.length > 1" class="field !mt-0 !w-auto font-mono" :value="current.id" aria-label="Sample" @change="pick">
-                        <option v-for="sample in samples" :key="sample.id" :value="sample.id">{{ sample.id }}</option>
-                    </select>
-                    <span v-else class="font-mono text-sm">{{ current.id }}</span>
-                    <span class="min-w-0 flex-1 text-sm text-gray-600">{{ sampleFacts(current.row) }}</span>
-                    <a v-if="current.bag" :href="`/api/samples/${current.id}/bag.zip`" class="rounded-md border border-gray-300 px-3 py-1.5 text-sm hover:border-teal-600" download>
-                        Download bag ({{ megabytes([current.bag]) }})
-                    </a>
+                <label v-if="active && tab !== 'assign' && hasBoth(active.files)" class="flex items-center gap-2 text-sm text-gray-700">
+                    <input v-model="withRaw" type="checkbox" class="h-4 w-4 accent-teal-600" @change="showOne(active)" />
+                    Show the raw signal too
+                </label>
+                <div v-if="prepared" class="relative" @pointerdown.capture="touched = true" @wheel.capture.passive="touched = true">
+                    <SpectrumViewer :key="`${turn} ${complete}`" :prepared="prepared" :list="severalKinds" :signals="focus?.signals" :moved="moved" @pick="tab === 'assign' && assigning.pick($event)" />
+                    <p v-if="more || progress" role="status" class="absolute bottom-2 right-2 rounded bg-white/90 px-2 py-1 text-sm text-gray-700 shadow">
+                        <button v-if="more" type="button" class="font-semibold text-teal-700 underline" @click="showAll(more)">Show the 2D spectra too</button>
+                        <template v-else>{{ progress }}</template>
+                    </p>
                 </div>
-                <div class="grid divide-y divide-gray-200 lg:grid-cols-2 lg:divide-x lg:divide-y-0">
-                    <div class="min-w-0 space-y-4 p-4">
-                        <p v-if="others.length" class="text-sm text-gray-700">
-                            Mixture with
-                            <template v-for="(other, index) in others" :key="other.id">{{ index ? ', ' : '' }}<a :href="`#${other.id}`" class="text-teal-700 underline">{{ other.name }}</a></template>
-                        </p>
-                        <RecordInfo v-if="current.metadata" :metadata="current.metadata" :known="{ ...label, ...current.row }" :unknown="group.unknown" :show-names="showNames" />
-                        <BagCheck v-if="current.bag" :key="current.id" :bag="current.bag" :size="megabytes([current.bag])" />
-                    </div>
-                    <details class="min-w-0 p-4">
-                        <summary class="cursor-pointer text-sm font-bold" title="Saved next to the bag, which stays as it is">Your metadata</summary>
-                        <MetadataForm :id="current.id" :key="current.id" class="mt-3" :compound="label" @dirty="setDirty" @saved="$emit('saved', current.id)" />
-                    </details>
+                <div v-else class="nmrium-host flex items-center justify-center rounded-lg border border-gray-200 bg-white p-6 text-center text-sm text-gray-600">
+                    {{ progress || 'No spectrum to show.' }}
                 </div>
-            </section>
-        </template>
+
+                <details v-if="rows.length && !checking" class="rounded-lg border border-gray-200 bg-white px-4 py-3">
+                    <summary class="cursor-pointer text-base font-bold">Measurement parameters</summary>
+                    <dl class="mt-2 grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2 xl:grid-cols-4">
+                        <div v-for="row in rows" :key="row.key">
+                            <dt class="text-xs text-gray-500">{{ row.label }}</dt>
+                            <dd class="[overflow-wrap:anywhere]">{{ row.value }}</dd>
+                        </div>
+                    </dl>
+                </details>
+
+                <section v-if="!checking" class="rounded-lg border border-gray-200 bg-white" aria-label="Sample details">
+                    <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-gray-200 px-4 py-3">
+                        <h3 class="text-base font-bold">Sample details</h3>
+                        <select v-if="samples.length > 1" class="field !mt-0 !w-auto font-mono" :value="current.id" aria-label="Sample" @change="pick">
+                            <option v-for="sample in samples" :key="sample.id" :value="sample.id">{{ sample.id }}</option>
+                        </select>
+                        <span v-else class="font-mono text-sm">{{ current.id }}</span>
+                        <span class="min-w-0 flex-1 text-sm text-gray-600">{{ sampleFacts(current.row) }}</span>
+                        <a v-if="current.bag" :href="`/api/samples/${current.id}/bag.zip`" class="rounded-md border border-gray-300 px-3 py-1.5 text-sm hover:border-teal-600" download>
+                            Download bag ({{ megabytes([current.bag]) }})
+                        </a>
+                    </div>
+                    <div class="grid divide-y divide-gray-200 lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+                        <div class="min-w-0 space-y-4 p-4">
+                            <p v-if="others.length" class="text-sm text-gray-700">
+                                Mixture with
+                                <template v-for="(other, index) in others" :key="other.id">{{ index ? ', ' : '' }}<a :href="`#${other.id}`" class="text-teal-700 underline">{{ other.name }}</a></template>
+                            </p>
+                            <RecordInfo v-if="current.metadata" :metadata="current.metadata" :known="{ ...label, ...current.row }" :unknown="group.unknown" :show-names="showNames" />
+                            <BagCheck v-if="current.bag" :key="current.id" :bag="current.bag" :size="megabytes([current.bag])" />
+                        </div>
+                        <details class="min-w-0 p-4">
+                            <summary class="cursor-pointer text-sm font-bold" title="Saved next to the bag, which stays as it is">Your metadata</summary>
+                            <MetadataForm :id="current.id" :key="current.id" class="mt-3" :compound="label" @dirty="setDirty" @saved="$emit('saved', current.id)" />
+                        </details>
+                    </div>
+                </section>
+            </template>
+        </div>
     </div>
 </template>
 
 <script setup>
-import { computed, markRaw, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { assignmentsOf, resultOf, samplesOf } from './ahead.js';
+import { firstToCheck } from './checking.js';
 import { formatFormula } from '@viewer/bag/chem.js';
 import { buildSpectrumInfoRows } from '@viewer/bag/spectrumInfo.js';
 import AssignPanel from './AssignPanel.vue';
@@ -131,12 +140,11 @@ import { peakRows } from './assignments.js';
 import { arrowsOf, chosen as chosenOf, correlate, hasCorrelations, peaksOf } from './correlations.js';
 import { hasBoth } from './bag.js';
 import { unknownName } from './filters.js';
-import { canJoin, combine, eachOf, inOrder, loadSpectrum, openSamples, sampleFacts, sizeOf, withinBudget } from './spectra.js';
+import { canJoin, combine, eachOf, inOrder, isotopes, loadSpectrum, sampleFacts, sizeOf, withinBudget } from './spectra.js';
 import { inSolvent, solventsOf } from './solvents.js';
 import { useAssigning } from './assigning.js';
 import { withUsers } from './users.js';
 import StructureMap from './StructureMap.vue';
-import { loadAssignments } from './api.js';
 
 const props = defineProps({
     /** A compound with its samples, from groupByCompound. */
@@ -153,6 +161,8 @@ const props = defineProps({
     /** The compounds before and after this one in the list: { previous, next }. */
     around: { type: Object, default: () => ({}) },
     showNames: { type: Boolean, default: true },
+    /** On the page for checking compounds: { doubts }, what somebody found wrong with the samples. Then only what helps to decide is shown. */
+    checking: { type: Object, default: null },
 });
 const emit = defineEmits(['dirty', 'saved', 'select', 'voted', 'assigned']);
 
@@ -174,7 +184,7 @@ const tabs = computed(() => [
     ...(assigned.value?.check ? [{ key: 'check', name: 'Quick check' }] : []),
     ...(assigning.spectra.value.length ? [{ key: 'assign', name: 'Assign' }] : []),
 ]);
-const chosen = ref(null); // folded at first, so that the spectra are in view
+const chosen = ref(props.checking ? 'assign' : null); // folded at first, so that the spectra are in view
 const tab = computed(() => tabs.value.find(({ key }) => key === chosen.value)?.key ?? null);
 const solvent = ref(null); // null: all of them
 const solvents = computed(() => solventsOf(samples.value ?? []));
@@ -222,7 +232,7 @@ const assigning = useAssigning({
 watch(tab, (now) => {
     kept.value = null;
     if (now === 'assign' && !assigning.spectra.value.includes(active.value)) {
-        show([assigning.spectra.value[0]]);
+        show([props.checking ? firstToCheck(assigning.spectra.value, assigned.value.check, props.checking.doubts) : assigning.spectra.value[0]]);
     }
 });
 
@@ -237,6 +247,15 @@ const title = computed(() => {
 
     return compound.value?.name || props.group.id;
 });
+/** Why the compound has to be checked. */
+const reasons = computed(() => [
+    ...(props.checking?.doubts ?? []).map(({ sample, looks, suggestion }, index) => ({ key: index, sample, about: '', text: [looks, suggestion].filter(Boolean).map((t) => `${t[0].toUpperCase()}${t.slice(1)}.`).join(' ') })),
+    ...(assigned.value?.check?.samples ?? []).flatMap(({ sample, results }) =>
+        results
+            .filter(({ verdict }) => verdict === 'look at it' || verdict === 'does not fit')
+            .map((r) => ({ key: `${sample} ${r.nucleus}`, sample, about: isotopes(r.nucleus), text: `${r.reason}${r.mean_deviation === null ? '' : `, off by ${r.mean_deviation} ppm`}` })),
+    ),
+]);
 const facts = computed(() => {
     const { formula, cas, name } = compound.value ?? {};
     const samplesOf = count(props.group.samples.length, 'sample') + (samples.value ? `, ${count(all.value.length, 'spectrum', 'spectra')}` : '');
@@ -384,7 +403,7 @@ async function showOne(spectrum) {
         progress.value = `NMRium cannot open this spectrum. Its files are in the bag, in the folder ${props.showNames ? spectrum.place : spectrum.label}.`;
     } else {
         try {
-            const result = await loadSpectrum(spectrum, withRaw.value);
+            const result = await (withRaw.value ? loadSpectrum(spectrum, true) : resultOf(spectrum));
             if (mine === turn.value) {
                 notes.value = [
                     ...(spectrum.unsplit ? ['This is a combined measurement (NOAH), so it shows no usable peaks.'] : []),
@@ -424,26 +443,35 @@ function pick(event) {
 
 const setDirty = (value) => emit('dirty', value);
 
+let reading = null; // the assignments on their way
 // The peaks of the atoms tell the structure, so they wait until names are shown.
 watch(
     () => Boolean(compound.value?.smiles),
     async (known) => {
         kept.value = null;
         if (known && !assigned.value) {
-            assigned.value = await loadAssignments(props.group.id).catch((e) => ({ molfile: '', signals: [], check: null, error: e.message }));
+            reading = assignmentsOf(props.group.id).catch((e) => ({ molfile: '', signals: [], check: null, error: e.message }));
+            assigned.value = await reading;
         }
     },
     { immediate: true },
 );
 onMounted(async () => {
     try {
-        const opened = (await openSamples(available.value)).map((sample) => markRaw(sample));
+        const opened = (await samplesOf(props.group.id, available.value)).map((sample) => markRaw(sample));
         if (left) {
             return;
         }
         current.value = opened.find((s) => s.id === props.first) ?? opened[0] ?? null;
         samples.value = opened;
-        if (opened.length) {
+        if (props.checking) {
+            await reading;
+            await nextTick();
+            if (tab.value === 'assign') {
+                return; // it shows one spectrum at a time
+            }
+        }
+        if (opened.length && !left) {
             await showMany(all.value);
         }
     } catch (e) {

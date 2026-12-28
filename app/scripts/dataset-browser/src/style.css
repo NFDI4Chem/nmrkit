@@ -41,3 +41,28 @@
 .act {
     @apply inline-flex h-6 w-6 items-center justify-center rounded text-gray-500 hover:bg-gray-200 hover:text-gray-900;
 }
+
+.big {
+    @apply flex min-h-[2.75rem] items-center justify-center gap-1 rounded-lg border-2 border-gray-300 bg-white px-1 text-sm font-bold enabled:hover:bg-gray-50 disabled:opacity-40 sm:text-base;
+}
+
+.party i {
+    @apply absolute left-1/2 top-1/2 h-2 w-2 rounded-sm;
+    animation: fly 1.2s ease-out forwards;
+}
+
+@keyframes fly {
+    from {
+        transform: rotate(var(--turn)) translateX(0);
+    }
+    to {
+        transform: rotate(var(--turn)) translateX(9rem);
+        opacity: 0;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .party i {
+        display: none;
+    }
+}
