@@ -4,10 +4,33 @@ from __future__ import annotations
 
 import re
 
-from app.modules.dataset.common import Blocked, NUMERIC_VALUE, TEXT_VALUE, allowed_value, label, solvent
+from app.modules.dataset.common import Blocked, NUMBER, NUMERIC_VALUE, TEXT_VALUE, allowed_value, label, solvent
 
+# (INTERNAL, solvent, point, ppm)
+REFERENCE = re.compile(rf"^(\(?[^,]*,[^,]*, *)({NUMBER}), *({NUMBER})(\)?)$")
 TABLE_LINE = re.compile(r"^\s*[+-]?[\d.][0-9A-Za-z@%+\-.,;? \t]*$")
 TABLE_FORM = re.compile(r"^\([A-Z0-9+.() ]+\)(?:, *(?:XYDATA|PROFILE|PEAKS))?$")
+
+
+def shift_reference(value: str, head: dict[str, str]) -> str:
+    """The reference line of a raw signal, corrected if it contradicts the frequencies in the same file.
+
+    Spinsolve files (Magritek) name a point of the zero-filled spectrum, which readers look up in the raw
+    signal, and for 13C and 19F they put 0 ppm there. BF1 is the middle of the spectrum in these files, and SF 0 ppm.
+    """
+    m = REFERENCE.match(value)
+    if label(head.get("DATATYPE", "")) != "NMRFID" or not m or "$SFO1" in head or head.get("$BF1") != head.get(".OBSERVEFREQUENCY"):
+        return value
+    try:
+        points = int(head["VARDIM"].split(",")[0])
+        base, zero, width = (float(head[k]) for k in ("$BF1", "$SF", "$SW"))
+        middle = (base - zero) / zero * 1e6
+        noted = float(m[3]) + (float(m[2]) - points / 2) * width / points
+    except (KeyError, ValueError, ZeroDivisionError):
+        return value
+    if abs(noted - middle) < 0.01 * width:
+        return value
+    return f"{m[1]}{points // 2}, {middle:.4f}{m[4]}"
 
 
 def clean_jcamp(text: str, rules: dict, notes: list[str]) -> list[str]:
@@ -60,7 +83,7 @@ def clean_jcamp(text: str, rules: dict, notes: list[str]) -> list[str]:
             elif name == label(".SOLVENT NAME"):
                 kept = solvent(joined.strip("<> "), rules, notes)
             elif name in rules["_jtext"] and all(TEXT_VALUE.match(v) for v in value):
-                kept = joined
+                kept = shift_reference(joined, head) if name == label(".SHIFT REFERENCE") else joined
             else:
                 kept = None
             if kept is not None:

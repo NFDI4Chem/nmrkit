@@ -110,7 +110,7 @@ function getSubMatrix(datum: any, selectedZone: any) {
 
   const nbXPoints = xIndexTo - xIndexFrom + 1
 
-  for (let j = yIndexFrom; j < yIndexTo; j++) {
+  for (let j = yIndexFrom; j <= yIndexTo; j++) {
     const row = new Float32Array(nbXPoints)
     let xIndex = xIndexFrom
     for (let i = 0; i < nbXPoints; i++) {
