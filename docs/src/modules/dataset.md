@@ -178,6 +178,12 @@ files or its real part are missing, because it keeps NMRium from opening the raw
 `doubtful_phase` lists 1H spectra for which only the raw signal exists and the automatic phase
 correction left much signal below zero. Do not rely on their peaks.
 
+`corrected_axis` lists spectra whose files say wrongly where the signals are. Their peaks and pictures are
+right, and the log of the viewer file names them: Varian signals that TopSpin converted (mirrored), processed
+JEOL spectra whose cut edges the file does not mention (too wide), 13C spectra with the frequency or the name
+of 1H, and Varian, SpinWorks and converted Bruker spectra with a displaced zero. The displaced ones carry the
+correction in their shift filter. For the others, a viewer that reads the files again draws the wrong axis.
+
 `doubtful_axis` lists 2D spectra whose files do not say how the second axis was measured (Bruker
 data from before `FnMODE`, and JEOL data with non-uniform sampling). They have no peaks, and the second axis of their picture is a guess.
 

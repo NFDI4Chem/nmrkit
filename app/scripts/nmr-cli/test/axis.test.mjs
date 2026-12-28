@@ -1,6 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { correctCutAxis, correctNucleus, correctVarianSense } from '../build/parse/data/correctAxis.js'
+import {
+  correctCutAxis,
+  correctNucleus,
+  correctSqueezedAxis,
+  correctVarianSense,
+  correctZero,
+  halfWidthMissing,
+} from '../build/parse/data/correctAxis.js'
 
 test('a processed JEOL spectrum with cut edges gets the ends that its header states', () => {
   const of = (x, file = 'a/1_13c/x.jdf') => ({
@@ -49,4 +56,60 @@ test('the nucleus is the one that was measured', () => {
   assert.equal(correctNucleus(of('1H', '1H')), false)
   assert.equal(correctNucleus(of('13C', undefined)), false)
   assert.equal(correctNucleus(of('1H', 'off')), false)
+})
+
+test('converted JEOL files name 1H for all; the middle of the spectrum tells', () => {
+  const of = middle => ({
+    info: { dimension: 1, nucleus: '1H', frequencyOffset: middle * 100, baseFrequency: 100 },
+    meta: { NUC1: '<1H>', BF1: 100, SF: 100 },
+  })
+  const found = [100, -100, 6].map(middle => {
+    const spectrum = of(middle)
+    correctNucleus(spectrum)
+    return spectrum.info.nucleus
+  })
+  assert.deepEqual(found, ['13C', '19F', '1H'])
+})
+
+test('a 13C axis made with the frequency of 1H is stretched to its real width', () => {
+  const spectrum = {
+    info: { dimension: 1, isFid: false, nucleus: '13C' },
+    meta: { OFFSET: 218, SF: 500.13, BF1: 125.7577 },
+    data: { x: Float64Array.from([158.7, 218]) },
+  }
+  assert.equal(correctSqueezedAxis(spectrum), true)
+  assert.ok(Math.abs(spectrum.data.x[0] + 17.8) < 0.1)
+  assert.equal(spectrum.data.x[1], 218)
+  spectrum.meta.SF = 125.7577
+  assert.equal(correctSqueezedAxis(spectrum), false)
+})
+
+test('the zero of Varian and SpinWorks files goes into the shift filter', () => {
+  const varian = (meta, middle) => ({
+    info: { dimension: 1, frequencyOffset: middle * 500, baseFrequency: 500 },
+    meta, filters: [], selector: { files: ['a/1_1h/fid', 'a/1_1h/procpar'] },
+  })
+  const known = { rfl: [4634.857, NaN], rfp: [3629.097, NaN], sw: [8012.82, NaN], reffrq: [499.8756, NaN] }
+  const displaced = varian(known, -9.64)
+  assert.ok(Math.abs(correctZero(displaced) - 15.64) < 0.01)
+  assert.equal(displaced.filters[0].name, 'shiftX')
+  assert.equal(correctZero(varian(known, 6)), 0)
+
+  const spinworks = {
+    info: { dimension: 1, isFt: true }, filters: [], selector: { files: ['a/spectrum.dx'] },
+    meta: { ORIGIN: 'SpinWorks 4.2.10', SF: 150.81145, SFO1: 150.82804 },
+    data: { x: [-180.1, 71.1] },
+  }
+  assert.ok(Math.abs(correctZero(spinworks) - 164.5) < 0.1)
+})
+
+test('a spectrum whose OFFSET is its middle is displaced only if its peaks say so', () => {
+  const of = (...deltas) => ({
+    info: { dimension: 1, isFid: false, nucleus: '13C', spectralWidth: 240, frequencyOffset: 12500, baseFrequency: 125 },
+    meta: { OFFSET: 100 },
+    ranges: { values: deltas.map(delta => ({ signals: [{ delta }] })) },
+  })
+  assert.equal(halfWidthMissing(of(-103, -43, 7)), 120)
+  assert.equal(halfWidthMissing(of(20, 77, 130)), 0)
+  assert.equal(halfWidthMissing({ ...of(-103, -43, 7), meta: { OFFSET: 219 } }), 0)
 })

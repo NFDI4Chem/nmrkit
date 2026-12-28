@@ -41,7 +41,7 @@ from app.modules.dataset.registry import pick, read_csv, write_csv
 META = "nmrxiv-meta"
 COLLECTIONS = "standardised/collections.json"
 COMPOUNDS, COMPOUND_SAMPLES = "original/compounds.csv", "original/compound-samples.csv"
-BAG_COLUMNS = [*PUBLIC_COLUMNS, "not_in_viewer", "doubtful_phase", "doubtful_axis", "moved_scale", "doubtful_scale",
+BAG_COLUMNS = [*PUBLIC_COLUMNS, "not_in_viewer", "doubtful_phase", "doubtful_axis", "corrected_axis", "moved_scale", "doubtful_scale",
                "files", "bytes", "made_from", "manifest_sha256", "bag_version"]
 WITHOUT_BAG = {"held", "withheld"}  # no clear licence, or the label is known to be wrong
 BAG_VERSION = "4"  # raise it when the bag of an unchanged sample would come out differently
@@ -110,6 +110,15 @@ def payload_of(source: Path) -> list[Path]:
     return [f for f in files if usable(f)]
 
 
+def nucleus_of_middle(carrier: str | None, base: str | None) -> str:
+    """Some converted JEOL files call every spectrum 1H; the middle of the spectrum in ppm tells. The same rule as in nmr-cli."""
+    try:
+        middle = (float(carrier) / float(base) - 1) * 1e6
+    except (TypeError, ValueError, ZeroDivisionError):
+        return "1H"
+    return "13C" if 60 < middle < 160 else "19F" if middle < -30 else "1H"
+
+
 def own_info(folder: Path) -> dict:
     """What the parameter files say about a Bruker or Varian experiment, under the names nmr-cli uses."""
     if (folder / "procpar").is_file():
@@ -121,6 +130,8 @@ def own_info(folder: Path) -> dict:
         nuclei = [n for n in (parameter(t, "NUC1") for t in texts) if n and n != "off"]
         program, solvent = parameter(texts[0], "PULPROG"), parameter(texts[0], "SOLVENT")
         dimension = 2 if len(texts) > 1 or (folder / "ser").is_file() else 1
+        if dimension == 1 and nuclei == ["1H"]:
+            nuclei = [nucleus_of_middle(*(parameter(texts[0], key) for key in ("SFO1", "BF1")))]
     else:
         return {}
     return named({"nucleus": nuclei, "dimension": dimension, "pulseSequence": program, "solvent": solvent})
@@ -427,16 +438,17 @@ def build_bag(row: dict, home: Path, bag: Path, readers: Readers, rules: dict, f
     seal(bag)
     logs, spectra = nmrium.get("logs") or [], nmrium["nmriumState"]["data"]["spectra"]
 
-    def doubted(what: str) -> list[str]:
-        ids = {log["meta"]["id"] for log in logs if log.get("message", "").startswith(f"{what} is doubtful")}
+    def logged(*starts: str) -> list[str]:
+        ids = {log["meta"]["id"] for log in logs if log.get("message", "").startswith(starts)}
         return [PurePosixPath(s["selector"]["files"][0]).parts[1] for s in spectra if s["id"] in ids]
 
     pictured = {p["id"] for p in nmrium["images"] if p["image"]}
     picked = any(log.get("message", "").startswith("Detected peaks") for log in logs)
     return {"no_picture": [PurePosixPath(s["selector"]["files"][0]).parts[1] for s in spectra if s["id"] not in pictured],
             "no_picking": [] if picked or not spectra else ["all"],
-            "not_in_viewer": [name for name, _, _ in experiments if name not in seen], "doubtful_phase": doubted("Phase"),
-            "doubtful_axis": doubted("Indirect axis"), "moved_scale": sorted(set(known) & set(seen)), "doubtful_scale": doubtful}
+            "not_in_viewer": [name for name, _, _ in experiments if name not in seen], "doubtful_phase": logged("Phase is doubtful"),
+            "doubtful_axis": logged("Indirect axis is doubtful"),
+            "corrected_axis": logged("Corrected the axis", "Corrected the nucleus"), "moved_scale": sorted(set(known) & set(seen)), "doubtful_scale": doubtful}
 
 
 def unpack_published(home: Path, bag: Path) -> list[str]:
