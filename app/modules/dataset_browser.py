@@ -732,6 +732,9 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         tables = [*challenge.TABLES, challenge.FORMULAS]
         return kept.versioned("unsolved", tables, lambda: challenge.unsolved(*(read_table(store, table) for table in tables)), later=True)[1]
 
+    app.state.prepare.insert(len(tables), unsolved)
+    app.state.renew.append(unsolved)
+
     @app.get("/api/challenge")
     def challenge_samples(request: Request):
         """The samples without a compound. The formulas are what their papers print."""
