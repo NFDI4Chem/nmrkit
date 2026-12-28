@@ -22,7 +22,8 @@ from app.modules.hose.table import NUCLEI, Prediction, Table
 from app.modules.quickcheck.compare import FITS, Signal, compare, merge_peaks, predicted_signals
 
 SPHERES_NEEDED = 3  # predictions from fewer spheres are too rough to match by
-MARGIN = {"13C": 3.0, "1H": 0.3}  # ppm by which the chosen pairing must be better than any other; see evaluate.matching
+MARGIN = {"13C": 2.0, "1H": 0.2}  # ppm by which the chosen pairing must be better than any other. With 3.0 and 0.3 fewer matches are wrong,
+# but the table predicts slightly worse, because it knows fewer surroundings
 SAME = {"13C": 0.3, "1H": 0.03}  # ppm; peaks this close may be exchanged without harm
 CLOSE = {"13C": 3.0, "1H": 0.3}  # largest cost of a match that is used; more for 13C if only 3 spheres are known
 CLOSE_ROUGH = 4.0

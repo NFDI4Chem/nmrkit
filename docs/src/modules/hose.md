@@ -76,7 +76,7 @@ the spectra. On 1,280 samples with authors' assignments:
 | | Matches ¹³C | Same as the author | Matches ¹H | Same as the author |
 |---|---|---|---|---|
 | Shifts only | 2,758 | 89% | 1,453 | 82% |
-| With DEPT and HSQC | 3,292 | 93% | 2,133 | 90% |
+| With DEPT and HSQC | 3,684 | 92% | 2,458 | 86% |
 
 Same means within 0.5 ppm (¹³C) or 0.05 ppm (¹H), after removing a constant difference in scale. Part of the rest are mistakes of
 the authors.
