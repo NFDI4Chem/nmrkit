@@ -15,6 +15,7 @@ from app.modules.dataset import (
     anonymise,
     articles,
     compounds,
+    drawings,
     grouping,
     importer,
     labels,
@@ -123,6 +124,20 @@ def add_dataset_commands(groups) -> None:
     text.add_argument("--articles", type=Path, required=True, metavar="DIR", help="folder for the articles")
     text.add_argument("--bucket", required=True)
     text.set_defaults(func=articles.run, rules=RULES)
+
+    drawn = commands.add_parser("drawings", help="name a journal's samples by the structures drawn next to the spectra",
+                                description=drawings.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    drawn.add_argument("step", choices=["read", "accept"])
+    drawn.add_argument("source", help="name of the journal, as for match")
+    drawn.add_argument("--papers", nargs="+", metavar="DOI", help="only these papers")
+    drawn.add_argument("--known", action="store_true", help="test with samples that have a structure; changes nothing in the bucket")
+    drawn.add_argument("--part", default="1/1", metavar="K/N", help="read every Nth paper, for several runs at once")
+    drawn.add_argument("--limit", type=int, metavar="N", help="read at most N papers")
+    drawn.add_argument("--leave-out", type=Path, metavar="FILE", help="ids of samples that must not get a structure")
+    drawn.add_argument("--dry-run", type=Path, metavar="CSV", help="write the accepted structures to this table and change nothing")
+    drawn.add_argument("--cache", type=Path, required=True, help="folder where the readings are kept, the same as for match")
+    drawn.add_argument("--bucket", required=True)
+    drawn.set_defaults(func=lambda a, rules: getattr(drawings, a.step)(a, rules), rules=RULES)
 
     plan = commands.add_parser("plan", help="write grouping.csv: which folders belong to one sample, and why",
                                description=grouping.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
