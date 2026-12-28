@@ -212,7 +212,18 @@ def add_hose_commands(groups) -> None:
     cumulative.add_argument("--upload", action="store_true", help="store the result in hose/ in the bucket")
     cumulative.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     cumulative.add_argument("--coconut", type=Path, metavar="FILE", help="the Parquet file with the shifts; downloaded if not given")
+    cumulative.add_argument("--nmrexp", type=Path, nargs="+", metavar="FILE", help="Parquet files with the assigned shifts of NMRexp, see external.py")
+    cumulative.add_argument("--dft8k", type=Path, nargs="+", metavar="FILE", help="the same with the calculated shifts of DFT8K")
     cumulative.set_defaults(func=run_hose("cumulative"), rules=RULES)
+
+    papers = commands.add_parser("nmrexp", help="match the peak lists of NMRexp, read from papers, with atoms; needs the csp5 package")
+    papers.add_argument("--source", type=Path, required=True, metavar="FILE", help="NMRexp_with_ids.parquet, from doi 10.5281/zenodo.23668018")
+    papers.add_argument("--root", required=True, help="the parts are stored in nmrexp/ in this folder; those that are there are not made again")
+    papers.add_argument("--without", type=Path, metavar="FILE", help="test-group.csv: papers and constitutions to leave out")
+    papers.add_argument("--first", type=int, default=0, help="number of the first part")
+    papers.add_argument("--last", type=int, help="number of the part to stop before")
+    papers.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    papers.set_defaults(func=run_hose("nmrexp"), rules=RULES)
 
     predict = commands.add_parser("predict", help="predict the 13C and 1H shifts of a structure")
     predict.add_argument("smiles")
