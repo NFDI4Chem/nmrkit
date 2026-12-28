@@ -1,4 +1,4 @@
-"""Lines of a 13C spectrum that point down.
+"""Lines of a 13C spectrum that point down, which the peak picking overlooks.
 
 APT and DEPTQ show carbons with an even number of hydrogens, and those with an odd number, on opposite sides of zero, and
 the CH2 of a DEPT-135 point down. The bags hold the upward lines only, so half of the carbons would seem to be missing.
@@ -51,6 +51,12 @@ def noise_of(heights: np.ndarray) -> float:
     return float(np.median(np.median(np.abs(parts - np.median(parts, axis=1)[:, None]), axis=1)) * 1.4826)
 
 
+def is_sharp(shifts: np.ndarray, heights: np.ndarray, k: int) -> bool:
+    step = max(1, round(WIDTH / abs(shifts[1] - shifts[0])))
+    sides = heights[max(0, k - 2 * step): max(1, k - step)], heights[k + step: k + 2 * step]
+    return all(len(side) and np.median(side) < heights[k] / 2 for side in sides)
+
+
 def downward_lines(shifts: np.ndarray, heights: np.ndarray, pulse_sequence: str = "") -> list[tuple[float, float]]:
     """Sharp lines below zero that are neither noise nor part of an upward line, as (shift, height)."""
     if CH_ONLY.search(pulse_sequence) or len(heights) < 1024 or not (noise := noise_of(heights)):
@@ -59,14 +65,11 @@ def downward_lines(shifts: np.ndarray, heights: np.ndarray, pulse_sequence: str 
     up = extremes(shifts, np.where(heights > limit, heights, 0))
     down = extremes(shifts, np.where(heights < -limit, -heights, 0))
     limit = max(limit, SHARE * float(np.percentile([h for _, h, _ in up], 25)) if up else 0)
-    step = max(1, round(WIDTH / abs(shifts[1] - shifts[0])))
     found = []
     for shift, height, k in down:
-        sides = [heights[max(0, k - 2 * step): max(1, k - step)], heights[k + step: k + 2 * step]]
-        sharp = all(len(side) and -np.median(side) < height / 2 for side in sides)
         near = any(abs(shift - other) < SAME and strong > height / 4 or abs(shift - other) < WIGGLES and strong > 4 * height
                    for other, strong, _ in up)
-        if height > limit and sharp and not near:
+        if height > limit and is_sharp(shifts, -heights, k) and not near:
             found.append((round(shift, 3), -height))
     clear = NAMED.search(pulse_sequence) or sum(-h > CLEAR * noise for _, h in found) >= 2
     return found if clear and len(found) <= MOST else []

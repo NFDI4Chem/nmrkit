@@ -110,7 +110,10 @@ def spectrum_of(spectrum: dict, names: dict[int, str], doubtful: set[str]) -> di
 
 
 def add_downward(result: dict, files: list[str], read) -> None:
-    """Adds the 13C lines that point down, which the bag does not list, with their negative heights. `read` gives the bytes of a file in the bag."""
+    """Adds the 13C lines that point down, which the bag does not list, with their negative heights.
+
+    `read` gives the bytes of a file in the bag.
+    """
     real = next((f for f in files if f.endswith("/1r")), None)
     if result["nucleus"] != "13C" or not real or not (spectrum := processed(read(real), read(real[:-2] + "procs").decode("latin1"))):
         return
