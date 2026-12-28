@@ -74,6 +74,7 @@ NO_FORMULA = "no formula in the paper to confirm the name"
 UNCONFIRMED = NO_FORMULA + ", which is only in a sentence"
 SMALLEST = 5  # atoms other than hydrogen; what is smaller is a solvent or a reagent
 LARGEST_ION = 7
+LOADINGS = 3  # as many different words before the same (5), close together: a table of reagents with mol%, not compound 5
 SERVICE_PAUSE = 0.5
 MAX_CIDS = 25
 
@@ -182,6 +183,12 @@ def same_label(one: Label, other: Label) -> bool:
 
 # --- structures ---------------------------------------------------------------------------------------------------
 
+def is_stray(piece) -> bool:
+    """Whether a piece of a drawing is methane or hydrogen: an atom that belongs to nothing."""
+    heavy = [a.GetSymbol() for a in piece.GetAtoms() if a.GetAtomicNum() > 1]
+    return heavy in ([], ["C"]) and not any(a.GetFormalCharge() for a in piece.GetAtoms())
+
+
 def facts(mol) -> dict[str, str] | None:
     """The columns for a molecule, or None if it is a drawing that does not stand for one compound."""
     from rdkit import Chem
@@ -189,6 +196,14 @@ def facts(mol) -> dict[str, str] | None:
 
     if mol is None or mol.GetNumHeavyAtoms() < SMALLEST or any(a.GetAtomicNum() == 0 for a in mol.GetAtoms()):
         return None
+    pieces = Chem.GetMolFrags(mol, asMols=True)
+    stray = [f for f in pieces if is_stray(f)]
+    if len(stray) > 1:
+        return None  # a damaged file: atoms without their bonds
+    if stray:  # one click too many in the drawing
+        mol = functools.reduce(Chem.CombineMols, [f for f in pieces if f is not stray[0]])
+        if mol.GetNumHeavyAtoms() < SMALLEST:
+            return None
     large = [f for f in Chem.GetMolFrags(mol, asMols=True) if f.GetNumHeavyAtoms() > LARGEST_ION]
     if len(large) > 1:
         if len({Chem.MolToSmiles(f) for f in large}) > 1:
@@ -371,11 +386,20 @@ def with_hyphens(name: str) -> str:
     return re.sub(r"(?<=[a-z]{2})(?=\d+'?(?:[,-]|[A-Z]-))", "-", name)
 
 
+def is_loading(text: str, start: int, end: int) -> bool:
+    """Whether a number in brackets is an amount: 'Ni(OAc)2 (5)', '1,10-phenanthroline (5)', 'TMEDA (5)' in one table."""
+    near = text[max(0, start - BEFORE):end + BEFORE]
+    # a cell of its own, with letters: 'x 0.0162(6)' in a crystal table is an uncertainty
+    words = re.findall(rf"(\S*[A-Za-z]{{2}}\S*)[ ]*{re.escape(text[start:end])}[ ]*\n", near)
+    return len({w.lower() for w in words}) >= LOADINGS
+
+
 def mentions(text: str, numbers: set[str]) -> dict[str, list[Mention]]:
     """Number to the places where the text prints a name with it: 'name (3aa)', and '3aa: name' at the start of a line."""
     places = []
     for m in re.finditer(rf"\(\s*(?:{WORD}\s*)?{FORM}({NUMBER})\s*\)", text):
-        places.append((m.start(), m.end(), number_key(m[1]), "before"))
+        if not (m[1].isdigit() and is_loading(text, m.start(), m.end())):
+            places.append((m.start(), m.end(), number_key(m[1]), "before"))
     for m in re.finditer(rf"^(?:{WORD}\s*)?{FORM}\(?({NUMBER})\)?[.:,]?[ \t]+(?=[^\n]*[a-z]{{4}})", text, re.M | re.I):
         places.append((m.start(), m.end(), number_key(m[1]), "after"))
     for m in re.finditer(rf"(?<=[a-z\])]) ({NUMBER})(?:[.:]?$|:(?= [A-Z]))", text, re.M):
