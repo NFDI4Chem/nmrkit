@@ -191,7 +191,7 @@ class Build(unittest.TestCase):
     def test_build_and_predict(self):
         with tempfile.TemporaryDirectory() as root, mock.patch.object(build, "make_codes", fake_codes), \
                 mock.patch.object(predict, "make_codes", fake_codes):
-            a = argparse.Namespace(bucket="b", root=root, upload=False, jobs=1, nmrshiftdb2=None, without_nmrshiftdb2=True)
+            a = argparse.Namespace(bucket="b", root=root, upload=False, jobs=1, nmrshiftdb2=None, without_nmrshiftdb2=True, csp5=False)
             self.assertEqual(build.build(a, {}, self.s3), 0)
             db = sqlite3.connect(Path(root) / build.DATABASE)
             ids = {c["name"]: c["compound_id"] for c in read_table(self.s3, "b", compounds.COMPOUNDS)[0]}

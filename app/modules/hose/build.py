@@ -150,21 +150,53 @@ def agreeing(signals: list[tuple]) -> list[tuple]:
 
 
 def matched(s3, bucket: str, members: dict[str, list[str]], structures: dict[str, Numbered], codes: dict[str, dict],
-            reference: table.Table, scales: Scales) -> list[dict]:
-    """Atoms for the peaks that the quick check picked. Samples with several compounds are left out."""
+            reference: table.Table, scales: Scales, predictions=None, jobs: int = 1) -> list[dict]:
+    """Atoms for the peaks that the quick check picked. Samples with several compounds are left out.
+
+    With `predictions` (csp5.Predictions) the pairing follows what CSP5 expects, else what the lookup table has.
+    """
     from concurrent.futures import ThreadPoolExecutor
 
     there = {key[len(PEAKS):-len(".json")] for key in remote_files_of_quickcheck(s3, bucket)}
     todo = [(sid, cids[0]) for sid, cids in members.items() if sid in there and len(cids) == 1 and cids[0] in codes]
     shifts = []
+
+    def keep(sid: str, cid: str, found: list[tuple]) -> None:
+        for atom, nucleus, ppm, solvent in found:
+            shifts.append({"compound_id": cid, "sample_id": sid, "origin": AUTOMATIC, "nucleus": nucleus,
+                           "atom": structures[cid].groups.index(structures[cid].groups[atom]), "shift": ppm, "solvent": solvent})
+
     with ThreadPoolExecutor(sources.READERS) as pool:
-        for (sid, cid), picked in zip(todo, pool.map(lambda x: read_json(s3, bucket, f"{PEAKS}{x[0]}.json"), todo)):
-            for atom, nucleus, ppm, solvent in match_sample(structures[cid], codes[cid], scales.apply(sid, picked), picked.get("correlations", []), reference):
-                shifts.append({"compound_id": cid, "sample_id": sid, "origin": AUTOMATIC, "nucleus": nucleus,
-                               "atom": structures[cid].groups.index(structures[cid].groups[atom]), "shift": ppm, "solvent": solvent})
+        peaks = zip(todo, pool.map(lambda x: read_json(s3, bucket, f"{PEAKS}{x[0]}.json"), todo))
+        spectra = ((sid, cid, scales.apply(sid, picked), picked.get("correlations", [])) for (sid, cid), picked in peaks)
+        if predictions:
+            shifts = by_likelihood(list(spectra), structures, codes, reference, predictions, jobs, keep, shifts)
+        else:
+            for sid, cid, usable, correlations in spectra:
+                keep(sid, cid, match_sample(structures[cid], codes[cid], usable, correlations, reference))
     print("; ".join(f"{n} spectra {what}" for what, n in scales.counts.items()), flush=True)
     print(f"matched the peaks of {len({s['sample_id'] for s in shifts})} of {len(todo)} samples", flush=True)
     return shifts
+
+
+def by_likelihood(samples: list[tuple], structures: dict[str, Numbered], codes: dict[str, dict], reference: table.Table,
+                  predictions, jobs: int, keep, shifts: list[dict]) -> list[dict]:
+    """The same with CSP5: predict every compound in the solvents it was measured in, then match."""
+    from app.modules.hose import csp5, likelihood
+
+    samples = [(sid, cid, spectra, correlations, csp5.solvent_name(spectra[0]["solvent"])) for sid, cid, spectra, correlations in samples
+               if spectra and structures[cid].mol.GetNumAtoms() <= csp5.MAX_ATOMS]
+    predictions.add(((structures[cid].smiles, solvent) for _, cid, _, _, solvent in samples), jobs)
+    doubts: Counter = Counter()
+    for sid, cid, spectra, correlations, solvent in samples:
+        if expected := predictions.get(structures[cid].smiles, solvent):
+            found = likelihood.match_sample(structures[cid], codes[cid], spectra, correlations, reference, expected)
+            doubts.update(m.doubt for m in found if m.doubt)
+            keep(sid, cid, [m[:4] for m in found if not m.doubt])
+    kept = likelihood.between_samples(shifts)
+    doubts[likelihood.AGAINST_SAMPLE] = len(shifts) - len(kept)
+    print("; ".join(f"{n} matches held back: {why}" for why, n in doubts.items()), flush=True)
+    return kept
 
 
 def remote_files_of_quickcheck(s3, bucket: str) -> list[str]:
@@ -263,7 +295,12 @@ def build(a, rules, s3=None) -> int:
         return [(s["origin"], structures[s["compound_id"]].skeleton, codes[s["compound_id"]][s["atom"]], s["nucleus"], s["shift"]) for s in shifts]
 
     people = agreeing(reference + of_dataset(by_author))
-    by_match = matched(s3, a.bucket, members, structures, codes, table.of(people), scales)
+    predictions = None
+    if a.csp5:
+        from app.modules.hose.csp5 import Predictions  # only this option needs the csp5 package
+
+        predictions = Predictions(root / "csp5.sqlt")
+    by_match = matched(s3, a.bucket, members, structures, codes, table.of(people), scales, predictions, a.jobs)
     shifts = by_author + by_match
     everything = reference + of_dataset(shifts)
     doubts = contradictions.flags(everything, table.of(everything))
