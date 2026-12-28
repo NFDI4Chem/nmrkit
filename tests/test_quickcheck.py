@@ -19,7 +19,7 @@ from app.modules.quickcheck.bag_peaks import add_downward, spectrum_of
 from app.modules.quickcheck import bucket_peaks, run
 from app.modules.quickcheck.compare import (FITS, LOOK, MISMATCH, UNCLEAR, Measured, Signal, compare, judge_compound, judge_sample,
                                             merge_peaks)
-from app.modules.quickcheck.downward import downward_lines
+from app.modules.quickcheck.downward import downward_lines, without_tiny
 from app.modules.quickcheck.peaks import solvent_lines, wanted_folders, with_downward
 from app.modules.quickcheck.structure import read_structure
 from app.modules.quickcheck.review import DISPUTED, FINDINGS, SCALES, Review
@@ -257,6 +257,9 @@ class Command(unittest.TestCase):
 
         clean = [(130, 900000), (60, 900000), (140, -8000), (30, -6000)]  # tiny against the picked lines
         self.assertEqual(len(downward_lines(shifts, spectrum(clean), "jmod", [130.0, 60.0])), 0)
+
+        self.assertEqual(without_tiny([(60, 90.0), (56, 70.0), (54, -1.0), (30, -5.0), (77, -900.0), (20, None)], {77}),
+                         [(60, 90.0), (56, 70.0), (30, -5.0), (77, -900.0), (20, None)])
 
         heights = spectrum(apt).astype("<i4")
         files = {"a/1_13c/pdata/1/1r": heights.tobytes(),

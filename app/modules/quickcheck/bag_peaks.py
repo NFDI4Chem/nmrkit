@@ -15,8 +15,8 @@ from pathlib import PurePosixPath
 from app.modules.dataset.bags import TAKEN, numbers
 from app.modules.dataset.common import natural
 from app.modules.dataset.storage import remote_files
-from app.modules.quickcheck.downward import SAME, downward_lines, processed
-from app.modules.quickcheck.peaks import NUCLEI, first
+from app.modules.quickcheck.downward import SAME, downward_lines, processed, without_tiny
+from app.modules.quickcheck.peaks import NUCLEI, first, height
 
 VERSION = 4  # of the bags
 READER_VERSION = "6"  # raise it when bags have to be read again
@@ -48,11 +48,6 @@ def place(spectrum: dict, names: dict[int, str]) -> tuple[str, str]:
     folder = PurePosixPath(spectrum["selector"]["files"][0]).parts[1]
     number = folder.split("_")[0]
     return names.get(int(number), folder) if number.isdigit() else folder, folder
-
-
-def height(peaks: list[dict], key: str) -> float | None:
-    """The strongest line of a signal, with its sign."""
-    return max((p[key] for p in peaks or [] if isinstance(p.get(key), (int, float))), key=abs, default=None)
 
 
 def nucleus_of(info: dict, folder: str) -> str | None:
@@ -94,12 +89,15 @@ def spectrum_of(spectrum: dict, names: dict[int, str], doubtful: set[str]) -> di
     for shift, signal in signals:
         found = [h for h in (heights.get(shift), height(signal.get("peaks"), "y")) if h is not None]
         heights[shift] = max(found, key=abs, default=None)
+    marked = {p for p, s in signals if s.get("kind") != "signal"}
+    if nucleus == "13C":
+        heights = dict(without_tiny(list(heights.items()), marked))
     peaks = sorted(heights, reverse=True)
     result = {"nucleus": nucleus, "solvent": str(first(info.get("solvent")) or ""), "experiment": info.get("experiment") or "",
               "pulse_sequence": info.get("pulseSequence") or "", "frequency": first(info.get("originFrequency")),
               "name": name, "bag_folder": folder,
               "peaks": peaks, "intensities": [heights[p] for p in peaks],
-              "marked": sorted({p for p, s in signals if s.get("kind") != "signal"}, reverse=True)}
+              "marked": sorted(marked, reverse=True)}
     if added:
         result.update(added=round(added, 3), evidence="scale corrected in the standardised bag")
     elif not any(f.lower().endswith((".jdx", ".dx", "procpar")) for f in files):

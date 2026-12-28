@@ -10,9 +10,9 @@ from pathlib import Path, PurePosixPath
 from app.modules.dataset.bruker import parameter
 from app.modules.dataset.common import UsageError
 from app.modules.dataset.reader import find_spectra
-from app.modules.quickcheck.downward import SAME, downward_lines, processed
+from app.modules.quickcheck.downward import SAME, downward_lines, processed, without_tiny
 
-PICKER_VERSION = "3"  # raise it when peaks have to be picked again
+PICKER_VERSION = "4"  # raise it when peaks have to be picked again
 TIMEOUT_SECONDS = 600
 NUCLEI = ("13C", "1H")
 
@@ -95,10 +95,18 @@ def first(value):
     return value[0] if isinstance(value, list) and value else value
 
 
+def height(peaks: list[dict], key: str) -> float | None:
+    """The strongest line of a signal, with its sign."""
+    return max((p[key] for p in peaks or [] if isinstance(p.get(key), (int, float))), key=abs, default=None)
+
+
 def shifts_of(spectrum: dict) -> list[float]:
     ranges = (spectrum.get("ranges") or {}).get("values") or []
-    found = [s.get("delta") for r in ranges for s in r.get("signals") or []]
-    return sorted({round(float(d), 3) for d in found if isinstance(d, (int, float))}, reverse=True)
+    signals = [s for r in ranges for s in r.get("signals") or [] if isinstance(s.get("delta"), (int, float))]
+    lines = [(round(float(s["delta"]), 3), height(s.get("peaks"), "y")) for s in signals]
+    if (spectrum.get("info") or {}).get("nucleus") == "13C":
+        lines = without_tiny(lines, {shift for (shift, _), s in zip(lines, signals) if s.get("kind", "signal") != "signal"})
+    return sorted({shift for shift, _ in lines}, reverse=True)
 
 
 def with_downward(peaks: list[float], folder: Path, pulse_sequence: str) -> list[float]:
