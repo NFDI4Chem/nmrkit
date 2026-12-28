@@ -59,11 +59,13 @@ def nucleus_of(info: dict, folder: str) -> str | None:
     return f"{named[1]}{named[2].capitalize()}" if named else info.get("nucleus")
 
 
-def corrected_axis(spectrum: dict):
+def corrected_axis(spectrum: dict, nucleus: str):
     """A function that puts right a shift nmr-cli has read on a wrong axis, and what was wrong. None if the axis is right.
 
-    Two kinds of files are read wrongly: Varian data converted to Bruker's format run the other way round, and JEOL
-    spectra without x_sweep_clipped (Delta 4.3) are shown over the full width, though their edges have been cut off.
+    Four kinds of files are read wrongly: Varian data converted to Bruker's format run the other way round, and JEOL
+    spectra without x_sweep_clipped (Delta 4.3) are shown over the full width, though their edges have been cut off;
+    Varian spectra whose zero is given by rfl and rfp alone, and converted Bruker spectra whose OFFSET is the middle and not
+    the left edge, are displaced.
     """
     info, meta, files = spectrum["info"], spectrum.get("meta") or {}, spectrum["selector"]["files"]
     if str(info.get("pulseSequence")).lower() == "s2pul" and any(PurePosixPath(f).name == "fid" for f in files) \
@@ -76,6 +78,16 @@ def corrected_axis(spectrum: dict):
         stretched = width / (left - right)
         if stretched > 1.02:
             return lambda x: right + (x - right) / stretched, "stretched"
+    middle = (info.get("frequencyOffset") or 0) / info["baseFrequency"] if info.get("baseFrequency") else None
+    if middle is not None and any(PurePosixPath(f).name == "procpar" for f in files):
+        rfl, rfp, width, reference = (first(meta.get(k)) for k in ("rfl", "rfp", "sw", "reffrq"))
+        if rfl and width and reference and abs(moved := ((rfp or 0) - rfl + width / 2) / reference - middle) > 0.3:
+            return lambda x: x + moved, "displaced"
+    if middle and isinstance(meta.get("OFFSET"), (int, float)) and width and abs(meta["OFFSET"] - middle) < 0.01 * width:
+        lowest = -5 if nucleus == "13C" else -1.5  # some of these files are right, others show most signals below zero
+        shifts = [s["delta"] for r in (spectrum.get("ranges") or {}).get("values") or [] for s in r.get("signals") or []]
+        if sum(s < lowest for s in shifts) >= max(2, len(shifts) / 5):
+            return lambda x: x + width / 2, "displaced"
     return None
 
 
@@ -106,7 +118,7 @@ def spectrum_of(spectrum: dict, names: dict[int, str], doubtful: set[str]) -> di
     if nucleus not in NUCLEI:
         return None
     added = sum(f["value"]["shift"] for f in spectrum.get("filters") or [] if f["name"] == "shiftX")
-    axis = corrected_axis(spectrum)
+    axis = corrected_axis(spectrum, nucleus)
     signals = [s for r in (spectrum.get("ranges") or {}).get("values") or [] for s in r.get("signals") or []]
     signals = [(float(s["delta"]), s) for s in signals if isinstance(s.get("delta"), (int, float))]
     if axis:  # the review found the correction in the bag on the right axis

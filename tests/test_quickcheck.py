@@ -234,6 +234,11 @@ class Command(unittest.TestCase):
         meta = {"dataAxisStart": 225.0, "dataAxisStop": -25.0}
         self.assertEqual(peaks("3_13c", "a.jdf", [102.75], meta, **spectrum), ("13C", [77.2], "stretched", 0.0))
         self.assertEqual(peaks("3_13c", "a.jdf", [101.5 + 1], meta, shift=1, **spectrum), ("13C", [77.2], "stretched", 1))
+        varian = {"rfl": [9749.6, None], "rfp": [7741.5, None], "sw": [26990.6, None], "reffrq": [100.539, None]}
+        self.assertEqual(peaks("4_13c", "procpar", [-37.1], varian, baseFrequency=100.539, frequencyOffset=0), ("13C", [77.2], "displaced", 0.0))
+        bruker = {"baseFrequency": 125.0, "frequencyOffset": 12500.0, "spectralWidth": 239.4}
+        self.assertEqual(peaks("5_13c", "pdata/1/procs", [-42.5, -90.0], {"OFFSET": 100}, **bruker), ("13C", [77.2, 29.7], "displaced", 0.0))
+        self.assertEqual(peaks("5_13c", "pdata/1/procs", [77.2, 29.7], {"OFFSET": 100}, **bruker), ("13C", [77.2, 29.7], None, 0.0))
         self.assertEqual(peaks("3_13c", "a.jdf", [77.2], meta, spectralWidthClipped=250.0, **spectrum), ("13C", [77.2], None, 0.0))
 
     def test_peaks_come_from_a_new_bag(self):
