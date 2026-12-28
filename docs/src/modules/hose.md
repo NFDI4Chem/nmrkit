@@ -65,8 +65,8 @@ An automatic match is only used if the sample fits its structure, the peak is cl
 the atom has at least 3 spheres in common with a known one, and no other pairing of peaks and atoms is
 about as good. Besides the shifts, the pairing uses:
 
-- **The number of hydrogens** on the carbon, from DEPT-90, DEPT-135 and edited HSQC. The stored DEPT peaks are the positive ones only, so
-  CH₂ is missing in a DEPT-135. A plain HSQC tells carbons with hydrogens from those without.
+- **The number of hydrogens** on the carbon, from DEPT-90, DEPT-135 and edited HSQC. CH₂ points down in a
+  DEPT-135; files without any negative peak say little about it. A plain HSQC tells carbons with hydrogens from those without.
 - **The ¹H shift at the other end of an HSQC peak**, compared with the one expected for the carbon. Once the carbon is matched,
   its ¹H peak is found the same way.
 

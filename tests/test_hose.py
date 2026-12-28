@@ -270,6 +270,9 @@ class Multiplicity(unittest.TestCase):
         self.assertIn(self.likely(20.0, [plain, dept], [edited]), (1, 3))
         self.assertEqual(self.likely(50.0, [plain, dept], [self.hsqc((1.2, 20.1, 9.0), (1.0, 30.0, 9.0))]), 0)
         self.assertEqual(multiplicity.evidence([20.0], [dept], [])[20.0].against, [0.0] * 4)  # without the plain spectrum it says nothing
+        signed = self.spectrum("dept135", [20.0, 50.0], intensities=[5.0, -4.0])
+        self.assertEqual(self.likely(50.0, [plain, signed]), 2)
+        self.assertIn(self.likely(20.0, [plain, signed]), (1, 3))
 
     def test_close_signals_are_told_apart(self):
         """Two carbons with nearly the same expected shift, one CH2 and one CH."""
