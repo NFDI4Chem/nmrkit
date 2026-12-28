@@ -23,8 +23,9 @@ Nothing is sent to a service: all structures stay on your computer and in the bu
 | File in `hose/` | Content |
 |------|---------|
 | `compounds.csv` | One row per compound: registry number, how many shifts are assigned, similarity group, scaffold, closest compound, its atom surroundings |
-| `shifts.csv.gz` | One row per assigned signal: compound, sample, atom, shift, solvent, origin, 3D and 2D code |
+| `shifts.csv.gz` | One row per assigned signal: compound, sample, atom, shift, solvent, origin, use in tests, 3D and 2D code |
 | `corpus.sqlt.gz` | SQLite file with the registry, atoms, shifts and lookup table |
+| `contradictions.csv` | Shifts that contradict others, of the dataset and of nmrshiftdb2 |
 | `report.html`, `summary.json` | The numbers of the build |
 
 They name the compounds. Never copy them into `anonymised/`.
@@ -34,9 +35,15 @@ Tables in `corpus.sqlt`, beside those of lwreg:
 | Table | Content |
 |-------|---------|
 | `compounds` | Compound id, registry number (`molregno`), InChIKey, SMILES. Atom numbers count from 0 in this SMILES |
-| `atoms` | Every carbon with both codes, its hydrogens and the number of equivalent atoms |
+| `atoms` | Every carbon with both codes, its hybridisation, its hydrogens and the number of equivalent atoms |
 | `shifts` | Every measured value with its origin, compound (or nmrshiftdb2 entry), atom and codes |
-| `lookup` | Code to shift for 1 to 6 spheres: number of constitutions behind it, median, quartiles, range |
+| `lookup` | Code to shift for 1 to 6 spheres: hybridisation, number of constitutions behind it, median, quartiles, range |
+
+`hybridisation` is `sp3`, `sp2`, `aromatic` or `sp`, in `atoms`, `shifts`, `lookup` and the cumulative table, there also for
+COCONUT. It is read from the code: the first sphere shows the number of neighbours and aromatic bonds. So a row never mixes
+hybridisations, not even with one sphere. It agrees with RDKit for all but 0.02% of 1.3 million carbons, mostly isonitriles, carbanions
+and metal complexes. In rows of 3D codes, 3% of the aromatic carbons count as `sp2`, because nmrshiftdb2's generator does not see some
+heterocycles as aromatic.
 
 Stereoisomers have their own numbers, also where only the column `stereo` tells them apart: planar chirality,
 for example, is not in the SMILES or InChIKey. Such isomers share all their codes.
@@ -47,7 +54,7 @@ The registry is written anew by each build, so registry numbers can change. Refe
 
 | Origin | Meaning |
 |--------|---------|
-| `author` | Assigned by the people who measured the sample: NMReData files, and SD files exported from MestReNova |
+| `author` | Assigned by the people who measured the sample: NMReData files, SD files exported from MestReNova, MestReNova documents, and BMRB entries |
 | `automatic` | Peaks from the [quick check](./quickcheck), matched with the atoms by this program. No person checked them |
 | `nmrshiftdb2` | Assigned spectra of nmrshiftdb2. Calculated spectra and automatic assignments are left out |
 
@@ -55,8 +62,85 @@ All are measured shifts; predicted ones never enter this table. The lookup is ma
 from `nmrshiftdb2`, from the `dataset`, and from `all`. Use `--without-nmrshiftdb2` to leave nmrshiftdb2 out.
 
 An automatic match is only used if the sample fits its structure, the peak is close to the prediction,
-the atom has at least 4 spheres in common with a known one, and no other pairing of peaks and atoms is
-about as good.
+the atom has at least 3 spheres in common with a known one, and no other pairing of peaks and atoms is
+about as good. Besides the shifts, the pairing uses:
+
+- **The number of hydrogens** on the carbon, from DEPT-90, DEPT-135 and edited HSQC. CH₂ points down in a
+  DEPT-135; files without any negative peak say little about it. A plain HSQC tells carbons with hydrogens from those without.
+- **The ¹H shift at the other end of an HSQC peak**, compared with the one expected for the carbon. Once the carbon is matched,
+  its ¹H peak is found the same way.
+
+No such observation is certain, so each counts by how often it was seen for CH₃, CH₂, CH and C in samples whose authors assigned
+the spectra. On 1,280 samples with authors' assignments:
+
+| | Matches ¹³C | Same as the author | Matches ¹H | Same as the author |
+|---|---|---|---|---|
+| Shifts only | 2,758 | 89% | 1,453 | 82% |
+| With DEPT and HSQC | 3,684 | 92% | 2,458 | 86% |
+
+Same means within 0.5 ppm (¹³C) or 0.05 ppm (¹H), after removing a constant difference in scale. Part of the rest are mistakes of
+the authors.
+
+### With CSP5
+
+`hose build --csp5` pairs peaks and atoms by the shifts that [CSP5](https://github.com/Goodman-lab/CSP5) expects, instead of those in
+the table. CSP5 is a neural network (Rowlands et al., Digital Discovery 2026, [10.1039/D6DD00524A](https://doi.org/10.1039/D6DD00524A),
+MIT licence). Install it with `pip install csp5`; it runs on this computer and needs no GPU. The first run takes about an hour for
+30,000 compounds on 4 cores, later ones use `csp5.sqlt` in the `--root` folder.
+
+It also expects shifts for surroundings that the table does not know, and says how sure it is. So a pairing is judged by its
+likelihood, and counts only if every other pairing is clearly less likely. DEPT and HSQC count in the same way. A match is
+held back if the whole spectrum lies beside the expected shifts, if the table knows the surroundings to 4 spheres and disagrees,
+or if another sample of the compound contradicts it. **Only measured peaks are stored, never CSP5's shifts.**
+
+On the same peaks of about 36,000 samples (December 2026):
+
+| | Matches ¹³C | Matches ¹H | Same as the author ¹³C | Same as the author ¹H |
+|---|---|---|---|---|
+| By the table | 71,026 | 31,828 | 97% of 547, BMRB 92% of 2,510 | 94% of 343, BMRB 89% of 1,514 |
+| `--csp5` | 178,525 | 57,037 | 99% of 846, BMRB 93% of 2,996 | 98% of 490, BMRB 93% of 1,574 |
+
+What this does to predictions depends on the compounds, with mean errors in ppm, own constitution or whole papers left out:
+
+| Tested on | ¹³C by the table | ¹³C `--csp5` | ¹H by the table | ¹H `--csp5` |
+|---|---|---|---|---|
+| nmrshiftdb2 | 2.30 | 2.30 | 0.206 | 0.207 |
+| Signals that authors assigned, without BMRB | 2.12 | 2.14 | 0.160 | 0.172 |
+| Left-out papers, signals the table rule matches | 0.68 | 0.73 | 0.086 | 0.092 |
+| Left-out papers, signals CSP5 matches with great certainty | 3.14 | 2.49 | 0.298 | 0.235 |
+
+So the table gets broader, not better where it was good already. The last row favours CSP5, as it chose the signals.
+CSP5 learned from nmrshiftdb2 and from peak lists in papers, so agreement with these is not independent evidence for it.
+
+#### HMBC and COSY
+
+With `--csp5`, HMBC and COSY spectra help where two atoms are expected at nearly the same shift. Atoms matched beyond doubt are the
+starting points: a peak that links such an atom with an open one speaks for the atoms near it. A link is evidence, not proof. Each
+one, and each that is missing, counts by how often it was seen between matched atoms of 4,849 samples:
+
+| Bonds between the two | 1 | 2 | 3 | 4 | 5 | 6 or more |
+|---|---|---|---|---|---|---|
+| HMBC peak seen | 13% | 40% | 52% | 6% | 3% | 2% |
+| COSY peak seen | | 18% | 50% | 8% | 2% | 1% |
+
+The links of a pairing count at 60% together, as they are not independent, and can never outweigh a large difference in shift. An HMBC
+or COSY that shows hardly any of the links expected between matched atoms is not used, nor are spectra with a doubtful axis.
+Before that, a 2D spectrum (HSQC too) is moved onto the scale of the 1D spectrum if it clearly fits better then, as many were
+referenced on their own.
+
+| | Matches ¹³C | Matches ¹H | Same as the author ¹³C | Same as the author ¹H |
+|---|---|---|---|---|
+| 4,849 samples without authors' assignments, before | 23,455 | 9,177 | | |
+| with HMBC and COSY | 24,896 | 10,664 | | |
+| 1,279 samples with authors' assignments, before | 4,185 | 2,382 | 98.6% of 846, BMRB 93.0% of 2,999 | 97.8% of 494, BMRB 93.0% of 1,589 |
+| with HMBC and COSY | 4,369 | 2,597 | 98.9% of 853, BMRB 92.7% of 3,125 | 97.7% of 530, BMRB 92.7% of 1,726 |
+
+So they add matches of about the same quality. Even if all other atoms were known, they would settle little more: carbons closer than about
+0.5 ppm are not told apart in an HMBC either.
+
+The column `method` in `shifts` says by whose expected shifts a peak was matched: `CSP5` or `HOSE`.
+
+### Scales and what is left out
 
 Before matching, every spectrum is brought onto the TMS scale, and moved only once:
 
@@ -64,15 +148,36 @@ Before matching, every spectrum is brought onto the TMS scale, and moved only on
 - ¹³C spectra that the review does not read (JCAMP-DX, Varian) are moved by their own solvent signal, if that is at
   least 0.3 ppm off.
 - Other ¹³C spectra in water are left out, because nothing in them shows whether the scale is right.
+- Samples in `hose/left-out.csv` (columns `id` and `reason`) are left out. The list is kept by hand, for samples whose spectra
+  belong to another compound.
 - Spectra in `review/disputed.csv` and their JCAMP-DX copies are left out, because they sit under two compounds. So are the author's
   assignments of such samples.
 
 [`dataset review`](./review) writes both lists. Each build reads them again, and changes no spectrum. Assignments made
-by authors stay on the author's scale.
-It therefore favours what the reference already knows. Filter by `origin` if you need values set by people only.
+by authors stay on the author's scale, except those of BMRB, which states the scale: ¹³C shifts against DSS are lowered by 2.66 ppm.
+Left out are BMRB shifts that may belong to another atom (ambiguity code 4 and higher), unless these atoms have about the same shift. Atoms with several different shifts in one list are
+  left out too: BMRB repeats each shift that a set of atoms may have for all of them.
 
-Assignments inside `.mnova` files are not read, because the format is closed. Export the
-spectrum from MestReNova as NMReData or SD file.
+A file with an author's assignment is not used if more than a tenth of its shifts are further than 20 ppm (¹³C) or 2 ppm (¹H)
+from what nmrshiftdb2 has for the same surroundings (4 spheres or more, in other compounds). Then atoms must be mixed up.
+
+Automatic matching favours what the reference already knows. Filter by `origin` if you need values set by people only.
+
+Assignments inside `.mnova` files come from the tables that `dataset mnova` stores in `mnova/`. They are used for samples without an SD file
+of the author, if the drawing is the sample's compound and MestReNova did not assign the spectrum by itself.
+
+## Contradictions
+
+A shift is flagged if it is at least 15 ppm (¹³C) or 2 ppm (¹H) from what other compounds have for the same surroundings, to 4 spheres
+or more, and these agree among themselves. If only one other compound is known, less similar ones decide which of the two is
+flagged; if they cannot, both are. A ¹³C shift outside the usual range of its hybridisation is flagged too, if the table expects one
+inside. nmrshiftdb2's entries are checked in the same way.
+
+With `--csp5`, an author's assignment is also flagged if it is more than 3 ppm (¹³C) or 0.3 ppm (¹H) from what CSP5 expects and from what
+nmrshiftdb2 has for the most similar surroundings. A constant difference in a whole file counts as another scale, not as a mistake.
+
+Flagged shifts stay in `shifts` with the reason in the column `flag`, and are listed in `contradictions.csv` with the shift that was
+expected. They are not in the lookup table. The errors below are still measured on them.
 
 ## 2D and 3D codes
 
@@ -102,7 +207,9 @@ The table `cumulative` has one row for each code of 1 to 6 spheres, and the numb
 |---------|------|
 | `nmrshiftdb2_compounds`, `nmrshiftdb2_shift` | nmrshiftdb2, measured |
 | `dataset_compounds`, `dataset_shift` | The dataset, measured |
-| `measured_…` | Both together, with quartiles and range |
+| `measured_…` | All measured shifts together, with quartiles and range |
+| `nmrexp_compounds`, `nmrexp_shift` | NMRexp, measured, matched with atoms by a program |
+| `dft8k_…` | DFT8K, calculated, with quartiles and range |
 | `coconut_…` | COCONUT, predicted, with quartiles and range |
 
 COCONUT has 2D codes only, because 3D codes of a million compounds take days. Entries written as imidic acids instead of
@@ -111,19 +218,137 @@ amides are left out.
 A prediction uses the measured shifts if they know at least 4 spheres of the atom's surroundings. Otherwise it uses
 COCONUT where that knows more spheres. `origin` in the output says which it was.
 
-¹³C errors in ppm, on signals whose own compound (and its stereoisomers) was left out of every origin:
+### Shifts that CSP5 was trained on
+
+Two more origins can be added from the [data of CSP5](https://doi.org/10.5281/zenodo.23668018), as Parquet files with
+assigned shifts:
+
+- `--nmrexp`: NMRexp, peak lists read from the text of papers. They are
+  measured, but have no atoms: a program matched them by what CSP5 expects. They count among the measured shifts, and
+  the columns `nmrexp_…` also show them alone.
+- `--dft8k`: ¹H shifts calculated with DFT. They are used only where the measured ones know fewer than 3 spheres.
+
+The third set of CSP5, Exp22K, is nmrshiftdb2 itself. Mean and median errors on the test group with all of
+NMRexp (1,095,164 constitutions with matched peaks), in ppm:
+
+| Tested on | ¹³C without | ¹³C with | ¹H without | ¹H with |
+|---|---|---|---|---|
+| nmrshiftdb2 | 2.413, 0.809 | 2.217, 0.711 | 0.220, 0.090 | 0.210, 0.082 |
+| Dataset, assigned by authors | 2.433, 0.878 | 2.316, 0.847 | 0.189, 0.101 | 0.180, 0.093 |
+| Dataset, matched by program | 1.975, 0.722 | 1.382, 0.478 | 0.204, 0.090 | 0.151, 0.069 |
+
+The last row looks better than it is, because CSP5 helped to match both the tested signals and NMRexp. DFT8K changes the ¹H
+errors by 0.002 ppm at most.
+
+¹³C errors in ppm, on signals whose own compound (and its stereoisomers) was left out of every origin, build of 2026-12-28:
 
 | Tested on | Measured only | Cumulative |
 |---|---|---|
-| nmrshiftdb2, 40,000 signals | mean 2.33, median 0.83 | mean 2.02, median 0.74 |
-| Dataset, assigned by authors, 2,783 signals | 2.43, 0.79 | 2.07, 0.72 |
-| The same, compounds that nmrshiftdb2 does not have, 276 signals | 3.13, 0.91 | 2.84, 0.90 |
+| nmrshiftdb2, 40,000 signals | mean 2.25, median 0.80 | mean 1.96, median 0.72 |
+| Dataset, assigned by authors, 10,405 signals | 2.41, 0.96 | 2.14, 0.88 |
+| The same, compounds that nmrshiftdb2 does not have, 2,065 signals | 2.83, 1.00 | 2.50, 0.88 |
 
 shiftpred has learned from nmrshiftdb2, so it may have seen the tested spectra, and the first row looks better than it is.
-The last row is the fairest, but small, and NMRexp may still hold some of those compounds.
+The last row is the fairest, but NMRexp may still hold some of those compounds. Later builds report the fixed test group instead.
 
 The codes and shifts of COCONUT alone are in `coconut-codes.parquet`: skeleton (first block of the InChIKey), 2D code with
 six spheres, shift.
+
+## Joined with CSP5
+
+`hose predict --csp5` also asks the neural network [CSP5](https://github.com/Goodman-lab/CSP5) and gives a weighted mean of both shifts:
+
+```bash
+python -m app.cli hose predict "CC(=O)Oc1ccccc1C(O)=O" --database work/cumulative.sqlt --csp5 --solvent CDCl3
+```
+
+The output shows the joined shift, the shift of the table and that of CSP5. `FAR APART` marks atoms where the two differ by more than
+2 ppm (¹³C) or 0.2 ppm (¹H). It needs the `csp5` package, runs on your computer, and works without a graphics card.
+
+`hose cumulative` learns how much CSP5 counts, and stores it in the tables `csp5_weights` and `csp5_ranges` of `cumulative.sqlt`. For
+that it needs `csp5.sqlt` in the `--root` folder, which `hose build --csp5` writes. It learns from the shifts that authors assigned, without the
+test group. CSP5 decides nearly alone where the table knows up to 4 spheres; with 5 or 6 the table counts at least as much for ¹³C.
+
+Mean and median errors in ppm on the authors' assignments in the test group:
+
+| | ¹³C | ¹H |
+|---|---|---|
+| Table | 2.13, 0.82 | 0.178, 0.089 |
+| CSP5 | 1.81, 0.73 | 0.140, 0.065 |
+| Joined | 1.71, 0.62 | 0.131, 0.059 |
+
+The gain over CSP5 is certain for ¹³C only. CSP5 may have seen some of these compounds when it was trained; the table never has them. The ranges
+are made for 90%, but held only 83% of the ¹³C and 84% of the ¹H shifts of the test group.
+
+## Peak lists from papers (NMRexp)
+
+[NMRexp](https://doi.org/10.5281/zenodo.23668018) holds 2.6 million ¹³C and ¹H peak lists that were read from the text of papers, for
+1.3 million compounds. It does not say which peak belongs to which atom. `hose nmrexp` matches them, by the shifts that CSP5 expects:
+
+```bash
+python -m app.cli hose nmrexp --source NMRexp_with_ids.parquet --root work --without test-group.csv
+```
+
+It needs `csp5`, `pandas` and `pyarrow` (`pip install csp5 pandas pyarrow`; with NumPy 1, take a `pyarrow` below 20). It writes one Parquet file for each 10,240 compounds to `work/nmrexp/`, with a `.json` that counts what became of the lists. The
+compounds come in a random order, so the first parts are a fair sample. A part takes about 4 minutes on 4 cores, all 127 about
+8 hours. Finished parts are not made again. The shifts are those of the papers, never CSP5's.
+
+A list is used only as a whole: not if it has more ¹³C peaks than the compound has different carbons, if its hydrogens do not add up,
+or if it lies beside the expected shifts. Then each match has a `margin`, which says how much less likely every other pairing is
+(-log likelihood). Matches below 2 are left out.
+
+On 600 compounds that people assigned in nmrshiftdb2 and whose assignment CSP5 has not learned, wherever the person's shift is in the list:
+
+| `margin` at least | Same peak ¹³C | Same peak ¹H |
+|---|---|---|
+| 2 | 90% | 96% |
+| 3 | 91% | 97% |
+| 6 | 92% | 98% |
+| 9 | 93% | 99% |
+
+Some of the differences are mistakes in nmrshiftdb2. CSP5 did learn from the lists themselves, but without atoms, so agreement with
+CSP5 says nothing about these matches.
+
+## The fixed test group
+
+Every build is judged on the same compounds. `hose testgroup --upload` chose them once and stored the list as
+`hose/test-group.csv`; it refuses to do so again. Spectra from one paper resemble each other, so whole papers and whole
+constitutions are taken:
+
+- 5% of the papers (all samples of an nmrXiv project count as one paper), 61 in all.
+- For databases of single compounds, 5% of the constitutions, but 20% of those that authors assigned, as there are few.
+- 4% of the constitutions of nmrshiftdb2.
+- Samples with the same raw signals (BMRB and NP-MRD share some) are kept together.
+
+That makes 3,420 constitutions and 2,317 samples. The judged tables, and anything trained for this project, must have no
+shift of these constitutions from any source, and nothing from these papers. In `shifts`, the column `test` says `tested`
+or `left out`. The lookup table itself uses all shifts, so judge with `hose build`, not with the finished table.
+
+## The range of a prediction
+
+Each prediction has a range (`within` in the JSON, `±` in the text) that should hold the true shift in 90% of cases. The
+lowest and highest known shift do not do that: on the test group they held 51%, and the quartiles 25%. So known shifts are
+predicted without their own constitution, and sorted by nucleus, number of spheres, number of compounds and spread. Each
+class gets the distance that 90% of its predictions stay within. The table `ranges` holds these distances.
+
+On the test group the ranges held 91% of the shifts, for ¹³C and for ¹H. For ¹³C signals assigned by authors it was 84%, or 90%
+without the signals that contradict other sources. The range is for all signals of a class together: for the narrowest
+ranges it was 84% to 85%.
+
+## Solvents
+
+Every shift keeps its solvent, under one name (`CDCl3`, `DMSO-d6`); mixtures stay as written. nmrshiftdb2 gives a solvent
+for only one in seven of its shifts. Predictions do not use it, because it did not help on the test group. These are mean and
+median errors in ppm, for signals with a known solvent:
+
+| Signals | All solvents together | Same solvent if 3 compounds have it |
+|---|---|---|
+| ¹³C, 15,420 signals | 2.120, 0.786 | 2.127, 0.786 |
+| ¹³C, not in CDCl₃, 4,643 | 2.481, 1.081 | 2.448, 1.076 |
+| ¹H on carbon, 5,808 | 0.207, 0.095 | 0.212, 0.097 |
+
+OH and NH depend much more on the solvent, but only about 700 such shifts have a known one. They are too few for the
+test group; with each constitution left out in turn, the error goes from 1.52, 0.94 to 1.47, 0.83 with the solvent.
 
 ## How a shift is predicted
 

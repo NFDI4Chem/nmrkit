@@ -152,6 +152,7 @@ def add_dataset_commands(groups) -> None:
     quick.add_argument("--limit", type=int, help="only the first of the chosen compounds")
     quick.add_argument("--force", action="store_true", help="pick peaks again that were picked before")
     quick.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="samples to read at the same time")
+    quick.add_argument("--peaks-only", action="store_true", help="collect the peaks in quickcheck/peaks/ and stop")
     quick.set_defaults(func=run_quickcheck, rules=RULES)
 
     table = commands.add_parser("compounds", help="list the compounds in an S3 bucket, each with its samples",
@@ -182,7 +183,15 @@ def add_hose_commands(groups) -> None:
     build.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     build.add_argument("--nmrshiftdb2", type=Path, metavar="FILE", help="nmrshiftdb2withsignals.sd; downloaded if not given")
     build.add_argument("--without-nmrshiftdb2", action="store_true", help="use the dataset's own spectra only")
+    build.add_argument("--csp5", action="store_true",
+                       help="match peaks with atoms by the shifts that the neural network CSP5 expects; needs the csp5 package")
     build.set_defaults(func=run_hose("build"), rules=RULES)
+
+    group = commands.add_parser("testgroup", help="choose, once, the papers and compounds that every error is measured on")
+    group.add_argument("--bucket", required=True)
+    group.add_argument("--root", required=True, help="the folder that hose build used; its corpus.sqlt is read")
+    group.add_argument("--upload", action="store_true", help="store the list as hose/test-group.csv in the bucket")
+    group.set_defaults(func=run_hose("testgroup"), rules=RULES)
 
     cumulative = commands.add_parser("cumulative", help="one table of the measured shifts and the predicted ones of the COCONUT natural products")
     cumulative.add_argument("--root", required=True, help="the folder that hose build used; its corpus.sqlt is read")
@@ -190,6 +199,8 @@ def add_hose_commands(groups) -> None:
     cumulative.add_argument("--upload", action="store_true", help="store the result in hose/ in the bucket")
     cumulative.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     cumulative.add_argument("--coconut", type=Path, metavar="FILE", help="the Parquet file with the shifts; downloaded if not given")
+    cumulative.add_argument("--nmrexp", type=Path, nargs="+", metavar="FILE", help="Parquet files with the assigned shifts of NMRexp, see external.py")
+    cumulative.add_argument("--dft8k", type=Path, nargs="+", metavar="FILE", help="the same with the calculated shifts of DFT8K")
     cumulative.set_defaults(func=run_hose("cumulative"), rules=RULES)
 
     diverse = commands.add_parser("diversity", help="how different the compounds and their atoms are, as an interactive page")
@@ -206,11 +217,22 @@ def add_hose_commands(groups) -> None:
     diverse.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     diverse.set_defaults(func=run_diversity, rules=RULES)
 
+    papers = commands.add_parser("nmrexp", help="match the peak lists of NMRexp, read from papers, with atoms; needs the csp5 package")
+    papers.add_argument("--source", type=Path, required=True, metavar="FILE", help="NMRexp_with_ids.parquet, from doi 10.5281/zenodo.23668018")
+    papers.add_argument("--root", required=True, help="the parts are stored in nmrexp/ in this folder; those that are there are not made again")
+    papers.add_argument("--without", type=Path, metavar="FILE", help="test-group.csv: papers and constitutions to leave out")
+    papers.add_argument("--first", type=int, default=0, help="number of the first part")
+    papers.add_argument("--last", type=int, help="number of the part to stop before")
+    papers.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    papers.set_defaults(func=run_hose("nmrexp"), rules=RULES)
+
     predict = commands.add_parser("predict", help="predict the 13C and 1H shifts of a structure")
     predict.add_argument("smiles")
     predict.add_argument("--database", required=True, help="cumulative.sqlt, written by hose cumulative, or corpus.sqlt, written by hose build")
     predict.add_argument("--table", choices=("cumulative", "all", "dataset", "nmrshiftdb2"),
                          help="the shifts to predict from; if not given, all that the file has")
+    predict.add_argument("--csp5", action="store_true", help="join the shifts of the table with those of the neural network CSP5; needs the csp5 package")
+    predict.add_argument("--solvent", default="", help="for CSP5, such as CDCl3 or DMSO-d6")
     predict.add_argument("--json", action="store_true")
     predict.set_defaults(func=run_hose("predict"), rules=RULES)
 

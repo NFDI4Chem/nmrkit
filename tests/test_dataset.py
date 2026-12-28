@@ -15,8 +15,9 @@ import numpy as np
 
 from app import cli
 from app.modules.dataset import registry as tool
-from app.modules.dataset import bags, publication, storage
-from app.modules.dataset.common import CAS_RE
+from app.modules.dataset import bags, publication, reader, storage
+from app.modules.dataset.common import CAS_RE, RULES, load_rules
+from app.modules.dataset.jcamp import clean_jcamp
 
 ACQUS = """##TITLE= Parameter file, TopSpin 3.5 pl 5
 ##OWNER= nmrsu
@@ -66,20 +67,24 @@ $$ ##TITLE= menthol
 READER = """
 import base64, json, sys, uuid
 from pathlib import Path
-folder = Path(sys.argv[sys.argv.index("--dir-path") + 1])
-picks = "--auto-detection" in sys.argv
-assert "--capture-snapshot" in sys.argv and (picks or NOISY)
-if NOISY and picks:
-    sys.exit(1)
-name = lambda p: p.relative_to(folder.parent).as_posix()
-one = [p for p in folder.rglob("procpar") if "HSQC" not in p.read_text()]  # like nmr-cli, no 2D Varian
-single = [p for p in folder.rglob("*") if p.suffix in {".jdx", ".jdf"} and "BLOCKS" not in p.read_text("latin-1")]
-found = sorted([*folder.rglob("acqus"), *single, *one], reverse=True)[BROKEN:]
-spectra = [{"id": str(uuid.uuid4()), "selector": {"files": [name(p)]}, "ranges": {"values": [{"from": 1, "to": 2}] if picks else []}, "info": {
-    "nucleus": "1H", "dimension": 1, "experiment": "1d", "name": "x" if p in single else name(p.parent)}} for p in found]
-print(json.dumps({"nmriumState": {"version": 1, "data": {"spectra": spectra,
-    "sources": [{"id": str(uuid.uuid4()), "entries": [{"relativePath": name(p)} for p in folder.rglob("*") if p.is_file()]}],
-}}, "logs": [], "images": [{"id": s["id"], "image": base64.b64encode(b"png").decode()} for s in spectra]}))
+assert sys.argv[1:] == ["serve-spectra"]
+for line in sys.stdin:
+    asked = json.loads(line)
+    folder, picks = Path(asked["dir"]), "d" in asked
+    assert asked["s"] and (picks or NOISY)
+    if NOISY and picks:
+        sys.exit(1)
+    name = lambda p: p.relative_to(folder.parent).as_posix()
+    one = [p for p in folder.rglob("procpar") if "HSQC" not in p.read_text()]  # like nmr-cli, no 2D Varian
+    single = [p for p in folder.rglob("*") if p.suffix in {".jdx", ".jdf"} and "BLOCKS" not in p.read_text("latin-1")]
+    found = sorted([*folder.rglob("acqus"), *single, *one], reverse=True)[BROKEN:]
+    spectra = [{"id": str(uuid.uuid4()), "selector": {"files": [name(p)]}, "ranges": {"values": [{"from": 1, "to": 2}] if picks else []}, "info": {
+        "nucleus": "1H", "dimension": 1, "experiment": "1d", "name": "x" if p in single else name(p.parent)}} for p in found]
+    Path(asked["o"]).write_text(json.dumps({"nmriumState": {"version": 1, "data": {"spectra": spectra,
+        "sources": [{"id": str(uuid.uuid4()), "entries": [{"relativePath": name(p)} for p in folder.rglob("*") if p.is_file()]}],
+    }}, "logs": [], "hints": json.loads(Path(asked["hints"]).read_text()),
+        "images": [{"id": s["id"], "image": base64.b64encode(b"png").decode()} for s in spectra]}))
+    print(json.dumps({"done": True}), flush=True)
 """
 
 
@@ -223,6 +228,26 @@ class Case(unittest.TestCase):
         doc = (out / "jcamp/1.jdx").read_text()
         for field in ("VAR_NAME", "SYMBOL", ".NUCLEUS", "UNITS", "PAGE", "DATA TABLE", "END NTUPLES"):
             self.assertIn(f"##{field}=", doc)
+
+    def spinsolve(self, reference, points=16384, base="61.7981315590441", nucleus="^1H", extra=""):
+        """The reference line that the copy of a benchtop signal gets."""
+        text = f"##TITLE= x\n##JCAMP-DX= 5.01\n##DATA TYPE= NMR FID\n##DATA CLASS= NTUPLES\n##.OBSERVE FREQUENCY= {base}\n" \
+               f"##.OBSERVE NUCLEUS= {nucleus}\n##.SHIFT REFERENCE= {reference}\n##$SW= 80.9\n##$BF1= {base}\n##$SF= 61.7978386498045\n" \
+               f"{extra}##VAR_DIM= {points}, {points}, {points}, 2\n##PAGE= N=1\n##DATA TABLE= (X++(R..R)), XYDATA\n0.0 1.0 2.0\n##END=\n"
+        rules = load_rules(RULES)
+        doc, = clean_jcamp(text, rules, [])
+        self.assertEqual(clean_jcamp(doc, rules, []), [doc])  # a corrected copy passes the leak check
+        return next(x for x in doc.splitlines() if "SHIFT REFERENCE" in x).split("= ", 1)[1]
+
+    def test_reference_point_of_a_zero_filled_spectrum_is_corrected(self):
+        for point in ("16384", "32767.5"):  # filled to two and four times its length
+            self.assertEqual(self.spinsolve(f"(INTERNAL, Chloroform, {point}, 4.74)"), "(INTERNAL, Chloroform, 8192, 4.7398)")
+
+    def test_reference_that_fits_the_frequencies_is_kept(self):
+        right = "(INTERNAL, Methanol, 16384, 4.74)"
+        self.assertEqual(self.spinsolve(right, points=32768), right)
+        bruker = "(INTERNAL, CDCl3, 1, 16.1)"
+        self.assertEqual(self.spinsolve(bruker, extra="##$SFO1= 61.8\n"), bruker)
 
     def test_text_in_jcamp_table_blocks(self):
         (self.src / "menthol.jdx").write_text(JDX.format(table="10.5+1+2\nmenthol"))
@@ -591,6 +616,72 @@ class Case(unittest.TestCase):
         self.assertEqual(publication.facts_for(study, "data/CRR-1/x.zip: 1")["doi"], "10.1234/a")
         entry = bags.dataset_entry(study, "1_1h", "data/CRR-1/x.zip: 1", {"nucleus": "1H", "experiment": "1d"})
         self.assertEqual(entry["@id"], "10.1234/a")
+
+    def test_published_facts_of_an_acs_article(self):
+        row = {"id": "N", "source": "acs-jnatprod", "original_name": "4", "licence": "CC BY-NC 4.0", "doi": "10.1021/acs.x", "smiles": "C",
+               "credit": "Ada\nB. Example; Yi-Ming van der Berg; Total, New Synthesis, J. Nat. Prod. 2024, 10.1021/acs.x.s002"}
+        study = publication.study_of(row, Path("."))
+        self.assertEqual([(a["given"], a["family"]) for a in study["authors"]], [("Ada B.", "Example"), ("Yi-Ming", "van der Berg")])
+        self.assertEqual((study["doi"], study["licence"]), ("10.1021/acs.x.s002", "CC-BY-NC-4.0"))
+        self.assertEqual(study["citations"], [{"title": "Total, New Synthesis", "doi": "10.1021/acs.x"}])
+        row["credit"] += ", 10.1021/acs.x.s003"  # nothing says which of the two holds this sample
+        self.assertNotIn("doi", publication.study_of(row, Path(".")))
+
+    def test_every_acs_journal_is_recognised(self):
+        for journal in ("J. Am. Chem. Soc.", "ACS Omega", "Org. Process Res. Dev."):
+            row = {"id": "N", "source": "acs-x", "original_name": "x", "doi": "10.1021/x", "licence": "CC BY-NC 4.0", "smiles": "C",
+                   "credit": f"Ada Example; Making a, b and 2,3-c, {journal} 2024, 10.1021/x.s002"}
+            study = publication.study_of(row, Path("."))
+            self.assertEqual((study["citations"][0]["title"], study["authors"][0]["family"]), ("Making a, b and 2,3-c", "Example"))
+
+    def test_published_facts_of_a_bmrb_entry(self):
+        row = {"id": "N", "source": "bmrb", "source_path": "bmse000001/sample_1", "original_name": "x", "doi": "10.13018/BMSE000001", "smiles": "C",
+               "licence": 'public domain (bmrb.io: "...")', "credit": "Ada Example; Rebecca Del Conte", "version": "2017-12-19",
+               "extra_clues": "bmse000001;NMR quality control of fragment libraries for screening"}
+        study = publication.study_of(row, Path("."))
+        self.assertEqual([(a["given"], a["family"]) for a in study["authors"]], [("Ada", "Example"), ("Rebecca", "Del Conte")])
+        self.assertEqual([c["doi"] for c in study["citations"]], ["10.1007/s10858-020-00327-9", "10.1093/nar/gkac1050"])
+        self.assertEqual(publication.bio_schema(study, [])["license"]["url"], "https://bmrb.io")
+        cff = publication.citation_cff(study)
+        self.assertIn('license-url: "https://bmrb.io"', cff)
+        self.assertNotIn("license: ", cff)
+
+    def test_published_facts_of_a_zenodo_record(self):
+        row = {"id": "N", "source": "zenodo", "source_path": "123/1d", "original_name": "1d", "doi": "10.5281/zenodo.123", "smiles": "C",
+               "licence": "cc-zero", "credit": "Example, Ada; Müller, Max (paper: 10.1000/x)", "version": "2021-07-06T17:18:39+00:00"}
+        study = publication.study_of(row, Path("."))
+        self.assertEqual([(a["given"], a["family"]) for a in study["authors"]], [("Ada", "Example"), ("Max", "Müller")])
+        self.assertEqual((study["licence"], study["url"]), ("CC0-1.0", "https://zenodo.org/records/123"))
+        self.assertEqual(study["citations"][0]["doi"], "10.1000/x")
+        self.assertIn("license: ", publication.citation_cff(study))
+
+    def test_published_facts_of_another_repository(self):
+        row = {"id": "N", "source": "angewandte", "source_path": "10.17035_d.1/2a", "original_name": "2a", "doi": "10.17035/d.1", "smiles": "C",
+               "licence": "cc-by-nc-4.0", "credit": "Ada van Example; M Müller (paper: 10.1002/x)", "version": ""}
+        study = publication.study_of(row, Path("."))
+        self.assertEqual([(a["given"], a["family"]) for a in study["authors"]], [("Ada", "van Example"), ("M", "Müller")])
+        self.assertEqual((study["licence"], study["url"], study["publisher"]["name"]),
+                         ("CC-BY-NC-4.0", "https://doi.org/10.17035/d.1", "Cardiff University"))
+
+    def test_a_missing_page_for_pictures_is_noticed(self):
+        with mock.patch.dict(os.environ, {"BASE_NMRIUM_URL": "http://127.0.0.1:9/"}), self.assertRaises(reader.UsageError):
+            reader.check_viewer()
+
+    def test_hydrogens_of_one_known_compound(self):
+        def count(*smiles):
+            return bags.hydrogens({"molecules": [{"smiles": s} for s in smiles]})
+        self.assertEqual(count("CCO.Cl"), {"hydrogens": 6, "exchangeable": 1})
+        self.assertEqual((count("CCO", "C"), count("")), ({}, {}))
+
+    def test_solvent_of_a_single_experiment_is_corrected(self):
+        self.experiment("2", data=b"\5\6\7\x08")
+        _, _, row, _ = self.add_and_run()
+        self.correct(solvents={"2": "DMSO"})
+        code, text = self.bag()
+        self.assertEqual(code, 0, text)
+        home = next((self.root / "standardised" / row["id"] / "data").iterdir())
+        said = {p.parent.name[0]: bags.parameter(p.read_text(), "SOLVENT") for p in home.glob("*/acqus")}
+        self.assertEqual(said, {"1": "CDCl3", "2": "DMSO"})
 
     def test_techniques(self):
         def technique(**info):

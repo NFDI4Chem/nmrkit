@@ -19,6 +19,7 @@ from botocore.exceptions import ClientError
 from app import cli
 from app.modules.dataset import bags, bucket_bags, compounds, importer, jeol, registry, varian
 from app.modules.dataset.common import RULES, Blocked, UsageError, load_rules
+from app.modules.dataset.corrections import correct_solvent
 from app.modules.dataset.registry import read_csv
 from app.modules.dataset.sources import Sample, Source, nmrxiv
 from app.modules.dataset.tables import merge_table, read_table, table_bytes
@@ -173,6 +174,31 @@ class Vendors(unittest.TestCase):
             self.assertEqual(jeol.clean_jdf(clean, self.rules, []), clean)
             self.assertEqual(jeol.facts(clean), {"nuclei": "1H", "program": "proton.jxp", "solvent": "CDCl3", "mhz": "500"})
 
+    def test_corrected_solvent_in_jeol(self):
+        for little in (True, False):
+            clean = jeol.clean_jdf(make_jdf(little=little), self.rules, [])
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "jeol" / "1.jdf"
+                path.parent.mkdir()
+                path.write_bytes(clean)
+                correct_solvent(Path(folder), {"solvent": "C6D6"}, self.rules, [])
+                fixed = path.read_bytes()
+            self.assertEqual(jeol.facts(fixed), {**jeol.facts(clean), "solvent": "C6D6"})
+            self.assertEqual(jeol.signal(fixed), jeol.signal(clean))
+            self.assertEqual(len(fixed), len(clean))
+
+    def test_solvent_of_one_experiment(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            for number in "12":
+                (folder / number).mkdir()
+                (folder / number / "acqus").write_text(ACQUS.format(pulprog="zg30", solvent="CDCl3"))
+            correct_solvent(folder, {"solvents": {"2": "dmso-d6"}}, self.rules, [])
+            self.assertIn("<CDCl3>", (folder / "1" / "acqus").read_text())
+            self.assertIn("<DMSO-d6>", (folder / "2" / "acqus").read_text())
+            with self.assertRaises(Blocked):
+                correct_solvent(folder, {"solvents": {"3": "DMSO-d6"}}, self.rules, [])
+
     def test_damaged_jeol(self):
         for blob in (b"JEOL", make_jdf()[:1500]):
             with self.assertRaises(Blocked):
@@ -303,8 +329,34 @@ class Bags(unittest.TestCase):
         row = read_table(s3, "b", "standardised/index.csv")[0][0]
         self.assertEqual((row["not_in_viewer"], row["pulse_programs"] != ""), ("2_hsqc", True))
         self.assertIn("1 already up to date", build()[1])
+        merge_table(s3, "b", "standardised/index.csv", [{**row, "pulse_programs": ""}], {sid}, list(row))
+        self.assertIn("1 already up to date", build()[1])  # but the row gets what the clean copy says
+        self.assertEqual(read_table(s3, "b", "standardised/index.csv")[0], [row])
         there["standardised/collections.json"] = b"{}"
         self.assertIn("1 built", build()[1])
+
+        put, asked, listed = s3.put_object, [], there["original/index.csv"]
+
+        def refuse(**what):
+            asked.append(what["Key"])
+            raise ClientError({"Error": {"Code": "QuotaExceeded"}, "ResponseMetadata": {"HTTPStatusCode": 403}}, "PutObject")
+
+        other = sid[:-1] + ("2" if sid[-1] != "2" else "3")  # a second sample, for which nothing may be sent
+        for key in [k for k in there if k.startswith(f"original/{sid}/")]:
+            there[key.replace(sid, other)] = there[key]
+        merge_table(s3, "b", "original/index.csv", [{**original[0], "id": other}], {other}, list(original[0]))
+        there["standardised/collections.json"] = b'{"t": {"licence": "CC-BY-4.0"}}'
+        s3.put_object = refuse
+        code, said = build(jobs=1)
+        s3.put_object = put
+        self.assertEqual((code, len({k.split("/")[1] for k in asked})), (1, 1), said)
+        self.assertIn("0 built, 1 failed", said)
+        self.assertIn("the storage is full", said)
+        for key in [k for k in there if other in k]:
+            there.pop(key)
+        there["original/index.csv"] = listed
+        there["standardised/collections.json"] = b"{}"
+        self.assertIn("1 built", build(force=True)[1])
 
         for key, body in there.items():
             (data / key).parent.mkdir(parents=True, exist_ok=True)
@@ -333,7 +385,7 @@ class Bags(unittest.TestCase):
             for name, body in files.items():
                 z.writestr(name, body)
         row = {"id": "N22222222", "source": "nmrxiv", "sharing": "internal only"}
-        made, problems = bags.make_bag(self.root, row, {}, {}, {}, [], {})
+        made, problems = bags.make_bag(self.root, row, {}, {}, {}, [], None, {})
         self.assertEqual((problems, made["not_in_viewer"], made["sharing"]), ([], "1_1h", "internal only"))
         bag = self.root / "standardised/N22222222"
         self.assertEqual({p.relative_to(bag).as_posix(): p.read_bytes() for p in bag.rglob("*") if p.is_file()}, files)
@@ -447,6 +499,56 @@ class Compounds(unittest.TestCase):
         table, links = self.build(s3, rows)
         self.assertEqual((table[0]["compound_id"], table[0]["inchikey"]), (before["compound_id"], self.ANISOLE))
         self.assertEqual(links[0]["matched_by"], "CAS number, structure looked up")
+
+    @unittest.skipUnless(importlib.util.find_spec("rdkit"), "needs RDKit")
+    def test_smiles_that_does_not_fit(self):
+        key, inchi = "QNAYBMKLOCPYGJ-REOHCLBHSA-N", "InChI=1S/C3H7NO2/c1-2(4)3(5)6/h2H,4H2,1H3,(H,5,6)/t2-/m0/s1"
+        right, mirrored, flat = "C[C@H](N)C(=O)O", "C[C@@H](N)C(=O)O", "CC(N)C(=O)O"
+        self.assertEqual(compounds.disagreement(right, inchi, key), "")
+        self.assertEqual(compounds.disagreement(mirrored, inchi, key), "SMILES is the mirror image of the InChI")
+        self.assertIn("SMILES leaves", compounds.disagreement(flat, inchi, key))
+        self.assertIn("InChI leaves", compounds.disagreement(right, inchi.split("/t")[0], "QNAYBMKLOCPYGJ-UHFFFAOYSA-N"))
+        self.assertIn("cannot read", compounds.disagreement("C(C)(C)(C)(C)C", inchi, key))
+        self.assertIn("belong together", compounds.disagreement(right, inchi, self.ANISOLE))
+        rows = [{"id": f"N{n}", "source": "x", "inchikey": key, "inchi": inchi, "smiles": x} for n, x in enumerate([mirrored, mirrored])]
+        s3 = FakeS3()
+        self.assertEqual([c["review"] for c in self.build(s3, rows)[0]], ["SMILES is the mirror image of the InChI"])
+        table, _ = self.build(s3, [*rows, {**rows[0], "id": "N9", "smiles": right}])
+        self.assertEqual([(c["smiles"], c["review"]) for c in table], [(right, "")])
+
+    @unittest.skipUnless(importlib.util.find_spec("rdkit"), "needs RDKit")
+    def test_non_standard_inchi(self):
+        table, _ = self.build(FakeS3(), [{"id": "N1", "source": "x", "smiles": "COc1ccccc1", "inchikey": "RDOXTESZEPMUJZ-UHFFFAOYNA-N",
+                                          "inchi": "InChI=1/C7H8O/c1-8-7-5-3-2-4-6-7/h2-6H,1H3"}])
+        self.assertEqual([(c["inchikey"], c["inchi"][:9], c["review"]) for c in table], [(self.ANISOLE, "InChI=1S/", "")])
+
+    def test_stereo_from_names(self):
+        flat = {"source": "x", "inchikey": self.ANISOLE, "inchi": "InChI=1S/C7H8O/c1-8-7-5-3-2-4-6-7/h2-6H,1H3"}
+        rows = [{**flat, "id": "N1", "compound_name": "(Rp)-phane"}, {**flat, "id": "N2", "compound_name": "C7H8O"}]
+        s3 = FakeS3()
+        first = self.build(s3, rows)[0]
+        self.assertEqual([(c["stereo"], c["samples"], c["review"]) for c in first],
+                         [("", "2", "a sample name states (Rp), the others leave it open")])
+        rows += [{**flat, "id": "N3", "compound_name": "(Sp) phane"}, {**flat, "id": "N4", "original_name": "SG-V1 rac"}]
+        table, links = self.build(s3, rows)
+        by = {c["stereo"]: c for c in table}
+        self.assertEqual({k: c["sample_ids"] for k, c in by.items()}, {"Rp": "N1", "": "N2", "Sp": "N3", "rac": "N4"})
+        self.assertEqual(by[""]["compound_id"], first[0]["compound_id"])
+        self.assertEqual(by["Rp"]["review"], "stereochemistry (Rp) comes only from the sample name")
+        self.assertEqual({x["sample_id"]: x["compound_id"] for x in links}, {c["sample_ids"]: c["compound_id"] for c in table})
+        again = {c["stereo"]: c["compound_id"] for c in self.build(s3, rows[::-1])[0]}
+        self.assertEqual(again, {k: c["compound_id"] for k, c in by.items()})
+
+    def test_names_do_not_split_a_stated_structure(self):
+        row = {"source": "x", "inchikey": self.MENTHOL, "inchi": "InChI=1S/C10H20O/c1/t8-,9+,10-/m1/s1"}
+        table, _ = self.build(FakeS3(), [{**row, "id": "N1", "compound_name": "DL-Menthol"}, {**row, "id": "N2", "compound_name": "menthol"}])
+        self.assertEqual([c["samples"] for c in table], ["2"])
+        self.assertIn("says racemic", table[0]["review"])
+
+    def test_stated_stereo(self):
+        for name, stereo in {"(R_S)-R16": "R_S", "(S_S)-R16": "S_S", "rac-X": "rac", "(±)-X": "rac", "(−)-pinene": "-", "L-Serine": "L",
+                             "(2R)-x": "", "TSK-R25-A": "", "diketo_L_selectride": "", "4-(p)-x": "", "trace": ""}.items():
+            self.assertEqual(compounds.stated_stereo({"compound_name": name}), stereo, name)
 
     def test_two_runs_at_once(self):
         s3 = FakeS3()

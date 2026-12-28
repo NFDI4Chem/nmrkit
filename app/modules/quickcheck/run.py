@@ -27,7 +27,7 @@ from app.modules.dataset.compounds import COMPOUNDS, INDEX, LINKS
 from app.modules.dataset.reader import reader_command
 from app.modules.dataset.storage import WORKERS, connect
 from app.modules.dataset.tables import read_table, table_bytes
-from app.modules.quickcheck.bucket_peaks import all_peaks
+from app.modules.quickcheck.bucket_peaks import PEAKS, all_peaks
 from app.modules.quickcheck.compare import (LOOK, MISMATCH, UNCLEAR, Comparison, compare, judge_compound, judge_sample,
                                             merge_peaks, predicted_signals)
 from app.modules.quickcheck.peaks import NUCLEI
@@ -54,6 +54,9 @@ def drop_doubtful(peaks: dict, experiments: str, sid: str = "") -> dict:
     Bags keep the numbers of the source, which anonymised copies sometimes change. Where a listed number is not
     there, the spectrum is only known if the sample has a single 1H experiment. JCAMP-DX copies come processed and stay.
     """
+    if any("bag_folder" in s for s in peaks["spectra"]):  # read from the bag, which marks them itself
+        kept = [s for s in peaks["spectra"] if not s.get("doubtful_phase") or s["nucleus"] != "1H"]
+        return {**peaks, "spectra": kept, "left_out": len(peaks["spectra"]) - len(kept)}
     folders = any(s["name"].startswith(f"{sid}/") for s in peaks["spectra"])
 
     def number(spectrum: dict) -> str:
@@ -159,15 +162,21 @@ def quickcheck(a, rules, s3=None, predictors=None) -> int:
     needed = {row["sample_id"] for c in chosen for row in samples_of.get(c["compound_id"], [])}
     readable = {sid: index[sid]["anonymised_sha256"] for sid in needed if index.get(sid, {}).get("anonymised") == "clean"}
     print(f"{len(chosen)} compounds, {len(needed)} samples, {len(readable)} of them with an anonymised copy", flush=True)
-    doubtful = {r["id"]: r.get("doubtful_phase") or "" for r in read_table(s3, a.bucket, BAGS)[0]}
+    bags = {r["id"]: r for r in read_table(s3, a.bucket, BAGS)[0]}
     review = Review.read(s3, a.bucket)
     if not review.scales:
         print("No review/scales.csv: run dataset review first to correct ppm scales and leave out disputed spectra", flush=True)
     peaks = {}
-    for sid, found in all_peaks(s3, a.bucket, readable, reader_command(), Path(a.root), a.jobs, a.force):
-        peaks[sid] = review.apply(sid, drop_doubtful(found, doubtful.get(sid, ""), sid))
+    for sid, found in all_peaks(s3, a.bucket, readable, reader_command(), Path(a.root), a.jobs, a.force, bags):
+        peaks[sid] = review.apply(sid, drop_doubtful(found, bags.get(sid, {}).get("doubtful_phase") or "", sid))
         if len(peaks) % 500 == 0:
             print(f"peaks of {len(peaks)} samples", flush=True)
+
+    if getattr(a, "peaks_only", False):
+        ready = [p for p in peaks.values() if p["spectra"]]
+        from_bags = sum(any("bag_folder" in s for s in p["spectra"]) for p in ready)
+        print(f"peaks of {len(ready)} samples are in {PEAKS}, {from_bags} of them from standardised bags")
+        return 0
 
     own_predictors = predictors is None
     predictors = predictors or {n: Predictor(n, max(1, a.jobs // 2)) for n in NUCLEI}

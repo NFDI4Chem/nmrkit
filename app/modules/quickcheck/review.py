@@ -73,8 +73,12 @@ class Review:
                 copied[kind(spectrum)] = also
                 continue
             row = next((r for n in names if (r := self.scales.get((sid, n))) and r["nucleus"] == spectrum["nucleus"]), None)
-            if row:
+            if row and "added" in spectrum:  # moved in the bag already
+                spectrum = {**spectrum, "solvent": row["solvent"] or spectrum["solvent"]}
+            elif row:
                 spectrum = moved(spectrum, row)
+            elif "added" in spectrum:
+                pass
             elif self.scales and not spectrum["name"].isdigit():  # the review reads no signals from JCAMP-DX and Varian files
                 spectrum = {**spectrum, "added": 0.0}
             kept.append((spectrum, row))
@@ -84,7 +88,7 @@ class Review:
         kept = [(s, r) for s, r in kept if not (s["name"].isdigit() and kind(s) in copied)]
         # A DEPT is not always listed, but shares the scale of the 13C spectrum measured beside it
         shared = {(s["frequency"], r["stored_solvent"]): r for s, r in kept
-                  if r and s["nucleus"] == "13C" and r["reason"] in SHARED and not s["name"].isdigit()}
-        spectra = [moved(s, r) if not row and s["nucleus"] == "13C" and is_dept(s) and not s["name"].isdigit()
+                  if r and s["nucleus"] == "13C" and "bag_folder" not in s and r["reason"] in SHARED and not s["name"].isdigit()}
+        spectra = [moved(s, r) if not row and "bag_folder" not in s and s["nucleus"] == "13C" and is_dept(s) and not s["name"].isdigit()
                    and (r := shared.get((s["frequency"], s["solvent"]))) else s for s, row in kept]
         return {**peaks, "spectra": spectra, "disputed": disputed, "missed": sid in self.missed}

@@ -57,19 +57,26 @@ function autoZonesDetection(data: any, options: any) {
 
   const { enhanceSymmetry = nuclei[0] === nuclei[1] } = options
 
-  const zones = xyzAutoZonesPicking(data, {
-    nuclei,
-    tolerances,
-    observedFrequencies: originFrequency,
-    thresholdFactor,
-    realTopDetection: true,
-    clean,
-    maxPercentCutOff,
-    enhanceSymmetry,
-    convolutionByFFT,
-  })
+  const pickZones = (realTopDetection: boolean) =>
+    xyzAutoZonesPicking(data, {
+      nuclei,
+      tolerances,
+      observedFrequencies: originFrequency,
+      thresholdFactor,
+      realTopDetection,
+      clean,
+      maxPercentCutOff,
+      enhanceSymmetry,
+      convolutionByFFT,
+    })
 
-  return zones
+  try {
+    return pickZones(true)
+  } catch {
+    // The fit of the exact position fails for some spectra ("Matrix is not
+    // symmetric"). Without it a zone is off by less than one point.
+    return pickZones(false)
+  }
 }
 
 function getSubMatrix(datum: any, selectedZone: any) {
@@ -103,7 +110,7 @@ function getSubMatrix(datum: any, selectedZone: any) {
 
   const nbXPoints = xIndexTo - xIndexFrom + 1
 
-  for (let j = yIndexFrom; j < yIndexTo; j++) {
+  for (let j = yIndexFrom; j <= yIndexTo; j++) {
     const row = new Float32Array(nbXPoints)
     let xIndex = xIndexFrom
     for (let i = 0; i < nbXPoints; i++) {

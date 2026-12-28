@@ -39,6 +39,19 @@ def cut(code: str, spheres: int) -> str:
     return centre + ";" + "/".join((DELIMITER.split(rest) + [""] * SPHERES)[:spheres])
 
 
+def hybridisation(code: str) -> str:
+    """sp3, sp2, aromatic or sp, of the carbon that the code is for.
+
+    Every code shows it, however few its spheres are: it starts with the number of neighbours, and the first sphere
+    marks aromatic bonds. So all shifts of a code belong to carbons of the same hybridisation.
+    """
+    centre, _, rest = code.partition(";")
+    neighbours = int(centre.split("-")[1].rstrip("+"))
+    if neighbours == 3 and "*" in DELIMITER.split(rest)[0]:
+        return "aromatic"
+    return {4: "sp3", 3: "sp2"}.get(neighbours, "sp")
+
+
 def mirror(mol: Chem.Mol) -> Chem.Mol | None:
     """The mirror image, or None if there are no stereocentres."""
     new = Chem.Mol(mol)

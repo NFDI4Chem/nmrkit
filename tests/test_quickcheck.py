@@ -3,8 +3,10 @@ import argparse
 import json
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
+import numpy as np
 import pytest
 
 pytest.importorskip("rdkit")
@@ -13,10 +15,12 @@ from app.modules.dataset import compounds, registry
 from app.modules.dataset.common import UsageError
 from app.modules.dataset.storage import remote_files
 from app.modules.dataset.tables import read_table, table_bytes
+from app.modules.quickcheck.bag_peaks import add_downward, spectrum_of
 from app.modules.quickcheck import bucket_peaks, run
 from app.modules.quickcheck.compare import (FITS, LOOK, MISMATCH, UNCLEAR, Measured, Signal, compare, judge_compound, judge_sample,
                                             merge_peaks)
-from app.modules.quickcheck.peaks import solvent_lines, wanted_folders
+from app.modules.quickcheck.downward import downward_lines
+from app.modules.quickcheck.peaks import solvent_lines, wanted_folders, with_downward
 from app.modules.quickcheck.structure import read_structure
 from app.modules.quickcheck.review import DISPUTED, FINDINGS, SCALES, Review
 from tests.test_dataset_import import FakeS3
@@ -216,6 +220,102 @@ class Command(unittest.TestCase):
         first, second = read_table(self.s3, "b", run.SAMPLES)[0]
         self.assertEqual((first["verdict"], first["compound_id"], second["sample_id"]), (UNCLEAR, self.cid, "NBBBBBBBB"))
         self.assertIn("NCCCCCCCC", first["note"])
+
+    def test_bags_are_read_as_they_are(self):
+        def read(folder, delta, shift=0, meta=None, **info):
+            spectrum = {"info": {"nucleus": "1H", "dimension": 1, "isFt": True, "solvent": "CDCl3", **info}, "meta": meta or {},
+                        "selector": {"files": [f"x/{folder}/procpar"]}, "ranges": {"values": [{"signals": [{"delta": delta, "kind": "signal"}]}]},
+                        "filters": [{"name": "shiftX", "value": {"shift": shift}}] if shift else []}
+            result = spectrum_of(spectrum, {}, set())
+            return result and (result["nucleus"], result["peaks"], result.get("added"))
+
+        self.assertEqual(read("1_13c", 77.2), ("13C", [77.2], None))
+        self.assertIsNone(read("1_19f", -110.0))
+        # a very wide 1H spectrum stays 1H, and a displaced axis whose scale was measured is not moved again
+        self.assertEqual(read("1_1h", 7.26, baseFrequency=399.78, frequencyOffset=43975.8), ("1H", [7.26], None))
+        varian = {"rfl": [606.0, None], "rfp": [0, None], "sw": [5997.9, None], "reffrq": [499.826, None]}
+        self.assertEqual(read("2_noesy", 7.26, 2.42, varian, nucleus="1H", baseFrequency=499.826, frequencyOffset=1112.0), ("1H", [7.26], 2.42))
+        self.assertIsNone(read("2_13c", -90.0, meta={"ORIGIN": "SpinWorks 4.2.10"}))
+
+    def test_downward_lines_are_added(self):
+        rng = np.random.default_rng(1)
+        shifts = 220 - np.arange(65536) * 240 / 65536
+
+        def spectrum(lines, wave=0.0):
+            heights = rng.normal(0, 100, len(shifts)) + wave * np.sin(shifts)
+            return sum((h / (1 + ((shifts - p) / 0.01) ** 2) for p, h in lines), heights)
+
+        def found(lines, pulse="zgpg30", wave=0.0):
+            return [round(p) for p, _ in downward_lines(shifts, spectrum(lines, wave), pulse)]
+        apt = [(130, 9000), (60, 9000), (140, -8000), (30, -6000)]
+        self.assertEqual(found(apt), [140, 30])
+        self.assertEqual(found(apt, "dept90"), [])
+        self.assertEqual(found(apt[:3]), [])  # one line alone may be a spur
+        self.assertEqual(found(apt[:3], "jmod"), [140])
+        self.assertEqual(found([(130, 9000), (60, 9000), (130.05, -8000), (60.05, -8000)]), [])  # wrong phase
+        self.assertEqual(found([(130, 9000), (60, 9000)], "jmod", 4000), [])  # wavy baseline
+
+        clean = [(130, 900000), (60, 900000), (140, -8000), (30, -6000)]  # tiny against the picked lines
+        self.assertEqual(len(downward_lines(shifts, spectrum(clean), "jmod", [130.0, 60.0])), 0)
+
+        heights = spectrum(apt).astype("<i4")
+        files = {"a/1_13c/pdata/1/1r": heights.tobytes(),
+                 "a/1_13c/pdata/1/procs": b"##$BYTORDP= 0\n##$DTYPP= 0\n##$NC_proc= 1\n##$OFFSET= 220\n##$SF= 100\n##$SW_p= 24000\n"}
+        result = {"nucleus": "13C", "pulse_sequence": "jmod", "peaks": [131.0, 61.0], "intensities": [18000.0, 18000.0], "added": 1.0}
+        add_downward(result, ["a/1_13c/pdata/1/1i", *files], files.get)
+        self.assertEqual([round(p) for p in result["peaks"]], [141, 131, 61, 31])
+        self.assertLess(result["intensities"][0], -14000)
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "pdata/1").mkdir(parents=True)
+            for name, content in files.items():
+                (Path(folder) / "pdata/1" / Path(name).name).write_bytes(content)
+            self.assertEqual([round(p) for p in with_downward([130.0, 60.0], Path(folder), "jmod")], [140, 130, 60, 30])
+
+    def test_peaks_come_from_a_new_bag(self):
+        objects = self.s3.objects("b")
+
+        def viewer(folder, nucleus, deltas, filters=(), file="acqus"):
+            signals = [{"signals": [{"delta": d, "kind": kind}]} for d, kind in deltas]
+            return {"info": {"nucleus": nucleus, "dimension": 1, "isFt": True, "solvent": "CDCl3", "originFrequency": 100.0},
+                    "selector": {"files": [f"anisole/{folder}/{file}"]}, "ranges": {"values": signals},
+                    "filters": [{"name": "shiftX", "value": {"shift": s}} for s in filters]}
+        carbon = [(d, "signal") for d in (159.6, 129.4, 120.6, 113.9, 55.0, 41.0)] + [(77.2, "nmrSolvent"), (90.0, "nmrSolvent")]
+        spectra = [viewer("7_13c", "13C", carbon, [-1.4]), viewer("9_1h", "1H", [(7.0, "signal")]), viewer("10_1h", "1H", [], file="a.jdx")]
+        spectra[0]["ranges"]["values"][0]["signals"][0]["peaks"] = [{"y": 2.0}, {"y": -5.0}]
+        cross = {"x": {"delta": 55.0}, "y": {"delta": 3.8}, "peaks": [{"z": -4.0}]}
+        spectra.append({"info": {"nucleus": ["13C", "1H"], "dimension": 2, "experiment": "hsqc"},
+                        "selector": {"files": ["anisole/8_hsqc/ser"]}, "zones": {"values": [{"signals": [cross]}]}})
+        pair = {"x": {"delta": 3.8}, "y": {"delta": 7.0}}
+        spectra += [{"info": {"nucleus": ["1H", "1H"], "dimension": 2, "experiment": kind}, "selector": {"files": [f"anisole/{kind}/ser"]},
+                     "zones": {"values": [{"signals": [pair]}]}} for kind in ("cosy", "noesy")]
+        objects["original/NAAAAAAAA/anonymise-report.json"] = json.dumps({"experiments": {"x.zip: x/7": "1", "x.zip: x/9": "2", "x.zip: x/a.jdx": "jcamp/1.jdx",
+                                                                                          "x.zip: x/8": "left out"}}).encode()
+        objects["standardised/NAAAAAAAA/data/anisole/nmrxiv-meta/NAAAAAAAA.nmrium"] = json.dumps({"nmriumState": {"data": {"spectra": spectra}}}).encode()
+
+        def index(checksum):
+            objects[run.BAGS] = f"id,bag_version,manifest_sha256,doubtful_phase\nNAAAAAAAA,4,{checksum},9_1h\n".encode()
+        index("m")
+        objects[SCALES] = (b"id,experiment,nucleus,add_ppm,certain,reason,evidence,stored_solvent,solvent\n"
+                           b"NAAAAAAAA,1,13C,-1.4,yes,never calibrated,b,CDCl3,DMSO-d6\n")
+        with tempfile.TemporaryDirectory() as self.root:
+            self.assertEqual(self.quickcheck(peaks_only=True), 0)
+            self.assertNotIn(run.RESULTS, objects)
+            stored = json.loads(objects["quickcheck/peaks/NAAAAAAAA.json"])
+            self.assertEqual([(s["name"], s.get("added"), s.get("doubtful_phase")) for s in stored["spectra"]],
+                             [("NAAAAAAAA/1", -1.4, None), ("NAAAAAAAA/2", 0.0, True), ("1", None, None)])
+            self.assertEqual(stored["spectra"][0]["intensities"][:2], [-5.0, None])
+            self.assertEqual([(c["bag_folder"], c["peaks"]) for c in stored["correlations"]], [("8_hsqc", [[3.8, 55.0, -4.0]]), ("cosy", [[3.8, 7.0, None]])])
+            self.assertEqual(self.quickcheck(), 0)
+            result = json.loads(objects[f"quickcheck/reports/{self.cid}.json"])["samples"][0]
+            self.assertEqual((result["13C"]["moved"], result["13C"]["solvent"], result["13C"]["unexplained"]), (-1.4, "DMSO-d6", []))
+            self.assertEqual(set(result["13C"]["solvent_peaks"]), {77.2, 90.0, 41.0})
+            spectra[0]["ranges"]["values"].pop()
+            objects["standardised/NAAAAAAAA/data/anisole/nmrxiv-meta/NAAAAAAAA.nmrium"] = json.dumps({"nmriumState": {"data": {"spectra": spectra}}}).encode()
+            self.quickcheck(peaks_only=True)
+            self.assertEqual(json.loads(objects["quickcheck/peaks/NAAAAAAAA.json"]), stored)
+            index("n")  # the bag was rebuilt
+            self.quickcheck(peaks_only=True)
+            self.assertNotEqual(json.loads(objects["quickcheck/peaks/NAAAAAAAA.json"]), stored)
 
     def test_failed_reading_is_tried_again(self):
         self.picked = {"spectra": [], "problems": ["nmr-cli timed out"]}

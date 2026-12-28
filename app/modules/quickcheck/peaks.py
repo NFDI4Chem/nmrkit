@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from app.modules.dataset.bruker import parameter
 from app.modules.dataset.common import UsageError
 from app.modules.dataset.reader import find_spectra
+from app.modules.quickcheck.downward import downward_lines, processed
 
-PICKER_VERSION = "1"  # raise it when peaks have to be picked again
+PICKER_VERSION = "2"  # raise it when peaks have to be picked again
 TIMEOUT_SECONDS = 600
 NUCLEI = ("13C", "1H")
 
@@ -100,6 +101,16 @@ def shifts_of(spectrum: dict) -> list[float]:
     return sorted({round(float(d), 3) for d in found if isinstance(d, (int, float))}, reverse=True)
 
 
+def with_downward(peaks: list[float], folder: Path, pulse_sequence: str) -> list[float]:
+    """The peaks of a 13C spectrum with the lines that point down, which nmr-cli leaves out. `folder` is Bruker's."""
+    real = next((p for p in sorted(folder.glob("pdata/*/1r")) if p.with_name("procs").exists()), None)
+    spectrum = processed(real.read_bytes(), real.with_name("procs").read_text(encoding="latin1")) if real else None
+    if not spectrum:
+        return peaks
+    found = [shift for shift, _ in downward_lines(*spectrum, pulse_sequence, peaks)]
+    return sorted({*peaks, *(p for p in found if all(abs(p - q) > 0.05 for q in peaks))}, reverse=True)
+
+
 def pick_peaks(folder: Path, command: list[str]) -> dict:
     """The spectra with their peaks, and what went wrong."""
     output = folder.with_name(folder.name + ".peaks.json")
@@ -122,8 +133,12 @@ def pick_peaks(folder: Path, command: list[str]) -> dict:
         nucleus = info.get("nucleus")
         if info.get("dimension", 1) != 1 or nucleus not in NUCLEI or not info.get("isFt"):
             continue
+        pulse = info.get("pulseSequence") or ""
+        peaks = shifts_of(spectrum)
         name = str((spectrum.get("display") or {}).get("name") or info.get("name") or "")
-        spectra.append({"nucleus": nucleus, "solvent": first(info.get("solvent")) or "", "experiment": info.get("experiment") or "",
-                        "pulse_sequence": info.get("pulseSequence") or "", "frequency": first(info.get("originFrequency")),
-                        "name": name, "peaks": shifts_of(spectrum)})
+        if nucleus == "13C":
+            peaks = with_downward(peaks, folder / PurePosixPath(name).name, str(first(pulse)))
+        spectra.append({"nucleus": nucleus, "solvent": str(first(info.get("solvent")) or ""), "experiment": info.get("experiment") or "",
+                        "pulse_sequence": pulse, "frequency": first(info.get("originFrequency")),
+                        "name": name, "peaks": peaks})
     return {"spectra": spectra, "problems": problems}
