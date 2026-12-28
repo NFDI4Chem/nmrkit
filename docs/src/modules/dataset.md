@@ -175,6 +175,7 @@ python -m app.cli dataset drawings accept acs-joc --bucket my-bucket --cache cac
 
 `read` keeps its answers in the cache and goes on where it stopped. It takes a few seconds for a page. On several cores,
 start one run per core with `--part 1/4` to `--part 4/4` and `TF_NUM_INTRAOP_THREADS=1`; each needs about 3 GB of memory.
+On processors with AMX, `ONEDNN_DEFAULT_FPMATH_MODE=BF16` saves a third of the time.
 DECIMER alone is wrong too often, so `accept` only takes a structure if the page shows one structure and names one
 compound, DECIMER reads the same from it at two sizes, and either the formula printed with the number fits and the
 spectra do not contradict, or the spectra fit and DECIMER is sure. This needs the module `quickcheck`. In a test on 326
