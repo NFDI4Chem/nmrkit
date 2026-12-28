@@ -189,3 +189,35 @@ def test_number_of_a_paper_is_no_name_of_a_compound():
     assert (without_labels(row)["compound_name"], without_labels(row)["cas"]) == ("", "")
     assert without_labels({**row, "compound_name": "methyl benzoate"})["compound_name"] == "methyl benzoate"
     assert without_labels({**row, "source": "chemotion"})["cas"] == "10-25-3"
+
+
+def mol_file(path, smiles):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(Chem.MolToMolBlock(Chem.MolFromSmiles(smiles)))
+    return path
+
+
+def test_atoms_without_bonds_are_a_damaged_file(tmp_path):
+    assert labels.structures_in(mol_file(tmp_path / "2na.mol", "c1ccccc1.O" + "".join(f".[CH4:{n}]" for n in range(1, 18)))) == []
+
+
+@pytest.mark.parametrize("stray", ["C", "[HH]"])
+def test_one_stray_atom_in_a_drawing_is_left_out(tmp_path, stray):
+    found = labels.structures_in(mol_file(tmp_path / "4k.mol", f"c1ccc2[nH]ccc2c1.{stray}"))
+    assert [f["smiles"] for f in found] == ["c1ccc2[nH]ccc2c1"]
+
+
+def test_salts_keep_their_acid(tmp_path):
+    assert labels.structures_in(mol_file(tmp_path / "4.mol", "Cl.Nc1ccccc1Br"))[0]["smiles"] == "Cl.Nc1ccccc1Br"
+
+
+def test_mol_percent_is_not_a_compound_number():
+    table = "Ni(OAc)2 (5)\n\n1,10-Phenanthroline (5)\n\n22\n\nNi(OAc)2 (5)\n\nNeocuproine (5)\n\n70\n\nTMEDA (5)\n"
+    assert labels.mentions(table, {"5"}) == {}
+    assert len(labels.mentions(table + "Synthesis of 1,4-diphenylhex-5-en-1-ol (5). A solution", {"5"})["5"]) == 1
+    assert labels.mentions("1,10-Phenanthroline (5). White solid. The product (5) was dried.", {"5"})["5"]
+
+
+def test_uncertainties_of_a_crystal_structure_do_not_hide_a_name():
+    text = "N1 7175(2) 1962(5)\nN2 7986(2)\nBr1 5135.3(2)\n1-Benzyl-5-(4-bromophenyl)-1H-tetrazole (2). White solid."
+    assert labels.mentions(text, {"2"})["2"]
