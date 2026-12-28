@@ -14,7 +14,7 @@ from app.modules import challenge
 from app.modules.dataset_browser import BucketStore, create_app
 from tests.test_dataset_browser import HERE, FakeS3
 
-KNOWN, ONE, TWO, WRONG, NO_BAG = "N2345678A", "N2345678B", "N2345678C", "N2345678D", "N2345678E"
+KNOWN, ONE, TWO, WRONG, NO_BAG, LINKED = (f"N2345678{x}" for x in "ABCDEF")
 MISSING = "no structure found for compound 3a of the paper"
 
 
@@ -22,8 +22,9 @@ def files():
     return {
         "original/index.csv": ("\ufeffid,source,inchikey,smiles,review,doi\n"
                                f"{KNOWN},acs,LFQSCWFLJHTTHZ-UHFFFAOYSA-N,CCO,,10.1/x\n{ONE},acs,,,{MISSING},10.1/x\n{TWO},lab,,,,\n"
-                               f"{WRONG},acs,,,{MISSING}; the structure found does not fit the spectra,10.1/x\n{NO_BAG},acs,,,{MISSING},10.1/x\n").encode(),
-        "standardised/index.csv": ("\ufeffid,nuclei\n" + "".join(f"{i},1H;13C;19F\n" for i in (KNOWN, ONE, TWO, WRONG))).encode(),
+                               f"{WRONG},acs,,,{MISSING}; the structure found does not fit the spectra,10.1/x\n{NO_BAG},acs,,,{MISSING},10.1/x\n{LINKED},lab,,,,\n").encode(),
+        "standardised/index.csv": ("\ufeffid,nuclei\n" + "".join(f"{i},1H;13C;19F\n" for i in (KNOWN, ONE, TWO, WRONG, LINKED))).encode(),
+        "original/compound-samples.csv": f"\ufeffcompound_id,sample_id,source\nC2345678A,{KNOWN},acs\nC2345678B,{LINKED},lab\n,{ONE},acs\n".encode(),
         challenge.FORMULAS: f"\ufeffsample_id,formula,printed_formula,grade\n{ONE},C3H6O,C3H7O,A\n".encode(),
     }
 
@@ -72,7 +73,7 @@ class ChallengeTest(unittest.TestCase):
     def test_refuses_what_it_cannot_keep(self):
         self.assertEqual(self.suggest("", "CCO").status_code, 403)
         self.assertEqual(self.suggest("bob", "C(").status_code, 422)
-        for sid in (KNOWN, WRONG, NO_BAG):
+        for sid in (KNOWN, WRONG, NO_BAG, LINKED):
             self.assertEqual(self.suggest("bob", "CCO", sid=sid).status_code, 404, sid)
         self.assertFalse([k for k in self.s3.files if k.startswith("suggestions/")])
 

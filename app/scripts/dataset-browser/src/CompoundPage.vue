@@ -10,7 +10,7 @@
             <div :class="checking ? 'contents' : 'min-w-0 flex-1 space-y-2'">
                 <header>
                     <div class="flex items-start gap-2">
-                        <h2 class="min-w-0 flex-1 font-bold [overflow-wrap:anywhere]" :class="[checking ? 'text-base leading-snug' : 'text-xl', { 'font-mono': !compound?.name }]">{{ title }}</h2>
+                        <h2 class="min-w-0 flex-1 font-bold [overflow-wrap:anywhere]" :class="[checking ? 'text-base leading-snug' : 'text-xl', { 'font-mono': !compound?.name && !group.unknown }]">{{ title }}</h2>
                         <a v-if="checking" :href="`#${group.id}`" class="shrink-0 pt-1 text-xs font-semibold text-teal-700 hover:underline" title="The page of this compound, with all its spectra">Full page</a>
                         <VoteButtons v-if="!checking && !group.unknown" :id="group.id" :votes="votes" @voted="$emit('voted', $event)" />
                         <button v-if="!checking" type="button" class="chip h-7 !py-0" aria-label="Previous compound" title="Previous compound in the list" :disabled="!around.previous" @click="$emit('select', around.previous)">‹</button>

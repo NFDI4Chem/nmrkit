@@ -729,8 +729,11 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         return {"me": name, "check": mine["checks"].get(cid)}
 
     def unsolved() -> dict[str, dict]:
-        tables = ["original/index.csv", "standardised/index.csv", challenge.FORMULAS]
+        tables = [*challenge.TABLES, challenge.FORMULAS]
         return kept.versioned("unsolved", tables, lambda: challenge.unsolved(*(read_table(store, table) for table in tables)), later=True)[1]
+
+    app.state.prepare.insert(len(tables), unsolved)
+    app.state.renew.append(unsolved)
 
     @app.get("/api/challenge")
     def challenge_samples(request: Request):
