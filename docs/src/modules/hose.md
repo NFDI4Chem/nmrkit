@@ -228,14 +228,14 @@ assigned shifts:
   the columns `nmrexp_…` also show them alone.
 - `--dft8k`: ¹H shifts calculated with DFT. They are used only where the measured ones know fewer than 3 spheres.
 
-The third set of CSP5, Exp22K, is nmrshiftdb2 itself. Mean and median errors on the test group with a random
-sample of 183,417 compounds of NMRexp (of 1.3 million), in ppm:
+The third set of CSP5, Exp22K, is nmrshiftdb2 itself. Mean and median errors on the test group with all of
+NMRexp (1,095,164 constitutions with matched peaks), in ppm:
 
 | Tested on | ¹³C without | ¹³C with | ¹H without | ¹H with |
 |---|---|---|---|---|
-| nmrshiftdb2 | 2.414, 0.810 | 2.324, 0.794 | 0.220, 0.090 | 0.213, 0.085 |
-| Dataset, assigned by authors | 2.428, 0.876 | 2.399, 0.872 | 0.191, 0.104 | 0.188, 0.101 |
-| Dataset, matched by program | 1.977, 0.726 | 1.599, 0.569 | 0.203, 0.091 | 0.168, 0.078 |
+| nmrshiftdb2 | 2.413, 0.809 | 2.217, 0.711 | 0.220, 0.090 | 0.210, 0.082 |
+| Dataset, assigned by authors | 2.433, 0.878 | 2.316, 0.847 | 0.189, 0.101 | 0.180, 0.093 |
+| Dataset, matched by program | 1.975, 0.722 | 1.382, 0.478 | 0.204, 0.090 | 0.151, 0.069 |
 
 The last row looks better than it is, because CSP5 helped to match both the tested signals and NMRexp. DFT8K changes the ¹H
 errors by 0.002 ppm at most.
@@ -269,16 +269,16 @@ The output shows the joined shift, the shift of the table and that of CSP5. `FAR
 that it needs `csp5.sqlt` in the `--root` folder, which `hose build --csp5` writes. It learns from the shifts that authors assigned, without the
 test group. CSP5 decides nearly alone where the table knows up to 4 spheres; with 5 or 6 the table counts at least as much for ¹³C.
 
-Mean and median errors in ppm on the authors' assignments in the test group, with a table that has 28 of the 127 parts of NMRexp:
+Mean and median errors in ppm on the authors' assignments in the test group:
 
 | | ¹³C | ¹H |
 |---|---|---|
-| Table | 2.14, 0.83 | 0.185, 0.098 |
+| Table | 2.13, 0.82 | 0.178, 0.089 |
 | CSP5 | 1.81, 0.73 | 0.140, 0.065 |
-| Joined | 1.71, 0.62 | 0.132, 0.062 |
+| Joined | 1.71, 0.62 | 0.131, 0.059 |
 
 The gain over CSP5 is certain for ¹³C only. CSP5 may have seen some of these compounds when it was trained; the table never has them. The ranges
-are made for 90%, but held only 84% of the ¹³C and 85% of the ¹H shifts of the test group.
+are made for 90%, but held only 83% of the ¹³C and 84% of the ¹H shifts of the test group.
 
 ## Peak lists from papers (NMRexp)
 
