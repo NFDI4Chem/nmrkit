@@ -18,6 +18,7 @@ changed are read again.
 | `review/report.html` | The page to read: how many samples break which rule, in which source, with examples |
 | `review/findings.csv` | Every finding: sample or compound, experiment, what was seen, suggested fix |
 | `review/scales.csv` | What to add to the shifts of a spectrum to bring it onto the TMS scale, with the evidence and the stored reference frequency |
+| `review/measured.csv` | Written by people, read by the command: scales measured by hand, which replace its own rows in `scales.csv`. Columns `id`, `experiment`, `nucleus`, `add_ppm`, `certain`, `reason`, `evidence`, `solvent` |
 | `review/disputed.csv` | Spectra that sit under two compounds; leave them out of shift tables and structure matching |
 | `review/summary.json` | The numbers of the page |
 | `review/facts.jsonl.gz` | What was read from each sample, so that the next run is quick |

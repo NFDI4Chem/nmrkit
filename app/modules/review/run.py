@@ -16,12 +16,13 @@ from app.modules.dataset.tables import read_table, table_bytes
 from app.modules.review.facts import VERSION, sample_facts
 from app.modules.review.report import page, summary
 from app.modules.review.rules import RULES, Finding, check_sample, placeholders, shared_signals
-from app.modules.review.scales import COLUMNS as SCALE_COLUMNS, corrections
+from app.modules.review.scales import COLUMNS as SCALE_COLUMNS, corrections, with_measured
 from app.modules.review.structures import Structure, structure_problems
 
 BAGS = "standardised/index.csv"
 FACTS = "review/facts.jsonl.gz"
 FINDINGS = "review/findings.csv"
+MEASURED = "review/measured.csv"
 COLUMNS = ["level", "rule", "id", "source", "experiment", "value", "detail", "title", "fix"]
 CHUNK = 100
 THREADS = 48  # nearly all of the time goes into waiting for the bucket
@@ -133,6 +134,7 @@ def review(a, rules, s3=None) -> int:
              "value": "" if x.value is None else x.value, "detail": x.detail, "title": RULES[x.rule].title, "fix": RULES[x.rule].fix} for x in found]
     totals = summary(facts, found, source)
     scales = [row for sid in sorted(facts) for row in corrections(facts[sid], index[sid].get("note", ""))]
+    scales = with_measured(scales, read_table(s3, a.bucket, MEASURED)[0], facts)
     disputed = [{"id": x.id, "experiment": name, "also_in": x.detail.rsplit(" in ", 1)[1]}
                 for x in found if x.rule == "same-signal-two-compounds" for name in x.experiment.split(";")]
     for key, body, kind in (("review/scales.csv", table_bytes(scales, SCALE_COLUMNS), "text/csv; charset=utf-8"),

@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 
-from app.modules.review.solvents import SOLVENTS, lock_shift, standard_name
+from app.modules.review.solvents import OD_LINE, SOLVENTS, lock_shift, standard_name
 
 ERROR, WARNING, NOTE = "error", "warning", "note"
 
@@ -180,7 +180,8 @@ def chosen_lock(solvent: str, off: float, fact: dict) -> str:
     if abs(off) < 1.5 or calibrated(fact):
         return ""
     s = SOLVENTS[solvent]
-    misses = {name: abs(off - s.default - (lock_shift(name) - s.lock)) for name in COMMON if name != solvent}
+    misses = {name: abs(off - s.default - (lock_shift(name) - s.lock)) for name in (*COMMON, *([OD_LINE] if solvent == "CD3OD" else []))
+              if name != solvent}
     best = min(misses, key=misses.get)
     return best if misses[best] < CLOSE else ""
 

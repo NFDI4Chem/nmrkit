@@ -30,6 +30,7 @@ SOLVENTS = {
     "toluene-d8": Solvent(20.43, 19.2, SEPTET, 2.09, 0.0),
 }
 WATER_LOCK = 4.75
+OD_LINE = "the OD line of CD3OD"  # the spectrometer took it for CD3, so both nuclei lie 1.54 ppm too low
 NAMES = [("CDCl3", r"cdcl3|chloroform"), ("DMSO-d6", r"dmso|dimethylsul"), ("CD3OD", r"cd3od|meod|methanol"),
          ("acetone-d6", r"aceton(?!it)"), ("C6D6", r"c6d6|benzene"), ("CD2Cl2", r"cd2cl2|dichloromethan|methylenechl"),
          ("CD3CN", r"cd3cn|acetonit"), ("THF-d8", r"thf|tetrahydrofuran"), ("pyridine-d5", r"pyr|c5d5n"),
@@ -43,4 +44,6 @@ def standard_name(label: str | None) -> str:
 
 
 def lock_shift(name: str) -> float | None:
+    if name == OD_LINE:
+        return SOLVENTS["CD3OD"].lock - 1.54
     return WATER_LOCK if name == "D2O" else SOLVENTS[name].lock if name in SOLVENTS else None

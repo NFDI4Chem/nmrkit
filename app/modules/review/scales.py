@@ -19,6 +19,23 @@ LIKELY = 3.0  # nearly every 1H spectrum has a signal below this
 FAR = 3.0  # ppm; an unexplained offset beyond this may be a chance pattern
 REASONS = {"not-calibrated": "never calibrated", "wrong-lock": "locked on another solvent", "dss-scale": "DSS scale",
            "scale-off": "calibrated to a wrong value", "wrong-solvent": "never calibrated"}
+MEASURED = "measured by hand"
+
+
+def with_measured(rows: list[dict], measured: list[dict], facts: dict) -> list[dict]:
+    """Put in the scales that somebody measured in the spectra, from review/measured.csv. They replace the command's own
+    row for the spectrum. Needed for 1H, for Varian and for JCAMP-DX, whose solvent signal the command does not look for."""
+    known = {}
+    for row in measured:
+        spectrum = facts.get(row["id"], {}).get("experiments", {}).get(row["experiment"])
+        if spectrum is None or spectrum["nucleus"] != row["nucleus"]:
+            print(f"review/measured.csv: no {row['nucleus']} spectrum {row['experiment']} in {row['id']}, left out")
+            continue
+        known[row["id"], row["experiment"]] = {
+            **row, "reason": row.get("reason") or MEASURED, "stored_solvent": spectrum.get("solvent", ""),
+            "stored_sf": spectrum.get("SF") or "", "bf1": spectrum.get("BF1") or ""}
+    kept = [row for row in rows if (row["id"], row["experiment"]) not in known]
+    return sorted([*kept, *known.values()], key=lambda row: row["id"])
 
 
 def same_scale(one: dict, other: dict) -> bool:

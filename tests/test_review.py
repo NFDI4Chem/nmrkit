@@ -15,7 +15,7 @@ from app.modules.dataset.tables import table_bytes
 from app.modules.review import run
 from app.modules.review.axes import diagonal, displacement
 from app.modules.review.rules import RULES, check_sample, placeholders, shared_signals
-from app.modules.review.scales import corrections
+from app.modules.review.scales import corrections, with_measured
 from app.modules.review.signals import jeol_facts, signal_facts
 from app.modules.review.solvents import SOLVENTS, standard_name
 from app.modules.review.structures import Structure, element_counts, structure_problems
@@ -234,6 +234,22 @@ def test_proton_scale_needs_its_own_evidence(label, reach, certain):
     assert rows["1"]["reason"] == "locked on another solvent" and rows.get("2", {}).get("certain") == certain
     if certain:
         assert rows["2"]["add_ppm"] == pytest.approx(-4.76, abs=0.1)
+
+
+def test_lock_on_the_other_line_of_methanol():
+    facts = sample("MeOD", "CD3OD", -2.94, SF=None)
+    facts["experiments"]["2"] = {"nucleus": "1H", "solvent": "MeOD", "BF1": 800.0, "program": "zg30", "signal": {"range": [-1.52, 6.4]}}
+    assert rules(facts)[0] == "wrong-lock"
+    assert [r["add_ppm"] for r in corrections(facts)] == [pytest.approx(2.94, abs=0.03), 1.54]
+
+
+def test_measured_scales_replace_the_own_ones():
+    facts = {"N1": {"experiments": {"1": {"nucleus": "1H", "solvent": "CDCl3"}}}}
+    row = {"id": "N1", "experiment": "1", "nucleus": "1H", "add_ppm": "2.42", "certain": "yes", "evidence": "CDCl3 at 4.84", "solvent": "CDCl3"}
+    own = [{**row, "add_ppm": 1.0}, {**row, "id": "N0"}]
+    found = with_measured(own, [row, {**row, "experiment": "9"}, {**row, "nucleus": "13C"}], facts)
+    assert [(r["id"], r["add_ppm"]) for r in found] == [("N0", "2.42"), ("N1", "2.42")]
+    assert found[1]["reason"] == "measured by hand" and found[1]["stored_solvent"] == "CDCl3"
 
 
 def test_dept_follows_the_carbon_spectrum_beside_it():
