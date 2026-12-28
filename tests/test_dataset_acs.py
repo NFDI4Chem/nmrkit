@@ -187,3 +187,22 @@ def test_match_fills_in_compounds(imported, monkeypatch):
     monkeypatch.setattr(acs, "match_paper", lambda *args, **more: {})
     assert match.run(a, None, s3=s3, source=source) == 0
     assert rows(s3) == before
+
+
+def test_match_with_other_numbers_in_the_raw_data(imported, monkeypatch):
+    web, s3, run = imported
+    source = run()
+    s3.put_object(Bucket="b", Key="original/_sources/acs-joc/numbers.json", Body=json.dumps({DOI: {"3a": "2z", "3b": ""}}).encode())
+    asked = []
+
+    def match_paper(doi, pdfs, structures, wanted, folders=None, abstract=""):
+        asked.extend(wanted)
+        return {"2z": labels.Match("2z", "ethanol", "CCO", "InChI=1S/x", "KEY", "C2H6O", "name in the paper: ethanol")}
+
+    monkeypatch.setattr(acs, "match_paper", match_paper)
+    a = argparse.Namespace(source="acs-joc", papers=None, again=True, bucket="b", workers=1, merge_every=10, cache=None)
+    assert match.run(a, None, s3=s3, source=source) == 0
+    after = rows(s3)
+    assert asked == ["2z"]
+    assert (after["3a"]["inchikey"], after["3a"]["review"]) == ("KEY", "number 2z in the paper, by its printed 13C shifts")
+    assert after["3b"]["inchikey"] == "" and after["3b"]["review"].endswith("and this one is not known")
