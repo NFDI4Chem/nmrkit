@@ -207,7 +207,9 @@ The table `cumulative` has one row for each code of 1 to 6 spheres, and the numb
 |---------|------|
 | `nmrshiftdb2_compounds`, `nmrshiftdb2_shift` | nmrshiftdb2, measured |
 | `dataset_compounds`, `dataset_shift` | The dataset, measured |
-| `measured_…` | Both together, with quartiles and range |
+| `measured_…` | All measured shifts together, with quartiles and range |
+| `nmrexp_compounds`, `nmrexp_shift` | NMRexp, measured, matched with atoms by a program |
+| `dft8k_…` | DFT8K, calculated, with quartiles and range |
 | `coconut_…` | COCONUT, predicted, with quartiles and range |
 
 COCONUT has 2D codes only, because 3D codes of a million compounds take days. Entries written as imidic acids instead of
@@ -215,6 +217,28 @@ amides are left out.
 
 A prediction uses the measured shifts if they know at least 4 spheres of the atom's surroundings. Otherwise it uses
 COCONUT where that knows more spheres. `origin` in the output says which it was.
+
+### Shifts that CSP5 was trained on
+
+Two more origins can be added from the [data of CSP5](https://doi.org/10.5281/zenodo.23668018), as Parquet files with
+assigned shifts:
+
+- `--nmrexp`: NMRexp, peak lists read from the text of papers. They are
+  measured, but have no atoms: a program matched them by what CSP5 expects. They count among the measured shifts, and
+  the columns `nmrexp_…` also show them alone.
+- `--dft8k`: ¹H shifts calculated with DFT. They are used only where the measured ones know fewer than 3 spheres.
+
+The third set of CSP5, Exp22K, is nmrshiftdb2 itself. Mean and median errors on the test group with a random
+sample of 183,417 compounds of NMRexp (of 1.3 million), in ppm:
+
+| Tested on | ¹³C without | ¹³C with | ¹H without | ¹H with |
+|---|---|---|---|---|
+| nmrshiftdb2 | 2.414, 0.810 | 2.324, 0.794 | 0.220, 0.090 | 0.213, 0.085 |
+| Dataset, assigned by authors | 2.428, 0.876 | 2.399, 0.872 | 0.191, 0.104 | 0.188, 0.101 |
+| Dataset, matched by program | 1.977, 0.726 | 1.599, 0.569 | 0.203, 0.091 | 0.168, 0.078 |
+
+The last row looks better than it is, because CSP5 helped to match both the tested signals and NMRexp. DFT8K changes the ¹H
+errors by 0.002 ppm at most.
 
 ¹³C errors in ppm, on signals whose own compound (and its stereoisomers) was left out of every origin, build of 2026-12-28:
 
@@ -229,6 +253,35 @@ The last row is the fairest, but NMRexp may still hold some of those compounds. 
 
 The codes and shifts of COCONUT alone are in `coconut-codes.parquet`: skeleton (first block of the InChIKey), 2D code with
 six spheres, shift.
+
+## Peak lists from papers (NMRexp)
+
+[NMRexp](https://doi.org/10.5281/zenodo.23668018) holds 2.6 million ¹³C and ¹H peak lists that were read from the text of papers, for
+1.3 million compounds. It does not say which peak belongs to which atom. `hose nmrexp` matches them, by the shifts that CSP5 expects:
+
+```bash
+python -m app.cli hose nmrexp --source NMRexp_with_ids.parquet --root work --without test-group.csv
+```
+
+It needs `csp5`, `pandas` and `pyarrow` (`pip install csp5 pandas pyarrow`). It writes one Parquet file for each 10,240 compounds to `work/nmrexp/`, with a `.json` that counts what became of the lists. The
+compounds come in a random order, so the first parts are a fair sample. A part takes about 4 minutes on 4 cores, all 127 about
+8 hours. Finished parts are not made again. The shifts are those of the papers, never CSP5's.
+
+A list is used only as a whole: not if it has more ¹³C peaks than the compound has different carbons, if its hydrogens do not add up,
+or if it lies beside the expected shifts. Then each match has a `margin`, which says how much less likely every other pairing is
+(-log likelihood). Matches below 2 are left out.
+
+On 600 compounds that people assigned in nmrshiftdb2 and whose assignment CSP5 has not learned, wherever the person's shift is in the list:
+
+| `margin` at least | Same peak ¹³C | Same peak ¹H |
+|---|---|---|
+| 2 | 90% | 96% |
+| 3 | 91% | 97% |
+| 6 | 92% | 98% |
+| 9 | 93% | 99% |
+
+Some of the differences are mistakes in nmrshiftdb2. CSP5 did learn from the lists themselves, but without atoms, so agreement with
+CSP5 says nothing about these matches.
 
 ## The fixed test group
 

@@ -68,7 +68,9 @@ def nmredata(mol: Chem.Mol, value: str):
             ppm = float(parts[1])
         except ValueError:
             continue  # a range
-        for atom in dict.fromkeys(parts[2:]):
+        if len(set(parts[2:])) < len(parts[2:]):
+            continue  # some programs write the carbon once for each of its hydrogens; then the shift is not the carbon's
+        for atom in parts[2:]:
             if m := NMREDATA_ATOM.fullmatch(atom):
                 yield place(mol, int(m[2]) - 1, bool(m[1]), ppm)
 
