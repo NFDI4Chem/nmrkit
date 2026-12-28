@@ -206,6 +206,7 @@ test('zones in the noise and on the ridge of a strong signal are dropped', () =>
   const all = [zone(100, 50), zone(40, 150), zone(60, 120), zone(160, 50)]
   const spectrum = { info: { experiment: 'hsqc' }, data: { rr: { z, minX: 0, maxX: 199, minY: 0, maxY: 199 } } }
   assert.deepEqual(dropNoise(all, spectrum), all.slice(0, 2))
+  assert.deepEqual(dropNoise(all, spectrum, 5), all.slice(0, 3)) // a lower limit lets the weak one in
 })
 
 test('signals at both ends of the carbon axis are artefacts', () => {

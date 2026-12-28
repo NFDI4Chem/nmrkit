@@ -22,9 +22,10 @@ from app.modules.hmbc.collect import AUTHOR, FILE, TEST, TRAIN
 from app.modules.hmbc.labels import FALSE, FOUR, MORE, NOTHING, ONE, REAL, UNKNOWN
 from app.modules.hmbc.peaks import NAMES, at_signals, describe
 
-MODEL, REPORT = "hmbc-model.json", "hmbc-report.json"
+MODEL, REPORT, FOLD_MODELS = "hmbc-model.json", "hmbc-report.json", "hmbc-fold-models.json"
 VERSION = "1"
 ROUNDS, FOLDS, KEPT = 300, 5, 0.95  # KEPT: share of the real peaks at signals that must stay
+CLEAN = 0.02  # the strict limit: share of false peaks among the kept ones that have a label
 SETTINGS = {"objective": "binary", "learning_rate": 0.05, "num_leaves": 31, "min_data_in_leaf": 60, "feature_fraction": 0.6,
             "bagging_fraction": 0.8, "bagging_freq": 1, "lambda_l2": 5.0, "seed": 1, "deterministic": True, "force_row_wise": True, "verbose": -1}
 DRAWS = 1000
@@ -94,6 +95,13 @@ def limit(score: np.ndarray, label: np.ndarray) -> float:
     return float(np.quantile(score[label == REAL], 1 - KEPT))
 
 
+def strict_limit(score: np.ndarray, label: np.ndarray) -> float:
+    """The lowest score above which no more than CLEAN of the peaks are false."""
+    order = np.argsort(-score, kind="stable")
+    clean = np.flatnonzero(np.cumsum(label[order] == FALSE) <= CLEAN * np.arange(1, len(order) + 1))
+    return float(score[order][clean[-1]]) if len(clean) else float("inf")
+
+
 def between(sample: np.ndarray, *kept_of: tuple[np.ndarray, np.ndarray]) -> list[list[float]]:
     """95% ranges of the shares of `kept` in `among`, by drawing whole samples, because the peaks of one sample are alike."""
     names, which = np.unique(sample, return_inverse=True)
@@ -122,18 +130,20 @@ def learn(a, rules) -> int:
     peaks = read(root / FILE)
     train = np.flatnonzero((peaks.use == TRAIN) & (peaks.label != UNKNOWN))
     fold, crossed = folds(peaks, train), np.zeros(len(train))
-    for k in range(FOLDS):
-        crossed[fold == k] = fit(peaks.rows[train[fold != k]], peaks.label[train[fold != k]]).predict(peaks.rows[train[fold == k]])
+    parts_of_model = [fit(peaks.rows[train[fold != k]], peaks.label[train[fold != k]]) for k in range(FOLDS)]
+    for k, part in enumerate(parts_of_model):
+        crossed[fold == k] = part.predict(peaks.rows[train[fold == k]])
     model = fit(peaks.rows[train], peaks.label[train])
     score = model.predict(peaks.rows)
     score[train] = crossed  # a peak is never judged by a model that has learned from it
     height = peaks.rows[:, NAMES.index("height_of_strongest")]
     there = train[peaks.at_signals[train]]
-    limits = {"height": limit(height[there], peaks.label[there]), "learned": limit(score[there], peaks.label[there])}
+    limits = {"height": limit(height[there], peaks.label[there]), "learned": limit(score[there], peaks.label[there]),
+              "strict": strict_limit(crossed, peaks.label[train])}
     ways = {"height limit": (height, limits["height"]),
             "at signals": (peaks.at_signals.astype(float), 0.5),
             "at signals, height limit": (np.where(peaks.at_signals, height, -np.inf), limits["height"]),
-            "learned": (score, limits["learned"])}
+            "learned": (score, limits["learned"]), "learned, strict": (score, limits["strict"])}
     known = peaks.label != UNKNOWN
     far = (peaks.label == REAL) | np.isin(peaks.kind, [FOUR, MORE])
     parts = {"all peaks": known, "at signals": known & peaks.at_signals, "4 or more bonds": known & far,
@@ -148,7 +158,9 @@ def learn(a, rules) -> int:
         "without_label": {"train": round(float((~known[learned_from]).mean()), 3), "test": round(float((~known[tested]).mean()), 3)},
         "judged": {g: {p: judge(peaks, np.flatnonzero(m & q), ways) for p, q in parts.items()} for g, m in groups.items()},
         "importance": {NAMES[i]: round(float(gains[i] / gains.sum()), 3) for i in np.argsort(-gains)}}
-    (root / MODEL).write_text(json.dumps({"version": VERSION, "names": NAMES, "limit": limits["learned"], "model": model.model_to_string()}))
+    (root / MODEL).write_text(json.dumps({"version": VERSION, "names": NAMES, "limit": limits["learned"], "strict": limits["strict"], "model": model.model_to_string()}))
+    (root / FOLD_MODELS).write_text(json.dumps({"fold": {str(s): int(k) for s, k in zip(peaks.sample[train], fold)},
+                                                "models": [part.model_to_string() for part in parts_of_model]}))
     (root / REPORT).write_text(json.dumps(report, indent=1))
     print(as_text(report))
     return 0

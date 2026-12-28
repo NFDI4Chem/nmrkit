@@ -1,7 +1,7 @@
 import type { Spectrum2D } from '@zakodium/nmrium-core'
 import type { Zone } from '@zakodium/nmr-types'
+import { LIMITS } from '../../hints.js'
 
-const ABOVE_NOISE = 15 // standard deviations
 const SAMPLED = 256 // rows and columns that are enough to measure the noise
 
 const SAME_LINE = 0.005 // of the width of the axis
@@ -15,7 +15,11 @@ const LOWEST: Record<string, number> = { hsqc: 0.1, hmqc: 0.1 }
  * signal only. The noise is measured for the whole spectrum, and for the row and
  * the column of the zone, because strong signals leave ridges of noise there.
  */
-export function dropNoise(zones: Zone[], spectrum: Spectrum2D): Zone[] {
+export function dropNoise(
+  zones: Zone[],
+  spectrum: Spectrum2D,
+  aboveNoise = LIMITS.aboveNoise // standard deviations
+): Zone[] {
   const { rr } = spectrum.data as any
   const { z, minX, maxX, minY, maxY } = rr
   const rows = z.length
@@ -51,7 +55,7 @@ export function dropNoise(zones: Zone[], spectrum: Spectrum2D): Zone[] {
 
   const signals = measured.filter(({ c, r, height }) => {
     const noise = Math.max(whole, ofRow(r), ofColumn(c))
-    return height >= ABOVE_NOISE * noise && !isAxial({ c, r })
+    return height >= aboveNoise * noise && !isAxial({ c, r })
   })
   return signals
     .filter(

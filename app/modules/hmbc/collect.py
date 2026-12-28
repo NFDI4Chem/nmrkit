@@ -40,6 +40,17 @@ COLUMNS = ["sample_id", "source", "group", "constitution", "use", "assigned_by",
 _shared: dict = {}  # what the processes need; they are forked, so nothing is copied
 
 
+def repicked(root: Path, sid: str) -> Path:
+    """Where `hmbc pick` stores the peaks of a sample."""
+    return root / "hmbc-picked" / f"{sid}.json"
+
+
+def with_peaks(picked: dict, new: dict) -> dict:
+    """The peaks of a sample with those of the new picking as its only HMBC."""
+    old = next(c for c in picked["correlations"] if (c["experiment"], c["name"]) == ("hmbc", new["name"]))
+    return {**picked, "correlations": [c for c in picked["correlations"] if c["experiment"] != "hmbc"] + [{**old, "peaks": new["peaks"]}]}
+
+
 def one(sid: str) -> tuple[str, str, list[dict]]:
     """What became of the sample, and its peaks: once by the author's assignments and once by the automatic ones."""
     job = _shared["jobs"][sid]
@@ -87,6 +98,8 @@ def collect(a, rules, s3=None) -> int:
         if row["compound_id"]:
             members[row["sample_id"]].append(row["compound_id"])
     chosen = {r["id"]: (members[r["id"]][0], r["formula"]) for r in formulas if len(members[r["id"]]) == 1}
+    if a.picked:
+        chosen = {sid: c for sid, c in chosen.items() if repicked(root, sid).exists()}
     if a.limit:
         chosen = dict(list(chosen.items())[:a.limit])
     by_id = {c["compound_id"]: c for c in compounds}
@@ -97,6 +110,8 @@ def collect(a, rules, s3=None) -> int:
     scales = Scales.read(s3, a.bucket)
     with ThreadPoolExecutor(WORKERS) as pool:
         picked = dict(zip(chosen, pool.map(lambda sid: read_json(s3, a.bucket, f"{PEAKS}{sid}.json"), chosen)))
+    if a.picked:
+        picked = {sid: with_peaks(p, json.loads(repicked(root, sid).read_text())) for sid, p in picked.items()}
 
     db = sqlite3.connect(f"file:{corpus}?mode=ro", uri=True)
     predictions = sqlite3.connect(f"file:{csp5}?mode=ro", uri=True)

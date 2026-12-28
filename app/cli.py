@@ -232,11 +232,25 @@ def add_hmbc_commands(groups) -> None:
     collect.add_argument("--root", required=True, help="the folder of hose build --csp5, with corpus.sqlt and csp5.sqlt; the result is written there")
     collect.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     collect.add_argument("--limit", type=int, help="only the first samples")
+    collect.add_argument("--picked", action="store_true", help="use the peaks of hmbc pick instead of the stored ones")
     collect.set_defaults(func=run_hmbc("collect", "collect"), rules=RULES)
 
     learn = commands.add_parser("learn", help="learn from them, and compare with simple rules on the fixed test group; needs lightgbm")
     learn.add_argument("--root", required=True, help="the folder of hmbc collect; the model and the report are written there")
     learn.set_defaults(func=run_hmbc("learn", "learn"), rules=RULES)
+
+    pick = commands.add_parser("pick", help="pick the HMBC peaks again with lower limits, for hmbc collect --picked; only reads the bucket")
+    pick.add_argument("--bucket", required=True)
+    pick.add_argument("--root", required=True, help="folder for the peaks; a second run goes on where the first stopped")
+    pick.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    pick.add_argument("--limit", type=int, help="only the first samples")
+    pick.set_defaults(func=run_hmbc("pick", "pick"), rules=RULES)
+
+    scored = commands.add_parser("list", help="one list with the score of each picked HMBC peak of all samples, for structure elucidation")
+    scored.add_argument("--bucket", required=True)
+    scored.add_argument("--root", required=True, help="the folder of hmbc pick and hmbc learn")
+    scored.add_argument("--upload", action="store_true", help="store it as hmbc/peaks.csv.gz in the bucket")
+    scored.set_defaults(func=run_hmbc("scored", "scored"), rules=RULES)
 
     score = commands.add_parser("score", help="how likely each HMBC peak of a sample is real, without its structure; needs lightgbm")
     score.add_argument("peaks", help="peaks of the sample, as quickcheck/peaks/<sample id>.json has them")

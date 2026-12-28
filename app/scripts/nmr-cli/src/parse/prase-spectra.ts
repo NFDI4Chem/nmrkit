@@ -340,7 +340,7 @@ function processSpectra(
     if (autoDetection && spectrum.info.isFt && !isAxisUnknown) {
       try {
         isSpectrum2D(spectrum)
-          ? detectZones(spectrum)
+          ? detectZones(spectrum, hints)
           : detectRanges(spectrum, { hints, solventName: known.solvent })
         logger.info(
           { id: inputSpectrum.id, stage: 'detection' },

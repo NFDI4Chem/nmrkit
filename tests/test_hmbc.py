@@ -10,7 +10,7 @@ pytest.importorskip("scipy")
 import numpy as np
 from rdkit import Chem
 
-from app.modules.hmbc import labels, learn, peaks
+from app.modules.hmbc import collect, labels, learn, peaks, pick
 from app.modules.hose.csp5 import Expected
 from app.modules.hose.structures import number
 
@@ -23,7 +23,7 @@ def spectrum(nucleus, *shifts, marked=()):
 
 
 def correlation(experiment, *points, program=""):
-    return {"experiment": experiment, "pulse_sequence": program or experiment, "doubtful_axis": False, "peaks": [list(p) for p in points]}
+    return {"name": experiment, "experiment": experiment, "pulse_sequence": program or experiment, "doubtful_axis": False, "peaks": [list(p) for p in points]}
 
 
 HSQC = correlation("hsqc", (1.05, 7.9, 5.0), (2.45, 36.9, 5.0), (2.14, 29.4, 5.0))
@@ -110,6 +110,36 @@ class Learning(unittest.TestCase):
     def test_ranking(self):
         self.assertEqual(learn.ranking(np.array([3.0, 2.0, 1.0]), np.array([1, 1, 0])), 1.0)
         self.assertEqual(learn.ranking(np.array([1.0, 1.0]), np.array([1, 0])), 0.5)
+
+    def test_the_strict_limit(self):
+        label = np.array([1] * 60 + [0] + [1] * 10 + [0] * 5)
+        score = np.linspace(1, 0, len(label))
+        self.assertEqual(learn.strict_limit(score, label), score[70])
+
+
+class Picking(unittest.TestCase):
+    stored = np.array([[1.05, 36.9, 9.0], [1.05, 209.0, 8.0], [2.14, 209.0, 9.0], [2.14, 29.4, 5.0], [2.45, 7.9, 6.0]])
+
+    def test_the_move_of_the_bag_is_done_again(self):
+        weak = np.array([[3.3, 60.0, 0.1]])
+        moved = pick.onto(np.vstack([self.stored - (0.1, -2.66, 0), weak]), self.stored)
+        self.assertTrue(np.allclose(moved[:5], self.stored))
+        self.assertTrue(np.allclose(moved[5, :2], (3.4, 57.34)))
+
+    def test_another_spectrum_is_refused(self):
+        other = np.array([[7.1, 128.0, 9.0], [6.8, 114.0, 9.0], [3.7, 159.0, 9.0], [7.3, 60.0, 5.0]])
+        self.assertIsNone(pick.onto(other, self.stored))
+
+    def test_files_of_an_experiment(self):
+        names = ["7/ser", "7/acqus", "7/pdata/1/2rr", "71/acqus", "8/ser", "8/acqus", "jeol/7.jdf", "jcamp/7.jdx"]
+        self.assertEqual(pick.files_of(names, "N1/7", "N1"), ["7/acqus", "7/pdata/1/2rr"])
+        self.assertEqual(pick.files_of(names, "N1/8", "N1"), ["8/ser", "8/acqus"])
+        self.assertEqual(pick.files_of(names, "7.jdf", "N1"), ["jeol/7.jdf"])
+
+    def test_new_peaks_replace_every_hmbc(self):
+        picked = {"spectra": SPECTRA, "correlations": [HSQC, {**correlation("hmbc", *HMBC), "name": "N1/7"}, {**correlation("hmbc", *HMBC), "name": "N1/8"}]}
+        found = collect.with_peaks(picked, {"name": "N1/8", "peaks": [[1.0, 2.0, 3.0]]})["correlations"]
+        self.assertEqual([(c["experiment"], len(c["peaks"])) for c in found], [("hsqc", 3), ("hmbc", 1)])
 
 
 if __name__ == "__main__":
