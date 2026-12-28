@@ -228,16 +228,17 @@ assigned shifts:
   the columns `nmrexp_…` also show them alone.
 - `--dft8k`: ¹H shifts calculated with DFT. They are used only where the measured ones know fewer than 3 spheres.
 
-The third set of CSP5, Exp22K, is nmrshiftdb2 itself. Mean and median errors on the test group with a random sample of 20,480 compounds
-of NMRexp (of 1.3 million), in ppm:
+The third set of CSP5, Exp22K, is nmrshiftdb2 itself. Mean and median errors on the test group with a random
+sample of 183,417 compounds of NMRexp (of 1.3 million), in ppm:
 
 | Tested on | ¹³C without | ¹³C with | ¹H without | ¹H with |
 |---|---|---|---|---|
-| nmrshiftdb2 | 2.414, 0.810 | 2.402, 0.800 | 0.220, 0.090 | 0.220, 0.089 |
-| Dataset, assigned by authors | 2.428, 0.876 | 2.430, 0.875 | 0.191, 0.104 | 0.189, 0.102 |
-| Dataset, matched by program | 1.978, 0.726 | 1.883, 0.674 | 0.204, 0.091 | 0.186, 0.088 |
+| nmrshiftdb2 | 2.414, 0.810 | 2.324, 0.794 | 0.220, 0.090 | 0.213, 0.085 |
+| Dataset, assigned by authors | 2.428, 0.876 | 2.399, 0.872 | 0.191, 0.104 | 0.188, 0.101 |
+| Dataset, matched by program | 1.977, 0.726 | 1.599, 0.569 | 0.203, 0.091 | 0.168, 0.078 |
 
-The last row looks better than it is, because CSP5 helped to match both the tested signals and NMRexp.
+The last row looks better than it is, because CSP5 helped to match both the tested signals and NMRexp. DFT8K changes the ¹H
+errors by 0.002 ppm at most.
 
 ¹³C errors in ppm, on signals whose own compound (and its stereoisomers) was left out of every origin, build of 2026-12-28:
 
