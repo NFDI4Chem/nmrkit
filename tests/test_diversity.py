@@ -1,5 +1,7 @@
 """Tests for app/modules/diversity: groups and classes, coverage by HOSE spheres, and calculated 3D structures."""
 
+import sqlite3
+
 import pytest
 
 pytest.importorskip("rdkit")
@@ -104,3 +106,17 @@ def test_the_map_gives_the_middle_more_room():
     assert away[0] == 0 and away[1] < away[3] < away[5] <= 0.5  # the order of the distances stays
     assert placed[1, 0] > 0.5 > placed[2, 0]
     assert away[5] / away[1] < 4
+
+
+@pytest.mark.parametrize("flagged", [False, True])
+def test_doubtful_shifts_are_left_out(tmp_path, flagged):
+    run = pytest.importorskip("app.modules.diversity.run")
+    db = sqlite3.connect(tmp_path / "corpus.sqlt")
+    db.execute("create table compounds (compound_id text, smiles text)")
+    db.execute("create table atoms (compound_id text, atom int, code_3d text, code_2d text)")
+    db.execute(f"create table shifts (origin text, skeleton text, code_3d text, code_2d text, shift real, reference text, atom int, compound_id text, nucleus text{', flag text' if flagged else ''})")
+    for ppm, flag in ((20.0, ""), (90.0, "differs from the same surroundings")):
+        db.execute(f"insert into shifts values ('author', 'S', 'a', 'b', ?, 'R', 0, 'C1', '13C'{', ?' if flagged else ''})", (ppm, flag) if flagged else (ppm,))
+    db.commit()
+    db.close()
+    assert [s[3] for s in run.load(tmp_path / "corpus.sqlt")[1]] == ([20.0] if flagged else [20.0, 90.0])

@@ -51,7 +51,10 @@ def source_names(value: str) -> list[str]:
 
 
 def load(database: Path) -> tuple[dict[str, dict], list[tuple]]:
-    """The compounds that `hose build` saw, id to SMILES and codes, and the 13C shifts: (origin, skeleton, codes, ppm, reference, atom, compound)."""
+    """The compounds that `hose build` saw, id to SMILES and codes, and the 13C shifts: (origin, skeleton, codes, ppm, reference, atom, compound).
+
+    Shifts that `hose build` flagged as doubtful are left out, as in its lookup table.
+    """
     if not database.exists():
         raise UsageError(f"{database} does not exist: run hose build, or unpack hose/corpus.sqlt.gz from the bucket")
     db = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
@@ -60,7 +63,7 @@ def load(database: Path) -> tuple[dict[str, dict], list[tuple]]:
     for cid, atom, stereo, flat in db.execute("select compound_id, atom, code_3d, code_2d from atoms"):
         built[cid]["codes"][atom] = (stereo, flat)
     shifts = [(r["origin"], r["skeleton"], (r["code_3d"], r["code_2d"]), r["shift"], r["reference"], r["atom"], r["compound_id"])
-              for r in db.execute("select * from shifts where nucleus = '13C'")]
+              for r in db.execute("select * from shifts where nucleus = '13C'") if "flag" not in r.keys() or not r["flag"]]
     db.close()
     return built, shifts
 
