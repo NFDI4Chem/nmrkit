@@ -49,17 +49,20 @@ export function dropNoise(zones: Zone[], spectrum: Spectrum2D): Zone[] {
         Math.abs(other.r - r) > (1 - 2 * EDGE) * rows
     )
 
-  return measured
-    .filter(({ c, r, height }) => {
-      const noise = Math.max(whole, ofRow(r), ofColumn(c))
-      if (height < ABOVE_NOISE * noise || isAxial({ c, r })) return false
-      return !measured.some(
-        other =>
-          height < lowest * other.height &&
-          (Math.abs(other.c - c) < SAME_LINE * columns ||
-            Math.abs(other.r - r) < SAME_LINE * rows)
-      )
-    })
+  const signals = measured.filter(({ c, r, height }) => {
+    const noise = Math.max(whole, ofRow(r), ofColumn(c))
+    return height >= ABOVE_NOISE * noise && !isAxial({ c, r })
+  })
+  return signals
+    .filter(
+      ({ c, r, height }) =>
+        !signals.some(
+          other =>
+            height < lowest * other.height &&
+            (Math.abs(other.c - c) < SAME_LINE * columns ||
+              Math.abs(other.r - r) < SAME_LINE * rows)
+        )
+    )
     .map(({ zone }) => zone)
 }
 

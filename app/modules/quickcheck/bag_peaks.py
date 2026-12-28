@@ -2,7 +2,8 @@
 
 Bags of version 4 and later hold peaks picked from the noise level, with solvent signals marked and the certain
 scale corrections of the review done. So nothing has to be picked again, nor moved. nmrXiv's published bags are
-kept as nmrXiv made them; for those the quick check picks the peaks itself.
+kept as nmrXiv made them; for those the quick check picks the peaks itself. The bags list upward lines only; the
+downward lines of APT, DEPTQ and DEPT-135 are read from the processed spectrum beside them.
 """
 
 from __future__ import annotations
@@ -14,10 +15,11 @@ from pathlib import PurePosixPath
 from app.modules.dataset.bags import TAKEN, numbers
 from app.modules.dataset.common import natural
 from app.modules.dataset.storage import remote_files
+from app.modules.quickcheck.downward import downward_lines, processed
 from app.modules.quickcheck.peaks import NUCLEI, first
 
 VERSION = 4  # of the bags
-READER_VERSION = "4"  # raise it when bags have to be read again
+READER_VERSION = "6"  # raise it when bags have to be read again
 CORRELATED = {"hsqc": ["13C", "1H"], "hmqc": ["13C", "1H"], "hmbc": ["13C", "1H"], "cosy": ["1H", "1H"]}
 
 
@@ -107,6 +109,23 @@ def spectrum_of(spectrum: dict, names: dict[int, str], doubtful: set[str]) -> di
     return result
 
 
+def add_downward(result: dict, files: list[str], read) -> None:
+    """Adds the 13C lines that point down, which the bag does not list, with their negative heights.
+
+    `read` gives the bytes of a file in the bag.
+    """
+    real = next((f for f in files if f.endswith("/1r")), None)
+    if result["nucleus"] != "13C" or not real or not (spectrum := processed(read(real), read(real[:-2] + "procs").decode("latin1"))):
+        return
+    shifts, heights = spectrum
+    known = dict(zip(result["peaks"], result["intensities"]))
+    for shift, tall in downward_lines(shifts + result.get("added", 0.0), heights, str(first(result["pulse_sequence"])), result["peaks"]):
+        if all(abs(shift - p) > 0.05 for p in known):
+            known[shift] = tall
+    result["peaks"] = sorted(known, reverse=True)
+    result["intensities"] = [known[p] for p in result["peaks"]]
+
+
 def bag_peaks(s3, bucket: str, row: dict) -> dict | None:
     """The 1D spectra in the bag of a sample. None if the bag has no viewer file of our own."""
     def read(key: str) -> dict:
@@ -120,6 +139,9 @@ def bag_peaks(s3, bucket: str, row: dict) -> dict | None:
     phase, axis = (set(filter(None, (row.get(k) or "").split(";"))) for k in ("doubtful_phase", "doubtful_axis"))
     stored = read(viewer)["nmriumState"]["data"]["spectra"]
     spectra = [spectrum_of(s, names, phase) for s in stored]
+    for spectrum, result in zip(stored, spectra):
+        if result:
+            add_downward(result, spectrum["selector"]["files"], lambda f: s3.get_object(Bucket=bucket, Key=f"standardised/{sid}/data/{f}")["Body"].read())
     correlations = [correlations_of(s, names, axis) for s in stored]
     return {"sample_id": sid, "manifest_sha256": row["manifest_sha256"], "reader_version": READER_VERSION,
             "picked_with": "nmr-cli, as stored in the standardised bag", "spectra": [s for s in spectra if s],

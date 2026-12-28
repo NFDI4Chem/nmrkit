@@ -141,13 +141,19 @@ standardised/<id>/
   at the tops of its lines give the correction. A 1H spectrum with much signal below zero is
   corrected the same way, or by the angles that leave the least there. `logs` names these spectra.
 - **1H integrals** of the ranges add up to the hydrogens of the compound if the sample is one known
-  compound, without the marked signals. In D2O and CD3OD the hydrogens on O, N and S don't count.
+  compound, without the marked signals. This holds for a 1D NOESY with presaturation too. In D2O and CD3OD the hydrogens on O, N and S don't count.
 - **Shift scales** listed in `review/scales.csv` with `certain` = yes are corrected in the shift
   filter of the spectrum (`shiftX`, `shift2DX`, `shift2DY`). The files stay as they were received,
-  and `logs` says what was added, so it can be taken back. 2D spectra of the same magnet move with
-  the 1D ones. After a wrong lock they do so only if both the 1H and the 13C spectrum had it.
+  and `logs` says what was added, so it can be taken back. 2D spectra of the same magnet
+  and in the same solvent move with the 1D ones. After a wrong lock they do so only if both the 1H and the 13C spectrum had it.
   An axis of a 2D spectrum that was never calibrated is moved to the 1D spectra of the same magnet
   as well, from 0.04 to 1 ppm for 1H and from 0.3 ppm for other nuclei. An axis with a zero of its own stays.
+  If the 1D spectrum was not calibrated either but comes from another magnet, the 2D axis gets the
+  same amount, because the default zero depends on the solvent only.
+- **Diagonal**: in a processed COSY, TOCSY or NOESY both axes have the same middle. If the second one
+  is noted elsewhere and the diagonal shows that this is wrong, it is moved (`shift2DY`).
+- **Raw 2D spectra**: the peaks lie up to one row (0.8 ppm in 13C) below where NMRium draws the signal.
+  NMRium spreads N points over the whole width, although the last point lies one step before its end.
 - **Corrections** in `corrections.json` are applied. A corrected solvent is mentioned in the
   description.
 - **No bag** is made for samples that are `held` or `withheld`, or without a spectrum that opens.
@@ -173,6 +179,12 @@ files or its real part are missing, because it keeps NMRium from opening the raw
 
 `doubtful_phase` lists 1H spectra for which only the raw signal exists and the automatic phase
 correction left much signal below zero. Do not rely on their peaks.
+
+`corrected_axis` lists spectra whose files say wrongly where the signals are. Their peaks and pictures are
+right, and the log of the viewer file names them: Varian signals that TopSpin converted (mirrored), processed
+JEOL spectra whose cut edges the file does not mention (too wide), 13C spectra with the frequency or the name
+of 1H, and Varian, SpinWorks and converted Bruker spectra with a displaced zero. The displaced ones carry the
+correction in their shift filter. For the others, a viewer that reads the files again draws the wrong axis.
 
 `doubtful_axis` lists 2D spectra whose files do not say how the second axis was measured (Bruker
 data from before `FnMODE`, and JEOL data with non-uniform sampling). They have no peaks, and the second axis of their picture is a guess.

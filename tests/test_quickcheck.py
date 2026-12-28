@@ -3,8 +3,10 @@ import argparse
 import json
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
+import numpy as np
 import pytest
 
 pytest.importorskip("rdkit")
@@ -13,11 +15,12 @@ from app.modules.dataset import compounds, registry
 from app.modules.dataset.common import UsageError
 from app.modules.dataset.storage import remote_files
 from app.modules.dataset.tables import read_table, table_bytes
-from app.modules.quickcheck.bag_peaks import spectrum_of
+from app.modules.quickcheck.bag_peaks import add_downward, spectrum_of
 from app.modules.quickcheck import bucket_peaks, run
 from app.modules.quickcheck.compare import (FITS, LOOK, MISMATCH, UNCLEAR, Measured, Signal, compare, judge_compound, judge_sample,
                                             merge_peaks)
-from app.modules.quickcheck.peaks import solvent_lines, wanted_folders
+from app.modules.quickcheck.downward import downward_lines
+from app.modules.quickcheck.peaks import solvent_lines, wanted_folders, with_downward
 from app.modules.quickcheck.structure import read_structure
 from app.modules.quickcheck.review import DISPUTED, FINDINGS, SCALES, Review
 from tests.test_dataset_import import FakeS3
@@ -233,6 +236,40 @@ class Command(unittest.TestCase):
         varian = {"rfl": [606.0, None], "rfp": [0, None], "sw": [5997.9, None], "reffrq": [499.826, None]}
         self.assertEqual(read("2_noesy", 7.26, 2.42, varian, nucleus="1H", baseFrequency=499.826, frequencyOffset=1112.0), ("1H", [7.26], 2.42))
         self.assertIsNone(read("2_13c", -90.0, meta={"ORIGIN": "SpinWorks 4.2.10"}))
+
+    def test_downward_lines_are_added(self):
+        rng = np.random.default_rng(1)
+        shifts = 220 - np.arange(65536) * 240 / 65536
+
+        def spectrum(lines, wave=0.0):
+            heights = rng.normal(0, 100, len(shifts)) + wave * np.sin(shifts)
+            return sum((h / (1 + ((shifts - p) / 0.01) ** 2) for p, h in lines), heights)
+
+        def found(lines, pulse="zgpg30", wave=0.0):
+            return [round(p) for p, _ in downward_lines(shifts, spectrum(lines, wave), pulse)]
+        apt = [(130, 9000), (60, 9000), (140, -8000), (30, -6000)]
+        self.assertEqual(found(apt), [140, 30])
+        self.assertEqual(found(apt, "dept90"), [])
+        self.assertEqual(found(apt[:3]), [])  # one line alone may be a spur
+        self.assertEqual(found(apt[:3], "jmod"), [140])
+        self.assertEqual(found([(130, 9000), (60, 9000), (130.05, -8000), (60.05, -8000)]), [])  # wrong phase
+        self.assertEqual(found([(130, 9000), (60, 9000)], "jmod", 4000), [])  # wavy baseline
+
+        clean = [(130, 900000), (60, 900000), (140, -8000), (30, -6000)]  # tiny against the picked lines
+        self.assertEqual(len(downward_lines(shifts, spectrum(clean), "jmod", [130.0, 60.0])), 0)
+
+        heights = spectrum(apt).astype("<i4")
+        files = {"a/1_13c/pdata/1/1r": heights.tobytes(),
+                 "a/1_13c/pdata/1/procs": b"##$BYTORDP= 0\n##$DTYPP= 0\n##$NC_proc= 1\n##$OFFSET= 220\n##$SF= 100\n##$SW_p= 24000\n"}
+        result = {"nucleus": "13C", "pulse_sequence": "jmod", "peaks": [131.0, 61.0], "intensities": [18000.0, 18000.0], "added": 1.0}
+        add_downward(result, ["a/1_13c/pdata/1/1i", *files], files.get)
+        self.assertEqual([round(p) for p in result["peaks"]], [141, 131, 61, 31])
+        self.assertLess(result["intensities"][0], -14000)
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "pdata/1").mkdir(parents=True)
+            for name, content in files.items():
+                (Path(folder) / "pdata/1" / Path(name).name).write_bytes(content)
+            self.assertEqual([round(p) for p in with_downward([130.0, 60.0], Path(folder), "jmod")], [140, 130, 60, 30])
 
     def test_peaks_come_from_a_new_bag(self):
         objects = self.s3.objects("b")

@@ -17,6 +17,9 @@ const SIDE_HEIGHT = 0.01
 const SOLVENT_RANGE = 6 // ppm; scales that were never calibrated are off by up to that
 const VALLEY = 0.7 // a line on the flank of a stronger one must rise this clearly
 const INSIDE_SOLVENT = 0.3 // height of shoulders and wiggles between the lines of a solvent
+const TOWERS = 3 // times the next line
+const SINGLE_NEAR = 0.3 // ppm; a solvent carbon without deuterium beside it
+const SINGLE_REACH = 1.5 // ppm
 const BASELINE_WINDOW = 4 // ppm; wider than any signal
 const REFERENCE = 0.5 // ppm around 0, for TMS
 
@@ -169,7 +172,7 @@ function takeStrongest(lines: Line[], solvent: Solvent, frequency: number) {
   for (const group of groups) {
     if (group.length === 0) continue
     const strongest = group.reduce((a, b) => (a.height > b.height ? a : b))
-    if (strongest.height < 3 * next) continue
+    if (strongest.height < TOWERS * next) continue
 
     const rest = lines.filter(line => !group.includes(line))
     lines.splice(0, lines.length, ...rest)
@@ -201,12 +204,8 @@ function takeSolvent(
     if (heights.length === 1) {
       // a single line proves nothing: take it only beside a multiplet that was found
       if (moved === undefined) continue
-      const near = lines.filter(
-        l => Math.abs(l.delta - ppm - (moved as number)) < 0.15
-      )
-      if (near.length > 0) {
-        best = { score: 1, members: [near[0]], delta: near[0].delta }
-      }
+      const line = findSingle(lines, ppm + moved)
+      if (line) best = { score: 1, members: [line], delta: line.delta }
     } else {
       const reach = moved === undefined ? SOLVENT_RANGE : 0.3
       for (const centre of lines) {
@@ -237,14 +236,15 @@ function takeSolvent(
     moved ??= delta - ppm
     const from = Math.min(...members.map(({ range }) => range.from))
     const to = Math.max(...members.map(({ range }) => range.to))
+    const side = heights.length === 1 ? SINGLE_NEAR : gap / 2
     const peaks = members.flatMap(({ range }) => range.signals[0].peaks)
     const height = Math.max(...members.map(line => line.height))
     const rest = lines.filter(
       line =>
         !members.includes(line) &&
         !(
-          line.delta > from - gap / 2 &&
-          line.delta < to + gap / 2 &&
+          line.delta > from - side &&
+          line.delta < to + side &&
           line.height < INSIDE_SOLVENT * height
         )
     )
@@ -268,6 +268,22 @@ function takeSolvent(
     })
   }
   return taken
+}
+
+/**
+ * The C=O of acetone or the CN of acetonitrile. It moves more than the methyl
+ * group does, with water for example, so it may lie further away if it towers
+ * over the rest.
+ */
+function findSingle(lines: Line[], at: number) {
+  const near = strongestNear(lines, at, SINGLE_NEAR)
+  const line = strongestNear(lines, at, SINGLE_REACH)
+  if (!line || line === near) return near
+  const next = Math.max(
+    0,
+    ...lines.filter(other => other !== line).map(({ height }) => height)
+  )
+  return line.height > TOWERS * next ? line : near
 }
 
 function strongestNear(lines: Line[], at: number, slack: number) {
