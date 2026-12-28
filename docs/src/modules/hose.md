@@ -81,6 +81,39 @@ the spectra. On 1,280 samples with authors' assignments:
 Same means within 0.5 ppm (¹³C) or 0.05 ppm (¹H), after removing a constant difference in scale. Part of the rest are mistakes of
 the authors.
 
+### With CSP5
+
+`hose build --csp5` pairs peaks and atoms by the shifts that [CSP5](https://github.com/Goodman-lab/CSP5) expects, instead of those in
+the table. CSP5 is a neural network (Rowlands et al., Digital Discovery 2026, [10.1039/D6DD00524A](https://doi.org/10.1039/D6DD00524A),
+MIT licence). Install it with `pip install csp5`; it runs on this computer and needs no GPU. The first run takes about an hour for
+30,000 compounds on 4 cores, later ones use `csp5.sqlt` in the `--root` folder.
+
+It also expects shifts for surroundings that the table does not know, and says how sure it is. So a pairing is judged by its
+likelihood, and counts only if every other pairing is clearly less likely. DEPT and HSQC count in the same way. A match is
+held back if the whole spectrum lies beside the expected shifts, if the table knows the surroundings to 4 spheres and disagrees,
+or if another sample of the compound contradicts it. **Only measured peaks are stored, never CSP5's shifts.**
+
+On the same peaks of about 36,000 samples (December 2026):
+
+| | Matches ¹³C | Matches ¹H | Same as the author ¹³C | Same as the author ¹H |
+|---|---|---|---|---|
+| By the table | 71,026 | 31,828 | 97% of 547, BMRB 92% of 2,510 | 94% of 343, BMRB 89% of 1,514 |
+| `--csp5` | 178,525 | 57,037 | 99% of 846, BMRB 93% of 2,996 | 98% of 490, BMRB 93% of 1,574 |
+
+What this does to predictions depends on the compounds, with mean errors in ppm, own constitution or whole papers left out:
+
+| Tested on | ¹³C by the table | ¹³C `--csp5` | ¹H by the table | ¹H `--csp5` |
+|---|---|---|---|---|
+| nmrshiftdb2 | 2.30 | 2.30 | 0.206 | 0.207 |
+| Signals that authors assigned, without BMRB | 2.12 | 2.14 | 0.160 | 0.172 |
+| Left-out papers, signals the table rule matches | 0.68 | 0.73 | 0.086 | 0.092 |
+| Left-out papers, signals CSP5 matches with great certainty | 3.14 | 2.49 | 0.298 | 0.235 |
+
+So the table gets broader, not better where it was good already. The last row favours CSP5, as it chose the signals.
+CSP5 learned from nmrshiftdb2 and from peak lists in papers, so agreement with these is not independent evidence for it.
+
+### Scales and what is left out
+
 Before matching, every spectrum is brought onto the TMS scale, and moved only once:
 
 - Spectra in `review/scales.csv` with `certain` = `yes` are moved by `add_ppm`. Those with `no` are left out.

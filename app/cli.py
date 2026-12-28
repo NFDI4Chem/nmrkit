@@ -175,6 +175,8 @@ def add_hose_commands(groups) -> None:
     build.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     build.add_argument("--nmrshiftdb2", type=Path, metavar="FILE", help="nmrshiftdb2withsignals.sd; downloaded if not given")
     build.add_argument("--without-nmrshiftdb2", action="store_true", help="use the dataset's own spectra only")
+    build.add_argument("--csp5", action="store_true",
+                       help="match peaks with atoms by the shifts that the neural network CSP5 expects; needs the csp5 package")
     build.set_defaults(func=run_hose("build"), rules=RULES)
 
     cumulative = commands.add_parser("cumulative", help="one table of the measured shifts and the predicted ones of the COCONUT natural products")
