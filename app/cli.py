@@ -198,6 +198,7 @@ def add_hose_commands(groups) -> None:
     diverse.add_argument("--root", required=True, help="folder for the results and for what a second run can use again")
     diverse.add_argument("--nmrshiftdb2", type=Path, metavar="FILE", help="nmrshiftdb2withsignals.sd; downloaded if not given")
     diverse.add_argument("--coconut", type=Path, metavar="FILE", help="Parquet file of doi 10.5281/zenodo.24872451, to compare with natural products")
+    diverse.add_argument("--nmrexp", type=Path, metavar="FILE", help="hose/nmrexp-codes.parquet of the bucket, to count the shifts of NMRexp as known")
     diverse.add_argument("--coconut-sample", type=int, default=5000, metavar="N", help="compounds of COCONUT to compare with (default 5000)")
     diverse.add_argument("--geometries", nargs="?", const="all", choices=("all", "ready"),
                          help="also calculate 3D structures, which takes hours the first time; with ready, only show those calculated before")

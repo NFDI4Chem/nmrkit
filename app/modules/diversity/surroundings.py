@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from math import log2
+from pathlib import Path
 from statistics import mean, median
 
 import numpy as np
@@ -32,6 +33,12 @@ class Known:
                 if self.codes[spheres].setdefault(code, skeleton) != skeleton:
                     self.codes[spheres][code] = MANY
 
+    def learn(self, found: Iterable[tuple[int, str, str]]) -> None:
+        """Adds (spheres, code, skeleton), with MANY as skeleton if several constitutions have the code."""
+        for spheres, code, skeleton in found:
+            if self.codes[spheres].setdefault(code, skeleton) != skeleton:
+                self.codes[spheres][code] = MANY
+
     def depth(self, pair: tuple[str, str], skeleton: str) -> int:
         """Spheres in common with an atom of any other constitution."""
         depth = 0
@@ -40,6 +47,24 @@ class Known:
                 break
             depth = spheres
         return depth
+
+
+def published(path: Path, atoms: Iterable[tuple[str, tuple[str, str]]]) -> list[tuple[int, str, str]]:
+    """What the Parquet file that `hose cumulative` makes of NMRexp knows about the 2D surroundings of `atoms`, for Known.learn.
+
+    Only codes of these atoms are read, because the file has those of a million compounds.
+    """
+    import duckdb
+
+    codes = {pair[FLAT] for _, pair in atoms}
+    db, found = duckdb.connect(), []
+    for spheres in range(1, SPHERES + 1):
+        db.execute("create or replace table wanted as select unnest(?) as code", [sorted({cut(code, spheres) for code in codes})])
+        short = f"array_to_string(list_slice(string_split(code, '/'), 1, {spheres}), '/')"  # as codes.cut
+        found += [(spheres, code, first if first == last else MANY) for code, first, last in db.execute(
+            f"select code, min(skeleton), max(skeleton) from (select {short} as code, skeleton from read_parquet(?) where nucleus = '13C') "
+            "semi join wanted using (code) group by code", [str(path)]).fetchall()]
+    return found
 
 
 def spread(atoms: list[tuple[str, tuple[str, str]]], kind: int, reference: Known | None) -> list[dict]:

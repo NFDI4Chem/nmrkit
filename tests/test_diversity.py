@@ -120,3 +120,19 @@ def test_doubtful_shifts_are_left_out(tmp_path, flagged):
     db.commit()
     db.close()
     assert [s[3] for s in run.load(tmp_path / "corpus.sqlt")[1]] == ([20.0] if flagged else [20.0, 90.0])
+
+
+def test_published_shifts_count_as_known(tmp_path):
+    pytest.importorskip("jpype")
+    duckdb = pytest.importorskip("duckdb")
+    from app.modules.diversity.surroundings import FLAT, Known, published
+
+    near, far, other = "C-4;C/O/,,/,,,/,,,/,,,", "C-4;C/N/,,/,,,/,,,/,,,", "C-4;O/N/,,/,,,/,,,/,,,"
+    path = tmp_path / "nmrexp-codes.parquet"
+    rows = [("AAA", near, "13C"), ("BBB", near, "13C"), ("AAA", far, "13C"), ("CCC", other, "1H")]
+    duckdb.sql(f"copy (select * from (values {', '.join(map(str, rows))}) t(skeleton, code, nucleus)) to '{path}' (format parquet)")
+    known = Known([], FLAT)
+    known.learn(published(path, [("X", ("", c)) for c in (near, far, other)]))
+    assert known.depth(("", near), "AAA") == 6  # BBB has it too
+    assert known.depth(("", far), "AAA") == 1 and known.depth(("", far), "BBB") == 6
+    assert known.depth(("", other), "CCC") == 0  # only its 1H shift is there

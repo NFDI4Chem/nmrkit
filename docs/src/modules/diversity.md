@@ -31,6 +31,9 @@ They name the compounds. Never copy them into `anonymised/`.
   Use the Parquet file of [10.5281/zenodo.24872451](https://doi.org/10.5281/zenodo.24872451). Only its structures are read,
   not its predicted shifts. The first run makes their HOSE codes, about 20 minutes on 2 cores.
 
+With `--nmrexp nmrexp-codes.parquet`, the file that `hose cumulative` stores in `hose/`, the shifts of NMRexp count as known too. They
+are peak lists from papers, matched with atoms by a program. The file has 2D codes only, so the stereo-aware section leaves them out.
+
 ## Structures
 
 - **Classes and functional groups** are substructure rules in `app/modules/diversity/groups.py`. A compound has exactly one

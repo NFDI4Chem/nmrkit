@@ -103,13 +103,15 @@ def together(members: list[list[int]], count: int) -> list[list[float]]:
     return np.round(100 * both / np.maximum(np.diag(both), 1)[:, None], 1).tolist()
 
 
-def coverage(targets: dict[str, list[Compound]], known: dict[str, list[around.Known]], classes: dict[int, int]) -> list[dict]:
+def coverage(targets: dict[str, list[Compound]], known: dict[str, list[around.Known | None]], classes: dict[int, int]) -> list[dict]:
     """For each target, each set of known atoms and each kind of code: atoms by depth, per kind of carbon and per class."""
     rows = []
     for target, compounds in targets.items():
         kinds = [groups.carbons_of(c.mol) for c in compounds]
         for name, pair in known.items():
             for kind, one in enumerate(pair):
+                if one is None:
+                    continue
                 by_carbon = np.zeros((len(groups.CARBONS), SPHERES + 1), int)
                 by_class = np.zeros((len(CLASSES), SPHERES + 1), int)
                 for c, places in zip(compounds, kinds):
@@ -243,6 +245,13 @@ def analyse(a, s3=None) -> dict:
         "assigned": assigned, "structures": atoms_of(compounds), "nmrshiftdb2": measured, "both": assigned + measured,
         "all": atoms_of(compounds) + measured}.items()}
     targets = {"This dataset": compounds, **beside}
+    today = "both"
+    if a.nmrexp:  # only has 2D codes
+        found = around.published(a.nmrexp, [atom for there in targets.values() for atom in atoms_of(there)])
+        for name, atoms in {"nmrexp": [], "measured": assigned + measured, "everything": atoms_of(compounds) + measured}.items():
+            known[name] = [None, around.Known(atoms, FLAT)]
+            known[name][FLAT].learn(found)
+        today = "measured"
     class_numbers = {id(c): n for there, found in [(compounds, own_classes), *((beside[n], beside_classes[n]) for n in beside)] for c, n in zip(there, found)}
     covered = coverage(targets, known, class_numbers)
     table = Table()
@@ -264,7 +273,7 @@ def analyse(a, s3=None) -> dict:
                        "growth": {n: {name_: around.growth(different[name_], kind, n, stops)
                                       for name_ in different} for n in (2, 3, 4)}}
     kinds["stereo"]["effect"] = [around.stereo_effect([(s, pair, value) for _, s, pair, value, *_ in shifts], n) for n in (2, 3, 4)]
-    full = known["both"][FLAT]
+    full = known[today][FLAT]
     familiar = [sum(full.depth(p, c.skeleton) >= RELIABLE for p in c.codes.values()) / len(c.codes) if c.codes else 0 for c in compounds]
 
     solid, per_compound = None, {}
@@ -293,7 +302,7 @@ def analyse(a, s3=None) -> dict:
         "class_shares": shares(class_sets, len(CLASSES)), "class_similarity": [[None if np.isnan(v) else round(float(v), 3) for v in row] for row in alike],
         "nearest": {name: np.histogram(v, np.linspace(0, 1.0001, 11))[0].tolist() for name, v in near.items()},
         "kinds": kinds, "coverage": covered,
-        "missing": {"assigned": missing(natural or some_reference, known["assigned"][FLAT]), "both": missing(natural or some_reference, full)},
+        "missing": {"assigned": missing(natural or some_reference, known["assigned"][FLAT]), "all": missing(natural or some_reference, full)},
         "missing_from": "COCONUT" if natural else "nmrshiftdb2", "solid": solid,
     }
 

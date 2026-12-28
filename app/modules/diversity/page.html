@@ -15,11 +15,11 @@ nav{position:sticky;top:0;background:var(--page);border-bottom:1px solid var(--l
 nav div{max-width:1180px;margin:0 auto;padding:.55rem 1.25rem;display:flex;gap:1.2rem;overflow-x:auto;white-space:nowrap}
 nav a{color:var(--soft);text-decoration:none}nav a:hover,nav a:focus{color:var(--ink)}
 .note{border-left:3px solid var(--two);padding:.1rem 0 .1rem .8rem}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:1rem;margin:1.2rem 0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:1rem;margin:1.2rem 0}
 .tile{border:1px solid var(--line);border-radius:10px;padding:.8rem 1rem}.tile b{display:block;font-size:1.7rem;font-weight:600;line-height:1.2}
 .controls{display:flex;flex-wrap:wrap;gap:.5rem 1.1rem;align-items:center;margin:.6rem 0}
 label{color:var(--soft);display:inline-flex;gap:.4rem;align-items:center}
-select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--axis);border-radius:6px;padding:.2rem .5rem;max-width:260px}
+select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--axis);border-radius:6px;padding:.2rem .5rem;max-width:min(26rem,100%)}
 button{cursor:pointer}
 .map{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:1rem}
 .map canvas.plot{width:100%;height:560px;border:1px solid var(--line);border-radius:10px;touch-action:none;cursor:crosshair}
@@ -159,7 +159,7 @@ function draw(canvas, text, height = 200, close = 0) {  // close: at least this 
 const C = D.compounds.map(([id, name, sources, cls, groups, x, y, props, near, known, npr, guessed, drawing]) => ({id, name, sources, cls, groups, x, y, props, near, known, npr, guessed, drawing}));
 const list = names => names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : names.join("");
 const T = D.totals, targets = ["This dataset", ...Object.keys(T.sample)], coverage = (target, known, kind) => D.coverage.find(c => c.target === target && c.known === known && c.kind === kind);
-const KNOWN = {assigned: "our assigned spectra", structures: "all our compounds, if every spectrum were assigned", nmrshiftdb2: "nmrshiftdb2", both: "our assigned spectra and nmrshiftdb2", all: "all our compounds and nmrshiftdb2"};
+const KNOWN = {assigned: "our assigned spectra", structures: "all our compounds, if every spectrum were assigned", nmrshiftdb2: "nmrshiftdb2", both: "our assigned spectra and nmrshiftdb2", all: "all our compounds and nmrshiftdb2", nmrexp: "NMRexp", measured: "our assigned spectra, nmrshiftdb2 and NMRexp", everything: "all our compounds, nmrshiftdb2 and NMRexp"};
 
 /* Points that can be looked at one by one, with zoom */
 function scatter(host, {place, behind = () => [], frame}) {
@@ -200,11 +200,13 @@ function dots(key, items) { key.replaceChildren(...items.map(([c, t]) => { const
 
 /* ---- Page ---- */
 const goal = T.sample.COCONUT ? "COCONUT" : targets.at(-1), goalText = goal === "COCONUT" ? "natural products (COCONUT)" : goal;
-const own2 = coverage(goal, "assigned", 1), all2 = coverage(goal, "all", 1), both2 = coverage(goal, "both", 1), db2 = coverage(goal, "nmrshiftdb2", 1);
+const published = Boolean(coverage(goal, "nmrexp", 1));
+const tiles = published ? [["assigned", "with our assigned spectra"], ["nmrshiftdb2", "with nmrshiftdb2"], ["nmrexp", "with NMRexp"], ["measured", "with all three, as it is today"], ["everything", "with all three, if all our compounds were assigned"]]
+  : [["assigned", "with our assigned spectra"], ["nmrshiftdb2", "with nmrshiftdb2"], ["both", "with both, as it is today"], ["all", "with both, if all our compounds were assigned"]];
 main.append(el("h1", {}, "Diversity of the dataset"), el("p", {class: "soft"}, `${count(T.compounds)} compounds with ${count(T.carbons)} carbons. Compared with ${Object.entries(T.sample).map(([n, c]) => `${count(c)} random compounds of ${n}`).join(" and ")}. ${D.made}.`));
 if (T.waiting.length) main.append(el("p", {class: "note"}, `The spectra of ${list(T.waiting)} are not matched with atoms yet. Structures and atom surroundings below include all compounds. Everything that says "our assigned spectra" still rests on the ${count(T.in_shifts)} compounds of ${list(D.sources.filter(s => !T.waiting.includes(s)))}.`));
 main.append(el("p", {}, `The tiles show how many carbons of ${goalText} have four or more spheres of their 2D surroundings in common with an atom whose shift is known. From four spheres on, a looked-up ¹³C shift is off by ${D.kinds["2D"].errors[3].mean.toFixed(1)} ppm or less on average.`));
-main.append(el("div", {class: "tiles"}, ...[[own2, "with our assigned spectra"], [db2, "with nmrshiftdb2"], [both2, "with both, as it is today"], [all2, "with both, if all our compounds were assigned"]].map(([c, t]) => el("div", {class: "tile"}, el("b", {}, pct(100 * c.reliable)), t, el("br"), el("small", {}, `expected mean error ${c.error.toFixed(1)} ppm`)))));
+main.append(el("div", {class: "tiles"}, ...tiles.map(([k, t]) => [coverage(goal, k, 1), t]).map(([c, t]) => el("div", {class: "tile"}, el("b", {}, pct(100 * c.reliable)), t, el("br"), el("small", {}, `expected mean error ${c.error.toFixed(1)} ppm`)))));
 
 section("structures", "Structures", "Every point is a compound. Compounds with similar structures lie close together; the distance between far groups means nothing. Grey: compounds of the comparison sets. Grey areas without coloured points are chemistry the dataset does not have.");
 {
@@ -263,7 +265,7 @@ function surroundings(id, title, text, name, kind) {
 
   main.append(el("h3", {}, "How much is known, by kind of carbon and class"), el("p", {class: "soft"}, "For every carbon of the compounds to predict: how many spheres it shares with a known atom of another constitution. Rows add up to 100%. High values on the right are good; high values on the left are gaps."));
   let target = goal, known = "assigned"; const controls = el("div", {class: "controls"}), out = el("div"), sentence = el("p"); main.append(controls, sentence, out);
-  controls.append(choose("To predict", targets.map(t => [t, t]), v => { target = v; show(); }, target).box, choose("Known from", Object.entries(KNOWN), v => { known = v; show(); }, known).box);
+  controls.append(choose("To predict", targets.map(t => [t, t]), v => { target = v; show(); }, target).box, choose("Known from", Object.entries(KNOWN).filter(([k]) => coverage(goal, k, kind)), v => { known = v; show(); }, known).box);
   const depths = ["0", "1", "2", "3", "4", "5", "6"];
   function show() {
     const c = coverage(target, known, kind); sentence.textContent = `${pct(100 * c.reliable)} of the carbons share four or more spheres. Expected mean error: ${c.error.toFixed(1)} ppm.`;
@@ -299,8 +301,8 @@ if (D.solid) {
 section("next", "What to measure next", `The commonest 2D surroundings (3 spheres) in ${count(T.sample[D.missing_from])} random compounds of ${D.missing_from} that have no known shift. The orange atom is the one meant, in the smallest example; large structures are cut off.`);
 {
   const cards = el("div", {class: "cards"}), show = which => { cards.replaceChildren(); for (const m of D.missing[which]) { const c = el("canvas"); cards.append(el("div", {class: "card"}, c, el("b", {}, `${count(m.compounds)} compounds`), ` (${pct(100 * m.compounds / T.sample[D.missing_from], 1)})`, el("br"), el("span", {class: "soft"}, `${D.carbons[m.carbon] || ""} · ${D.classes[m.class]}`))); draw(c, m.drawing, 130, .95); } };
-  main.append(el("div", {class: "controls"}, choose("Not in", [["both", "our assigned spectra or nmrshiftdb2"], ["assigned", "our assigned spectra"]], show).box), cards); show("both");
+  main.append(el("div", {class: "controls"}, choose("Not in", [["all", published ? "our assigned spectra, nmrshiftdb2 or NMRexp" : "our assigned spectra or nmrshiftdb2"], ["assigned", "our assigned spectra"]], show).box), cards); show("all");
 }
-main.append(el("h2", {}, "How it was made"), el("p", {}, "Similarity: Tanimoto on Morgan fingerprints (radius 2, 2048 bits). Map: UMAP. Classes and functional groups: our own substructure rules, not ClassyFire or NPClassifier. Known shifts: ¹³C signals assigned by the authors or matched automatically, and nmrshiftdb2. Automatic matching pairs measured peaks with the atoms where a prediction expects them, so some pairs are wrong and unusual shifts are missing. Shifts that contradict others are left out. The expected error assumes that atoms with as many known spheres are predicted as well as those tested in nmrshiftdb2, so read it as an estimate. Comparison sets are random samples; from COCONUT only compounds of up to 120 heavy atoms."));
+main.append(el("h2", {}, "How it was made"), el("p", {}, `Similarity: Tanimoto on Morgan fingerprints (radius 2, 2048 bits). Map: UMAP. Classes and functional groups: our own substructure rules, not ClassyFire or NPClassifier. Known shifts: ¹³C signals assigned by the authors or matched automatically, nmrshiftdb2${published ? ", and NMRexp: peak lists of a million published compounds, matched automatically, with 2D surroundings only" : ""}. Automatic matching pairs measured peaks with the atoms where a prediction expects them, so some pairs are wrong and unusual shifts are missing. Shifts that contradict others are left out. The expected error assumes that atoms with as many known spheres are predicted as well as those tested in nmrshiftdb2, so read it as an estimate. Comparison sets are random samples; from COCONUT only compounds of up to 120 heavy atoms.`));
 </script>
 </html>
