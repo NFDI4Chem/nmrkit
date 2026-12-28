@@ -388,6 +388,8 @@ def with_hyphens(name: str) -> str:
 
 def is_loading(text: str, start: int, end: int) -> bool:
     """Whether a number in brackets is an amount: 'Ni(OAc)2 (5)', '1,10-phenanthroline (5)', 'TMEDA (5)' in one table."""
+    if not re.match(r"[ ]*\n", text[end:]):
+        return False
     near = text[max(0, start - BEFORE):end + BEFORE]
     # a cell of its own, with letters: 'x 0.0162(6)' in a crystal table is an uncertainty
     words = re.findall(rf"(\S*[A-Za-z]{{2}}\S*)[ ]*{re.escape(text[start:end])}[ ]*\n", near)

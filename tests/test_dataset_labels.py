@@ -205,6 +205,7 @@ def test_salts_keep_their_acid(tmp_path):
 def test_mol_percent_is_not_a_compound_number():
     table = "Ni(OAc)2 (5)\n\n1,10-Phenanthroline (5)\n\n22\n\nNi(OAc)2 (5)\n\nNeocuproine (5)\n\n70\n\nTMEDA (5)\n"
     assert labels.mentions(table, {"5"}) == {}
+    assert len(labels.mentions(table + "Synthesis of 1,4-diphenylhex-5-en-1-ol (5). A solution", {"5"})["5"]) == 1
     assert labels.mentions("1,10-Phenanthroline (5). White solid. The product (5) was dried.", {"5"})["5"]
 
 
