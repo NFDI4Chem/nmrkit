@@ -5,6 +5,7 @@ import { correctPhase } from '../build/parse/data/data1D/correctPhase.js'
 import { isPhaseDoubtful } from '../build/parse/data/data1D/isPhaseDoubtful.js'
 import { detectRanges } from '../build/parse/data/data1D/detectRanges.js'
 import { scaleProtons } from '../build/parse/data/data1D/scaleProtons.js'
+import { isPlainProton } from '../build/parse/data/data1D/isPlainProton.js'
 import { dropNoise } from '../build/parse/data/data2d/dropNoise.js'
 import { detectionParts } from '../build/parse/data/data2d/detectionParts.js'
 import { readAnalogueMode } from '../build/parse/prase-spectra.js'
@@ -52,6 +53,26 @@ test('the solvent is recognised with a wrong label and a scale that is off', () 
   const spectrum = carbon([...CHLOROFORM.map(([d, h]) => [d - 1.2, h]), [40, 60]], 'DMSO')
   detectCarbons(spectrum)
   assert.deepEqual(spectrum.ranges.values.map(r => r.signals[0].kind), ['signal', 'nmrSolvent'])
+})
+
+test('the C=O of acetone is marked, although it moves with water', () => {
+  const methyl = [1, 3, 6, 7, 6, 3, 1].map((h, i) => [29.84 + (i - 3) * 0.194, h * 100])
+  for (const carbonyl of [206.45, 207.3]) {
+    const spectrum = carbon([...methyl, [carbonyl - 0.15, 60], [carbonyl, 900], [128, 40]], 'Acetone')
+    detectCarbons(spectrum)
+    const found = spectrum.ranges.values.flatMap(r => r.signals.map(s => [Math.round(s.delta), s.kind]))
+    const compound = found.filter(([, kind]) => kind === 'signal').map(([ppm]) => ppm)
+    assert.ok(compound.includes(128), `${carbonyl}: ${JSON.stringify(found)}`)
+    assert.ok(found.some(([ppm, kind]) => ppm === Math.round(carbonyl) && kind === 'nmrSolvent'))
+  }
+})
+
+test('a ketone far from the C=O of acetone stays a signal of the compound', () => {
+  const methyl = [1, 3, 6, 7, 6, 3, 1].map((h, i) => [29.84 + (i - 3) * 0.194, h * 100])
+  const spectrum = carbon([...methyl, [206.26, 600], [207.3, 300], [128, 400]], 'Acetone')
+  detectCarbons(spectrum)
+  const kinds = spectrum.ranges.values.map(r => r.signals[0].kind)
+  assert.deepEqual(kinds, ['nmrSolvent', 'signal', 'nmrSolvent', 'signal'])
 })
 
 test('noise alone gives no carbons', () => {
@@ -106,6 +127,13 @@ test('weak protons are found beside strong water', () => {
     .filter(r => r.signals[0].kind === 'signal')
     .map(r => [Math.round(r.signals[0].delta * 10) / 10, Math.round(r.integration)])
   assert.deepEqual(found, [[6.2, 1], [7.4, 2]])
+})
+
+test('a 1D NOESY with presaturation counts hydrogens, a selective one does not', () => {
+  const is = (experiment, pulseSequence) =>
+    isPlainProton({ info: { nucleus: '1H', experiment, pulseSequence } })
+  assert.ok(is('noesy', 'noesypr1d') && is('noesy', 'noesygppr1d') && is('1d', 'zg30') && is('', undefined))
+  assert.ok(!is('noesy', 'selnogpzs.2') && !is('dept', 'dept135'))
 })
 
 /** A 13C spectrum with a phase error, before the phase correction. */

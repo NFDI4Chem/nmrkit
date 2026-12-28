@@ -19,6 +19,7 @@ import {
   correctVarianSense,
   correctZero,
 } from './data/correctAxis.js'
+import { alignDiagonal } from './data/data2d/alignDiagonal.js'
 import { correctAxisEnds } from './data/data2d/correctAxisEnds.js'
 import { correctStripShift } from './data/data2d/correctStripShift.js'
 import {
@@ -292,6 +293,12 @@ function processSpectra(
           nameAcquisitionScheme(spectrum)
         }
         const moved = moveScale(spectrum, known.shift)
+        if (isSpectrum2D(spectrum) && alignDiagonal(spectrum) && !isCorrected) {
+          logger.info(
+            { id: inputSpectrum.id, stage: 'parsing' },
+            `Corrected the axis for spectrum: ${inputSpectrum.id}`
+          )
+        }
         if (isSpectrum2D(spectrum)) {
           const wasRaw = !spectrum.info.isFt
           Filters2DManager.reapplyFilters(spectrum)
