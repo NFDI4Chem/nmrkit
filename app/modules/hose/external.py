@@ -5,7 +5,7 @@
 
 Both come from the data of CSP5 (doi 10.5281/zenodo.23668018, MIT; NMRexp itself is CC BY 4.0). Its third set, Exp22K, is
 nmrshiftdb2 and so in the measured table already. The files have one row per signal, with the atom numbers of
-structures.number: entry, smiles, skeleton, atom, nucleus, shift. Only 2D codes are made, as for COCONUT.
+structures.number: entry, smiles, skeleton, atom, nucleus, shift, and margin (how clearly a match beats the others). Only 2D codes are made, as for COCONUT.
 """
 
 from __future__ import annotations
@@ -20,34 +20,35 @@ from app.modules.dataset.common import UsageError
 from app.modules.hose import codes
 from app.modules.quickcheck.predictor import programs
 
+SOURCE = "https://doi.org/10.5281/zenodo.23668018"
 NMREXP, DFT8K = "nmrexp", "dft8k"
-COLUMNS = {"entry", "smiles", "skeleton", "atom", "nucleus", "shift"}
+COLUMNS = {"entry", "smiles", "skeleton", "atom", "nucleus", "shift", "margin"}
 BATCH = 500  # molecules
 
 
-def _many(batch: list[tuple]) -> list[tuple[str, str, str, float]]:
+def _many(batch: list[tuple]) -> list[tuple[str, str, str, float, float]]:
     found = []
-    for skeleton, smiles, atoms, nuclei, shifts in batch:
+    for skeleton, smiles, atoms, nuclei, shifts, margins in batch:
         try:
             made = codes.flat_codes(smiles, sorted(set(atoms)))
         except Exception:  # Java exceptions cannot travel between processes; a few structures have no codes
             continue
-        found += [(skeleton, made[atom], nucleus, round(ppm, 3)) for atom, nucleus, ppm in zip(atoms, nuclei, shifts)]
+        found += [(skeleton, made[atom], nucleus, round(ppm, 3), round(margin, 2)) for atom, nucleus, ppm, margin in zip(atoms, nuclei, shifts, margins)]
     return found
 
 
-def read(source: Path, target: Path, jobs: int) -> Path:
-    """Write skeleton, 2D code with six spheres, nucleus and shift of every signal to a Parquet file, kept while the source stays the same."""
+def read(sources: list[Path], target: Path, jobs: int) -> Path:
+    """Write skeleton, 2D code with six spheres, nucleus, shift and margin of every signal to a Parquet file, kept while the sources stay the same."""
     import duckdb
 
-    if target.exists() and target.stat().st_mtime >= source.stat().st_mtime:
+    if target.exists() and target.stat().st_mtime >= max(s.stat().st_mtime for s in sources):
         return target
-    db = duckdb.connect()
-    there = {row[0] for row in db.execute("describe select * from read_parquet(?)", [os.fspath(source)]).fetchall()}
+    db, names = duckdb.connect(), [os.fspath(s) for s in sources]
+    there = {row[0] for row in db.execute("describe select * from read_parquet(?)", [names]).fetchall()}
     if missing := COLUMNS - there:
-        raise UsageError(f"{source} has no column {', '.join(sorted(missing))}")
-    rows = db.execute("select any_value(skeleton), any_value(smiles), list(atom), list(nucleus), list(shift) from read_parquet(?) "
-                      "where nucleus in ('13C', '1H') group by entry", [os.fspath(source)])
+        raise UsageError(f"{names[0]} has no column {', '.join(sorted(missing))}")
+    rows = db.execute("select any_value(skeleton), any_value(smiles), list(atom), list(nucleus), list(shift), list(coalesce(margin, 0)) from read_parquet(?) "
+                      "where nucleus in ('13C', '1H') group by entry", [names])
 
     def batches() -> Iterator[list[tuple]]:
         while batch := rows.fetchmany(BATCH):
@@ -65,7 +66,7 @@ def read(source: Path, target: Path, jobs: int) -> Path:
                 break
             out.writelines("\t".join(map(str, row)) + "\n" for row in waiting.pop(0).result())
     duckdb.connect().execute(f"""copy (from read_csv('{text}', delim = '\t', header = false, quote = '', escape = '',
-        columns = {{'skeleton': 'varchar', 'code': 'varchar', 'nucleus': 'varchar', 'shift': 'float'}})) to '{part}' (format parquet, compression zstd)""")
+        columns = {{'skeleton': 'varchar', 'code': 'varchar', 'nucleus': 'varchar', 'shift': 'float', 'margin': 'float'}})) to '{part}' (format parquet, compression zstd)""")
     text.unlink()
     part.replace(target)
     return target

@@ -1,6 +1,7 @@
-"""One table of all shifts per HOSE code: nmrshiftdb2 and the dataset, both measured, and COCONUT, predicted.
+"""One table of all shifts per HOSE code: nmrshiftdb2, the dataset and NMRexp, all measured, DFT8K, calculated, and COCONUT, predicted.
 
-A row has the numbers of each origin side by side, so measured and predicted shifts are never averaged together.
+A row has the numbers of each origin side by side. Only measured shifts are joined, in the columns measured_*; calculated
+and predicted ones are never averaged with them. NMRexp and DFT8K are optional, see external.py.
 Measured shifts decide where they describe the surroundings well. The COCONUT shifts only help where the measured
 ones know less than MEASURED_ENOUGH spheres and COCONUT knows more: then their error is smaller, see docs.
 """
@@ -14,31 +15,57 @@ import os
 import shutil
 import sqlite3
 import statistics
+from collections import defaultdict
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 from app.modules.dataset.common import UsageError
 from app.modules.dataset.storage import connect
-from app.modules.hose import coconut, evaluate, ranges
+from app.modules.hose import coconut, evaluate, external, ranges
 from app.modules.hose.codes import KINDS, SPHERES, cut, hybridisation
-from app.modules.hose.table import Prediction, Table, median_of, quantile
+from app.modules.hose.table import NUCLEI, Prediction, Table, median_of, quantile
 
 CUMULATIVE = "cumulative"
 DATABASE = "cumulative.sqlt"
 MEASURED_ENOUGH = 4
+CALCULATED_BELOW = 3  # spheres; DFT shifts count only where next to nothing is measured
 RANGE = ("compounds", "shift", "low", "q1", "q3", "high")
 COLUMNS = ("nucleus", "kind", "spheres", "code", "nmrshiftdb2_compounds", "nmrshiftdb2_shift", "dataset_compounds", "dataset_shift",
-           *(f"measured_{c}" for c in RANGE), *(f"coconut_{c}" for c in RANGE), "hybridisation")
+           "nmrexp_compounds", "nmrexp_shift", *(f"measured_{c}" for c in RANGE), *(f"dft8k_{c}" for c in RANGE), *(f"coconut_{c}" for c in RANGE),
+           "hybridisation")
 SCHEMA = f"""create table {CUMULATIVE} (nucleus text, kind text, spheres integer, code text,
     {', '.join(f"{c} {'integer' if c.endswith('compounds') else 'real'}" for c in COLUMNS[4:-1])}, hybridisation text,
     primary key ({', '.join(COLUMNS[:4])})) without rowid"""
 CUT = "array_to_string(list_slice(string_split(code, '/'), 1, {}), '/')"  # as codes.cut does with a code of six spheres
 
 
-def choose(measured: Prediction | None, predicted: Prediction | None) -> Prediction | None:
-    if predicted and (not measured or measured.spheres < min(MEASURED_ENOUGH, predicted.spheres)):
-        return predicted
-    return measured
+NOTHING = "(select '' as skeleton, '' as code, 0.0::float as shift limit 0)"
+
+
+@dataclass
+class Sources:
+    """The Parquet files with skeleton, code, shift and, but for COCONUT, nucleus."""
+    coconut: Path
+    nmrexp: Path | None = None
+    dft8k: Path | None = None
+
+    def signals(self, origin: str, nucleus: str) -> str:
+        """SQL for (skeleton, code, shift) of an origin; no rows if there is none."""
+        path = getattr(self, origin)
+        if path is None or origin == "coconut" and nucleus != "13C":
+            return NOTHING
+        only = "" if origin == "coconut" else f" where nucleus = '{nucleus}'"
+        return f"(select skeleton, code, shift from read_parquet('{path}'){only})"
+
+
+def choose(measured: Prediction | None, calculated: Prediction | None, predicted: Prediction | None) -> Prediction | None:
+    """Measured shifts if they know enough. Of the others the one that knows more, if it also knows more than the measured ones."""
+    best = measured
+    for other, enough in ((calculated, CALCULATED_BELOW), (predicted, MEASURED_ENOUGH)):
+        if other and (not best or best.spheres < min(enough, other.spheres)):
+            best = other
+    return best
 
 
 class CumulativeTable:
@@ -48,6 +75,8 @@ class CumulativeTable:
 
     def __init__(self, db: sqlite3.Connection) -> None:
         self.db, self.ranges = db, ranges.read(db)
+        columns = {row[1] for row in db.execute(f"pragma table_info({CUMULATIVE})")}
+        self.origins = {o for o in ("dft8k", "coconut") if f"{o}_shift" in columns}  # older files have no dft8k
 
     def longest(self, origin: str, nucleus: str, codes: tuple[str, str]) -> Prediction | None:
         columns = ", ".join(f"{origin}_{c}" for c in ("shift", "low", "high", "compounds", "q1", "q3"))
@@ -63,63 +92,82 @@ class CumulativeTable:
         measured = self.longest("measured", nucleus, codes)
         if measured and measured.spheres >= MEASURED_ENOUGH:
             return ranges.with_range(self.ranges, nucleus, measured)
-        return ranges.with_range(self.ranges, nucleus, choose(measured, self.longest("coconut", nucleus, codes)))
+        others = [self.longest(origin, nucleus, codes) for origin in ("dft8k", "coconut") if origin in self.origins]
+        return ranges.with_range(self.ranges, nucleus, choose(measured, *([None] * (2 - len(others)) + others)))
 
 
-def rows(corpus: Path, signals: Path, folder: Path) -> Iterator[tuple]:
-    """The table's rows in the order of its key. Values count once per constitution, as in the measured table."""
+def connected(folder: Path):
     import duckdb
 
     db = duckdb.connect()
     db.execute(f"set temp_directory = '{folder / 'temporary'}'")
-    db.execute("create table m (nucleus varchar, kind varchar, spheres int, code varchar, basis varchar, compounds int, "
-               "shift double, low double, q1 double, q3 double, high double)")
-    text = folder / "measured.tsv"
-    with sqlite3.connect(f"file:{corpus}?mode=ro", uri=True) as stored, open(text, "w") as out:
-        out.writelines("\t".join(map(str, row)) + "\n" for row in stored.execute(
-            "select nucleus, kind, spheres, code, basis, compounds, shift, low, q1, q3, high from lookup"))
-    db.execute(f"copy m from '{text}' (delim '\t', header false, quote '', escape '')")
+    db.execute("set memory_limit = '9GB'")
+    return db
+
+
+def load(db, folder: Path, name: str, columns: str, lines: Iterator[tuple]) -> None:
+    """A table in DuckDB from rows of Python values, by way of a text file."""
+    text = folder / f"{name}.tsv"
+    with open(text, "w") as out:
+        out.writelines("\t".join(map(str, row)) + "\n" for row in lines)
+    db.execute(f"create table {name} ({columns})")
+    db.execute(f"copy {name} from '{text}' (delim '\t', header false, quote '', escape '')")
     text.unlink()
-    for nucleus in ("13C", "1H"):
+
+
+def by_code(source: str, spheres: int) -> str:
+    """SQL: the numbers for each code of a source. Values count once per constitution, as in the measured table."""
+    return f"""(select code, count(*) n, median(shift) shift, min(shift) low, quantile_cont(shift, 0.25) q1, quantile_cont(shift, 0.75) q3, max(shift) high
+        from (select {CUT.format(spheres)} code, skeleton, median(shift)::double shift from {source} group by all) group by code)"""
+
+
+def rows(corpus: Path, sources: Sources, folder: Path) -> Iterator[tuple]:
+    """The table's rows in the order of its key."""
+    db = connected(folder)
+    with sqlite3.connect(f"file:{corpus}?mode=ro", uri=True) as stored:
+        load(db, folder, "m", "nucleus varchar, kind varchar, spheres int, code varchar, basis varchar, n int, shift double, low double, q1 double, "
+             "q3 double, high double", stored.execute("select nucleus, kind, spheres, code, basis, compounds, shift, low, q1, q3, high from lookup"))
+        if sources.nmrexp:
+            load(db, folder, "s", "nucleus varchar, skeleton varchar, code varchar, shift double",
+                 stored.execute("select nucleus, skeleton, code_2d, shift from shifts where flag = ''"))
+
+    def numbers(name: str, digits: int = 3) -> str:
+        return ", ".join([f"coalesce({name}.n, 0)", *(f"round({name}.{c}, {digits})" for c in RANGE[1:])])
+
+    for nucleus in NUCLEI:
         for kind in sorted(KINDS):
+            flat = kind == "2D"  # the other sources have no 3D codes
+            nmrexp, dft8k, predicted = (sources.signals(o, nucleus) if flat else NOTHING for o in ("nmrexp", "dft8k", "coconut"))
             for spheres in range(1, SPHERES + 1):
-                with_coconut = nucleus == "13C" and kind == "2D"
-                source = f"read_parquet('{signals}')" if with_coconut else f"(select * from read_parquet('{signals}') limit 0)"
+                known = f"(select * from m where nucleus = '{nucleus}' and kind = '{kind}' and spheres = {spheres} and basis = '{{}}')"
+                measured = known.format("all")
+                if flat and sources.nmrexp:
+                    measured = by_code(f"(select skeleton, code, shift from s where nucleus = '{nucleus}' union all from {nmrexp})", spheres)
                 result = db.execute(f"""
-                    with own as (select {CUT.format(spheres)} code, skeleton, median(shift)::double shift from {source} group by all),
-                    c as (select code, count(*) n, median(shift) shift, min(shift) low, quantile_cont(shift, 0.25) q1,
-                          quantile_cont(shift, 0.75) q3, max(shift) high from own group by code),
-                    k as (select * from m where nucleus = '{nucleus}' and kind = '{kind}' and spheres = {spheres}),
-                    a as (select * from k where basis = 'all')
-                    select '{nucleus}', '{kind}', {spheres}, coalesce(a.code, c.code) as code,
-                        coalesce(n.compounds, 0), n.shift, coalesce(d.compounds, 0), d.shift,
-                        coalesce(a.compounds, 0), a.shift, a.low, a.q1, a.q3, a.high,
-                        coalesce(c.n, 0), round(c.shift, 2), round(c.low, 2), round(c.q1, 2), round(c.q3, 2), round(c.high, 2)
-                    from a full join c on a.code = c.code
-                    left join (select * from k where basis = 'nmrshiftdb2') n on n.code = a.code
-                    left join (select * from k where basis = 'dataset') d on d.code = a.code order by 4""")
+                    with a as (from {measured}), x as (from {by_code(nmrexp, spheres)}), f as (from {by_code(dft8k, spheres)}),
+                    c as (from {by_code(predicted, spheres)}), codes as (select code from a union select code from f union select code from c)
+                    select '{nucleus}', '{kind}', {spheres}, codes.code,
+                        coalesce(n.n, 0), n.shift, coalesce(d.n, 0), d.shift, coalesce(x.n, 0), round(x.shift, 3),
+                        {numbers('a')}, {numbers('f')}, {numbers('c', 2)}
+                    from codes left join a using (code) left join x using (code) left join f using (code) left join c using (code)
+                    left join {known.format('nmrshiftdb2')} n using (code) left join {known.format('dataset')} d using (code) order by 4""")
                 while batch := result.fetchmany(100_000):
                     yield from ((*row, hybridisation(row[3])) for row in batch)
 
 
-def without_own(tests: list[tuple], signals: Path, folder: Path, least: int = 3) -> list[Prediction | None]:
-    """What COCONUT says to each (origin, skeleton, codes, nucleus, shift), without values of the same constitution."""
-    import duckdb
+def without_own(db, tests: list[tuple], source: str, folder: Path, origin: str, least: int = 1) -> list[Prediction | None]:
+    """What the 2D codes of a source say to each (origin, skeleton, codes, nucleus, shift), without values of the same constitution.
 
-    db = duckdb.connect()
-    db.execute(f"set temp_directory = '{folder / 'temporary'}'")
-    text = folder / "tests.tsv"
-    with open(text, "w") as out:
-        out.writelines(f"{n}\t{t[1]}\t{t[2][KINDS.index('2D')]}\n" for n, t in enumerate(tests))
-    db.execute("create table t (n int, skeleton varchar, code varchar)")
-    db.execute(f"copy t from '{text}' (delim '\t', header false, quote '', escape '')")
-    text.unlink()
+    `source` is SQL for (skeleton, code, shift) of the nucleus of the tests.
+    """
+    db.execute("drop table if exists t")
+    load(db, folder, "t", "n int, skeleton varchar, code varchar", ((n, t[1], t[2][KINDS.index("2D")]) for n, t in enumerate(tests)))
     found: list[Prediction | None] = [None] * len(tests)
     for spheres in range(least, SPHERES + 1):  # the longest is written last
         db.execute(f"create or replace table w as select n, skeleton, {CUT.format(spheres)} code from t")
-        db.execute(f"""create or replace table own as select {CUT.format(spheres)} code, skeleton, median(shift) shift from read_parquet('{signals}')
+        db.execute(f"""create or replace table own as select {CUT.format(spheres)} code, skeleton, median(shift) shift from {source}
                        where {CUT.format(spheres)} in (select code from w) group by all""")
-        mine = {n: shift for n, shift in db.execute("select n, shift from w join own using (code, skeleton)").fetchall()}
+        mine = dict(db.execute("select n, shift from w join own using (code, skeleton)").fetchall())
         result = db.execute("select ns, shifts from (select code, list(n) ns from w group by code) "
                             "join (select code, list(shift order by shift) shifts from own group by code) using (code)")
         while row := result.fetchone():
@@ -130,52 +178,83 @@ def without_own(tests: list[tuple], signals: Path, folder: Path, least: int = 3)
                     values = values[:place] + values[place + 1:]
                 if values:
                     found[n] = Prediction(median_of(values), values[0], values[-1], spheres, "2D", len(values), quantile(values, 0.25),
-                                          quantile(values, 0.75), origin="coconut")
+                                          quantile(values, 0.75), origin=origin)
     return found
 
 
-def compare(corpus: Path, signals: Path, folder: Path) -> tuple[list[dict], dict]:
-    """13C errors with and without COCONUT, for signals whose own constitution is left out everywhere, and the ranges.
+def compare(corpus: Path, sources: Sources, folder: Path) -> tuple[list[dict], dict]:
+    """Errors with and without the other sources, for signals whose own constitution is left out everywhere, and the ranges.
 
     Tested on the fixed test group if the corpus has one; then the measured shifts have nothing of its papers either.
     """
-    with sqlite3.connect(f"file:{corpus}?mode=ro", uri=True) as db:
-        found = [((o, s, (a, b), "13C", ppm), flag, test) for o, s, a, b, ppm, flag, test in
-                 db.execute("select origin, skeleton, code_3d, code_2d, shift, flag, test from shifts where nucleus = '13C'")]
-        within = {key: ppm for key, ppm in ranges.read(db).items() if key[1] != "13C"}
+    result, within = [], {}
+    for nucleus in NUCLEI:
+        errors, found = compare_nucleus(corpus, sources, folder, nucleus)
+        result += errors
+        within |= found
+    return result, within
+
+
+def compare_nucleus(corpus: Path, sources: Sources, folder: Path, nucleus: str) -> tuple[list[dict], dict]:
+    with sqlite3.connect(f"file:{corpus}?mode=ro", uri=True) as stored:
+        found = [((o, s, (a, b), nucleus, ppm), flag, test) for o, s, a, b, ppm, flag, test in
+                 stored.execute("select origin, skeleton, code_3d, code_2d, shift, flag, test from shifts where nucleus = ?", (nucleus,))]
     fixed = any(test for *_, test in found)
     known = [signal for signal, _, test in found if test == "tested" or not fixed]  # also those that contradict others
     sure = [signal for signal, flag, test in found if not flag and not test]
+    if not sure or not known:
+        return [], {}
+    held_out = {signal[1] for signal, _, test in found if test == "tested"}
+    seen = {s for (o, s, *_), _, _ in found if o == "nmrshiftdb2"}
     measured = Table()
-    for _, skeleton, pair, nucleus, ppm in sure:
+    for _, skeleton, pair, _, ppm in sure:
         measured.add(nucleus, pair, skeleton, ppm)
     measured.close()
-    seen = {s for (o, s, *_), _, _ in found if o == "nmrshiftdb2"}
+    db = connected(folder)
+    load(db, folder, "s", "skeleton varchar, code varchar, shift double", ((s[1], s[2][KINDS.index("2D")], s[4]) for s in sure))
+    load(db, folder, "h", "skeleton varchar", ((s,) for s in held_out))
+    nmrexp = f"(from {sources.signals('nmrexp', nucleus)} where skeleton not in (from h))"
 
-    def predicted(tests: list[tuple]) -> tuple[list, list, list]:
-        first = [measured.predict("13C", t[2], without=t[1]) for t in tests]
-        second = without_own(tests, signals, folder)
-        return first, second, [choose(a, b) for a, b in zip(first, second)]
+    def predicted(tests: list[tuple]) -> dict[str, list]:
+        """By table: the measured shifts of the corpus alone, with those of NMRexp, and with everything."""
+        first = joined = [measured.predict(nucleus, t[2], without=t[1]) for t in tests]
+        if sources.nmrexp:
+            flat = without_own(db, tests, f"(select skeleton, code, shift from s union all from {nmrexp})", folder, "measured")
+            stereo = [measured.predict(nucleus, t[2], without=t[1], kinds=("3D",)) for t in tests]
+            joined = [a if a and (not b or a.spheres >= b.spheres) else b for a, b in zip(stereo, flat)]
+        others = [without_own(db, tests, sources.signals(o, nucleus), folder, o) if getattr(sources, o) and (o != "coconut" or nucleus == "13C")
+                  else [None] * len(tests) for o in ("dft8k", "coconut")]
+        together = {"measured": first, "measured with NMRexp": joined, "DFT8K added": [choose(a, b, None) for a, b in zip(joined, others[0])],
+                    "COCONUT only": others[1], CUMULATIVE: [choose(*three) for three in zip(joined, *others)]}
+        unused = [name for name, given in (("measured with NMRexp", sources.nmrexp), ("DFT8K added", sources.dft8k and nucleus == "1H"),
+                                           ("COCONUT only", nucleus == "13C")) if not given]
+        return {name: values for name, values in together.items() if name not in unused}
 
     teaching = evaluate.sample([s for s in sure if s[0] == "nmrshiftdb2"]) + [s for s in sure if s[0] == "author"]
-    within |= {key: ppm for key, ppm in ranges.calibrate(("13C", p, t[4]) for p, t in zip(predicted(teaching)[2], teaching) if p).items() if key[1] == "13C"}
-    by_author = [k for k in known if k[0] == "author"]
+    within = ranges.calibrate((nucleus, p, t[4]) for p, t in zip(predicted(teaching)[CUMULATIVE], teaching) if p)
+    within = {key: ppm for key, ppm in within.items() if key[1] == nucleus}
+    sets: dict[str, list[tuple]] = defaultdict(list)
+    for signal in known:
+        if signal[0] == "nmrshiftdb2":
+            sets["nmrshiftdb2"].append(signal)
+        elif signal[0] == "author":
+            sets["dataset, assigned by authors"].append(signal)
+            if signal[1] not in seen:
+                sets["the same, compounds that nmrshiftdb2 does not have"].append(signal)
+        elif fixed:
+            sets["dataset, matched by program"].append(signal)
     result = []
-    for name, tests in (("nmrshiftdb2", evaluate.sample([k for k in known if k[0] == "nmrshiftdb2"])), ("dataset, assigned by authors", by_author),
-                        ("the same, compounds that nmrshiftdb2 does not have", [k for k in by_author if k[1] not in seen])):
-        if not tests:
-            continue
-        first, second, both = predicted(tests)
-        helped = [bool(p and p.origin == "coconut" and m) for p, m in zip(both, first)]
-        for table, given in (("measured", first), ("COCONUT only", second), (CUMULATIVE, both),
-                             ("measured, where COCONUT is used", [p if h else None for p, h in zip(first, helped)]),
-                             ("COCONUT, where it is used", [p if h else None for p, h in zip(second, helped)])):
-            off = [abs(p.shift - t[4]) for p, t in zip(given, tests) if p]
-            if off:
-                result.append({"tested_on": name, "table": table, "signals": len(tests), "predicted": round(len(off) / len(tests), 4),
-                               "mean_error": round(statistics.mean(off), 3), "median_error": round(statistics.median(off), 3),
-                               "above_10_ppm": round(sum(o > 10 for o in off) / len(off), 4),
-                               **({"inside_range": ranges.covered(within, [("13C", p, t[4]) for p, t in zip(given, tests) if p])} if table == CUMULATIVE else {})})
+    for name, tests in sets.items():
+        tests = evaluate.sample(tests)
+        for table, given in predicted(tests).items():
+            pairs = [(p, t[4]) for p, t in zip(given, tests) if p]
+            if not pairs:
+                continue
+            off = [abs(p.shift - ppm) for p, ppm in pairs]
+            result.append({"tested_on": name, "nucleus": nucleus, "table": table, "signals": len(tests), "predicted": round(len(off) / len(tests), 4),
+                           "mean_error": round(statistics.mean(off), 3), "median_error": round(statistics.median(off), 3),
+                           "with_4_spheres": round(sum(p.spheres >= 4 for p, _ in pairs) / len(tests), 3),
+                           **({"inside_range": ranges.covered(within, [(nucleus, p, ppm) for p, ppm in pairs])} if table == CUMULATIVE else {})})
     return result, within
 
 
@@ -186,21 +265,23 @@ def cumulative(a, rules, s3=None) -> int:
         raise UsageError(f"{corpus} is missing: run hose build first, or unpack hose/corpus.sqlt.gz from the bucket there")
     if a.upload and not a.bucket:
         raise UsageError("--upload needs --bucket")
-    signals = coconut.read(a.coconut or coconut.coconut_file(), root / "coconut-codes.parquet", a.jobs)
+    sources = Sources(coconut.read(a.coconut or coconut.coconut_file(), root / "coconut-codes.parquet", a.jobs),
+                      *(external.read(files, root / f"{name}-codes.parquet", a.jobs) if files else None
+                        for name, files in ((external.NMREXP, a.nmrexp), (external.DFT8K, a.dft8k))))
     part = root / (DATABASE + ".part")
     part.unlink(missing_ok=True)
     db = sqlite3.connect(part)
     db.execute("pragma journal_mode = off")
     db.execute("pragma synchronous = off")
     db.execute(SCHEMA)
-    db.executemany(f"insert into {CUMULATIVE} values ({', '.join('?' * len(COLUMNS))})", rows(corpus, signals, root))
+    db.executemany(f"insert into {CUMULATIVE} values ({', '.join('?' * len(COLUMNS))})", rows(corpus, sources, root))
     db.execute("create table about (key text primary key, value text)")
     counts = db.execute(f"select count(*), sum(measured_compounds > 0), sum(coconut_compounds > 0), "
                         f"sum(measured_compounds > 0 and coconut_compounds > 0) from {CUMULATIVE}").fetchone()
-    errors, within = compare(corpus, signals, root)
+    errors, within = compare(corpus, sources, root)
     ranges.write(db, within)
     summary = {"rows": counts[0], "measured": counts[1], "coconut": counts[2], "in_both": counts[3], "prediction": errors,
-               "coconut_source": coconut.URL, "measured_enough": MEASURED_ENOUGH}
+               "coconut_source": coconut.URL, "nmrexp_and_dft8k_source": external.SOURCE if a.nmrexp or a.dft8k else "", "measured_enough": MEASURED_ENOUGH}
     db.executemany("insert into about values (?, ?)", [(k, json.dumps(v)) for k, v in summary.items()])
     db.commit()
     db.close()
@@ -208,7 +289,7 @@ def cumulative(a, rules, s3=None) -> int:
     (root / "cumulative.json").write_text(json.dumps(summary, indent=1))
     print("{} codes: {} with measured shifts, {} with COCONUT shifts, {} with both".format(*counts))
     for r in summary["prediction"]:
-        print(f"{r['tested_on']:52}{r['table']:34}{r['predicted']:7.1%} predicted, mean error {r['mean_error']:.2f}, median {r['median_error']:.2f} ppm"
+        print(f"{r['tested_on']:52}{r['nucleus']:5}{r['table']:22}{r['predicted']:7.1%} predicted, mean error {r['mean_error']:.2f}, median {r['median_error']:.2f} ppm"
               + (f", {r['inside_range']:.0%} inside the range" if r.get("inside_range") is not None else ""))
     if a.upload:
         s3 = s3 or connect()
@@ -216,7 +297,7 @@ def cumulative(a, rules, s3=None) -> int:
         with open(root / DATABASE, "rb") as source, gzip.open(packed, "wb", 5) as target:
             shutil.copyfileobj(source, target, 1 << 20)
         s3.upload_file(os.fspath(packed), a.bucket, f"hose/{DATABASE}.gz")
-        for path in (root / "cumulative.json", signals):
+        for path in filter(None, (root / "cumulative.json", sources.coconut, sources.nmrexp, sources.dft8k)):
             s3.upload_file(os.fspath(path), a.bucket, f"hose/{path.name}")
         print(f"uploaded to {a.bucket}/hose/", flush=True)
     return 0
