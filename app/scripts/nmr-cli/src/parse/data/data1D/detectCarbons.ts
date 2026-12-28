@@ -58,40 +58,73 @@ export function detectCarbons(spectrum: Spectrum1D, solventName?: string) {
 
   const solvent = findSolvent(solventName ?? info.solvent)
   const pulseSequence = String(info.pulseSequence ?? '')
+  const isEdited = EDITED.test(pulseSequence)
   const turned = y.map(value => -value)
   const downLines = CH_ONLY.test(pulseSequence)
     ? []
     : findLines(x, turned, DOWN_ABOVE_NOISE * sigma, frequency)
-  const downSolvent = findDownSolvent(lines, downLines, solvent, frequency)
+  const pickWith = (down: Line[], downSolvent: Line[]) => {
+    const up = [...lines]
+    const solventRanges =
+      downSolvent.length > 0 && solvent
+        ? takeStrongest(up, solvent, frequency) // C=O and CN can still point up
+        : findSolventRanges(up, solvent, frequency)
+    const kept = up.filter(
+      line =>
+        Math.abs(line.delta) > REFERENCE &&
+        standsOut(line, up, solventRanges, x, y) &&
+        ![...up, ...solventRanges].some(
+          other =>
+            Math.abs(other.delta - line.delta) < SIDE_RANGE &&
+            line.height < SIDE_HEIGHT * other.height
+        ) &&
+        !downSolvent.some(
+          other =>
+            Math.abs(other.delta - line.delta) < SAME_LINE &&
+            line.height < other.height / 4
+        )
+    )
+    const strongest = highest(kept)
+    const shown = kept.filter(
+      ({ height }) => height >= LEAST_HEIGHT * strongest
+    )
+    const found = findDownward(
+      { x, turned },
+      { up: [...shown, ...solventRanges], down, downSolvent }
+    )
+    const compound = found.filter(
+      ({ height }) =>
+        height >= LEAST_HEIGHT * Math.max(strongest, highest(found))
+    )
+    const clear = compound.filter(
+      line =>
+        line.height > DOWN_CLEAR * sigma &&
+        !downSolvent.some(
+          ({ delta }) => Math.abs(delta - line.delta) < SIDE_RANGE
+        )
+    )
+    const isTold = isEdited || clear.length >= 2
+    return {
+      isTold,
+      ranges: [
+        ...shown,
+        ...solventRanges,
+        ...(isTold && compound.length <= MOST_DOWN ? compound : []).map(
+          turnDown
+        ),
+        ...downSolvent.map(turnDown),
+      ],
+    }
+  }
 
-  const solventRanges =
-    downSolvent.length > 0 ? [] : findSolventRanges(lines, solvent, frequency)
-  const kept = lines.filter(
-    line =>
-      Math.abs(line.delta) > REFERENCE &&
-      standsOut(line, lines, solventRanges, x, y) &&
-      ![...lines, ...solventRanges].some(
-        other =>
-          Math.abs(other.delta - line.delta) < SIDE_RANGE &&
-          line.height < SIDE_HEIGHT * other.height
-      ) &&
-      !downSolvent.some(
-        other =>
-          Math.abs(other.delta - line.delta) < SAME_LINE &&
-          line.height < other.height / 4
-      )
-  )
-  const strongest = Math.max(0, ...kept.map(({ height }) => height))
-  const shown = kept.filter(({ height }) => height >= LEAST_HEIGHT * strongest)
-  const ranges = [
-    ...shown,
-    ...solventRanges,
-    ...findDownward(
-      { x, turned, sigma },
-      { up: [...shown, ...solventRanges], down: downLines, downSolvent },
-      EDITED.test(pulseSequence)
-    ),
-  ]
+  // The feet of a very strong solvent can reach further below zero than its top
+  // above. It points down only if lines of the compound do so too.
+  const rest = [...downLines]
+  const downSolvent = findDownSolvent(lines, rest, solvent, frequency)
+  let picked = pickWith(rest, downSolvent)
+  if (downSolvent.length > 0 && !picked.isTold) picked = pickWith(rest, [])
+
+  const ranges = picked.ranges
     .sort((a, b) => a.delta - b.delta)
     .map(({ range }) => range)
 
@@ -156,16 +189,15 @@ function findLines(
  * such spectra carry an ordinary pulse program, so the lines have to tell.
  */
 function findDownward(
-  spectrum: { x: Float64Array; turned: Float64Array; sigma: number },
-  lines: { up: Line[]; down: Line[]; downSolvent: Line[] },
-  isEdited: boolean
+  spectrum: { x: Float64Array; turned: Float64Array },
+  lines: { up: Line[]; down: Line[]; downSolvent: Line[] }
 ): Line[] {
-  const { x, turned, sigma } = spectrum
+  const { x, turned } = spectrum
   const { up, down, downSolvent } = lines
   const heights = up.map(({ height }) => height).sort((a, b) => a - b)
   const limit = DOWN_SHARE * (heights[heights.length >> 2] ?? 0)
 
-  const found = down.filter(
+  return down.filter(
     line =>
       line.height > limit &&
       Math.abs(line.delta) > REFERENCE &&
@@ -179,13 +211,10 @@ function findDownward(
         )
       })
   )
-  const isTold =
-    isEdited ||
-    downSolvent.length > 0 ||
-    found.filter(({ height }) => height > DOWN_CLEAR * sigma).length >= 2
-  if (!isTold || found.length > MOST_DOWN) return downSolvent.map(turnDown)
+}
 
-  return [...found, ...downSolvent].map(turnDown)
+function highest(lines: Line[]) {
+  return Math.max(0, ...lines.map(({ height }) => height))
 }
 
 /** Take the signal of the stated solvent out of the downward lines, if it is there and not among the upward ones. */
@@ -197,8 +226,6 @@ function findDownSolvent(
 ) {
   if (!solvent || down.length === 0) return []
 
-  const highest = (lines: Line[]) =>
-    Math.max(0, ...lines.map(({ height }) => height))
   const above = takeSolvent([...up], solvent, frequency, 3)
   const below = takeSolvent([...down], solvent, frequency, 3)
   if (highest(below) <= highest(above)) return []

@@ -77,6 +77,14 @@ test('a solvent that points down is marked, and its feet are not signals', () =>
   assert.deepEqual(pick(lines, 'jmod'), [[21, 'signal', 1], [35, 'signal', -1], [77, 'nmrSolvent', -1]])
 })
 
+test('the feet of a very strong solvent do not turn an ordinary spectrum round', () => {
+  // the solvent swings further below zero than above
+  const swing = CHLOROFORM.flatMap(([ppm, height]) => [[ppm, height / 10], [ppm + 0.12, -height]])
+  const found = pick([...swing, [21, 60], [128.3, 40], [170.2, 45]], 'zgpg30')
+  assert.deepEqual(found.filter(([, kind]) => kind === 'signal').map(([ppm]) => ppm), [21, 128, 170])
+  assert.ok(found.some(([ppm, kind, sign]) => ppm === 77 && kind === 'nmrSolvent' && sign > 0))
+})
+
 test('feet of a strong line and waves of the baseline are no downward lines', () => {
   const waves = Array.from({ length: 80 }, (_, i) => [100 + i * 0.02, -30])
   const lines = [[21, 2000], [21.7, -100], [35, 40], [35.2, -40], ...waves]
