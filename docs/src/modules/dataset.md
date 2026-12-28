@@ -185,6 +185,31 @@ It also says where stereochemistry comes only from a sample name, or where names
 Compound ids are random and stay the same between runs, so keep `compounds.csv`. They are not
 written to `anonymised/` or `standardised/`.
 
+## MestReNova documents
+
+```bash
+python -m app.cli dataset mnova spectrum.mnova                              # print what it holds
+python -m app.cli dataset mnova --bucket my-bucket --root tables --upload   # all documents of the dataset
+```
+
+`.mnova` files are read without MestReNova, also inside zip archives. The format is not published;
+the reader takes only the records it knows and checks their lengths. The second form writes these
+tables, and `--upload` copies them to `mnova/` in the bucket:
+
+| File | Content |
+|------|---------|
+| `documents.csv` | One row per document, with the version of MestReNova and what could not be read |
+| `spectra.csv.gz` | Title, solvent, nucleus, frequency, pulse sequence, date and other parameters |
+| `multiplets.csv.gz` | The authors' multiplets: shift, pattern, couplings, number of atoms, label |
+| `assignments.csv.gz` | One row per assigned shift. `atom` counts from 1 in the molfile, `hydrogen` 0 is the atom itself, 1 to n are its hydrogens. `correlations` lists the assigned 2D partners the same way |
+| `structures.csv` | The molecules drawn in the documents. `agrees` compares them with the sample's compound |
+| `structure-suggestions.csv` | Samples without a compound whose documents show one single structure that no other sample of the paper shows. Check them before use: authors reuse documents and forget old drawings |
+| `documents.jsonl.gz` | Everything that was read, molfiles included |
+
+Shifts that MestReNova predicted are left out. Integrals, and
+peaks that belong to no multiplet or assignment, are not read. The tables name compounds, so they must
+not be copied to `anonymised/`.
+
 ## Where the ids are explained
 
 | File | Content |

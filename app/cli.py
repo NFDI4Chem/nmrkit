@@ -1,17 +1,19 @@
 """NMRKit command line.
 
-Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,sync,list,compounds} --root ROOT ...
+Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,sync,list,mnova,compounds} --root ROOT ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
 """
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
 from app.modules import dataset
 from app.modules.dataset import anonymise, compounds, grouping, importer, reader, registry, storage
+from app.modules.dataset.mnova import collect
 from app.modules.dataset.sources import SOURCES
 from app.modules.dataset.common import RULES, UsageError, load_rules
 
@@ -95,6 +97,16 @@ def add_dataset_commands(groups) -> None:
     plan.add_argument("--config", required=True, type=Path)
     plan.add_argument("--out", required=True, type=Path)
     plan.set_defaults(func=grouping.plan, rules=RULES)
+
+    documents = commands.add_parser("mnova", help="read MestReNova documents: metadata, multiplets, assignments, structures",
+                                    description=collect.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    documents.add_argument("files", nargs="*", type=Path, help="print what these documents hold, and stop")
+    documents.add_argument("--bucket", help="read all documents of the dataset in this S3 bucket")
+    documents.add_argument("--source", help="only the samples of this source")
+    documents.add_argument("--root", type=Path, help="folder for the tables")
+    documents.add_argument("--upload", action="store_true", help="copy the tables to mnova/ in the bucket")
+    documents.add_argument("--workers", type=int, default=os.cpu_count(), help="processes; each reads several files at once")
+    documents.set_defaults(func=collect.run, rules=RULES)
 
     table = commands.add_parser("compounds", help="list the compounds in an S3 bucket, each with its samples",
                                 description=compounds.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
