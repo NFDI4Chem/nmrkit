@@ -45,20 +45,22 @@ VERSION = "1"
 OUT = "hose/"
 DATABASE = "corpus.sqlt"
 CODES_VERSION = "1"  # raise it when codes.py gives other codes
+CSP5, LOOKUP = "CSP5", "HOSE"  # by whose expected shifts peaks were matched
 AUTHOR, AUTOMATIC, REFERENCE = "author", "automatic", "nmrshiftdb2"
+NO_DOUBT = ("", None)
 IMPOSSIBLE = {"13C": 20.0, "1H": 2.0}  # ppm from the shift of the same surroundings (4 spheres or more) in other compounds
 MIXED_UP = 0.1  # share of such shifts above which an author's assignment is not used
 COMPOUND_COLUMNS = ["compound_id", "molregno", "name", "formula", "inchikey", "stereo", "smiles", "sources", "samples", "carbons",
                     "author_13C", "author_1H", "automatic_13C", "automatic_1H", "scaffold", "group", "group_size",
                     "nearest_compound", "nearest_similarity", "environments", "own_environments", "review"]
-SHIFT_COLUMNS = ["compound_id", "sample_id", "origin", "nucleus", "atom", "equivalent_atoms", "hybridisation", "shift", "solvent", "file", "flag",
+SHIFT_COLUMNS = ["compound_id", "sample_id", "origin", "method", "nucleus", "atom", "equivalent_atoms", "hybridisation", "shift", "solvent", "file", "flag",
                  "code_3D", "code_2D"]
-CONTRADICTION_COLUMNS = ["origin", "compound_id", "reference", "nucleus", "atom", "shift", "expected", "flag", "code_2D"]
+CONTRADICTION_COLUMNS = ["origin", "method", "compound_id", "reference", "nucleus", "atom", "shift", "expected", "flag", "code_2D"]
 SCHEMA = """
 create table atoms (compound_id text, atom integer, equivalents integer, hydrogens integer, hybridisation text, code_3d text, code_2d text,
     primary key (compound_id, atom)) without rowid;
 create table shifts (origin text, compound_id text, reference text, skeleton text, nucleus text, atom integer,
-    shift real, solvent text, hybridisation text, code_3d text, code_2d text, flag text);
+    shift real, solvent text, hybridisation text, code_3d text, code_2d text, flag text, method text);
 """
 
 
@@ -163,7 +165,7 @@ def matched(s3, bucket: str, members: dict[str, list[str]], structures: dict[str
 
     def keep(sid: str, cid: str, found: list[tuple]) -> None:
         for atom, nucleus, ppm, solvent in found:
-            shifts.append({"compound_id": cid, "sample_id": sid, "origin": AUTOMATIC, "nucleus": nucleus,
+            shifts.append({"compound_id": cid, "sample_id": sid, "origin": AUTOMATIC, "method": CSP5 if predictions else LOOKUP, "nucleus": nucleus,
                            "atom": structures[cid].groups.index(structures[cid].groups[atom]), "shift": ppm, "solvent": solvent})
 
     with ThreadPoolExecutor(sources.READERS) as pool:
@@ -177,6 +179,24 @@ def matched(s3, bucket: str, members: dict[str, list[str]], structures: dict[str
     print("; ".join(f"{n} spectra {what}" for what, n in scales.counts.items()), flush=True)
     print(f"matched the peaks of {len({s['sample_id'] for s in shifts})} of {len(todo)} samples", flush=True)
     return shifts
+
+
+def doubt_authors(by_author: list[dict], structures: dict[str, Numbered], codes: dict[str, dict], reference: table.Table,
+                  predictions, jobs: int) -> None:
+    """Mark in `doubt` what contradicts both CSP5 and nmrshiftdb2."""
+    from app.modules.hose.csp5 import MAX_ATOMS as LARGEST, solvent_name
+
+    files = defaultdict(list)
+    for s in by_author:
+        if structures[s["compound_id"]].mol.GetNumAtoms() <= LARGEST:
+            files[s["sample_id"], s["compound_id"], s["file"], s["solvent"]].append(s)
+    predictions.add(((structures[cid].smiles, solvent_name(solvent)) for _, cid, _, solvent in files), jobs)
+    for (_, cid, _, solvent), signals in files.items():
+        if expected := predictions.get(structures[cid].smiles, solvent_name(solvent)):
+            given = [(structures[cid].skeleton, codes[cid][s["atom"]], s["nucleus"], s["shift"],
+                      e.shift if (e := expected[s["nucleus"]].get(s["atom"])) else None) for s in signals]
+            for s, doubt in zip(signals, contradictions.far_from_both(given, reference)):
+                s["doubt"] = doubt
 
 
 def by_likelihood(samples: list[tuple], structures: dict[str, Numbered], codes: dict[str, dict], reference: table.Table,
@@ -294,16 +314,19 @@ def build(a, rules, s3=None) -> int:
     def of_dataset(shifts: list[dict]) -> list[tuple]:
         return [(s["origin"], structures[s["compound_id"]].skeleton, codes[s["compound_id"]][s["atom"]], s["nucleus"], s["shift"]) for s in shifts]
 
-    people = agreeing(reference + of_dataset(by_author))
     predictions = None
     if a.csp5:
         from app.modules.hose.csp5 import Predictions  # only this option needs the csp5 package
 
         predictions = Predictions(root / "csp5.sqlt")
+        doubt_authors(by_author, structures, codes, table.of(reference), predictions, a.jobs)
+    people = agreeing(reference + of_dataset([s for s in by_author if not s.get("doubt", NO_DOUBT)[0]]))
     by_match = matched(s3, a.bucket, members, structures, codes, table.of(people), scales, predictions, a.jobs)
     shifts = by_author + by_match
     everything = reference + of_dataset(shifts)
-    doubts = contradictions.flags(everything, table.of(everything))
+    known = [NO_DOUBT] * len(reference) + [s.get("doubt", NO_DOUBT) for s in shifts]
+    believed = table.of(s for s, (doubt, _) in zip(everything, known) if not doubt)
+    doubts = [k if k[0] else found for k, found in zip(known, contradictions.flags(everything, believed))]
     sure = [s for s, (doubt, _) in zip(everything, doubts) if not doubt]
     tables = {"nmrshiftdb2": table.of(s for s in sure if s[0] == REFERENCE), "dataset": table.of(s for s in sure if s[0] != REFERENCE), "all": table.of(sure)}
     doubts_of_reference, doubts_of_dataset = doubts[:len(reference)], doubts[len(reference):]
@@ -314,13 +337,13 @@ def build(a, rules, s3=None) -> int:
         sizes = Counter(s.groups)
         db.executemany("insert into atoms values (?, ?, ?, ?, ?, ?, ?)",
                        [(cid, atom, sizes[s.groups[atom]], s.mol.GetAtomWithIdx(atom).GetTotalNumHs(), of_pair(pair), *pair) for atom, pair in found.items()])
-    db.executemany("insert into shifts values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    db.executemany("insert into shifts values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                    [(s["origin"], s["compound_id"], s["sample_id"], structures[s["compound_id"]].skeleton, s["nucleus"], s["atom"], s["shift"],
-                     s["solvent"], of_pair(pair), *pair, doubt) for s, (doubt, _) in zip(shifts, doubts_of_dataset)
+                     s["solvent"], of_pair(pair), *pair, doubt, s.get("method", "")) for s, (doubt, _) in zip(shifts, doubts_of_dataset)
                     for pair in [codes[s["compound_id"]][s["atom"]]]])
     entry_signals = [(e, *signal) for e in entries for signal in e["shifts"]]  # in the order of `reference`
-    db.executemany("insert into shifts values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                   [(REFERENCE, "", e["id"], e["skeleton"], nucleus, atom, ppm, solvent, of_pair(pair), *pair, doubt)
+    db.executemany("insert into shifts values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                   [(REFERENCE, "", e["id"], e["skeleton"], nucleus, atom, ppm, solvent, of_pair(pair), *pair, doubt, "")
                     for (e, atom, nucleus, ppm, solvent), (doubt, _) in zip(entry_signals, doubts_of_reference) for pair in [by_smiles[e["smiles"]][atom]]])
     listed = [{"origin": REFERENCE, "reference": e["id"], "nucleus": nucleus, "atom": atom, "shift": ppm, "expected": expected, "flag": doubt,
                "code_2D": by_smiles[e["smiles"]][atom][1]}

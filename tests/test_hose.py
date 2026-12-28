@@ -232,6 +232,14 @@ class Contradictions(unittest.TestCase):
         near = ("C-4;CO/C/X",) * 2  # the same up to the second sphere
         self.assertEqual(self.flagged(*pair, *[(s, near, 64.0) for s in "CDEF"])[:2], ["", contradictions.SURROUNDINGS])
 
+    def test_authors_against_csp5_and_the_table(self):
+        known = table.of([("x", s, self.AROMATIC, "13C", 128.0) for s in "ABC"])
+
+        def doubts(*pairs):
+            return [bool(reason) for reason, _ in contradictions.far_from_both([("D", self.AROMATIC, "13C", *p) for p in pairs], known)]
+        self.assertEqual(doubts((128.5, 129.0), (134.0, 129.0), (134.0, 133.5), (134.0, None)), [False, True, False, False])
+        self.assertEqual(doubts(*[(130.7, 128.0)] * 4), [False] * 4)  # the same distance everywhere is a matter of the scale
+
     def test_hybridisation(self):
         rough = ("C-3-6;*C*C/*N,*C/*C/",) * 2  # shares one sphere only
         found = self.flagged(*[(s, self.AROMATIC, 128.0) for s in "ABCDE"], ("F", rough, 20.0))

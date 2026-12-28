@@ -112,6 +112,8 @@ What this does to predictions depends on the compounds, with mean errors in ppm,
 So the table gets broader, not better where it was good already. The last row favours CSP5, as it chose the signals.
 CSP5 learned from nmrshiftdb2 and from peak lists in papers, so agreement with these is not independent evidence for it.
 
+The column `method` in `shifts` says by whose expected shifts a peak was matched: `CSP5` or `HOSE`.
+
 ### Scales and what is left out
 
 Before matching, every spectrum is brought onto the TMS scale, and moved only once:
@@ -141,6 +143,9 @@ A shift is flagged if it is at least 15 ppm (¹³C) or 2 ppm (¹H) from what oth
 or more, and these agree among themselves. If only one other compound is known, less similar ones decide which of the two is
 flagged; if they cannot, both are. A ¹³C shift outside the usual range of its hybridisation is flagged too, if the table expects one
 inside. nmrshiftdb2's entries are checked in the same way.
+
+With `--csp5`, an author's assignment is also flagged if it is more than 3 ppm (¹³C) or 0.3 ppm (¹H) from what CSP5 expects and from what
+nmrshiftdb2 has for the most similar surroundings. A constant difference in a whole file counts as another scale, not as a mistake.
 
 Flagged shifts stay in `shifts` with the reason in the column `flag`, and are listed in `contradictions.csv` with the shift that was
 expected. They are not in the lookup table. The errors below are still measured on them.
