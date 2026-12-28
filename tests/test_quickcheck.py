@@ -234,6 +234,11 @@ class Command(unittest.TestCase):
         meta = {"dataAxisStart": 225.0, "dataAxisStop": -25.0}
         self.assertEqual(peaks("3_13c", "a.jdf", [102.75], meta, **spectrum), ("13C", [77.2], "stretched", 0.0))
         self.assertEqual(peaks("3_13c", "a.jdf", [101.5 + 1], meta, shift=1, **spectrum), ("13C", [77.2], "stretched", 1))
+        self.assertEqual(peaks("2_1h", "pdata/1/1r", [77.2], baseFrequency=100.0, frequencyOffset=10000.0), ("13C", [77.2], None, 0.0))
+        self.assertIsNone(peaks("2_1h", "pdata/1/1r", [-60.0], baseFrequency=376.0, frequencyOffset=-37600.0))
+        self.assertIsNone(peaks("2_13c", "a.dx", [-90.0], {"ORIGIN": "SpinWorks 4.2.10"}))
+        meta_1h = {"OFFSET": 218.33, "SF": 500.13, "BF1": 125.7578}
+        self.assertEqual(peaks("8_13c", "pdata/1/1r", [182.8], meta_1h), ("13C", [77.0], "squeezed", 0.0))
         varian = {"rfl": [9749.6, None], "rfp": [7741.5, None], "sw": [26990.6, None], "reffrq": [100.539, None]}
         self.assertEqual(peaks("4_13c", "procpar", [-37.1], varian, baseFrequency=100.539, frequencyOffset=0), ("13C", [77.2], "displaced", 0.0))
         bruker = {"baseFrequency": 125.0, "frequencyOffset": 12500.0, "spectralWidth": 239.4}

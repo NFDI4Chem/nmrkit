@@ -54,18 +54,25 @@ def height(peaks: list[dict], key: str) -> float | None:
 
 
 def nucleus_of(info: dict, folder: str) -> str | None:
-    """The nucleus by the folder's name, which follows acqus. The viewer file calls some 13C spectra 1H (converted data without SF in procs)."""
+    """The nucleus by the folder's name, which follows acqus. The viewer file calls some 13C spectra 1H (converted data without SF in procs).
+
+    In converted JEOL data acqus itself calls every spectrum 1H; there the middle of the spectrum tells.
+    """
     named = re.search(r"_(\d+)([a-z]+)$", folder)
-    return f"{named[1]}{named[2].capitalize()}" if named else info.get("nucleus")
+    nucleus = f"{named[1]}{named[2].capitalize()}" if named else info.get("nucleus")
+    if nucleus == "1H" and info.get("frequencyOffset") and info.get("baseFrequency"):
+        middle = info["frequencyOffset"] / info["baseFrequency"]
+        return "13C" if 60 < middle < 160 else "19F" if middle < -30 else nucleus
+    return nucleus
 
 
 def corrected_axis(spectrum: dict, nucleus: str):
     """A function that puts right a shift nmr-cli has read on a wrong axis, and what was wrong. None if the axis is right.
 
-    Four kinds of files are read wrongly: Varian data converted to Bruker's format run the other way round, and JEOL
+    Some kinds of files are read wrongly: Varian data converted to Bruker's format run the other way round, and JEOL
     spectra without x_sweep_clipped (Delta 4.3) are shown over the full width, though their edges have been cut off;
     Varian spectra whose zero is given by rfl and rfp alone, and converted Bruker spectra whose OFFSET is the middle and not
-    the left edge, are displaced.
+    the left edge, are displaced; Bruker 13C spectra with the SF of 1H in procs are squeezed.
     """
     info, meta, files = spectrum["info"], spectrum.get("meta") or {}, spectrum["selector"]["files"]
     if str(info.get("pulseSequence")).lower() == "s2pul" and any(PurePosixPath(f).name == "fid" for f in files) \
@@ -83,6 +90,8 @@ def corrected_axis(spectrum: dict, nucleus: str):
         rfl, rfp, width, reference = (first(meta.get(k)) for k in ("rfl", "rfp", "sw", "reffrq"))
         if rfl and width and reference and abs(moved := ((rfp or 0) - rfl + width / 2) / reference - middle) > 0.3:
             return lambda x: x + moved, "displaced"
+    if all(isinstance(meta.get(k), (int, float)) and meta[k] for k in ("OFFSET", "SF", "BF1")) and abs((squeezed := meta["SF"] / meta["BF1"]) - 1) > 0.02:
+        return lambda x: meta["OFFSET"] - (meta["OFFSET"] - x) * squeezed, "squeezed"
     if middle and isinstance(meta.get("OFFSET"), (int, float)) and width and abs(meta["OFFSET"] - middle) < 0.01 * width:
         lowest = -5 if nucleus == "13C" else -1.5  # some of these files are right, others show most signals below zero
         shifts = [s["delta"] for r in (spectrum.get("ranges") or {}).get("values") or [] for s in r.get("signals") or []]
@@ -115,7 +124,7 @@ def spectrum_of(spectrum: dict, names: dict[int, str], doubtful: set[str]) -> di
     files = spectrum["selector"]["files"]
     name, folder = place(spectrum, names)
     nucleus = nucleus_of(info, folder)
-    if nucleus not in NUCLEI:
+    if nucleus not in NUCLEI or str((spectrum.get("meta") or {}).get("ORIGIN")).startswith("SpinWorks"):  # its JCAMP-DX files name no usable zero
         return None
     added = sum(f["value"]["shift"] for f in spectrum.get("filters") or [] if f["name"] == "shiftX")
     axis = corrected_axis(spectrum, nucleus)
