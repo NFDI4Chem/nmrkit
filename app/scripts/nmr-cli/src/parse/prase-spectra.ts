@@ -12,6 +12,7 @@ import { FileOptionsArgs } from '../index.js'
 import { isSpectrum2D } from './data/data2d/isSpectrum2D.js'
 import { initiateDatum2D } from './data/data2d/initiateDatum2D.js'
 import { initiateDatum1D } from './data/data1D/initiateDatum1D.js'
+import { correctAxisEnds } from './data/data2d/correctAxisEnds.js'
 import { correctStripShift } from './data/data2d/correctStripShift.js'
 import {
   isIndirectAxisUnknown,
@@ -266,9 +267,13 @@ function processSpectra(
           nameAcquisitionScheme(spectrum)
         }
         const moved = moveScale(spectrum, known.shift)
-        isSpectrum2D(spectrum)
-          ? Filters2DManager.reapplyFilters(spectrum)
-          : Filters1DManager.reapplyFilters(spectrum)
+        if (isSpectrum2D(spectrum)) {
+          const wasRaw = !spectrum.info.isFt
+          Filters2DManager.reapplyFilters(spectrum)
+          if (wasRaw && spectrum.info.isFt) correctAxisEnds(spectrum)
+        } else {
+          Filters1DManager.reapplyFilters(spectrum)
+        }
         logger.info(
           { id: inputSpectrum.id, stage: 'processing' },
           `Processed spectrum: ${inputSpectrum.id}`

@@ -144,10 +144,14 @@ standardised/<id>/
   compound, without the marked signals. In D2O and CD3OD the hydrogens on O, N and S don't count.
 - **Shift scales** listed in `review/scales.csv` with `certain` = yes are corrected in the shift
   filter of the spectrum (`shiftX`, `shift2DX`, `shift2DY`). The files stay as they were received,
-  and `logs` says what was added, so it can be taken back. 2D spectra of the same magnet move with
-  the 1D ones. After a wrong lock they do so only if both the 1H and the 13C spectrum had it.
+  and `logs` says what was added, so it can be taken back. 2D spectra of the same magnet
+  and in the same solvent move with the 1D ones. After a wrong lock they do so only if both the 1H and the 13C spectrum had it.
   An axis of a 2D spectrum that was never calibrated is moved to the 1D spectra of the same magnet
   as well, from 0.04 to 1 ppm for 1H and from 0.3 ppm for other nuclei. An axis with a zero of its own stays.
+  If the 1D spectrum was not calibrated either but comes from another magnet, the 2D axis gets the
+  same amount, because the default zero depends on the solvent only.
+- **Raw 2D spectra**: the peaks lie up to one row (0.8 ppm in 13C) below where NMRium draws the signal.
+  NMRium spreads N points over the whole width, although the last point lies one step before its end.
 - **Corrections** in `corrections.json` are applied. A corrected solvent is mentioned in the
   description.
 - **No bag** is made for samples that are `held` or `withheld`, or without a spectrum that opens.
