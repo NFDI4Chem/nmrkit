@@ -10,9 +10,11 @@ Its shifts are expectations, not data: they never enter the lookup table or the 
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
 from multiprocessing import get_context
 from pathlib import Path
 from statistics import mean
@@ -24,6 +26,8 @@ from app.modules.hose.table import NUCLEI
 MODELS = {"13C": "CSP5q-13C", "1H": "CSP5q-1H"}  # those that give an uncertainty
 MAX_ATOMS = 100  # heavy atoms; larger ones take long and are seldom right
 CHUNK = 16
+SMALL_CHUNK = 4  # fits the processor's cache better
+KEEP_MEMORY = {"MALLOC_MMAP_THRESHOLD_": "4000000000", "MALLOC_TRIM_THRESHOLD_": "8000000000", "MALLOC_TOP_PAD_": "200000000"}
 SECONDS = 20  # for the 3D structure of one compound
 SOLVENTS = {  # as nmr-cli and the review write them, to the names CSP5 knows
     "cdcl3": "cdcl3", "chloroform": "cdcl3", "dmso": "dmso-d6", "dmso-d6": "dmso-d6", "dmso-d6, c2d6so": "dmso-d6", "meod": "cd3od",
@@ -52,6 +56,19 @@ def _with_geometry(smiles: str):
                                                        ff_max_iters=200, time_budget_s=SECONDS)[0]["mol"]
 
 
+def _signals(frame, mols: dict, nucleus: str) -> Iterator[tuple[str, int, float, float]]:
+    """(SMILES, atom, shift, spread); a hydrogen has the number of the atom that carries it."""
+    if "shift_std_ppm" not in frame:  # none of them has such atoms
+        return
+    for smiles, atom, shift, spread in frame[["smiles", "atom_index", "shift_ppm", "shift_std_ppm"]].itertuples(index=False):
+        if nucleus == "1H":
+            carriers = mols[smiles].GetAtomWithIdx(int(atom)).GetNeighbors()
+            if not carriers:
+                continue
+            atom = carriers[0].GetIdx()
+        yield smiles, int(atom), round(float(shift), 3), round(float(spread), 3)
+
+
 def _predict(batch: list[tuple[str, list[str]]]) -> list[tuple[str, str, str]]:
     """(SMILES, solvent, JSON) for some structures, each in the solvents it was measured in."""
     import csp5
@@ -71,17 +88,48 @@ def _predict(batch: list[tuple[str, list[str]]]) -> list[tuple[str, str, str]]:
         chosen = [smiles for smiles, solvents in batch if solvent in solvents and smiles in mols]
         for nucleus in NUCLEI if chosen else ():
             frame = csp5.predict_mols([mols[s] for s in chosen], smiles=chosen, nucleus=nucleus, model_name=MODELS[nucleus],
-                                      solvent=solvent, batch_size=CHUNK).predictions
-            if "shift_std_ppm" not in frame:  # none of them has such atoms
-                continue
-            for smiles, atom, shift, spread in frame[["smiles", "atom_index", "shift_ppm", "shift_std_ppm"]].itertuples(index=False):
-                if nucleus == "1H":
-                    carriers = mols[smiles].GetAtomWithIdx(int(atom)).GetNeighbors()
-                    if not carriers:
-                        continue
-                    atom = carriers[0].GetIdx()
-                results[smiles, solvent][nucleus].setdefault(int(atom), []).append([round(float(shift), 3), round(float(spread), 3)])
+                                      solvent=solvent, batch_size=SMALL_CHUNK).predictions
+            for smiles, atom, shift, spread in _signals(frame, mols, nucleus):
+                results[smiles, solvent][nucleus].setdefault(atom, []).append([shift, spread])
     return [(smiles, solvent, json.dumps(found)) for (smiles, solvent), found in results.items()]
+
+
+def expect(wanted: Iterable[tuple[str, str, str]]) -> dict[tuple[str, str, str], dict[int, Expected]]:
+    """What CSP5 expects for (SMILES, solvent, nucleus), without keeping it. In this process."""
+    import csp5
+    import torch
+
+    torch.set_num_threads(1)
+    mols, found, groups = {}, {}, {}
+    for smiles, solvent, nucleus in sorted(set(wanted)):
+        groups.setdefault((solvent, nucleus), []).append(smiles)
+        try:
+            mols[smiles] = mols.get(smiles) or _with_geometry(smiles)
+        except Exception:  # RDKit and CSP5 raise many kinds; one bad structure must not stop the others
+            mols[smiles] = None
+    for (solvent, nucleus), many in groups.items():
+        chosen = [s for s in many if mols[s]]
+        if not chosen:
+            continue
+        frame = csp5.predict_mols([mols[s] for s in chosen], smiles=chosen, nucleus=nucleus, model_name=MODELS[nucleus],
+                                  solvent=solvent, batch_size=SMALL_CHUNK).predictions
+        values: dict[str, dict] = {}
+        for smiles, atom, shift, spread in _signals(frame, mols, nucleus):
+            values.setdefault(smiles, {}).setdefault(atom, []).append([shift, spread])
+        found.update({(smiles, solvent, nucleus): joined({nucleus: v})[nucleus] for smiles, v in values.items()})
+    return found
+
+
+@contextmanager
+def fast_memory() -> Iterator[None]:
+    """Processes started in here keep freed memory, which makes CSP5 about twice as fast on Linux."""
+    before = {name: os.environ.get(name) for name in KEEP_MEMORY}
+    os.environ.update(KEEP_MEMORY)
+    try:
+        yield
+    finally:
+        for name, value in before.items():
+            os.environ.pop(name) if value is None else os.environ.update({name: value})
 
 
 def joined(found: dict) -> dict[str, dict[int, Expected]]:
@@ -116,7 +164,7 @@ class Predictions:
         if not todo:
             return
         print(f"CSP5 shifts of {len(todo)} structures", flush=True)
-        with ProcessPoolExecutor(max(1, jobs), mp_context=get_context("spawn")) as pool:
+        with fast_memory(), ProcessPoolExecutor(max(1, jobs), mp_context=get_context("spawn")) as pool:
             for n, rows in enumerate(pool.map(_predict, (todo[i:i + CHUNK] for i in range(0, len(todo), CHUNK))), 1):
                 self.db.executemany("insert or replace into predictions values (?, ?, ?, ?)",
                                     [(smiles, solvent, version, found) for smiles, solvent, found in rows])
