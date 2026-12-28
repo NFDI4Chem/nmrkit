@@ -253,6 +253,35 @@ The last row is the fairest, but NMRexp may still hold some of those compounds. 
 The codes and shifts of COCONUT alone are in `coconut-codes.parquet`: skeleton (first block of the InChIKey), 2D code with
 six spheres, shift.
 
+## Peak lists from papers (NMRexp)
+
+[NMRexp](https://doi.org/10.5281/zenodo.23668018) holds 2.6 million ¹³C and ¹H peak lists that were read from the text of papers, for
+1.3 million compounds. It does not say which peak belongs to which atom. `hose nmrexp` matches them, by the shifts that CSP5 expects:
+
+```bash
+python -m app.cli hose nmrexp --source NMRexp_with_ids.parquet --root work --without test-group.csv
+```
+
+It writes one Parquet file for each 10,240 compounds to `work/nmrexp/`, with a `.json` that counts what became of the lists. The
+compounds come in a random order, so the first parts are a fair sample. A part takes about 4 minutes on 4 cores, all 127 about
+8 hours. Finished parts are not made again. The shifts are those of the papers, never CSP5's.
+
+A list is used only as a whole: not if it has more ¹³C peaks than the compound has different carbons, if its hydrogens do not add up,
+or if it lies beside the expected shifts. Then each match has a `margin`, which says how much less likely every other pairing is
+(-log likelihood). Matches below 2 are left out.
+
+On 600 compounds that people assigned in nmrshiftdb2 and whose assignment CSP5 has not learned, wherever the person's shift is in the list:
+
+| `margin` at least | Same peak ¹³C | Same peak ¹H |
+|---|---|---|
+| 2 | 90% | 96% |
+| 3 | 91% | 97% |
+| 6 | 92% | 98% |
+| 9 | 93% | 99% |
+
+Some of the differences are mistakes in nmrshiftdb2. CSP5 did learn from the lists themselves, but without atoms, so agreement with
+CSP5 says nothing about these matches.
+
 ## The fixed test group
 
 Every build is judged on the same compounds. `hose testgroup --upload` chose them once and stored the list as
