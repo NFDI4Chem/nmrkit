@@ -242,6 +242,8 @@ def tidy_nmrium(output: dict) -> dict:
             spectrum["info"]["name"] = spectrum["info"]["name"].removeprefix("data/")
         elif PurePosixPath(spectrum["selector"]["files"][0]).suffix:  # JCAMP and JEOL files are found by their file name
             spectrum["info"]["name"] = experiment_of(spectrum["selector"]["files"][0])
+        elif spectrum["info"].get("dimension") == 2:  # those of Varian are named after the pulse program
+            spectrum["info"]["name"] = experiment_of(spectrum["selector"]["files"][0])
     data["spectra"].sort(key=lambda s: natural(PurePosixPath(experiment_of(s["selector"]["files"][0]))))
     return output
 

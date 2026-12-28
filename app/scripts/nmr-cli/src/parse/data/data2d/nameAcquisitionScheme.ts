@@ -57,6 +57,9 @@ export function nameJeolScheme(spectrum: Spectrum2D) {
   kept.originalInfo = { ...kept.originalInfo, ...found }
 }
 
+/** FnTYPE in acqus */
+const BRUKER_NUS = 2
+
 /**
  * Bruker data from before FnMODE existed do not say how the increments were taken,
  * and the JEOL reader puts the increments of non-uniform sampling side by side.
@@ -65,8 +68,9 @@ export function nameJeolScheme(spectrum: Spectrum2D) {
  */
 export function isIndirectAxisUnknown(spectrum: Spectrum2D) {
   const { info, selector, meta } = spectrum
-  const { sampling = '', nuslist } = (meta ?? {}) as {
+  const { sampling = '', nuslist, FnTYPE } = (meta ?? {}) as {
     sampling?: unknown
+    FnTYPE?: unknown
     nuslist?: number[]
   }
   if (isRawJeol(spectrum)) {
@@ -77,6 +81,10 @@ export function isIndirectAxisUnknown(spectrum: Spectrum2D) {
     acquisitionScheme?: unknown
     isFid?: boolean
   }
+  // some archives keep the signal but not the list of the measured increments
+  const isSparse = Number([FnTYPE].flat()[0]) === BRUKER_NUS
+  if (isFid && isSparse && !nuslist?.length) return true
+
   // the reconstruction is for complex points, and TPPI has real ones
   if (isFid && nuslist?.length && /^tppi$/i.test(String(acquisitionScheme))) {
     return true

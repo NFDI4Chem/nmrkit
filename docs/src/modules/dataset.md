@@ -194,7 +194,7 @@ correction in their shift filter. For the others, a viewer that reads the files 
 `doubtful_axis` lists 2D spectra whose files do not say how the second axis was measured. They have no peaks,
 and the second axis of their picture is a guess. For Bruker data from before `FnMODE`, `MC2` in `proc2s` says it,
 and for JEOL data with non-uniform sampling the list of measured points in the file; only spectra without these
-are listed.
+are listed. Bruker data with non-uniform sampling whose `nuslist` is missing are listed too.
 
 NMRium transforms raw TPPI signals and signals with non-uniform sampling in its own way, which mirrors or scatters
 the peaks of some. The peaks and pictures in the bag come from nmr-cli and are right.
