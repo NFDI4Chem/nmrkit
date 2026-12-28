@@ -80,4 +80,33 @@ much at 1,031 places where the atoms are 6 or more bonds apart. Hydrogens with t
 | Nothing above 5 times the noise | 10% | 82% |
 
 So about a quarter of the expected links are visible but not in the peak lists. Half of those above 15 times the noise are below
-3% of the strongest peak. The model has not seen such weak peaks, so it must be trained again if the limits are lowered.
+3% of the strongest peak.
+
+## A list with lower limits
+
+```bash
+export NMR_CLI="node app/scripts/nmr-cli/build/index.js"
+python -m app.cli hmbc pick --bucket nmr-data --root WORK               # nearly two hours on 4 cores; can be stopped and started again
+python -m app.cli hmbc collect --bucket nmr-data --root WORK --picked
+python -m app.cli hmbc learn --root WORK
+python -m app.cli hmbc list --bucket nmr-data --root WORK
+```
+
+`pick` lets nmr-cli keep HMBC peaks from 5 times the noise and 0.5% of the strongest peak, through the hint `limits`. Bags, viewer
+and stored peaks keep the usual limits. `list` writes `hmbc-list.csv.gz` with a row per peak: sample, shifts, height, `real` (the
+probability), `keep` (the limit that keeps 95% of the real peaks) and `keep_strict` (in the training samples at most 2% of the kept
+peaks with a label are false). A sample that the model learned from is scored by a model that has not seen it.
+
+A trial with 968 training and 242 test samples compared both pickings. A link is expected if two known atoms are 2 or 3 bonds apart:
+
+| Test group | Expected links kept | False peaks per sample |
+|---|---|---|
+| Usual limits, all peaks | 64% | 5.6 |
+| Usual limits, learned (at most 2% false in training) | 60% | 0.14 |
+| Lower limits, learned, as strict | 69% | 0.12 |
+| Lower limits, learned, 95% of the real peaks kept | 76% | 0.33 |
+
+The kept peaks without a label also rise, from 8 to 11 or 14 per sample. Whether they are right is not known.
+
+State of 2026-12-28: 4,491 samples in the list, learned from 2,661. On the test group `keep` holds 96% of the real peaks and 25% of
+the false ones at signals (author-assigned: 96% and 22%), `keep_strict` 89% and 13% (88% and 10%).

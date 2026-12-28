@@ -35,6 +35,7 @@ from app.modules.quickcheck.compare import merge_peaks
 AUTHOR, AUTOMATIC, REFERENCE = "author", "automatic", "nmrshiftdb2"  # origins, as hose build writes them
 FORMULAS = "formulas/index.csv"  # samples with one compound, HSQC and HMBC; written by dataset formulas
 FILE = "hmbc-peaks.csv.gz"
+MOST = 1000  # peaks; a spectrum with more is mostly noise, and its strongest ones are enough
 TRAIN, TEST, LEFT_OUT = "train", "test", "left out"
 COLUMNS = ["sample_id", "source", "group", "constitution", "use", "assigned_by", "peak", "label", "kind", "one_pair", *NAMES]
 _shared: dict = {}  # what the processes need; they are forked, so nothing is copied
@@ -46,9 +47,9 @@ def repicked(root: Path, sid: str) -> Path:
 
 
 def with_peaks(picked: dict, new: dict) -> dict:
-    """The peaks of a sample with those of the new picking as its only HMBC."""
+    """The peaks of a sample with the strongest ones of the new picking as its only HMBC."""
     old = next(c for c in picked["correlations"] if (c["experiment"], c["name"]) == ("hmbc", new["name"]))
-    return {**picked, "correlations": [c for c in picked["correlations"] if c["experiment"] != "hmbc"] + [{**old, "peaks": new["peaks"]}]}
+    return {**picked, "correlations": [c for c in picked["correlations"] if c["experiment"] != "hmbc"] + [{**old, "peaks": sorted(new["peaks"], key=lambda p: -abs(p[2]))[:MOST]}]}
 
 
 def one(sid: str) -> tuple[str, str, list[dict]]:

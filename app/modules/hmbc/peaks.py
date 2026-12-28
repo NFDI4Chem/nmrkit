@@ -135,8 +135,10 @@ def describe(picked: dict, formula: str) -> tuple[np.ndarray, np.ndarray] | None
     found["one_bond_hertz"] = (beside.min(axis=1) * hertz).clip(max=FAR["1H"] * 1000)
     halves = (beside * hertz >= HALF_COUPLING[0]) & (beside * hertz <= HALF_COUPLING[1])
     mirrored = 2 * direct[None, :, 0] - dh[:, None]
-    twin = ((np.abs(mirrored[:, :, None] - dh[None, None, :]) <= H) & column[:, None, :]).any(axis=2)
-    found["coupling_twin"] = halves.any(axis=1) + (halves & twin).any(axis=1).astype(int)
+    twin = np.zeros_like(halves)
+    for peak, bonded in np.argwhere(halves):
+        twin[peak, bonded] = ((np.abs(mirrored[peak, bonded] - dh) <= H) & column[peak]).any()
+    found["coupling_twin"] = halves.any(axis=1) + twin.any(axis=1).astype(int)
 
     # other ways that lead from the hydrogen to the carbon
     steps = np.abs(dh[:, None] - coupled[None, :, 0]) <= H  # peak by COSY peak that starts at its hydrogen
