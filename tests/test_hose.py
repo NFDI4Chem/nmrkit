@@ -18,7 +18,7 @@ from rdkit.Chem import AllChem
 from app.modules.dataset.common import UsageError
 from app.modules.dataset import compounds, registry as dataset_registry
 from app.modules.dataset.tables import read_table, table_bytes
-from app.modules.hose import (assignments, bmrb, build, codes, contradictions, cumulative, diversity, external, multiplicity, predict, ranges, scales, solvents,
+from app.modules.hose import (assignments, bmrb, build, codes, contradictions, cumulative, diversity, external, mnova, multiplicity, predict, ranges, scales, solvents,
                               table, testgroup)
 from app.modules.quickcheck.review import Review
 from app.modules.hose.automatic import match_sample
@@ -438,6 +438,23 @@ class Scale(unittest.TestCase):
         s = scales.Scales(Review(), {("N1", "2")})
         corrected = {**self.spectrum("N1/2"), "axis_corrected": "stretched", "added": -1.5}
         self.assertEqual([(k["peaks"], k["added"]) for k in s.apply("N1", {"spectra": [corrected]})], [([100.0], -1.5)])
+
+
+class MestReNovaDocuments(unittest.TestCase):
+    def test_only_what_an_author_assigned_to_the_samples_own_compound(self):
+        def row(sample, atom="1", hydrogen="0", nucleus="13C", shift="18.1", low="", high="", molecule="1"):
+            return {"sample_id": sample, "file": "x.mnova", "member": "", "molecule": molecule, "atom": atom, "hydrogen": hydrogen, "nucleus": nucleus,
+                    "shift": shift, "low": low, "high": high, "solvent": "CDCl3"}
+
+        block = Chem.MolToMolBlock(Chem.MolFromSmiles("CCO"))
+        assigned = [row("N1"), row("N1", hydrogen="2", nucleus="1H", shift="1.2"), row("N1", "2", shift="57.0", low="55.0", high="59.0"),
+                    row("N1", molecule="2"), row("N2"), row("N3", nucleus="15N")]
+        structures = [{**row(s), "agrees": "yes"} for s in ("N1", "N2", "N3")] + [{**row("N1", molecule="2"), "agrees": "no"}]
+        documents = [{**row(s), "automatic_assignments": "3" if s == "N2" else ""} for s in ("N1", "N2", "N3")]
+        stored = [json.dumps({"sample_id": s, "file": "x.mnova", "member": "", "document": {"molecules": [{"molfile": block}]}}) for s in ("N1", "N2", "N3", "N1")]
+        (sample, name, found), = mnova.read(assigned, structures, documents, stored)
+        self.assertEqual((sample, name, found.solvent, found.shifts), ("N1", "x.mnova", "CDCl3", [(0, "13C", 18.1), (0, "1H", 1.2)]))
+        self.assertEqual(mnova.from_bucket(FakeS3(), "b"), [])
 
 
 class Cumulative(unittest.TestCase):

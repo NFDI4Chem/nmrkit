@@ -54,7 +54,7 @@ The registry is written anew by each build, so registry numbers can change. Refe
 
 | Origin | Meaning |
 |--------|---------|
-| `author` | Assigned by the people who measured the sample: NMReData files, SD files exported from MestReNova, and BMRB entries |
+| `author` | Assigned by the people who measured the sample: NMReData files, SD files exported from MestReNova, MestReNova documents, and BMRB entries |
 | `automatic` | Peaks from the [quick check](./quickcheck), matched with the atoms by this program. No person checked them |
 | `nmrshiftdb2` | Assigned spectra of nmrshiftdb2. Calculated spectra and automatic assignments are left out |
 
@@ -163,8 +163,8 @@ from what nmrshiftdb2 has for the same surroundings (4 spheres or more, in other
 
 Automatic matching favours what the reference already knows. Filter by `origin` if you need values set by people only.
 
-Assignments inside `.mnova` files are not read, because the format is closed. Export the
-spectrum from MestReNova as NMReData or SD file.
+Assignments inside `.mnova` files come from the tables that `dataset mnova` stores in `mnova/`. They are used for samples without an SD file
+of the author, if the drawing is the sample's compound and MestReNova did not assign the spectrum by itself.
 
 ## Contradictions
 

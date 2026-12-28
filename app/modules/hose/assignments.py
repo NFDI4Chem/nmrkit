@@ -1,7 +1,7 @@
 """Read shifts that people assigned to atoms, from the structure files they come with.
 
 Two kinds of SDF are read: NMReData, and the table of shifts per atom that MestReNova exports
-(CHEMICAL_SHIFTS.13C and .1H). MestReNova's own .mnova format is closed and not read.
+(CHEMICAL_SHIFTS.13C and .1H). MestReNova's own .mnova files are read by `dataset mnova`, see mnova.py.
 A 1H shift is given to the carbon that carries the hydrogen; which of two CH2 hydrogens it is gets lost.
 """
 
