@@ -38,8 +38,9 @@ them into `anonymised/` or use the predicted shifts as data.
 
 1. The peaks of every 1D ¹³C and ¹H spectrum are read from the sample's bag in `standardised/`, if it has version 4
    or later: they are picked from the noise level, solvent signals are marked, and the review's scale corrections are done.
-   Three faults of the bags are put right on the way: ¹³C spectra named ¹H (the folder's name tells), Varian data
-   converted to Bruker's format (mirrored) and JEOL spectra of Delta 4.3 (stretched). `axis_corrected` marks the last two.
+   Some faults of the bags are put right on the way: ¹³C spectra named ¹H (the folder's name tells), Varian data
+   converted to Bruker's format (mirrored), JEOL spectra of Delta 4.3 (stretched), and Varian or converted Bruker spectra whose zero was read
+   wrongly (displaced). `axis_corrected` names what was wrong.
    For other samples nmr-cli picks them from the anonymised copy (`parse-spectra -p -d`, as nmrXiv does).
    2D spectra are not used, nor are ¹H spectra that `standardised/index.csv` lists under `doubtful_phase`,
    nor spectra that `dataset review` found under two compounds (`review/disputed.csv`). The report names them.
