@@ -114,6 +114,7 @@ export function correctSqueezedAxis({ info, meta, data }: any): boolean {
  * - Varian: rfl and rfp hold where the reference line is. The carrier is only
  *   right if reffrq is the frequency at 0 ppm.
  * - JCAMP-DX of SpinWorks: the frequencies of the zero and the carrier are right.
+ * - JCAMP-DX of Magritek raw signals: the middle is noted as the last point.
  * - Converted Bruker files: OFFSET can be the middle instead of the left edge.
  */
 export function correctZero(
@@ -132,6 +133,16 @@ export function correctZero(
   } else if (String(meta?.ORIGIN).startsWith('SpinWorks') && info.isFt) {
     middle = (data.x[0] + data.x.at(-1)) / 2
     right = ((Number(meta.SFO1) - Number(meta.SF)) / Number(meta.SF)) * 1e6
+  } else if (info.isFid && meta?.['.SHIFTREFERENCE']) {
+    const carrier = ((Number(meta.BF1) - Number(meta.SF)) / Number(meta.SF)) * 1e6
+    const noted = Number.parseFloat(
+      String(meta['.SHIFTREFERENCE']).split(',').pop() ?? ''
+    )
+    // the reference is the middle, but the file puts it at the last point
+    const isHalf =
+      Math.abs(carrier - middle - info.spectralWidth / 2) <
+      0.01 * info.spectralWidth
+    if (isHalf && Math.abs(carrier - noted) < LEAST_SHIFT) right = carrier
   } else if (!info.isFid && isNamed(selector, '1r')) {
     const nearby = 0.01 * Number(info.spectralWidth)
     const left = data.x.at(-1)

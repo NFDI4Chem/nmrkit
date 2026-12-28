@@ -107,6 +107,16 @@ test('the zero of Varian and SpinWorks files goes into the shift filter', () => 
   assert.ok(Math.abs(correctZero(spinworks) - 164.5) < 0.1)
 })
 
+test('a raw Magritek signal whose middle is noted as the last point moves by half its width', () => {
+  const of = middle => ({
+    info: { dimension: 1, isFid: true, spectralWidth: 80.908, frequencyOffset: middle * 61.7983, baseFrequency: 61.7983 },
+    meta: { '.SHIFTREFERENCE': '(INTERNAL, Benzene, 32762.25, 4.74)', BF1: 61.7982868570834, SF: 61.7979943540246 },
+    filters: [], selector: { files: ['a/1_1h/1.jdx'] },
+  })
+  assert.ok(Math.abs(correctZero(of(-35.7)) - 40.43) < 0.01)
+  assert.equal(correctZero(of(4.73)), 0)
+})
+
 test('a processed spectrum whose OFFSET is its middle moves by half its width', () => {
   const of = (left, file = 'pdata/1/1r') => ({
     info: { dimension: 1, isFid: false, nucleus: '13C', spectralWidth: 240, frequencyOffset: 12500, baseFrequency: 125 },
