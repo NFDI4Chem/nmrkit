@@ -218,36 +218,21 @@ class Command(unittest.TestCase):
         self.assertEqual((first["verdict"], first["compound_id"], second["sample_id"]), (UNCLEAR, self.cid, "NBBBBBBBB"))
         self.assertIn("NCCCCCCCC", first["note"])
 
-    def test_wrong_axes_and_nuclei_in_bags_are_put_right(self):
-        def peaks(folder, file, deltas, meta=None, shift=0, **info):
+    def test_bags_are_read_as_they_are(self):
+        def read(folder, delta, shift=0, meta=None, **info):
             spectrum = {"info": {"nucleus": "1H", "dimension": 1, "isFt": True, "solvent": "CDCl3", **info}, "meta": meta or {},
-                        "selector": {"files": [f"x/{folder}/{file}"]}, "ranges": {"values": [{"signals": [{"delta": d, "kind": "signal"} for d in deltas]}]},
+                        "selector": {"files": [f"x/{folder}/procpar"]}, "ranges": {"values": [{"signals": [{"delta": delta, "kind": "signal"}]}]},
                         "filters": [{"name": "shiftX", "value": {"shift": shift}}] if shift else []}
             result = spectrum_of(spectrum, {}, set())
-            return result and (result["nucleus"], [round(p, 1) for p in result["peaks"]], result.get("axis_corrected"), result.get("added"))
+            return result and (result["nucleus"], result["peaks"], result.get("added"))
 
-        self.assertEqual(peaks("1_13c", "pdata/1/1r", [77.2]), ("13C", [77.2], None, 0.0))
-        self.assertIsNone(peaks("1_19f", "pdata/1/1r", [-110.0]))
-        varian = {"pulseSequence": "s2pul", "frequencyOffset": 11000, "baseFrequency": 100}
-        self.assertEqual(peaks("2_13c", "fid", [142.8], **varian), ("13C", [77.2], "mirrored", 0.0))
-        spectrum = {"nucleus": "13C", "spectralWidth": 312.5}
-        meta = {"dataAxisStart": 225.0, "dataAxisStop": -25.0}
-        self.assertEqual(peaks("3_13c", "a.jdf", [102.75], meta, **spectrum), ("13C", [77.2], "stretched", 0.0))
-        self.assertEqual(peaks("3_13c", "a.jdf", [101.5 + 1], meta, shift=1, **spectrum), ("13C", [77.2], "stretched", 1))
-        self.assertEqual(peaks("2_1h", "pdata/1/1r", [77.2], baseFrequency=100.0, frequencyOffset=10000.0), ("13C", [77.2], None, 0.0))
-        self.assertIsNone(peaks("2_1h", "pdata/1/1r", [-60.0], baseFrequency=376.0, frequencyOffset=-37600.0))
-        self.assertIsNone(peaks("2_13c", "a.dx", [-90.0], {"ORIGIN": "SpinWorks 4.2.10"}))
-        meta_1h = {"OFFSET": 218.33, "SF": 500.13, "BF1": 125.7578}
-        self.assertEqual(peaks("8_13c", "pdata/1/1r", [182.8], meta_1h), ("13C", [77.0], "squeezed", 0.0))
-        squeezed = {"info": {"nucleus": "13C", "dimension": 1, "isFt": True}, "meta": meta_1h, "selector": {"files": ["x/8_13c/pdata/1/1r"]}}
-        self.assertEqual(spectrum_of(squeezed, {}, set())["axis_corrected"], "squeezed")
-        self.assertNotIn("axis_corrected", spectrum_of(squeezed, {}, set(), {"8_13c"}))
-        varian = {"rfl": [9749.6, None], "rfp": [7741.5, None], "sw": [26990.6, None], "reffrq": [100.539, None]}
-        self.assertEqual(peaks("4_13c", "procpar", [-37.1], varian, baseFrequency=100.539, frequencyOffset=0), ("13C", [77.2], "displaced", 0.0))
-        bruker = {"baseFrequency": 125.0, "frequencyOffset": 12500.0, "spectralWidth": 239.4}
-        self.assertEqual(peaks("5_13c", "pdata/1/procs", [-42.5, -90.0], {"OFFSET": 100}, **bruker), ("13C", [77.2, 29.7], "displaced", 0.0))
-        self.assertEqual(peaks("5_13c", "pdata/1/procs", [77.2, 29.7], {"OFFSET": 100}, **bruker), ("13C", [77.2, 29.7], None, 0.0))
-        self.assertEqual(peaks("3_13c", "a.jdf", [77.2], meta, spectralWidthClipped=250.0, **spectrum), ("13C", [77.2], None, 0.0))
+        self.assertEqual(read("1_13c", 77.2), ("13C", [77.2], None))
+        self.assertIsNone(read("1_19f", -110.0))
+        # a very wide 1H spectrum stays 1H, and a displaced axis whose scale was measured is not moved again
+        self.assertEqual(read("1_1h", 7.26, baseFrequency=399.78, frequencyOffset=43975.8), ("1H", [7.26], None))
+        varian = {"rfl": [606.0, None], "rfp": [0, None], "sw": [5997.9, None], "reffrq": [499.826, None]}
+        self.assertEqual(read("2_noesy", 7.26, 2.42, varian, nucleus="1H", baseFrequency=499.826, frequencyOffset=1112.0), ("1H", [7.26], 2.42))
+        self.assertIsNone(read("2_13c", -90.0, meta={"ORIGIN": "SpinWorks 4.2.10"}))
 
     def test_peaks_come_from_a_new_bag(self):
         objects = self.s3.objects("b")
