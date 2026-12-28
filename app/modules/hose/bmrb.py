@@ -65,6 +65,18 @@ def interchangeable(tables: dict[str, list[dict]]) -> set[str]:
     return fine
 
 
+def undecided(tables: dict[str, list[dict]]) -> set[str]:
+    """Atoms with several different shifts in one list. BMRB repeats every shift that a set of atoms may have for each of them."""
+    values = defaultdict(list)
+    for r in tables["_Atom_chem_shift"]:
+        if nucleus := NUCLEI.get((r["Atom_type"], r["Atom_isotope_number"])):
+            try:
+                values[nucleus, r["Atom_ID"]].append(float(r["Val"]))
+            except ValueError:
+                continue
+    return {atom for (nucleus, atom), given in values.items() if max(given) - min(given) > SAME[nucleus]}
+
+
 def numbering(mol: Chem.Mol, atoms: list[dict], bonds: list[dict]) -> dict[str, int]:
     """From the entry's atom names to the atoms of the molfile, if the bonds confirm it; otherwise empty.
 
@@ -104,10 +116,11 @@ def read_entry(text: str) -> list[Assigned]:
     for reference, tables in lists:
         standard = references.get(reference, "")
         step = {"13C": {"DSS": -DSS_ABOVE_TMS, "TMS": 0.0}.get(standard), "1H": 0.0}  # without a standard the scale is unknown
-        fine, shifts = interchangeable(tables), []
+        fine, several, shifts = interchangeable(tables), undecided(tables), []
         for r in tables["_Atom_chem_shift"]:
             nucleus = NUCLEI.get((r["Atom_type"], r["Atom_isotope_number"]))
-            if not nucleus or step[nucleus] is None or r["Atom_ID"] not in numbers or not (r.get("Ambiguity_code") in CERTAIN or r["ID"] in fine):
+            if not nucleus or step[nucleus] is None or r["Atom_ID"] not in numbers or r["Atom_ID"] in several \
+                    or not (r.get("Ambiguity_code") in CERTAIN or r["ID"] in fine):
                 continue
             try:
                 shifts.append(place(mol, numbers[r["Atom_ID"]], nucleus == "1H", round(float(r["Val"]) + step[nucleus], 3)))

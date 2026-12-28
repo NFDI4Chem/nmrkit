@@ -388,6 +388,11 @@ save_
         self.assertEqual(found.shifts, [(0, "13C", 19.66), (1, "13C", 19.9)])  # as close as this, it does not matter
         self.assertEqual(bmrb.read_entry(self.entry("dioxane")), [])  # nobody knows the scale
 
+    def test_an_atom_with_several_shifts_is_left_out(self):
+        repeated = self.entry("TMS").replace("     2 C2 C 13 60.66 4\n", "     2 C2 C 13 60.66 1\n     3 C2 C 13 19.66 1\n")
+        (found,) = bmrb.read_entry(repeated)
+        self.assertEqual(found.shifts, [(0, "13C", 19.66)])
+
     def test_a_molfile_with_other_bonds_is_not_used(self):
         self.assertEqual(bmrb.read_entry(self.entry(bonds="1 C1 O3\n 2 C2 O3")), [])
 

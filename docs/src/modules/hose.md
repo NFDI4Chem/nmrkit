@@ -153,7 +153,8 @@ Before matching, every spectrum is brought onto the TMS scale, and moved only on
 
 [`dataset review`](./review) writes both lists. Each build reads them again, and changes no spectrum. Assignments made
 by authors stay on the author's scale, except those of BMRB, which states the scale: ¹³C shifts against DSS are lowered by 2.66 ppm.
-Left out are BMRB shifts that may belong to another atom (ambiguity code 4 and higher), unless these atoms have about the same shift.
+Left out are BMRB shifts that may belong to another atom (ambiguity code 4 and higher), unless these atoms have about the same shift. Atoms with several different shifts in one list are
+  left out too: BMRB repeats each shift that a set of atoms may have for all of them.
 
 A file with an author's assignment is not used if more than a tenth of its shifts are further than 20 ppm (¹³C) or 2 ppm (¹H)
 from what nmrshiftdb2 has for the same surroundings (4 spheres or more, in other compounds). Then atoms must be mixed up.
