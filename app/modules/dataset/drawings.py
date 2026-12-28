@@ -13,6 +13,8 @@ compound, so a structure is only taken if all of this holds:
   read    picks the pages, reads the drawings and keeps the answers in the cache; a stopped run goes on
   accept  applies the rules, compares with the spectra and writes the structures to the bucket
 
+`accept --suggested TABLE` applies the same rules to structures from elsewhere, such as MestReNova documents.
+
 --known reads samples whose structure is known already, and `accept --known` then says how many are right.
 Reading needs decimer and decimer-segmentation, and pdftotext and pdftoppm (poppler-utils). Comparing with the spectra
 needs the module quickcheck and Java.
@@ -21,6 +23,7 @@ needs the module quickcheck and Java.
 from __future__ import annotations
 
 import collections
+import csv
 import dataclasses
 import hashlib
 import json
@@ -43,6 +46,7 @@ from app.modules.dataset.storage import connect
 from app.modules.dataset.tables import merge_table, read_table
 
 READ_FROM_DRAWING = "structure read from a drawing in the supporting information"
+READ_FROM_DOCUMENT = "structure read from a MestReNova document of the sample"
 SIZES = (170, 250)  # dots per inch at which a page is read
 SMALLEST_DRAWING = 35  # dots
 MOST_DRAWINGS = 5  # on a page; more are schemes
@@ -320,12 +324,33 @@ def repeated(found: dict[str, dict], rows: dict[str, dict]) -> set[str]:
     return {sid for sid in found if len(numbers[rows[sid]["doi"], found[sid]["inchikey"]]) > 1}
 
 
+def suggested(path: Path, rows: dict[str, dict], source: Acs) -> list[Reading]:
+    """Structures from a table with the columns sample_id and smiles, with the formulas that the paper prints with the numbers."""
+    papers: dict[str, list[tuple[str, str]]] = {}
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        for r in csv.DictReader(f):
+            if r["sample_id"] in rows and not rows[r["sample_id"]]["inchikey"]:
+                papers.setdefault(rows[r["sample_id"]]["doi"], []).append((r["sample_id"], r["smiles"]))
+
+    def paper(doi: str) -> list[Reading]:
+        numbers = {sid: number_of(rows[sid], False) for sid, _ in papers[doi]}
+        with tempfile.TemporaryDirectory() as work:
+            text = "\n".join(t for pdf in fetch(source, doi, Path(work)) for t in page_texts(pdf))
+        printed = labels.mentions(text, {labels.number_key(x) for x in numbers.values() if x})
+        return [Reading(sid, numbers[sid], "", 0, [(smiles, smiles, 1.0)],
+                        [f for m in printed.get(labels.number_key(numbers[sid]), []) for f in m.formulas[:3]]) for sid, smiles in papers[doi]]
+
+    with ThreadPoolExecutor(8) as pool:
+        return [r for found in pool.map(paper, papers) for r in found]
+
+
 def accept(a, rules, s3=None, source: Acs | None = None, checker=fits_spectra) -> int:
     s3 = s3 or connect()
     source = source or load_source(a.source, a.cache)
     rows = {r["id"]: r for r in read_table(s3, a.bucket, ORIGINAL)[0] if r["source"] == source.name}
     nuclei = {r["id"]: r.get("nuclei", "") for r in read_table(s3, a.bucket, PUBLIC)[0]}
-    readings = [Reading(**r) for path in sorted(place(source, a, "x").parent.glob("*.json")) for r in json.loads(path.read_text(encoding="utf-8"))]
+    remark = READ_FROM_DOCUMENT if a.suggested else READ_FROM_DRAWING
+    readings = suggested(a.suggested, rows, source) if a.suggested else [Reading(**r) for path in sorted(place(source, a, "x").parent.glob("*.json")) for r in json.loads(path.read_text(encoding="utf-8"))]
     left_out = set(Path(a.leave_out).read_text(encoding="utf-8").split()) if a.leave_out else set()
     readings = [r for r in readings if r.id in rows and r.id not in left_out and (a.known or not rows[r.id]["inchikey"])]
     why: collections.Counter = collections.Counter()
@@ -354,13 +379,13 @@ def accept(a, rules, s3=None, source: Acs | None = None, checker=fits_spectra) -
         for sid in set(found) - set(same):
             print(f"{sid}  {rows[sid]['original_name']}  drawn {found[sid]['smiles']}  known {rows[sid]['smiles']}")
         return 0
-    place_of = {r.id: f"file {r.file}, page {r.page}" for r in readings}
-    changed = [update(rows[sid], label_of(rows[sid]), {**s, "name": "", "review": READ_FROM_DRAWING}) for sid, s in found.items()]
+    place_of = {r.id: "" if a.suggested else f": file {r.file}, page {r.page}, by DECIMER" for r in readings}
+    changed = [update(rows[sid], label_of(rows[sid]), {**s, "name": "", "review": remark}) for sid, s in found.items()]
     if a.dry_run:
         write_csv(a.dry_run, changed, INDEX_COLUMNS)
         return 0
     if changed:
-        proofs = [dict(zip(EVIDENCE_COLUMNS, [sid, "name", s["inchikey"], "", "1", f"{READ_FROM_DRAWING}: {place_of[sid]}, by DECIMER"])) for sid, s in found.items()]
+        proofs = [dict(zip(EVIDENCE_COLUMNS, [sid, "name", s["inchikey"], "", "1", remark + place_of[sid]])) for sid, s in found.items()]
         old = [p for p in read_table(s3, a.bucket, EVIDENCE)[0] if p["id"] in found]
         merge_table(s3, a.bucket, EVIDENCE, old + proofs, set(found), EVIDENCE_COLUMNS)
         merge_table(s3, a.bucket, ORIGINAL, changed, set(found), INDEX_COLUMNS)

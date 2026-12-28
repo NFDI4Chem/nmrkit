@@ -183,6 +183,8 @@ compounds of known structure it accepted 109, and 108 of them were right. Test i
 up to three samples of each paper that have a structure. It also finds wrong structures in the index.
 
 The samples get the review "structure read from a drawing in the supporting information", so that you can find them again.
+`accept --suggested found.csv` applies the rules to structures from elsewhere, such as MestReNova documents; the table has
+the columns `sample_id` and `smiles`, and the review says "structure read from a MestReNova document of the sample".
 `dataset match --again` removes these structures; run `accept` again after it.
 
 Large journals go faster in parts that run at the same time, each with its own `--root`: `--part 1/4` to `--part 4/4`.

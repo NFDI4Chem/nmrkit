@@ -75,7 +75,7 @@ def test_read_and_accept(imported, monkeypatch, tmp_path):  # noqa: F811
         return [(ANISOLE, ANISOLE, 0.5)] if formulas else [(PHENYL, PHENYL, 0.9)]
 
     monkeypatch.setattr(drawings, "page_texts", lambda pdf: ["contents", "13C NMR of 3a, HRMS C8H7NO", "13C NMR of 3b"])
-    a = argparse.Namespace(source="acs-joc", papers=None, known=False, part="1/1", limit=None, minutes=None, bucket="b", cache=None, dry_run=None, leave_out=None)
+    a = argparse.Namespace(source="acs-joc", papers=None, known=False, part="1/1", limit=None, minutes=None, bucket="b", cache=None, dry_run=None, leave_out=None, suggested=None)
     clock = iter([0, 0, 100])  # the time is up after the first page
     monkeypatch.setattr(drawings.time, "monotonic", lambda: next(clock))
     a.minutes = 1
@@ -104,3 +104,17 @@ def test_read_and_accept(imported, monkeypatch, tmp_path):  # noqa: F811
     a.leave_out = None
     assert drawings.accept(a, None, s3=s3, source=source, checker=lambda s3, bucket, found: dict.fromkeys(found, "fits")) == 0
     assert rows(s3)["3b"]["formula"] == "C13H12O" and rows(s3)["3a"] == after["3a"]
+
+
+def test_structures_from_a_table(imported, monkeypatch, tmp_path):  # noqa: F811
+    _, s3, run = imported
+    source = run()
+    before = rows(s3)
+    monkeypatch.setattr(drawings, "page_texts", lambda pdf: ["4-Methoxybenzonitrile (3a). HRMS C8H7NO", "Another one (3b). HRMS C9H9NO"])
+    table = tmp_path / "suggested.csv"
+    table.write_text("sample_id,smiles\n" + "".join(f"{before[n]['id']},{ANISOLE}\n" for n in ("3a", "3b")))
+    a = argparse.Namespace(source="acs-joc", known=False, bucket="b", cache=None, dry_run=None, leave_out=None, suggested=table)
+    assert drawings.accept(a, None, s3=s3, source=source, checker=lambda s3, bucket, found: dict.fromkeys(found, "fits")) == 0
+    after = rows(s3)
+    assert after["3a"]["review"] == drawings.READ_FROM_DOCUMENT and after["3a"]["formula"] == "C8H7NO"
+    assert after["3b"] == before["3b"]  # the paper prints another formula
