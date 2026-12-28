@@ -331,7 +331,12 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   ¹H shifts that were calculated. The structure is drawn with all its hydrogens. This needs Java, `jpype1` and `pystow`. The server
   downloads the table (over 300 MB) when it starts and keeps it unpacked (over 2 GB) in `~/.cache/nmrkit`, or in the
   folder named by `NMRKIT_CACHE`. The structure
-  is not sent anywhere, and predictions are never saved. The page also draws ¹H and ¹³C spectra from the
+  is not sent anywhere, and predictions are never saved. If the package `csp5` is installed and the table holds
+  weights for it, each shift is [joined with that of CSP5](./hose.md), a neural network. The page then shows both values,
+  marks with **differ** where they are more than 2 ppm (¹³C) or 0.2 ppm (¹H) apart, and lets you choose the
+  solvent. CSP5 runs in the server and takes about 800 MB of memory from its first use on. Its PyTorch needs about
+  6 GB on disk with the packages for graphics cards, which are not used: install the CPU build of `torch` first to
+  avoid them. Without `csp5` the shifts come from the table alone. The page also draws ¹H and ¹³C spectra from the
   shifts. Line width (1 Hz) and couplings (7 Hz, 8 Hz in aromatic rings, 12 Hz across a double bond) are assumed.
 - **Statistics** at the top links to the page given with `--statistics-url` or the variable
   `DATASET_STATISTICS_URL`, and **Diversity** opens `hose/diversity.html` of the

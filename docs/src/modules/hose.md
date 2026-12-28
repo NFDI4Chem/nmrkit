@@ -254,6 +254,32 @@ The last row is the fairest, but NMRexp may still hold some of those compounds. 
 The codes and shifts of COCONUT alone are in `coconut-codes.parquet`: skeleton (first block of the InChIKey), 2D code with
 six spheres, shift.
 
+## Joined with CSP5
+
+`hose predict --csp5` also asks the neural network [CSP5](https://github.com/Goodman-lab/CSP5) and gives a weighted mean of both shifts:
+
+```bash
+python -m app.cli hose predict "CC(=O)Oc1ccccc1C(O)=O" --database work/cumulative.sqlt --csp5 --solvent CDCl3
+```
+
+The output shows the joined shift, the shift of the table and that of CSP5. `FAR APART` marks atoms where the two differ by more than
+2 ppm (¹³C) or 0.2 ppm (¹H). It needs the `csp5` package, runs on your computer, and works without a graphics card.
+
+`hose cumulative` learns how much CSP5 counts, and stores it in the tables `csp5_weights` and `csp5_ranges` of `cumulative.sqlt`. For
+that it needs `csp5.sqlt` in the `--root` folder, which `hose build --csp5` writes. It learns from the shifts that authors assigned, without the
+test group. CSP5 decides nearly alone where the table knows up to 4 spheres; with 5 or 6 the table counts at least as much for ¹³C.
+
+Mean and median errors in ppm on the authors' assignments in the test group, with a table that has 28 of the 127 parts of NMRexp:
+
+| | ¹³C | ¹H |
+|---|---|---|
+| Table | 2.14, 0.83 | 0.185, 0.098 |
+| CSP5 | 1.81, 0.73 | 0.140, 0.065 |
+| Joined | 1.71, 0.62 | 0.132, 0.062 |
+
+The gain over CSP5 is certain for ¹³C only. CSP5 may have seen some of these compounds when it was trained; the table never has them. The ranges
+are made for 90%, but held only 84% of the ¹³C and 85% of the ¹H shifts of the test group.
+
 ## Peak lists from papers (NMRexp)
 
 [NMRexp](https://doi.org/10.5281/zenodo.23668018) holds 2.6 million ¹³C and ¹H peak lists that were read from the text of papers, for

@@ -8,16 +8,19 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import logging
 import os
 import shutil
 import sqlite3
 import threading
+from importlib.util import find_spec
 from pathlib import Path
 
 from rdkit import Chem
 from rdkit.Chem import rdDepictor
 
 from app.modules.dataset.common import UsageError
+from app.modules.hose.combined import Weights
 from app.modules.hose.cumulative import CUMULATIVE, CumulativeTable
 from app.modules.hose.predict import spectrum
 from app.modules.hose.table import StoredTable
@@ -54,6 +57,7 @@ def with_hydrogens(mol: Chem.Mol) -> dict:
 class ShiftPrediction:
     def __init__(self, store, cache: Path = CACHE):
         self.store, self.cache, self.lock = store, cache, threading.Lock()
+        self.network = threading.Lock()  # CSP5 loads its models at the first use, and must do so once
 
     def database(self) -> Path:
         """The unpacked table. It is fetched once, and again when there is a new one."""
@@ -73,7 +77,20 @@ class ShiftPrediction:
                         old.unlink()
             return path
 
-    def predict(self, smiles: str) -> dict:
+    def shifts(self, db: sqlite3.Connection, table: StoredTable | CumulativeTable, smiles: str, solvent: str) -> dict:
+        """Joined with CSP5 if the package is installed and the table says how much it counts. Otherwise from the table alone."""
+        weights = Weights.read(db) if find_spec("csp5") else None
+        if weights:
+            try:
+                with self.network:
+                    return spectrum(smiles, table, weights, solvent)
+            except UsageError:
+                pass  # the table alone tells whether it is the structure or an incomplete installation of CSP5
+            except Exception:  # the network and its libraries raise many kinds
+                logging.getLogger(__name__).exception("CSP5 failed, so the shifts come from the table alone")
+        return spectrum(smiles, table)
+
+    def predict(self, smiles: str, solvent: str = "") -> dict:
         try:
             import jpype
             import pystow  # noqa: F401, fetches the generator of the codes
@@ -86,7 +103,7 @@ class ShiftPrediction:
         path = self.database()
         db = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
         try:
-            found = spectrum(smiles, CumulativeTable(db) if path.name.startswith(CUMULATIVE) else StoredTable(db))
+            found = self.shifts(db, CumulativeTable(db) if path.name.startswith(CUMULATIVE) else StoredTable(db), smiles, solvent)
         finally:
             db.close()
         drawn = Chem.MolFromSmiles(found["smiles"])  # keeps the order of the atoms

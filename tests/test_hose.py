@@ -498,8 +498,8 @@ class Cumulative(unittest.TestCase):
             db = sqlite3.connect(root / "corpus.sqlt")
             signals = [("nmrshiftdb2", "S1", (self.A, self.A), "1H", 3.0), ("author", "S2", (self.A, self.A), "1H", 3.1)]
             build.write_lookup(db, {b: table.of(signals) for b in ("all", "nmrshiftdb2")})
-            db.execute("create table shifts (origin text, skeleton text, code_3d text, code_2d text, nucleus text, shift real, flag text, test text)")
-            db.executemany("insert into shifts values (?, ?, ?, ?, ?, ?, '', '')", [(o, s, *pair, n, ppm) for o, s, pair, n, ppm in signals])
+            db.execute("create table shifts (origin text, skeleton text, code_3d text, code_2d text, nucleus text, shift real, flag text, test text, compound_id text, atom int, solvent text)")
+            db.executemany("insert into shifts values (?, ?, ?, ?, ?, ?, '', '', 'c', 0, '')", [(o, s, *pair, n, ppm) for o, s, pair, n, ppm in signals])
             db.commit()
             for file, code, ppm in (("c", self.B, 40.0), ("n", self.A, 3.5), ("d", self.B, 5.0)):
                 duckdb.execute(f"copy (select 'S9' as skeleton, '{code}' as code, '1H' as nucleus, {ppm}::float as shift) to '{root / file}.parquet' (format parquet)")
@@ -510,7 +510,7 @@ class Cumulative(unittest.TestCase):
             self.assertEqual((both["measured_compounds"], both["measured_shift"], both["nmrexp_compounds"], both["nmrexp_shift"]), (3, 3.1, 1, 3.5))
             self.assertEqual((found["3D", 6, self.A]["measured_compounds"], found["2D", 6, self.B]["dft8k_shift"]), (2, 5.0))
             self.assertEqual(found["2D", 6, self.B]["measured_compounds"], 0)
-            errors, _ = cumulative.compare(root / "corpus.sqlt", sources, root)
+            errors, *_ = cumulative.compare(root / "corpus.sqlt", sources, root)
             self.assertEqual({e["table"]: e["mean_error"] for e in errors if e["tested_on"] == "nmrshiftdb2"},
                              {"measured": 0.1, "measured with NMRexp": 0.1, "DFT8K added": 0.1, "cumulative": 0.1})
             db.close()
@@ -531,13 +531,13 @@ class Cumulative(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
             db = sqlite3.connect(root / "corpus.sqlt")
-            db.execute("create table shifts (origin text, skeleton text, code_3d text, code_2d text, nucleus text, shift real, flag text, test text)")
-            db.executemany("insert into shifts values ('nmrshiftdb2', ?, ?, ?, '13C', ?, '', ?)",
+            db.execute("create table shifts (origin text, skeleton text, code_3d text, code_2d text, nucleus text, shift real, flag text, test text, compound_id text, atom int, solvent text)")
+            db.executemany("insert into shifts values ('nmrshiftdb2', ?, ?, ?, '13C', ?, '', ?, 'c', 0, '')",
                            [("S1", self.A, self.A, 20.0, ""), ("S2", self.A, self.A, 21.0, ""), ("S3", self.A, self.A, 90.0, "left out"),
                             ("S4", self.A, self.A, 21.0, "tested")])
             db.commit()
             duckdb.execute(f"copy (select 'S9' as skeleton, '{self.B}' as code, 40.0::float as shift) to '{root / 'c.parquet'}' (format parquet)")
-            errors, within = cumulative.compare(root / "corpus.sqlt", cumulative.Sources(root / "c.parquet"), root)
+            errors, within, _ = cumulative.compare(root / "corpus.sqlt", cumulative.Sources(root / "c.parquet"), root)
             joined = next(e for e in errors if e["table"] == "cumulative")
             self.assertEqual((joined["signals"], joined["mean_error"], joined["inside_range"]), (1, 0.5, 1.0))  # against 20.0 and 21.0
             self.assertEqual(within["measured", "13C", 6, 0, 0], 1.0)
