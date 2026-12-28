@@ -1,6 +1,7 @@
 """ailsa publish, with stand-ins for AILSA's programs."""
 
 import contextlib
+import datetime as dt
 import gzip
 import io
 import json
@@ -11,6 +12,7 @@ import unittest
 from pathlib import Path
 
 from app import cli
+from app.modules import ailsa_record
 
 GRADER = '''
 import argparse, csv, json, os, pathlib
@@ -31,7 +33,41 @@ p = argparse.ArgumentParser(); p.add_argument("run"); p.add_argument("data"); p.
 a = p.parse_args()
 if not pathlib.Path(a.data).is_dir(): sys.exit("Dataset folder not found")
 pathlib.Path(a.o).write_text(f"{a.label} ada@example.org /Users/ada/x /Users/Shared/y /home/ada adas-mac.local")
+pathlib.Path(a.o).with_name("data.json").write_text(pathlib.Path(a.run, "view.json").read_text())
 '''
+
+
+def at(second):
+    return (dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc) + dt.timedelta(seconds=second)).isoformat().replace("+00:00", "Z")
+
+
+def lines(*things):
+    return "".join(json.dumps(t) + "\n" for t in things)
+
+
+def said(second, tokens, *tools, name="m"):
+    return {"type": "assistant", "timestamp": at(second), "message": {"id": name, "usage": {"output_tokens": tokens}, "content": [{"type": "tool_use", "id": t, "name": t} for t in tools]}}
+
+
+def answered(second, *tools):
+    return {"type": "user", "timestamp": at(second), "message": {"content": [{"type": "tool_result", "tool_use_id": t} for t in tools]}}
+
+
+def event(second, kind, **payload):
+    return {"utc": at(second), "type": kind, "host": "adas-mac.local", "payload": payload}
+
+
+EVENTS = lines(event(0, "run.created"), event(3, "agent.spawned", agent_id="7", agent_type="ailsa-nmr-chemist"), event(5, "phase.started", name="peak-picking"),
+               event(20, "phase.started", name="lsd-iteration-01"), event(30, "solver.finished", iteration="it01", outcome="solutions", count=4, elapsed_s=0.5),
+               event(50, "phase.started", name="ranking"), event(70, "phase.started", name="identity-check"), event(85, "final.declared"))
+USAGE = {"inputTokens": 1, "outputTokens": 30, "cacheCreationInputTokens": 200, "cacheReadInputTokens": 3000}
+COORDINATOR = lines(answered(0), said(2, 5, name="a"), said(4, 10, "Bash", name="a"), answered(80, "Bash"), said(81, 5, name="b"),
+                    {"type": "cost-state", "sessionId": "s", "totalCostUSD": 0.1, "modelUsage": {}},
+                    {"type": "cost-state", "sessionId": "s", "totalCostUSD": 0.25, "modelUsage": {"claude": USAGE}})
+CHEMIST = lines(answered(4), said(6, 15, "Bash", "SendMessage"), answered(9, "Bash"), answered(12, "SendMessage"))
+VIEW = {"structures": {"A": {"molblock": "of ada@example.org"}}, "atoms": [{"atom": 1, "obs": 58.3, "predA": 57.0, "errA": -1.3, "h": "–"}, {"atom": 2, "obs": 18.0}],
+        "ledger": [{"kind": "HMBC", "ga": [2, 3], "gb": [1], "removed": None, "c_ppm": 18.0}, {"kind": "HMBC", "ga": [2], "gb": [2], "removed": 2}],
+        "story": [{"t": at(5), "from": "coordinator", "to": "ailsa-nmr-chemist", "expert": "Begin."}]}
 
 
 class PublishTest(unittest.TestCase):
@@ -60,7 +96,14 @@ class PublishTest(unittest.TestCase):
     def run_of(self, case, answers):
         self.write(f"results/{case}/meta.json", json.dumps({"answers": answers, "top_smiles": answers[0], "runtime_s": 90}))
         self.write(f"results/{case}/postcheck.json", "{}")
-        self.write(f"results/{case}/ailsa-runs/run/events.jsonl", '{"host": "adas-mac.local"}\n')
+        run = f"results/{case}/ailsa-runs/run"
+        self.write(f"{run}/events.jsonl", EVENTS)
+        self.write(f"{run}/transcript/s.jsonl", COORDINATOR)
+        self.write(f"{run}/transcript/s/subagents/agent-7.jsonl", CHEMIST)
+        self.write(f"{run}/view.json", json.dumps(VIEW))
+        self.write(f"{run}/final/declaration.1.json", json.dumps({"ranking_id": "rk01", "candidate": 1, "iterations": ["it01"], "confidence": "high", "caveats": ["One."]}))
+        self.write(f"{run}/rankings/rk01.json", json.dumps({"candidates": [{"smiles": answers[0], "mae": 0.4, "posterior": 0.9}]}))
+        self.write(f"{run}/iterations/it01/compound.lsd", "MULT 1 C 3 2 ; 58.3 CH2\nMULT 2 C 3 3 ; 18.0 CH3\nHSQC 1 1 ; 58.3 / 3.6 / 3.5\n")
         self.write(f"cases/{case}/1/fid", "")
 
     def publish(self):
@@ -85,14 +128,45 @@ class PublishTest(unittest.TestCase):
         page = gzip.decompress((self.work / "out/ailsa/runs/CASE001.html.gz").read_bytes()).decode()
         self.assertEqual(page, "CASE001 [email] ~/x /Users/Shared/y ~ computer")
 
-    def test_shows_the_report_where_the_viewer_fails(self):
-        shutil.rmtree(self.work / "cases")
+    def details(self, case):
+        return json.loads(gzip.decompress((self.work / f"out/ailsa/runs/{case}.json.gz").read_bytes()))
+
+    def test_tells_what_a_run_took(self):
+        self.publish()
+        found = self.details("CASE001")
+        self.assertEqual(found["cost"], {"usd": 0.25, "tokens": {"input": 1, "output": 30, "cache_write": 200, "cache_read": 3000}})
+        self.assertEqual([(s["stage"], s["round"], s["seconds"]) for s in found["stages"]],
+                         [("start", "", 5), ("spectra", "", 15), ("search", "1", 30), ("ranking", "", 20), ("check", "", 15), ("end", "", 5)])
+        self.assertEqual(found["team"], [{"name": "Coordinator", "model": 5.0, "commands": None, "output": 15}, {"name": "NMR chemist", "model": 2.0, "commands": 3.0, "output": 15}])
+        self.assertEqual(found["searches"], [{"name": "it01", "outcome": "solutions", "count": 4, "seconds": 0.5}])
+        run = json.loads((self.work / "out/ailsa/runs.json").read_text())["runs"][0]
+        self.assertEqual((run["cost"]["usd"], sum(run["stages"].values())), (0.25, 90))
+
+    def test_tells_what_the_answer_rests_on(self):
+        self.publish()
+        found = self.details("CASE001")
+        self.assertEqual(found["molfile"], "of [email]")
+        self.assertEqual([(s["nucleus"], s["atoms"], s["shift"], s["off"]) for s in found["signals"]],
+                         [("13C", [0], 58.3, 1.3), ("1H", [0], 3.6, None), ("1H", [0], 3.5, None), ("13C", [1], 18.0, None)])
+        self.assertEqual(found["correlations"], [{"type": "HMBC", "from": [0], "to": [1, 2], "at": [None, 18.0]}])
+        self.assertEqual(found["candidates"], [{"smiles": "CCO", "mae": 0.4, "probability": 0.9, "within": None, "compared": None, "proposed": True}])
+        self.assertEqual(found["story"], [{"at": 5, "from": "Coordinator", "to": "NMR chemist", "text": "Begin."}])
+
+    def test_reads_hydrogen_shifts_from_the_notes_in_the_input(self):
+        text = "MULT 1 C 2 0 ; 150.3 Cq\nMULT 2 C 2 1 ; 130.4 CH, H 7.416 t 7.7 Hz\nMULT 3 C 3 2 ; 36.2 CH2, H 2.065 (a) / 1.38 (b)\nMULT 4 C 3 3 ; 20.8 CH3\nMULT 5 O 3 1\n"
+        text += "HSQC 2 2\nHSQC 4 4 ; 1.76\nHSQC 5 5 ; declares the OH proton 4.40\nHMBC 1 4 ; H 1.76\n"
+        self.assertEqual(ailsa_record.hydrogen_shifts(text), {2: [7.416], 3: [2.065, 1.38], 4: [1.76]})
+
+    def test_shows_the_rest_where_the_viewer_fails(self):
+        shutil.rmtree(self.work / "cases/CASE002")
         self.write("results/CASE002/analysis/final_results.md", "1. `C1CO1` <b>")
         code, said = self.publish()
         self.assertEqual(code, 0)
         self.assertIn("CASE002: AILSA made no page, Dataset folder not found", said)
-        self.assertEqual([r["page"] for r in json.loads((self.work / "out/ailsa/runs.json").read_text())["runs"]], [False, True])
-        self.assertIn("1. `C1CO1` &lt;b&gt;</pre>", gzip.decompress((self.work / "out/ailsa/runs/CASE002.html.gz").read_bytes()).decode())
+        self.assertEqual([r["page"] for r in json.loads((self.work / "out/ailsa/runs.json").read_text())["runs"]], [True, False])
+        self.assertFalse((self.work / "out/ailsa/runs/CASE002.html.gz").exists())
+        found = self.details("CASE002")
+        self.assertEqual((found["report"], found["molfile"], found["signals"], found["cost"]["usd"]), ("1. `C1CO1` <b>", "", [], 0.25))
 
 
 if __name__ == "__main__":

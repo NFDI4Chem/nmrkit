@@ -80,6 +80,7 @@ export const saveVote = (compound, vote) =>
         body: JSON.stringify({ vote }),
     });
 export const loadAilsa = () => json('/ailsa');
+export const loadAilsaRun = (id) => json(`/ailsa/${id}`);
 export const loadChecks = () => json('/checks');
 export const saveCheck = (compound, check) =>
     json(`/compounds/${compound}/check`, {

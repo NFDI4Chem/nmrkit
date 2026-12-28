@@ -21,14 +21,25 @@ python -m app.cli ailsa publish results --ailsa ailsa --data cases --cases key.c
 | `--title`, `--about` | What was tested, and how. Both are shown on the page |
 
 AILSA's own programs do the work: `grade_blind.py` finds the place of the true structure in each report, and
-`tools/run-viewer/build_record.py` makes the page of a run. Where the viewer fails, because
-signals were not assigned to atoms, the page is the run's report as text. A structure is right if its constitution, or a tautomer of it, is that of
+`tools/run-viewer/build_record.py` reads the record of a run and makes a page of it. The browser shows the run in its own
+way: the structure with the shifts AILSA gave to the atoms, the candidates, the correlations, the steps, and the spectra
+in NMRium. AILSA's page is linked under **Report**. AILSA's viewer needs to know which signal belongs to which atom. Where the
+record does not say, the browser leaves out peaks, correlations and steps. A structure is right if its constitution, or a tautomer of it, is that of
 the compound. Stereochemistry is not compared.
 
 | File | Content |
 |------|---------|
-| `ailsa/runs.json` | The list: compound, AILSA's answer, result, minutes |
-| `ailsa/runs/<case>.html.gz` | AILSA's page of the run, without e-mail addresses, user folders and the computer's name |
+| `ailsa/runs.json` | The list: compound, AILSA's answer, result, time, tokens and cost |
+| `ailsa/runs/<case>.json.gz` | What the browser shows of a run |
+| `ailsa/runs/<case>.html.gz` | AILSA's page of the run |
+
+E-mail addresses, user folders and the computer's name are taken out of all of them.
+
+Time and cost come from the record of each run:
+
+- **Stages** last from one of AILSA's phases to the next, and add up to the time of the run.
+- **Agents**: the time Claude took to answer, and the time commands ran. Agents work side by side, so their times add up to more than the run.
+- **Tokens and cost** are what Claude Code counted, at the list prices of the Claude API. With a subscription this is not what was paid.
 
 ::: warning The results name the compounds
 Runs that have not ended are left out. While a test is going, make sure that its agents can read neither

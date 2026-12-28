@@ -1,0 +1,211 @@
+"""What the record of an AILSA run says about its time, cost, candidates and reasoning, for the dataset browser."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+from collections import defaultdict
+from pathlib import Path
+
+ROLES = {"nmr-chemist": "NMR chemist", "lsd-engineer": "LSD engineer", "solution-analyst": "Solution analyst", "devils-advocate": "Devil's advocate"}
+STAGES = ("start", "spectra", "search", "ranking", "check", "end")
+MESSAGE_TOOLS = {"SendMessage", "Agent", "Task"}  # they wait for others
+TOKENS = {"input": "inputTokens", "output": "outputTokens", "cache_write": "cacheCreationInputTokens", "cache_read": "cacheReadInputTokens"}
+
+
+def lines(path: Path) -> list[dict]:
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def seconds(utc: str) -> float:
+    return dt.datetime.fromisoformat(utc.replace("Z", "+00:00")).timestamp()
+
+
+def stage_of(phase: str) -> str:
+    """AILSA's phases are called peak-picking, lsd-iteration-01, ranking-02, identity-check and the like."""
+    if phase.startswith("peak"):
+        return "spectra"
+    if phase.startswith(("lsd", "constraint", "solve")):
+        return "search"
+    return "ranking" if phase.startswith("ranking") else "check"
+
+
+def stages(events: list[dict], total: float) -> list[dict]:
+    """The stages one after the other. Together they last as long as the run."""
+    begun = seconds(events[0]["utc"])
+    marks = [("start", "", 0.0)]
+    declared = None
+    for e in events:
+        at = seconds(e["utc"]) - begun
+        if e["type"] == "phase.started" and declared is None:
+            name = e["payload"].get("name") or ""
+            number = re.search(r"lsd-iteration-0*(\d+)", name)
+            marks.append((stage_of(name), number[1] if number else "", at))
+        elif e["type"] == "final.declared":
+            declared = at
+    if declared is not None:
+        marks.append(("end", "", declared))
+    ends = [at for _, _, at in marks[1:]] + [max(total, marks[-1][2])]
+    return [{"stage": stage, "round": number, "seconds": round(end - at, 1)} for (stage, number, at), end in zip(marks, ends)]
+
+
+def work_of(transcript: list[dict]) -> dict:
+    """How long the model answered and how long commands ran, and the tokens written, in one agent's session."""
+    model = commands = 0.0
+    before = None
+    open_calls = {}
+    written = {}
+    for line in transcript:
+        if line.get("type") not in ("assistant", "user") or not line.get("timestamp"):
+            continue
+        at = seconds(line["timestamp"])
+        message = line.get("message") or {}
+        content = message.get("content")
+        parts = [p for p in content if isinstance(p, dict)] if isinstance(content, list) else []
+        if line["type"] == "assistant":
+            model += max(0.0, at - before) if before is not None else 0
+            # The log repeats a message while it grows.
+            written[message.get("id")] = max(written.get(message.get("id"), 0), (message.get("usage") or {}).get("output_tokens") or 0)
+            open_calls.update({p["id"]: (p["name"], at) for p in parts if p.get("type") == "tool_use"})
+        else:
+            for p in parts:
+                name, since = open_calls.pop(p.get("tool_use_id"), ("", at))
+                commands += at - since if name not in MESSAGE_TOOLS else 0
+        before = at
+    return {"model": round(model, 1), "commands": round(commands, 1), "output": sum(written.values())}
+
+
+def sessions(run: Path) -> list[tuple[str, list[dict]]]:
+    """The logs of the agents: the coordinator's first, then the others by their part in the team."""
+    parts = {}
+    for e in lines(run / "events.jsonl"):
+        if e["type"] == "agent.spawned":
+            parts[e["payload"].get("agent_id")] = (e["payload"].get("agent_type") or "").removeprefix("ailsa-")
+    found = []
+    for path in sorted((run / "transcript").rglob("*.jsonl")):
+        part = parts.get(path.stem.removeprefix("agent-"), "agent") if path.parent.name == "subagents" else ""
+        found.append((ROLES.get(part, part or "Coordinator"), lines(path)))
+    order = ["Coordinator", *ROLES.values()]
+    return sorted(found, key=lambda s: order.index(s[0]) if s[0] in order else len(order))
+
+
+def cost(logs: list[tuple[str, list[dict]]]) -> dict | None:
+    """Tokens and US dollars as Claude Code counted them, at the list prices of the API. A session that was resumed counts once."""
+    last = {}
+    for _, log in logs:
+        for line in log:
+            if line.get("type") == "cost-state":
+                last[line.get("sessionId")] = line
+    if not last:
+        return None
+    tokens = dict.fromkeys(TOKENS, 0)
+    for state in last.values():
+        for usage in (state.get("modelUsage") or {}).values():
+            for name, field in TOKENS.items():
+                tokens[name] += usage.get(field) or 0
+    return {"usd": round(sum(state["totalCostUSD"] for state in last.values()), 4), "tokens": tokens}
+
+
+def newest(folder: Path, pattern: str) -> dict:
+    found = sorted(folder.glob(pattern))
+    return json.loads(found[-1].read_text("utf-8")) if found else {}
+
+
+def candidates(run: Path, declared: dict) -> list[dict]:
+    path = run / "rankings" / f"{declared.get('ranking_id')}.json"
+    ranking = json.loads(path.read_text("utf-8")) if path.exists() else {}
+    return [{"smiles": c.get("smiles") or "", "mae": c.get("mae"), "probability": c.get("posterior"), "within": c.get("within_tolerance"),
+             "compared": c.get("compared"), "proposed": i == (declared.get("candidate") or 1)} for i, c in enumerate(ranking.get("candidates", []), 1)]
+
+
+def searches(events: list[dict]) -> list[dict]:
+    return [{"name": e["payload"].get("iteration"), "outcome": e["payload"].get("outcome"), "count": e["payload"].get("count") or 0,
+             "seconds": e["payload"].get("elapsed_s") or 0} for e in events if e["type"] == "solver.finished"]
+
+
+PPM = r"\d+\.\d+"
+NOTED = re.compile(rf"\b1?H\s+({PPM})(?:\s*\(\w\))?(?:\s*/\s*({PPM}))?")  # H 2.11 / 1.94
+PAIR = re.compile(rf"^({PPM})(?:\s*/\s*({PPM}))?(?:\s*/\s*({PPM}))?")  # 29.13 / 2.36, or without the carbon
+
+
+def hydrogen_shifts(lsd: str) -> dict[int, list[float]]:
+    """The 1H shifts that the agents noted beside the atoms in the input of LSD, which itself has no place for them."""
+    carbon, bearing, found = {}, set(), {}
+    for command, first, second, note in re.findall(r"^(MULT|HSQC)\s+(\d+)\s+(\S+)[^;\n]*;\s*(.*)$", lsd, re.M):
+        atom = int(first)
+        noted = NOTED.search(note)
+        if command == "MULT":
+            carbon[atom] = float(m[0]) if second == "C" and (m := re.match(PPM, note)) else None
+            if re.search(rf"^MULT\s+{atom}\s+C\s+\d\s+[1-3]\b", lsd, re.M):
+                bearing.add(atom)
+        numbers = list(noted.groups()) if noted else []
+        if not noted and command == "HSQC" and (pair := PAIR.match(note)):
+            numbers = list(pair.groups())
+            if carbon.get(atom) is not None and abs(float(numbers[0]) - carbon[atom]) < 0.1:
+                numbers = numbers[1:]
+        if atom in bearing and (shifts := [float(n) for n in numbers if n and float(n) < 16]):
+            found.setdefault(atom, shifts)
+    return found
+
+
+def signals(view: dict, noted: dict[int, list[float]]) -> list[dict]:
+    """The shifts AILSA gave to the atoms, counted from 0 in the order of the molfile."""
+    found = []
+    for atom in view.get("atoms", []):
+        n = atom["atom"] - 1
+        if atom.get("obs") is not None:
+            found.append({"nucleus": "13C", "atoms": [n], "shift": atom["obs"], "predicted": atom.get("predA"),
+                          "off": None if atom.get("errA") is None else round(abs(atom["errA"]), 2)})
+        found += [{"nucleus": "1H", "atoms": [n], "shift": float(h), "predicted": None, "off": None}
+                  for h in re.findall(r"-?\d+\.\d+", atom.get("h") or "") or noted.get(atom["atom"], [])]
+    return found
+
+
+def correlations(view: dict) -> list[dict]:
+    """Those in the input that gave the answer. An atom group in brackets means one of its atoms."""
+    return [{"type": c["kind"], "from": [n - 1 for n in c["gb"]], "to": [n - 1 for n in c["ga"]], "at": [c.get("h_ppm"), c.get("c_ppm")]}
+            for c in view.get("ledger", []) if c.get("removed") is None]
+
+
+def story(view: dict, events: list[dict]) -> list[dict]:
+    begun = seconds(events[0]["utc"])
+
+    def name(agent: str | None) -> str:
+        return ROLES.get((agent or "").removeprefix("ailsa-"), (agent or "").capitalize())
+    return [{"at": round(seconds(s["t"]) - begun), "from": name(s.get("from")), "to": name(s.get("to")), "text": s.get("expert") or s.get("chem") or ""}
+            for s in view.get("story", [])]
+
+
+def details(folder: Path, run: Path, total: float, view: dict) -> dict:
+    """`view` is what AILSA's viewer made of the run; empty if it could not."""
+    events = lines(run / "events.jsonl")
+    logs = sessions(run)
+    declared = newest(run / "final", "declaration.*.json")
+    report = folder / "analysis/final_results.md"
+    inputs = [run / "iterations" / name / "compound.lsd" for name in (declared.get("iterations") or [])[:1]]
+    noted = hydrogen_shifts(inputs[0].read_text("utf-8", "replace")) if inputs and inputs[0].exists() else {}
+    team = defaultdict(lambda: {"model": 0.0, "commands": 0.0, "output": 0})
+    for name, log in logs:
+        for key, value in work_of(log).items():
+            team[name][key] = round(team[name][key] + value, 1)
+    if "Coordinator" in team:
+        team["Coordinator"]["commands"] = None  # its commands wait for the others
+    return {
+        "cost": cost(logs),
+        "seconds": round(total, 1),
+        "stages": stages(events, total),
+        "team": [{"name": name, **work} for name, work in team.items()],
+        "searches": searches(events),
+        "confidence": declared.get("confidence") or "",
+        "candidates": candidates(run, declared),
+        "caveats": declared.get("caveats") or [],
+        "open": declared.get("open_questions") or [],
+        "next": declared.get("next_steps") or [],
+        "molfile": (view.get("structures") or {}).get("A", {}).get("molblock") or "",
+        "signals": signals(view, noted),
+        "correlations": correlations(view),
+        "story": story(view, events),
+        "report": report.read_text("utf-8", "replace") if report.exists() else "",
+    }

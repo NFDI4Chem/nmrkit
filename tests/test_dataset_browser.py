@@ -153,16 +153,19 @@ class BrowserTest(unittest.TestCase):
 
     def test_shows_the_runs_of_ailsa(self):
         self.assertEqual(self.client.get("/api/ailsa").json(), {"runs": []})
-        self.assertEqual(self.client.get("/api/ailsa/CASE001.html").status_code, 404)
-        self.assertEqual(self.client.get("/api/ailsa/index.html").status_code, 422)
+        self.assertEqual(self.client.get("/api/ailsa/CASE001/page.html").status_code, 404)
+        self.assertEqual(self.client.get("/api/ailsa/CASE001").status_code, 404)
+        self.assertEqual(self.client.get("/api/ailsa/index/page.html").status_code, 422)
         (self.root / "ailsa/runs").mkdir(parents=True)
         (self.root / "ailsa/runs.json").write_text('{"runs": [{"case": "CASE001"}]}')
         (self.root / "ailsa/runs/CASE001.html.gz").write_bytes(gzip.compress(b"<p>run</p>"))
+        (self.root / "ailsa/runs/CASE001.json.gz").write_bytes(gzip.compress(b'{"seconds": 90}'))
         client = self.serve(FolderStore(self.root))
+        self.assertEqual(client.get("/api/ailsa/CASE001").json(), {"seconds": 90})
         self.assertTrue(client.get("/api/settings").json()["ailsa"])
         self.assertEqual(client.get("/api/ailsa").json()["runs"][0]["case"], "CASE001")
         for encoding in ("gzip", "identity"):
-            page = client.get("/api/ailsa/CASE001.html", headers={"Accept-Encoding": encoding})
+            page = client.get("/api/ailsa/CASE001/page.html", headers={"Accept-Encoding": encoding})
             self.assertEqual(page.text, "<p>run</p>")
             self.assertTrue(page.headers["content-security-policy"].startswith("sandbox allow-scripts; default-src 'none';"))
             self.assertNotIn("allow-same-origin", page.headers["content-security-policy"])

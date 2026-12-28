@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { bySize, chosen, countResults, formulaParts, median, share } from '../src/ailsa.js';
+import { allTokens, bySize, chosen, correlationsOf, countResults, dollars, duration, meanStages, median, share, short, signalsOf } from '../src/ailsa.js';
 
 const runs = [
     { case: 'CASE010', atoms: 7, minutes: 12, result: 'first' },
@@ -23,6 +23,26 @@ it('chooses and orders runs without changing the list', () => {
     expect(runs[0].case).toBe('CASE010');
 });
 
-it('splits a formula to set its numbers low', () => {
-    expect(formulaParts('C8H10O2')).toEqual(['C', '8', 'H', '10', 'O', '2']);
+it('says what runs took', () => {
+    expect([0, 0.2, 5, 60, 245].map(duration)).toEqual(['0 s', 'under 1 s', '5 s', '1 min', '4 min 5 s']);
+    expect([950, 132454, 999800, 7973628].map(short)).toEqual(['950', '132 k', '1.0 M', '8.0 M']);
+    expect(dollars(1020.5)).toBe('$1,020.50');
+    expect(allTokens({ tokens: { input: 1, output: 2, cache_read: 3 } })).toBe(6);
+    expect(chosen([{ case: 'A', cost: { usd: 1 } }, { case: 'B', cost: null }, { case: 'C', cost: { usd: 2 } }], '', 'cost').map((r) => r.case)).toEqual(['C', 'A', 'B']);
+    expect(meanStages([{ stages: { search: 10 } }, { stages: { search: 20, check: 4 } }]).filter((s) => s.seconds).map(({ stage, seconds }) => [stage, seconds])).toEqual([['search', 15], ['check', 2]]);
+});
+
+it('shows what AILSA assigned and used like the rest of the browser', () => {
+    // ethanol without its oxygen's hydrogen
+    const molfile = '\n\n\n  3  2  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0\n    1.0000    0.0000    0.0000 C   0  0\n    2.0000    0.0000    0.0000 O   0  0\n  1  2  1  0\n  2  3  1  0\nM  END\n';
+    const signals = signalsOf({ signals: [{ nucleus: '13C', atoms: [1], shift: 58.3 }, { nucleus: '1H', atoms: [0], shift: 1.2 }] }, 'S1');
+    expect(signals[0]).toMatchObject({ sample: 'S1', origin: 'ailsa', status: 'good' });
+    const correlations = [
+        { type: 'HMBC', from: [0], to: [1], at: [null, 58.3] },
+        { type: 'HMBC', from: [1], to: [0, 1], at: [3.6, 18] },
+    ];
+    const { sure, ambiguous } = correlationsOf({ correlations, molfile }, signals, 'S1');
+    expect(sure).toMatchObject([{ type: 'HMBC', pairs: [{ from: [0], to: [1], bonds: 2 }], peaks: [{ sample: 'S1', at: [1.2, 58.3] }] }]);
+    expect(ambiguous[0].pairs.map((p) => p.bonds)).toEqual([2, 1]);
+    expect(correlationsOf({ correlations, molfile: '' }, signals, 'S1').sure).toEqual([]);
 });

@@ -1,9 +1,10 @@
 """Finished blind runs of AILSA, which finds structures from NMR spectra, made ready for the dataset browser.
 
 AILSA's own programs do the work: tests/case-benchmark/grade_blind.py compares the reports with the true structures, and
-tools/run-viewer/build_record.py makes a page of each run. This adds which compound of the dataset each run was about, and
-writes ailsa/runs.json, with the list, and ailsa/runs/<case>.html.gz. They name the compounds, so a test that is still
-going must not be able to read them. Runs that have not ended are left out.
+tools/run-viewer/build_record.py reads the record of each run and makes a page of it. This adds which compound of the
+dataset each run was about, and its time and cost. It writes ailsa/runs.json, with the list, and for each run
+ailsa/runs/<case>.json.gz, which the browser shows, and ailsa/runs/<case>.html.gz, AILSA's page. They name the compounds,
+so a test that is still going must not be able to read them. Runs that have not ended are left out.
 """
 
 from __future__ import annotations
@@ -11,7 +12,6 @@ from __future__ import annotations
 import csv
 import datetime as dt
 import gzip
-import html
 import json
 import os
 import re
@@ -21,6 +21,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from app.modules import ailsa_record
 from app.modules.dataset.common import UsageError
 
 RUNS = "ailsa/runs.json"
@@ -33,6 +34,10 @@ HOME = re.compile(r"/(?:Users(?!/Shared)|home)/[^/\s\"'<>\\]+")
 
 def page_key(case: str) -> str:
     return f"ailsa/runs/{case}.html.gz"
+
+
+def details_key(case: str) -> str:
+    return f"ailsa/runs/{case}.json.gz"
 
 
 def rows(path: Path, delimiter: str = ",") -> list[dict]:
@@ -95,30 +100,29 @@ def without_person(text: str, run: Path) -> str:
     return re.sub(rf"(?<![\w.-]){re.escape(host)}(?![\w-])", "computer", text) if host else text
 
 
-def page(a, folder: Path, out: Path) -> str:
-    """Write AILSA's page of the run, or else its report. Returns why the page is missing."""
+def write_run(a, folder: Path) -> tuple[dict, str]:
+    """Write the details of a run, and AILSA's page of it. Returns the details, and why there is no page."""
     runs = [d for d in sorted((folder / "ailsa-runs").glob("*")) if (d / "events.jsonl").exists()]
     if not runs:
-        return "no run record"
+        raise UsageError(f"{folder.name} has no run record")
+    run = runs[-1]
+    view = {}
     with tempfile.TemporaryDirectory() as work:
         made = Path(work, "index.html")
-        done = run_ailsa(a, VIEWER, runs[-1], a.data / folder.name, "-o", made, "--label", folder.name, "--data-note", a.title)
-        problem = "" if not done.returncode and made.exists() else (done.stderr.strip() or "no page").splitlines()[-1]
-        text = made.read_text("utf-8") if not problem else report(folder)
-    if text:
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(gzip.compress(without_person(text, runs[-1]).encode(), 9, mtime=0))
-    return problem
+        done = run_ailsa(a, VIEWER, run, a.data / folder.name, "-o", made, "--label", folder.name, "--data-note", a.title)
+        problem = "" if not done.returncode and made.exists() else (done.stderr.strip() or "no reason given").splitlines()[-1]
+        if not problem:
+            write(a.out / page_key(folder.name), without_person(made.read_text("utf-8"), run))
+            view = json.loads((made.parent / "data.json").read_text("utf-8"))
+    total = json.loads((folder / "meta.json").read_text()).get("runtime_s") or 0
+    text = without_person(json.dumps(ailsa_record.details(folder, run, total, view), ensure_ascii=False), run)
+    write(a.out / details_key(folder.name), text)
+    return json.loads(text), problem
 
 
-def report(folder: Path) -> str:
-    """The run's final report as a plain page: the viewer needs signals assigned to atoms, which some runs do not have."""
-    path = folder / "analysis/final_results.md"
-    if not path.exists():
-        return ""
-    return ('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-            "<style>body{font:15px/1.5 system-ui;margin:1.5rem}pre{white-space:pre-wrap;font:14px/1.5 ui-monospace,monospace}</style>"
-            f"<p><b>AILSA’s viewer cannot show this run. This is its report.</b></p><pre>{html.escape(path.read_text('utf-8', 'replace'))}</pre>")
+def write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(gzip.compress(text.encode(), 9, mtime=0))
 
 
 def publish(a, rules, s3=None) -> int:
@@ -133,27 +137,28 @@ def publish(a, rules, s3=None) -> int:
         raise UsageError(f"Not in the list of cases: {', '.join(unknown)}")
     truth = truths(a, {d.name: cases[d.name] for d in folders})  # those still to run need not be known here
     graded = grades(a, truth)
-    runs = [summary(d, truth[d.name], graded[d.name]) for d in folders]
+    runs = []
     with ThreadPoolExecutor(a.jobs) as pool:
-        problems = dict(zip((d.name for d in folders), pool.map(lambda d: page(a, d, a.out / page_key(d.name)), folders)))
-    for run in runs:
-        run["page"] = (a.out / page_key(run["case"])).exists()
-        if problems[run["case"]]:
-            print(f"{run['case']}: AILSA made no page, {problems[run['case']]}", file=sys.stderr)
+        for folder, (details, problem) in zip(folders, pool.map(lambda d: write_run(a, d), folders)):
+            spent = dict.fromkeys(ailsa_record.STAGES, 0.0)
+            for stage in details["stages"]:
+                spent[stage["stage"]] += stage["seconds"]
+            runs.append({**summary(folder, truth[folder.name], graded[folder.name]), "cost": details["cost"], "stages": spent, "page": not problem})
+            if problem:
+                print(f"{folder.name}: AILSA made no page, {problem}", file=sys.stderr)
     listing = a.out / RUNS
     listing.parent.mkdir(parents=True, exist_ok=True)
     listing.write_text(json.dumps({"title": a.title, "about": a.about, "planned": len(cases), "runs": runs,
                                    "updated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}, ensure_ascii=False, indent=1), encoding="utf-8")
     counts = {name: sum(run["result"] == name for run in runs) for name in ("first", "lower", "wrong", "none")}
     print(f"{len(runs)} of {len(cases)} runs: {counts['first']} right first, {counts['lower']} right but lower, {counts['wrong']} wrong, "
-          f"{counts['none']} without a structure; {sum(not p for p in problems.values())} pages by AILSA's viewer")
+          f"{counts['none']} without a structure; {sum(run['page'] for run in runs)} pages by AILSA's viewer")
     if a.upload:
         if s3 is None:
             from app.modules.dataset import storage
             s3 = storage.connect()
         for run in runs:  # the list last, so that it names no page that is not there yet
-            if run["page"]:
-                key = page_key(run["case"])
+            for key in [details_key(run["case"]), *([page_key(run["case"])] if run["page"] else [])]:
                 s3.put_object(Bucket=a.bucket, Key=key, Body=(a.out / key).read_bytes(), ContentType="application/gzip")
         s3.put_object(Bucket=a.bucket, Key=RUNS, Body=listing.read_bytes(), ContentType="application/json")
     return 0
