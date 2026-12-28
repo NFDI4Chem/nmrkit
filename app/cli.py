@@ -193,6 +193,15 @@ def add_hose_commands(groups) -> None:
     cumulative.add_argument("--coconut", type=Path, metavar="FILE", help="the Parquet file with the shifts; downloaded if not given")
     cumulative.set_defaults(func=run_hose("cumulative"), rules=RULES)
 
+    papers = commands.add_parser("nmrexp", help="match the peak lists of NMRexp, read from papers, with atoms; needs the csp5 package")
+    papers.add_argument("--source", type=Path, required=True, metavar="FILE", help="NMRexp_with_ids.parquet, from doi 10.5281/zenodo.23668018")
+    papers.add_argument("--root", required=True, help="the parts are stored in nmrexp/ in this folder; those that are there are not made again")
+    papers.add_argument("--without", type=Path, metavar="FILE", help="test-group.csv: papers and constitutions to leave out")
+    papers.add_argument("--first", type=int, default=0, help="number of the first part")
+    papers.add_argument("--last", type=int, help="number of the part to stop before")
+    papers.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    papers.set_defaults(func=run_hose("nmrexp"), rules=RULES)
+
     predict = commands.add_parser("predict", help="predict the 13C and 1H shifts of a structure")
     predict.add_argument("smiles")
     predict.add_argument("--database", required=True, help="cumulative.sqlt, written by hose cumulative, or corpus.sqlt, written by hose build")
