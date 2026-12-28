@@ -335,7 +335,7 @@ def build(a, rules, s3=None) -> int:
 
     by_author, unmatched = assigned_by_people(s3, a.bucket, index, members, structures, root)
     scales = Scales.read(s3, a.bucket)
-    by_author = [s for s in by_author if s["compound_id"] in codes and s["sample_id"] not in scales.disputed]
+    by_author = [s for s in by_author if s["compound_id"] in codes and s["sample_id"] not in scales.disputed | scales.left_out]
     reference = [(REFERENCE, e["skeleton"], by_smiles[e["smiles"]][atom], nucleus, ppm) for e in entries for atom, nucleus, ppm, _ in e["shifts"]]
     by_author = without_contradictions(by_author, structures, codes, table.of(reference))
     print(f"authors assigned {len(by_author)} signals in {len({s['sample_id'] for s in by_author})} samples", flush=True)

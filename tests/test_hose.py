@@ -423,6 +423,13 @@ class Scale(unittest.TestCase):
                          [("N1/1", [97.34], -2.66), ("N1/5", [100.0], 0.0), ("N1/6", [100.0], 0.0), ("7", [100.0], None)])
         self.assertEqual(s.disputed, {"N1"})
 
+    def test_listed_samples_are_left_out(self):
+        s3 = FakeS3()
+        s3.objects("b")[scales.LEFT_OUT] = b"id,reason\nN1,another plate\n"
+        s = scales.Scales.read(s3, "b")
+        self.assertEqual(s.apply("N1", {"spectra": [self.spectrum("N1/5")]}), [])
+        self.assertEqual(len(s.apply("N2", {"spectra": [self.spectrum("N2/5")]})), 1)
+
     def test_an_axis_that_the_reader_corrected_is_final(self):
         s = scales.Scales(Review(), {("N1", "2")})
         corrected = {**self.spectrum("N1/2"), "axis_corrected": "stretched", "added": -1.5}
