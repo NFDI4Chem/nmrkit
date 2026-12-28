@@ -31,6 +31,8 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from rdkit import Chem
+from rdkit.Chem.rdMolDescriptors import CalcMolFormula
 
 # These load RDKit. Two requests that load it at the same moment, in two threads, leave it half loaded.
 from app.modules import compound_assignments
@@ -63,6 +65,7 @@ INTERACTIVE_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe
 DIVERSITY = "hose/report.html"  # written by hose build, shown if there is no interactive page
 SHIFTS = "hose/shifts.csv.gz"
 CHECKS = "quickcheck/index.csv"
+DOUBTFUL = "quickcheck/doubtful.csv"  # samples that somebody looked at and doubts, the worst first
 SCALES = "review/scales.csv"
 CHECKSUMS = {"anonymised_sha256", "manifest_sha256", "made_from"}  # most of the table, and of no use to the app
 PREDICTION = "hose/summary.json"  # stands beside the large table of shifts
@@ -152,8 +155,31 @@ def votes_key(person: str) -> str:
     return f"votes/{quote(person, safe='')}.json"
 
 
+def confirmed_key(person: str) -> str:
+    return f"checks/{quote(person, safe='')}.json"
+
+
 def users_key(cid: str, sid: str, person: str) -> str:
     return f"assignments/{cid}/{sid}/{quote(person, safe='')}.json"
+
+
+def worst(row: dict) -> float:
+    """How badly a compound fits, from its row in the quick check: missing signals, unexplained peaks and distance, of its worst nucleus."""
+    def of(nucleus: str, far: float) -> float:
+        if row.get(f"{nucleus}_verdict") not in {"look at it", "does not fit"}:
+            return 0
+        expected, found, more, off = (float(row.get(f"{nucleus}_{name}") or 0) for name in ("expected", "found", "unexplained", "mean_deviation"))
+        return (1 - min(found / expected, 1) if expected else 0) + (more / (found + more) if more else 0) + min(off / far, 1)
+
+    return round(max(of("13C", 6), of("1H", 0.6)), 2)
+
+
+def right_structure(smiles: str) -> dict:
+    """A structure that a person drew, with its keys."""
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None or not mol.GetNumAtoms():
+        raise HTTPException(422, "This structure cannot be read")
+    return {"smiles": Chem.MolToSmiles(mol), "inchikey": Chem.MolToInchiKey(mol), "formula": CalcMolFormula(mol)}
 
 
 def read_table(store, key: str) -> list[dict]:
@@ -304,6 +330,17 @@ class Structure(BaseModel, extra="forbid"):
 
 class Vote(BaseModel, extra="forbid"):
     vote: Literal["up", "down", ""]  # empty takes it back
+
+
+class Confirmation(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """What a person found when they compared a compound with its spectra. It changes nothing in the dataset."""
+
+    verdict: Literal["correct", "wrong", "unsure", ""]  # empty takes it back
+    wrong: Literal["structure", "spectra", "other", ""] = ""
+    samples: Annotated[list[Annotated[str, Field(pattern=ID_RE.pattern)]], Field(max_length=1000)] = []  # the wrong ones; empty for all
+    structure: Annotated[str, Field(max_length=5000)] = ""  # SMILES of the right one
+    note: Annotated[str, Field(max_length=2000)] = ""
+    inchikey: Annotated[str, Field(max_length=27)] = ""  # of the structure they saw
 
 
 class Assignment(BaseModel, extra="forbid", str_strip_whitespace=True):
@@ -460,7 +497,8 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         return kept("corrections", [SCALES], lambda: compound_assignments.scale_corrections(moved, read_table(store, SCALES)), version)
 
     def status() -> bytes:
-        """For each compound the verdict of the quick check, who assigned its peaks before, and whether users of the browser did."""
+        """For each compound the verdict of the quick check, how bad it is, who assigned its peaks before, whether users of the browser did,
+        and what somebody doubts about its samples."""
         listing = pool.submit(store.list, "assignments/")
         authors = author_shifts()
         # A file whose assignments were all taken back holds only {}.
@@ -468,6 +506,12 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
         def make():
             checked = {row["compound_id"]: row for row in read_table(store, CHECKS)}
+            doubts: dict[str, list[dict]] = {}
+            for rank, row in enumerate(read_table(store, DOUBTFUL)):
+                if row["group"].startswith("8"):
+                    continue  # faults of our own programs: nothing for people to decide
+                doubts.setdefault(row["compound_id"], []).append(
+                    {"rank": rank, "sample": row["sample_id"], "sure": row["sure"], "looks": row["what_looks_wrong"], "suggestion": row["suggestion"]})
 
             def assigned(cid: str) -> str:
                 if cid in authors:
@@ -475,10 +519,11 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
                 row = checked.get(cid, {})
                 return "automatic" if any(int(row.get(f"{n}_found") or 0) for n in compound_assignments.NUCLEI) else "none"
 
-            return packed({cid: {"check": checked.get(cid, {}).get("verdict") or "", "assigned": assigned(cid), "users": cid in users}
-                           for cid in {*checked, *authors, *users}})
+            return packed({cid: {"check": checked.get(cid, {}).get("verdict") or "", "worst": worst(checked.get(cid, {})), "assigned": assigned(cid),
+                                 "users": cid in users, **({"doubts": doubts[cid]} if cid in doubts else {})}
+                           for cid in {*checked, *authors, *users, *doubts}})
 
-        return kept("status", [CHECKS, SHIFTS], make, users)
+        return kept("status", [CHECKS, SHIFTS, DOUBTFUL], make, users)
 
     def add_table(make: Callable[[], bytes]) -> None:
         @app.get(f"/api/{make.__name__}")
@@ -633,6 +678,37 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
                 mine["votes"][cid] = {"vote": vote.vote, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
             store.write(votes_key(name), json.dumps(mine, indent=1, ensure_ascii=False).encode())
         return {"me": name, "vote": mine["votes"].get(cid)}
+
+    @app.get("/api/checks")
+    def checks(request: Request):
+        """What everyone found: for each compound, by person."""
+        found: dict[str, dict] = {}
+        for data in pool.map(lambda key: read(store, key), store.list("checks/")):
+            theirs = json.loads(data or "{}")
+            for cid, check in theirs.get("checks", {}).items():
+                found.setdefault(cid, {})[theirs["person"]] = check
+        return {"me": person(request), "checks": found}
+
+    @app.put("/api/compounds/{cid}/check")
+    def confirm(cid: CompoundId, given: Confirmation, request: Request):
+        """Kept like the votes, in a file for each person. A right structure is a proposal: the compound stays as it is."""
+        name = person(request)
+        if not name:
+            raise HTTPException(403, "The server does not know who you are, so it cannot save this")
+        check = {k: v for k, v in given.model_dump().items() if v}
+        if given.verdict != "wrong":
+            check = {k: v for k, v in check.items() if k not in {"wrong", "samples", "structure"}}
+        if "structure" in check:
+            check["structure"] = right_structure(given.structure)
+            if check["structure"]["inchikey"] == given.inchikey:
+                raise HTTPException(422, "This is the structure that the compound has already")
+        with writing:
+            mine = json.loads(read(store, confirmed_key(name)) or "{}") or {"format": 1, "person": name, "checks": {}}
+            mine["checks"].pop(cid, None)
+            if given.verdict:
+                mine["checks"][cid] = {**check, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+            store.write(confirmed_key(name), json.dumps(mine, indent=1, ensure_ascii=False).encode())
+        return {"me": name, "check": mine["checks"].get(cid)}
 
     @app.get("/api/{path:path}")
     def unknown(path: str) -> Response:

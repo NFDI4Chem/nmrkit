@@ -1,14 +1,15 @@
 <template>
     <div class="flex min-h-screen flex-col lg:h-screen">
-        <header class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 bg-white px-4 py-2.5">
+        <header class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-gray-200 bg-white px-4 py-2.5">
             <div class="flex items-center gap-3">
                 <AppLogo />
-                <span class="h-6 w-px bg-gray-200" aria-hidden="true"></span>
-                <h1 class="text-lg font-bold">Dataset browser</h1>
+                <span class="hidden h-6 w-px bg-gray-200 sm:block" aria-hidden="true"></span>
+                <h1 class="sr-only text-lg font-bold sm:not-sr-only">Dataset browser</h1>
             </div>
-            <nav class="ml-auto flex gap-4 text-sm font-semibold text-gray-700" aria-label="Pages">
+            <nav class="order-last flex w-full flex-wrap gap-x-2.5 gap-y-1 text-xs sm:order-none sm:ml-auto sm:w-auto sm:gap-x-4 sm:text-sm font-semibold text-gray-700" aria-label="Pages">
+                <a :href="`#${group?.id ?? lastGroup ?? ''}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': !predicting && !checking }">Compounds</a>
+                <a :href="`#${CHECK}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': checking }">Check</a>
                 <template v-if="settings.prediction">
-                    <a :href="`#${group?.id ?? lastGroup ?? ''}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': !predicting }">Compounds</a>
                     <a :href="`#${PREDICTION}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': predicting }">Prediction</a>
                 </template>
                 <a v-if="settings.statistics" :href="settings.statistics" class="hover:text-teal-700" target="_blank" rel="noopener noreferrer">Statistics ↗</a>
@@ -26,7 +27,8 @@
         </p>
 
         <PredictionPage v-if="visited" v-show="predicting" />
-        <div v-show="!predicting" class="grid min-h-0 flex-1" :class="folded ? 'lg:grid-cols-[2.75rem_minmax(0,1fr)]' : 'lg:grid-cols-[20rem_minmax(0,1fr)]'">
+        <CheckPage v-if="checking" :id="checking.id" :loading="loading" :groups="groups" :answers="shownAnswers" :status="status" :votes="votes" @select="select($event ? `${CHECK}/${$event}` : CHECK)" @assigned="onAssigned" />
+        <div v-show="!predicting && !checking" class="grid min-h-0 flex-1" :class="folded ? 'lg:grid-cols-[2.75rem_minmax(0,1fr)]' : 'lg:grid-cols-[20rem_minmax(0,1fr)]'">
             <div v-if="folded" class="border-b border-gray-200 bg-white p-1.5 lg:border-b-0 lg:border-r">
                 <button ref="unfold" type="button" class="fold" aria-label="Show the list of compounds" title="Show the list of compounds" aria-expanded="false" data-collapse @click="fold(false)">»</button>
             </div>
@@ -74,6 +76,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import AppLogo from '@viewer/components/AppLogo.vue';
+import CheckPage from './CheckPage.vue';
 import CompoundList from './CompoundList.vue';
 import CompoundPage from './CompoundPage.vue';
 import PredictionPage from './PredictionPage.vue';
@@ -81,6 +84,7 @@ import { loadAnswers, loadGroups, loadSamples, loadSettings, loadStatus, loadVot
 import { groupByCompound } from './filters.js';
 
 const PREDICTION = 'prediction'; // its address, beside those of the compounds
+const CHECK = 'check'; // alone, or before the id of a compound: check/C2345678A
 
 const samples = ref([]);
 const links = shallowRef([]);
@@ -103,6 +107,7 @@ const group = computed(
     () => groups.value.find((g) => g.id === selected.value) ?? groups.value.find((g) => g.samples.some((s) => s.id === selected.value)),
 );
 const predicting = computed(() => selected.value === PREDICTION);
+const checking = computed(() => (selected.value === CHECK || selected.value?.startsWith(`${CHECK}/`) ? { id: selected.value.slice(CHECK.length + 1) } : null));
 const visited = ref(false); // then the page stays, with the structure drawn on it
 const lastGroup = ref(null);
 watch(predicting, (now) => (visited.value ||= now));

@@ -79,6 +79,13 @@ export const saveVote = (compound, vote) =>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ vote }),
     });
+export const loadChecks = () => json('/checks');
+export const saveCheck = (compound, check) =>
+    json(`/compounds/${compound}/check`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(check),
+    });
 export const loadMetadata = (id) => json(`/samples/${id}/metadata`);
 export const saveMetadata = (id, revision, fields) =>
     json(`/samples/${id}/metadata`, {

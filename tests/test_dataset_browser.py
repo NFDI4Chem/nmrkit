@@ -226,9 +226,9 @@ class BrowserTest(unittest.TestCase):
         files["quickcheck/index.csv"] = b"compound_id,verdict,13C_found,1H_found\nC2345678A,fits,0,4\nC2345678B,does not fit,0,\nC2345678C,fits,3,3\n"
         files["hose/shifts.csv.gz"] = gzip.compress(b"compound_id,origin\nC2345678C,author\nC2345678A,automatic\n")
         self.assertEqual(client.get("/api/status").json(), {
-            "C2345678A": {"check": "fits", "assigned": "automatic", "users": False},
-            "C2345678B": {"check": "does not fit", "assigned": "none", "users": False},
-            "C2345678C": {"check": "fits", "assigned": "authors", "users": False}})
+            "C2345678A": {"check": "fits", "worst": 0, "assigned": "automatic", "users": False},
+            "C2345678B": {"check": "does not fit", "worst": 0, "assigned": "none", "users": False},
+            "C2345678C": {"check": "fits", "worst": 0, "assigned": "authors", "users": False}})
 
     def test_saves_what_people_assign(self):
         def drawn(smiles):
@@ -252,7 +252,7 @@ class BrowserTest(unittest.TestCase):
         first = put([one(18.1, [0], confirms="automatic")]).json()
         saved = json.loads(files[key])
         self.assertEqual((saved["person"], saved["assignments"][0]["atoms"], saved["smiles"]), ("Ada", [1], "CCO"))
-        self.assertEqual(client.get("/api/status").json()["C2345678A"], {"check": "", "assigned": "none", "users": True})
+        self.assertEqual(client.get("/api/status").json()["C2345678A"], {"check": "", "worst": 0, "assigned": "none", "users": True})
 
         # Another window, another structure, impossible atoms
         self.assertEqual(put([]).status_code, 409)
@@ -309,9 +309,45 @@ class BrowserTest(unittest.TestCase):
         files["quickcheck/reports/C2345678A.json"] = json.dumps(report).encode()
         self.assertEqual(shown(), (19.4, 0, [31.4], [57.9]))
 
-    def test_keeps_the_votes_of_each_person(self):
+    def behind_login(self):
         s3 = FakeS3({k: v.encode() for k, v in DATASET.items()})
-        served = TestClient(create_app(BucketStore(s3, "b"), "Ada", web=self.web, user_header="X-User"), base_url="http://localhost:8765")
+        return TestClient(create_app(BucketStore(s3, "b"), "Ada", web=self.web, user_header="X-User"), base_url="http://localhost:8765"), s3
+
+    def test_keeps_what_people_found_when_they_checked(self):
+        served, s3 = self.behind_login()
+
+        def check(cid="C2345678A", person="bob", **given):
+            return served.put(f"/api/compounds/{cid}/check", json=given, headers={**HERE, "X-User": person})
+
+        ethanol = Chem.MolToInchiKey(Chem.MolFromSmiles("CCO"))
+        self.assertEqual(set(check(verdict="correct", wrong="structure", note=" fine ", inchikey=ethanol).json()["check"]), {"verdict", "note", "inchikey", "at"})
+        found = check(verdict="wrong", wrong="structure", samples=[SID], structure="OCC=C", inchikey=ethanol).json()["check"]
+        self.assertEqual((found["structure"]["smiles"], found["structure"]["formula"], found["samples"]), ("C=CCO", "C3H6O", [SID]))
+        self.assertEqual(check(verdict="wrong", structure="OCC", inchikey=ethanol).status_code, 422)  # the one it has
+        self.assertEqual(check(verdict="wrong", structure="C(", inchikey=ethanol).status_code, 422)
+        check(person="eve", verdict="unsure")
+        everyone = served.get("/api/checks", headers={"X-User": "eve"}).json()
+        self.assertEqual((everyone["me"], {p: c["verdict"] for p, c in everyone["checks"]["C2345678A"].items()}), ("eve", {"bob": "wrong", "eve": "unsure"}))
+        self.assertIsNone(check(verdict="").json()["check"])
+        self.assertEqual(list(served.get("/api/checks").json()["checks"]["C2345678A"]), ["eve"])
+        self.assertEqual(check(person="", verdict="correct").status_code, 403)
+        self.assertEqual(sorted(k for k in s3.files if k.startswith("checks/")), ["checks/bob.json", "checks/eve.json"])
+
+    def test_tells_how_badly_a_compound_fits_and_what_is_doubtful(self):
+        (self.root / "quickcheck").mkdir()
+        (self.root / "quickcheck/index.csv").write_text(
+            "compound_id,verdict,13C_verdict,13C_expected,13C_found,13C_unexplained,13C_mean_deviation,1H_verdict,1H_expected,1H_found\n"
+            "C2345678A,look at it,look at it,8,6,2,3,fits,4,1\nC2345678B,fits,fits,8,8,0,1,,,\n")
+        (self.root / "quickcheck/doubtful.csv").write_text(
+            f"\ufeffgroup,sure,sample_id,compound_id,what_looks_wrong,suggestion\n1 other,sure,{SID},C2345678B,another compound,take it away\n"
+            f"8 our own fault,,{SID},C2345678A,,\n")
+        found = self.client.get("/api/status").json()
+        self.assertEqual([found[c]["worst"] for c in ("C2345678A", "C2345678B")], [1.0, 0])
+        self.assertEqual(found["C2345678B"]["doubts"], [{"rank": 0, "sample": SID, "sure": "sure", "looks": "another compound", "suggestion": "take it away"}])
+        self.assertNotIn("doubts", found["C2345678A"])
+
+    def test_keeps_the_votes_of_each_person(self):
+        served, s3 = self.behind_login()
 
         def vote(person, choice, cid="C2345678A"):
             return served.put(f"/api/compounds/{cid}/vote", json={"vote": choice}, headers={**HERE, "X-User": person})
