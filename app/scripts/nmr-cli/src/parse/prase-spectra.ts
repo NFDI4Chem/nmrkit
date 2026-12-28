@@ -12,6 +12,11 @@ import { FileOptionsArgs } from '../index.js'
 import { isSpectrum2D } from './data/data2d/isSpectrum2D.js'
 import { initiateDatum2D } from './data/data2d/initiateDatum2D.js'
 import { initiateDatum1D } from './data/data1D/initiateDatum1D.js'
+import {
+  correctCutAxis,
+  correctNucleus,
+  correctVarianSense,
+} from './data/correctAxis.js'
 import { correctAxisEnds } from './data/data2d/correctAxisEnds.js'
 import { correctStripShift } from './data/data2d/correctStripShift.js'
 import {
@@ -237,6 +242,12 @@ function processSpectra(
     const is2D = isSpectrum2D(inputSpectrum)
     let spectrum = null
 
+    if (correctNucleus(inputSpectrum)) {
+      logger.info(
+        { id: inputSpectrum.id, stage: 'parsing' },
+        `Corrected the nucleus for spectrum: ${inputSpectrum.id}`
+      )
+    }
     try {
       spectrum = is2D
         ? initiateDatum2D(inputSpectrum)
@@ -251,6 +262,15 @@ function processSpectra(
 
     const known = hintsFor(inputSpectrum, hints)
     if (isSpectrum2D(spectrum)) nameJeolScheme(spectrum)
+    if (
+      correctCutAxis(spectrum) ||
+      (!isSpectrum2D(spectrum) && correctVarianSense(spectrum))
+    ) {
+      logger.info(
+        { id: inputSpectrum.id, stage: 'parsing' },
+        `Corrected the axis for spectrum: ${inputSpectrum.id}`
+      )
+    }
     const isAxisUnknown =
       isSpectrum2D(spectrum) && isIndirectAxisUnknown(spectrum)
     if (isAxisUnknown) {
