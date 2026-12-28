@@ -18,6 +18,7 @@ from app.modules.dataset.common import UsageError
 from app.modules.dataset.tables import read_table, table_bytes
 
 FORMULAS = "challenge/formulas.csv"
+TABLES = ["original/index.csv", "standardised/index.csv", "original/compound-samples.csv"]
 COLUMNS = ["sample_id", "formula", "printed_formula", "grade"]
 GRADES = {"A", "B"}
 TELLING = {"19F": "F", "31P": "P", "11B": "B", "77Se": "Se", "29Si": "Si"}  # nuclei that few compounds have
@@ -55,14 +56,18 @@ def problem_with(row: dict, nuclei: str) -> str:
     return ""
 
 
-def unsolved(index: list[dict], bags: list[dict], formulas: list[dict]) -> dict[str, dict]:
-    """The samples with spectra but without a compound, each with its formula and its place in the paper, as far as they are known."""
+def unsolved(index: list[dict], bags: list[dict], links: list[dict], formulas: list[dict]) -> dict[str, dict]:
+    """The samples with spectra but without a compound, each with its formula and its place in the paper, as far as they are known.
+
+    `links` is original/compound-samples.csv: some compounds stand only there and in the compound table, not in the index.
+    """
     known = {row["sample_id"]: row for row in formulas}
     with_bag = {row["id"] for row in bags}
+    linked = {row["sample_id"] for row in links if row["compound_id"]}
     found = {}
     for row in index:
         review = row.get("review") or ""
-        if row.get("inchikey") or row.get("smiles") or row["id"] not in with_bag or OTHER_SPECTRA in review:
+        if row.get("inchikey") or row.get("smiles") or row["id"] in linked or row["id"] not in with_bag or OTHER_SPECTRA in review:
             continue
         number = NUMBER.search(review)
         formula = known.get(row["id"], {})
@@ -77,9 +82,9 @@ def publish(a, rules, s3=None) -> int:
         given = list(csv.DictReader(f))
     if not given or not {"sample_id", "printed_formula", "neutral_formula", "grade", "mass_fits"} <= set(given[0]):
         raise UsageError(f"{a.table} lacks one of the columns sample_id, printed_formula, neutral_formula, grade and mass_fits")
-    index, bags = read_table(s3, a.bucket, "original/index.csv")[0], read_table(s3, a.bucket, "standardised/index.csv")[0]
+    index, bags, links = (read_table(s3, a.bucket, table)[0] for table in TABLES)
     nuclei = {row["id"]: row.get("nuclei") or "" for row in bags}
-    waiting = unsolved(index, bags, [])
+    waiting = unsolved(index, bags, links, [])
     kept, left = [], collections.Counter()
     for row in given:
         sid = row["sample_id"]
