@@ -418,6 +418,11 @@ class Scale(unittest.TestCase):
                          [("N1/1", [97.34], -2.66), ("N1/5", [100.0], 0.0), ("N1/6", [100.0], 0.0), ("7", [100.0], None)])
         self.assertEqual(s.disputed, {"N1"})
 
+    def test_an_axis_that_the_reader_corrected_is_final(self):
+        s = scales.Scales(Review(), {("N1", "2")})
+        corrected = {**self.spectrum("N1/2"), "axis_corrected": "stretched", "added": -1.5}
+        self.assertEqual([(k["peaks"], k["added"]) for k in s.apply("N1", {"spectra": [corrected]})], [([100.0], -1.5)])
+
 
 class Cumulative(unittest.TestCase):
     A, B = "C-4;CO/C/N//,/", "C-4;CO/C/F//,/"  # the same for two spheres

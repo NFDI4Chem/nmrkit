@@ -30,7 +30,8 @@ class Scales:
     def apply(self, sample: str, picked: dict) -> list[dict]:
         """The spectra to use. Those without `added` are not known to the review; compare() moves them by their solvent."""
         folders = any(s["name"].startswith(f"{sample}/") for s in picked["spectra"])
-        certain = [s for s in picked["spectra"] if (sample, experiment_of(s["name"], sample, folders)) not in self.uncertain]
+        certain = [s for s in picked["spectra"]  # an axis put right by the reader is no longer what the review saw
+                   if "axis_corrected" in s or (sample, experiment_of(s["name"], sample, folders)) not in self.uncertain]
         known = self.review.apply(sample, {**picked, "spectra": certain})["spectra"]
         self.counts["left out: under two compounds"] += len(certain) - len(known)
         self.counts["left out: doubtful phase"] += sum(bool(s.get("doubtful_phase")) for s in known)
