@@ -1,14 +1,21 @@
 <template>
     <div class="mx-auto max-w-6xl space-y-4 p-4 lg:p-6">
-        <dl class="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label="The dataset in numbers">
-            <div v-for="{ icon, label, value, note } in tiles" :key="label" class="flex items-start gap-3 rounded-lg border border-gray-200 bg-white p-3 sm:p-4">
-                <span class="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700 sm:flex"><AppIcon :name="icon" class="!h-5 !w-5" /></span>
-                <div class="flex min-w-0 flex-col-reverse">
-                    <dt class="text-sm text-gray-600">{{ label }}<span class="block text-xs text-gray-500">{{ note }}</span></dt>
-                    <dd class="text-2xl font-bold leading-tight">{{ number(value) }}</dd>
+        <div class="flex flex-col gap-3 xl:flex-row">
+            <dl class="grid min-w-0 flex-1 grid-cols-2 gap-3 xl:grid-cols-4" aria-label="The dataset in numbers">
+                <div v-for="{ icon, label, value, note } in tiles" :key="label" class="flex items-start gap-3 rounded-lg border border-gray-200 bg-white p-3 sm:p-4">
+                    <span class="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700 sm:flex"><AppIcon :name="icon" class="!h-5 !w-5" /></span>
+                    <div class="flex min-w-0 flex-col-reverse">
+                        <dt class="text-sm text-gray-600">{{ label }}<span class="block text-xs text-gray-500">{{ note }}</span></dt>
+                        <dd class="text-2xl font-bold leading-tight">{{ number(value) }}</dd>
+                    </div>
                 </div>
-            </div>
-        </dl>
+            </dl>
+            <a v-if="statistics" :href="statistics" class="group flex items-center gap-3 rounded-lg border border-teal-600 bg-teal-50 p-3 text-teal-800 hover:bg-teal-100 sm:p-4 xl:w-44" v-bind="statistics.startsWith('#') ? {} : { target: '_blank', rel: 'noopener noreferrer' }">
+                <AppIcon name="chart" class="!h-5 !w-5" />
+                <span class="font-semibold">All statistics</span>
+                <AppIcon name="down" class="ml-auto -rotate-90 transition-transform group-hover:translate-x-0.5" />
+            </a>
+        </div>
 
         <div class="grid gap-3 md:grid-cols-3">
             <section v-for="{ key, icon, title, rows, of, most, name } in charts" :key="key" class="rounded-lg border border-gray-200 bg-white p-3 sm:p-4" :aria-label="title">
@@ -42,12 +49,15 @@ import { computed } from 'vue';
 import AppIcon from './AppIcon.vue';
 import { collectionName } from './collections.js';
 import { commonest, figures } from './overview.js';
+import { written } from './solvents.js';
 import { isotopes } from './spectra.js';
 
 const props = defineProps({
     samples: { type: Array, required: true },
     groups: { type: Array, required: true },
     status: { type: Object, required: true },
+    /** The address of the statistics page, if there is one. */
+    statistics: { type: String, default: '' },
 });
 defineEmits(['narrow', 'search', 'draw']);
 
@@ -67,7 +77,7 @@ const tiles = computed(() => {
 const charts = computed(() =>
     [
         { key: 'nuclei', icon: 'spectrum', title: 'Spectra', name: (value) => isotopes(value).replace('-', '–') },
-        { key: 'solvent', icon: 'solvent', title: 'Solvents', name: String },
+        { key: 'solvent', icon: 'solvent', title: 'Solvents', name: written },
         { key: 'collection', icon: 'collection', title: 'Sources', name: collectionName },
     ].map((chart) => {
         const found = commonest(props.samples, chart.key);

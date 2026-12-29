@@ -1,5 +1,5 @@
-import { expect, it } from 'vitest';
-import { combine, eachOf, inOrder, sampleFacts, showing, typesOf, withinBudget } from '../src/spectra.js';
+import { describe, expect, it } from 'vitest';
+import { combine, eachOf, groupSamples, inOrder, sampleFacts, showing, typesOf, withinBudget } from '../src/spectra.js';
 
 const spectrum = (nuclei, size = 1) => ({ nuclei, files: { entries: [{ path: 'data/a/1/fid', size }] } });
 
@@ -63,4 +63,11 @@ it('puts spectra of one kind together, named as short as is clear, and shows one
     expect(data.spectra.map((s) => s.id)).toEqual(['e', 'g', 'a', 'b', 'c', 'd', 'f']);
     expect(data.spectra.map((s) => s.display.isPositiveVisible)).toEqual([true, true, undefined, undefined, undefined, false, undefined]);
     expect(showing(all.state, ['a', 'c']).data.spectra.map((s) => s.display.isVisible)).toEqual([true, true, undefined, undefined, undefined, undefined, undefined]);
+});
+
+describe('groupSamples', () => {
+    it('puts the largest group first and samples without a value last', () => {
+        const samples = [{}, { row: { collection: 'a' } }, { row: { collection: '' } }, { row: { collection: 'b' } }, { row: { collection: 'b' } }];
+        expect(groupSamples(samples, 'collection').map((g) => [g.key, g.samples.length])).toEqual([['b', 2], ['a', 1], ['', 2]]);
+    });
 });

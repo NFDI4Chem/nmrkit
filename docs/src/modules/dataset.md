@@ -370,7 +370,9 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
 - **Needs review** marks compounds with an open question in the column `review`, such as a SMILES
   and an InChI that do not agree.
   Structure searches follow the InChI for them.
-- **Download bag** gives the bag as one zip file, which nmrXiv's own viewer opens too.
+- **Download**, beside the name, gives the bag of the chosen sample as one zip file, which nmrXiv's own viewer opens too.
+  While no sample is chosen it gives the bags of all listed samples, each in a folder with its id.
+- The details of a sample show once you choose it in the tab **Samples**, where samples are grouped by source.
 - Untick **Compound names** in the filters to look at spectra without knowing the compound. Your browser
   remembers the choice.
 - Metadata is saved in `metadata/<id>.json`, next to `original/` and `standardised/`, because

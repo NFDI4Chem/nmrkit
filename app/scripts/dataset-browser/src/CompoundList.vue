@@ -102,6 +102,7 @@ import FilterPanel from './FilterPanel.vue';
 import StructureSearch from './StructureSearch.vue';
 import ThumbIcon from './ThumbIcon.vue';
 import { MODES, REVIEW, choices, filterGroups, isReviewed, unknownName, voters } from './filters.js';
+import { written } from './solvents.js';
 import { isotopes } from './spectra.js';
 import { structureSvg, thumbnail } from './structure.js';
 
@@ -160,7 +161,7 @@ const panel = computed(() => [
         title: 'Spectra',
         fields: [
             { key: 'nuclei', icon: 'spectrum', label: 'Spectrum', choices: inSamples('nuclei', (value) => isotopes(value).replace('-', '–')) },
-            { key: 'solvent', icon: 'solvent', label: 'Solvent', choices: inSamples('solvent') },
+            { key: 'solvent', icon: 'solvent', label: 'Solvent', choices: inSamples('solvent', written) },
         ],
     },
     {

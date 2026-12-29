@@ -233,6 +233,17 @@ class BrowserTest(unittest.TestCase):
                              {"bagit.txt": b"BagIt-Version: 1.0\n", f"data/{SID}/1/fid": b"signal"})
         self.assertEqual(self.client.get(f"/api/samples/{OTHER}/bag.zip").status_code, 404)
 
+    def test_downloads_several_bags_as_one_zip(self):
+        address = "/api/compounds/C2345678A/bags.zip"
+        answer = self.client.get(address, params={"sample": [SID, OTHER, SID]})
+        self.assertIn('"C2345678A.zip"', answer.headers["content-disposition"])
+        with zipfile.ZipFile(io.BytesIO(answer.content)) as z:
+            self.assertIsNone(z.testzip())
+            self.assertEqual(sorted(z.namelist()), [f"{SID}/bagit.txt", f"{SID}/data/{SID}/1/fid"])
+        self.assertEqual(self.client.get(address, params={"sample": OTHER}).status_code, 404)
+        self.assertEqual(self.client.get(address, params={"sample": "../x"}).status_code, 422)
+        self.assertEqual(self.client.get(address).status_code, 422)
+
     def test_saves_metadata_with_its_history_outside_the_bag(self):
         before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
         self.assertEqual(self.save(notes="first", custom={"pH": "7"}).json()["revision"], 1)

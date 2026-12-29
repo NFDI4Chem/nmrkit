@@ -15,7 +15,7 @@
                 {{ label }} ({{ samples }})
             </button>
         </div>
-        <span v-else class="text-gray-700"><b>Solvent</b> {{ solvents[0]?.name }}</span>
+        <span v-else class="text-gray-700"><b>Solvent</b> {{ written(solvents[0]?.name ?? '') }}</span>
         <label class="flex items-center gap-2 text-gray-700" title="Mark the peaks of the solvent and its water">
             <input v-model="highlighting" type="checkbox" class="h-4 w-4 accent-teal-600" />
             Highlight solvent
@@ -25,7 +25,7 @@
 
 <script setup>
 import { computed } from 'vue';
-import { highlighting } from './solvents.js';
+import { highlighting, written } from './solvents.js';
 
 const props = defineProps({
     /** From solventsOf. */
@@ -37,5 +37,5 @@ const props = defineProps({
 });
 defineEmits(['choose']);
 
-const choices = computed(() => [{ name: null, label: 'All', samples: props.total }, ...props.solvents.map((s) => ({ ...s, label: s.name }))]);
+const choices = computed(() => [{ name: null, label: 'All', samples: props.total }, ...props.solvents.map((s) => ({ ...s, label: written(s.name) }))]);
 </script>

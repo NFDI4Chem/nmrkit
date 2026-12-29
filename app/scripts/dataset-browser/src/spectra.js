@@ -210,3 +210,14 @@ export function sampleFacts({ collection, solvent, proton_mhz: mhz }) {
 
     return [collectionName(collection), list(solvent), mhz && `${list(mhz)} MHz`].filter(Boolean).join(', ');
 }
+
+/** The samples by a column of their rows, the largest group first; those without a value come last. */
+export function groupSamples(samples, column) {
+    const groups = new Map();
+    for (const sample of samples) {
+        const key = sample.row?.[column] ?? '';
+        groups.set(key, [...(groups.get(key) ?? []), sample]);
+    }
+
+    return [...groups].map(([key, those]) => ({ key, samples: those })).sort((a, b) => !a.key - !b.key || b.samples.length - a.samples.length);
+}

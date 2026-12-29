@@ -70,7 +70,7 @@
                 />
                 <template v-else-if="!loading && !error">
                     <p v-if="emptyText" class="p-4 text-center text-sm text-gray-600" :class="{ 'border-b border-gray-200 bg-white': samples.length }">{{ emptyText }}</p>
-                    <StartPage v-if="samples.length" :samples="samples" :groups="groups" :status="status" @narrow="(...choice) => list.narrow(...choice)" @search="list.search()" @draw="list.draw()" />
+                    <StartPage v-if="samples.length" :samples="samples" :groups="groups" :status="status" :statistics="settings.statistics ? '#statistics' : settings.statisticsLink" @narrow="(...choice) => list.narrow(...choice)" @search="list.search()" @draw="list.draw()" />
                 </template>
                 <p v-else-if="loading" class="p-10 text-center text-sm text-gray-500">Loading…</p>
             </main>

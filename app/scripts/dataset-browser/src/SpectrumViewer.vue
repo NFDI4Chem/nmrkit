@@ -30,8 +30,6 @@ import '@blueprintjs/select/lib/css/blueprint-select.css';
 /** `prepared` is the result of the viewer's prepareLocalNmriumFiles; a new one needs a new `key`. */
 const props = defineProps({
     prepared: { type: Object, required: true },
-    /** Open the panel that lists the spectra. */
-    list: { type: Boolean, default: false },
     /** A button for each kind of spectrum, which shows all of that kind together. */
     buttons: { type: Boolean, default: false },
     /** The peaks to mark, from signalsAt. */
@@ -65,13 +63,13 @@ const panel = (open = false) => ({ display: true, visible: true, open });
 const on = (...names) => Object.fromEntries(names.map((name) => [name, true]));
 
 /** NMRium's own "embedded" workspace, except that a wide window does not open the panels. */
-const workspace = (list) => ({
+const workspace = {
     version: 1,
     label: 'Dataset browser',
     general: { verticalSplitterCloseThreshold: null },
     display: {
         general: {
-            hidePanelOnLoad: !list,
+            hidePanelOnLoad: true,
             hideHelp: true,
             hideLogs: true,
             hideWorkspaces: true,
@@ -92,13 +90,13 @@ const workspace = (list) => ({
             'zeroFilling', 'fft', 'realImaginary', 'spectraStackAlignments', 'spectraCenterAlignments', 'exportAs',
         ),
     },
-});
+};
 
 const host = ref(null);
 const view = shallowRef({ nuclei: [], spectra: [], samples: new Set() });
 const bands = computed(() => (highlighting.value ? solventBands(view.value.spectra, view.value.nuclei, props.moved) : []));
 const shown = shallowRef(new Set());
-const workspaces = { datasetBrowser: workspace(props.list) };
+const workspaces = { datasetBrowser: workspace };
 let root = null;
 
 let latest = null; // with what a person did in NMRium since
