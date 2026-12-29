@@ -13,6 +13,9 @@ Two tables are built from original/index.csv and replaced as a whole on every ru
 Structures for CAS numbers that no sample has a structure for are kept in original/cas-structures.csv.
 With --look-up, missing ones are asked from the Cheminformatics Microservice, which asks PubChem.
 
+The column identified of compound-samples.csv is the day on which a sample that had no compound before got one.
+The dataset browser shows such samples as newly identified. It is empty for samples that came with their compound.
+
 Compound ids are random and stay the same when the command is run again. All these tables name compounds.
 """
 
@@ -36,7 +39,7 @@ from app.modules.dataset.tables import read_table, table_bytes
 INDEX, COMPOUNDS, LINKS = "original/index.csv", "original/compounds.csv", "original/compound-samples.csv"
 COMPOUND_COLUMNS = ["compound_id", "name", "other_names", "cas", "formula", "smiles", "inchi", "inchikey", "stereo",
                     "skeleton", "same_skeleton", "samples", "sources", "sample_ids", "review"]
-LINK_COLUMNS = ["compound_id", "sample_id", "source", "matched_by", "compounds_in_sample", "note"]
+LINK_COLUMNS = ["compound_id", "sample_id", "source", "matched_by", "compounds_in_sample", "note", "identified"]
 LOOKED_UP = "original/cas-structures.csv"
 LOOKED_UP_COLUMNS = ["cas", "smiles", "inchi", "inchikey", "formula", "pubchem_cids", "looked_up_with", "looked_up_on"]
 SERVICE = "https://api.naturalproducts.net/latest"
@@ -367,6 +370,19 @@ def group(index: list[dict], known: list[dict], looked_up: list[dict] = ()) -> t
     return table, [{**link, "compound_id": given.get(compound_of(*link["key"]), "")} for link in links]
 
 
+def date_identified(links: list[dict], before: list[dict], today: str) -> None:
+    """Note in `links` which samples had no compound `before`, and keep what was noted then."""
+    dates: dict[str, str] = {}
+    unnamed: dict[str, bool] = {}
+    for link in before:
+        sid = link["sample_id"]
+        dates[sid] = max(dates.get(sid, ""), link.get("identified") or "")
+        unnamed[sid] = unnamed.get(sid, True) and not link["compound_id"]
+    for link in links:
+        sid = link["sample_id"]
+        link["identified"] = "" if not link["compound_id"] else today if unnamed.get(sid) else dates.get(sid, "")
+
+
 def run(a, rules, s3=None) -> int:
     """Build both tables again from the index in the bucket."""
     from botocore.exceptions import ClientError
@@ -390,6 +406,7 @@ def run(a, rules, s3=None) -> int:
         if e.response["ResponseMetadata"]["HTTPStatusCode"] not in {409, 412}:
             raise
         raise UsageError(f"{COMPOUNDS} was changed by someone else in the meantime; run this again") from e
+    date_identified(links, read_table(s3, a.bucket, LINKS)[0], dt.datetime.now(dt.timezone.utc).date().isoformat())
     s3.put_object(Bucket=a.bucket, Key=LINKS, Body=table_bytes(links, LINK_COLUMNS))
     before, after = {k["compound_id"] for k in known}, {k["compound_id"] for k in table}
     print(f"{len(table)} compounds ({len(after - before)} new, {len(before - after)} gone) in {len(index)} samples")
