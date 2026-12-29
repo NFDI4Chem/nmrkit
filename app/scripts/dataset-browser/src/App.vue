@@ -1,26 +1,21 @@
 <template>
     <div class="flex min-h-screen flex-col lg:h-screen">
         <header class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-gray-200 bg-white px-4 py-2.5">
-            <div class="flex items-center gap-3">
+            <a href="#" class="flex items-center gap-3" title="Start page">
                 <AppLogo />
                 <span class="hidden h-6 w-px bg-gray-200 sm:block" aria-hidden="true"></span>
                 <h1 class="sr-only text-lg font-bold sm:not-sr-only">Dataset browser</h1>
-            </div>
+            </a>
             <nav class="order-last flex w-full flex-wrap gap-x-2.5 gap-y-1 text-xs sm:order-none sm:ml-auto sm:w-auto sm:gap-x-4 sm:text-sm font-semibold text-gray-700" aria-label="Pages">
-                <a :href="`#${group?.id ?? lastGroup ?? ''}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': !predicting && !checking && !ailsa && !challenge }">Compounds</a>
-                <a :href="`#${CHECK}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': checking }">Check</a>
-                <a :href="`#${CHALLENGE}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': challenge }">Solve</a>
+                <a :href="`#${group?.id ?? lastGroup ?? ''}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': !elsewhere }">Compounds</a>
+                <ContributeMenu :current="checking ? CHECK : challenge ? CHALLENGE : null" />
                 <template v-if="settings.prediction">
                     <a :href="`#${PREDICTION}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': predicting }">Prediction</a>
                 </template>
                 <a v-if="settings.ailsa" :href="`#${AILSA}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': ailsa }">AILSA</a>
-                <a v-if="settings.statistics" :href="settings.statistics" class="hover:text-teal-700" target="_blank" rel="noopener noreferrer">Statistics ↗</a>
-                <a v-if="settings.diversity" href="/api/diversity.html" class="hover:text-teal-700" target="_blank" rel="noopener">Diversity ↗</a>
+                <a v-for="{ id, title } in frames" :key="id" :href="`#${id}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': selected === id }">{{ title }}</a>
+                <a v-if="settings.statisticsLink" :href="settings.statisticsLink" class="hover:text-teal-700" target="_blank" rel="noopener noreferrer">Statistics ↗</a>
             </nav>
-            <label class="flex items-center gap-2 text-sm text-gray-700" title="Show what the compounds are">
-                <input type="checkbox" class="h-4 w-4 accent-teal-600" :checked="showNames" @change="toggleNames" />
-                Names
-            </label>
         </header>
 
         <p v-if="error" role="alert" class="border-b border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800">
@@ -29,19 +24,23 @@
         </p>
 
         <PredictionPage v-if="visited" v-show="predicting" />
-        <CheckPage v-if="checking" :id="checking.id" :loading="loading" :groups="groups" :answers="shownAnswers" :status="status" :votes="votes" @select="select($event ? `${CHECK}/${$event}` : CHECK)" @assigned="onAssigned" />
+        <CheckPage v-if="checking" :id="checking.id" :loading="loading" :groups="groups" :answers="shownAnswers" :status="status" :votes="votes" @select="select($event ? `${CHECK}/${$event}` : CHECK)" @assigned="onAssigned" @show-names="showNames = true" />
         <ChallengePage v-if="challenge" :id="challenge.id" :loading="loading" :samples="samples" @select="select(`${CHALLENGE}/${$event}`)" />
-        <AilsaPage v-if="ailsa" :case-id="ailsa.id" :samples="samples" :answers="shownAnswers" :show-names="showNames" />
-        <div v-show="!predicting && !checking && !ailsa && !challenge" class="grid min-h-0 flex-1" :class="folded ? 'lg:grid-cols-[2.75rem_minmax(0,1fr)]' : 'lg:grid-cols-[20rem_minmax(0,1fr)]'">
+        <AilsaPage v-if="ailsa" :case-id="ailsa.id" :samples="samples" :answers="shownAnswers" :show-names="showNames" @show-names="showNames = true" />
+        <template v-for="{ id, title, version } in frames" :key="id">
+            <FramePage v-if="seen.has(id)" v-show="selected === id" :src="`/api/${id}.html`" :title="title" :version="version" />
+        </template>
+        <div v-show="!elsewhere" class="grid min-h-0 flex-1" :class="folded ? 'lg:grid-cols-[2.75rem_minmax(0,1fr)]' : 'lg:grid-cols-[20rem_minmax(0,1fr)]'">
             <div v-if="folded" class="border-b border-gray-200 bg-white p-1.5 lg:border-b-0 lg:border-r">
                 <button ref="unfold" type="button" class="fold" aria-label="Show the list of compounds" title="Show the list of compounds" aria-expanded="false" data-collapse @click="fold(false)">»</button>
             </div>
             <CompoundList
                 v-show="!folded"
                 ref="list"
+                v-model:show-names="showNames"
                 :foldable="Boolean(group)"
                 @fold="fold(true)"
-                class="max-h-80 border-b border-gray-200 lg:max-h-none lg:border-b-0 lg:border-r"
+                class="border-b border-gray-200 lg:border-b-0 lg:border-r"
                 :samples="samples"
                 :groups="groups"
                 :answers="shownAnswers"
@@ -69,9 +68,11 @@
                     @dirty="dirty = $event"
                     @saved="markDescribed"
                 />
-                <p v-else-if="!loading && !error" class="p-10 text-center text-sm text-gray-500">
-                    {{ emptyText }}
-                </p>
+                <template v-else-if="!loading && !error">
+                    <p v-if="emptyText" class="p-4 text-center text-sm text-gray-600" :class="{ 'border-b border-gray-200 bg-white': samples.length }">{{ emptyText }}</p>
+                    <StartPage v-if="samples.length" :samples="samples" :groups="groups" :status="status" :statistics="settings.statistics ? '#statistics' : settings.statisticsLink" @narrow="(...choice) => list.narrow(...choice)" @search="list.search()" @draw="list.draw()" />
+                </template>
+                <p v-else-if="loading" class="p-10 text-center text-sm text-gray-500">Loading…</p>
             </main>
         </div>
     </div>
@@ -85,7 +86,10 @@ import ChallengePage from './ChallengePage.vue';
 import CheckPage from './CheckPage.vue';
 import CompoundList from './CompoundList.vue';
 import CompoundPage from './CompoundPage.vue';
+import ContributeMenu from './ContributeMenu.vue';
+import FramePage from './FramePage.vue';
 import PredictionPage from './PredictionPage.vue';
+import StartPage from './StartPage.vue';
 import { loadAnswers, loadGroups, loadSamples, loadSettings, loadStatus, loadVotes } from './api.js';
 import { groupByCompound } from './filters.js';
 
@@ -120,6 +124,11 @@ const pageOf = (name) => (selected.value === name || selected.value?.startsWith(
 const checking = computed(() => pageOf(CHECK));
 const challenge = computed(() => pageOf(CHALLENGE));
 const ailsa = computed(() => pageOf(AILSA));
+/** Pages about the whole dataset, which it holds itself. */
+const frames = computed(() => [['statistics', 'Statistics'], ['diversity', 'Diversity']].map(([id, title]) => ({ id, title, version: settings.value[id] })).filter(({ version }) => version));
+const seen = ref(new Set()); // these stay too: they are large
+watch(selected, (id) => ['statistics', 'diversity'].includes(id) && seen.value.add(id));
+const elsewhere = computed(() => Boolean(predicting.value || checking.value || ailsa.value || challenge.value || frames.value.some(({ id }) => id === selected.value)));
 const visited = ref(false); // then the page stays, with the structure drawn on it
 const lastGroup = ref(null);
 watch(predicting, (now) => (visited.value ||= now));
@@ -140,7 +149,7 @@ const emptyText = computed(() => {
         return 'There are no standardised samples yet. Build them first, then reload this page.';
     }
 
-    return selected.value ? `There is no compound or sample ${selected.value}.` : 'Choose a compound.';
+    return selected.value ? `There is no compound or sample ${selected.value}.` : '';
 });
 
 const idInAddress = () => decodeURIComponent(window.location.hash.slice(1)) || null;
@@ -180,11 +189,10 @@ function onAddress() {
     selected.value = id;
 }
 
-function toggleNames(event) {
-    showNames.value = event.target.checked;
-    localStorage.setItem('hide-names', showNames.value ? 'no' : 'yes');
+watch(showNames, (shown) => {
+    localStorage.setItem('hide-names', shown ? 'no' : 'yes');
     void loadNames();
-}
+});
 
 async function loadNames() {
     if (!showNames.value || answers.value) {
@@ -216,16 +224,23 @@ function onUnload(event) {
     }
 }
 
-onMounted(() => {
-    window.addEventListener('hashchange', onAddress);
-    window.addEventListener('beforeunload', onUnload);
-    void load();
+/** Which pages there are, and in which version. */
+const renew = () =>
     loadSettings().then(
         (found) => (settings.value = found),
         () => {}, // the page works without the links
     );
+let timer = null;
+
+onMounted(() => {
+    window.addEventListener('hashchange', onAddress);
+    window.addEventListener('beforeunload', onUnload);
+    void load();
+    void renew();
+    timer = setInterval(() => document.hidden || renew(), 60_000);
 });
 onBeforeUnmount(() => {
+    clearInterval(timer);
     window.removeEventListener('hashchange', onAddress);
     window.removeEventListener('beforeunload', onUnload);
 });

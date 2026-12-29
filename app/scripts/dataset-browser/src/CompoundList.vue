@@ -1,15 +1,19 @@
 <template>
-    <aside class="flex min-h-0 flex-col bg-white" aria-label="Compounds">
-        <div class="space-y-2 border-b border-gray-200 p-3">
+    <aside ref="root" class="flex min-h-0 flex-col bg-white lg:max-h-none" :class="filtering ? 'max-h-[85vh]' : 'max-h-80'" aria-label="Compounds">
+        <div class="flex min-h-0 shrink-0 flex-col gap-2 border-b border-gray-200 p-3">
             <div class="flex items-center gap-2">
-                <input
-                    v-model="typed"
-                    type="search"
-                    class="field !mt-0"
-                    placeholder="Search compounds"
-                    aria-label="Search compounds"
-                    :title="answers ? 'Name, formula, CAS number, id, solvent or pulse program' : 'Id, solvent or pulse program'"
-                />
+                <div class="relative min-w-0 flex-1">
+                    <AppIcon name="search" class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
+                    <input
+                        ref="field"
+                        v-model="typed"
+                        type="search"
+                        class="field !mt-0 !pl-8"
+                        placeholder="Search compounds"
+                        aria-label="Search compounds"
+                        :title="answers ? 'Name, formula, CAS number, id, solvent or pulse program' : 'Id, solvent or pulse program'"
+                    />
+                </div>
                 <button v-if="foldable" ref="button" type="button" class="fold" aria-label="Hide the list of compounds" title="Hide the list of compounds" aria-expanded="true" data-collapse @click="$emit('fold')">«</button>
             </div>
             <div v-if="structure" class="flex items-center gap-2 rounded-md border border-teal-600 bg-teal-50 p-1.5 text-xs">
@@ -19,44 +23,28 @@
                 <button type="button" class="font-semibold text-teal-700 hover:underline" @click="structure = null">Clear</button>
             </div>
             <div class="flex gap-2">
-                <button v-if="!structure && groups.length" type="button" class="flex-1 rounded-md border border-gray-300 px-2.5 py-1.5 text-sm hover:border-teal-600" title="Search by structure" @click="searching = true">
-                    Structure
+                <button v-if="!structure && groups.length" type="button" class="chip flex flex-1 items-center justify-center gap-1.5 !py-1.5" title="Search by structure" @click="searching = true">
+                    <AppIcon name="structure" class="text-gray-500" />Structure
                 </button>
-                <button type="button" class="flex-1 rounded-md border border-gray-300 px-2.5 py-1.5 text-sm hover:border-teal-600" :aria-expanded="filtering" @click="filtering = !filtering">
-                    Filters{{ filters ? ` (${filters})` : '' }} <span aria-hidden="true">{{ filtering ? '▴' : '▾' }}</span>
+                <button type="button" class="chip flex flex-1 items-center justify-center gap-1.5 !py-1.5" :class="{ '!border-teal-600 bg-teal-50': filtering || active.length }" :aria-expanded="filtering" @click="filtering = !filtering">
+                    <AppIcon name="filters" :class="filtering || active.length ? 'text-teal-700' : 'text-gray-500'" />Filters
+                    <span v-if="active.length" class="rounded-full bg-teal-600 px-1.5 text-xs font-semibold leading-5 text-white">{{ active.length }}</span>
+                    <AppIcon name="down" class="!h-3.5 !w-3.5 text-gray-400 transition-transform" :class="{ 'rotate-180': filtering }" />
                 </button>
             </div>
             <StructureSearch v-if="searching" :last="structure" @close="searching = false" @found="structure = $event" />
-            <div v-if="filtering" class="grid grid-cols-2 gap-2 [&>select]:!px-1.5 [&>select]:!text-[13px]">
-                <select v-for="{ key, any, choices: values } in reviews" :key="key" v-model="filter[key]" class="field !mt-0" :aria-label="any.replace('Any ', '')">
-                    <option value="">{{ any }}</option>
-                    <option v-for="c in values" :key="c.value" :value="c.value">{{ c.label }} ({{ c.count }})</option>
-                </select>
-                <select v-model="filter.nuclei" class="field !mt-0" aria-label="Spectrum">
-                    <option value="">Any spectrum</option>
-                    <option v-for="c in nuclei" :key="c.value" :value="c.value">{{ c.value }} ({{ c.count }})</option>
-                </select>
-                <select v-model="filter.solvent" class="field !mt-0" aria-label="Solvent">
-                    <option value="">Any solvent</option>
-                    <option v-for="c in solvents" :key="c.value" :value="c.value">{{ c.value }} ({{ c.count }})</option>
-                </select>
-                <select v-if="collections.length" v-model="filter.collection" class="field !mt-0" aria-label="Collection">
-                    <option value="">Any collection</option>
-                    <option v-for="c in collections" :key="c.value" :value="c.value">{{ collectionName(c.value) }} ({{ c.count }})</option>
-                </select>
-                <select v-model="filter.several" class="field !mt-0" aria-label="Number of samples">
-                    <option value="">Any samples</option>
-                    <option value="samples">Several samples</option>
-                    <option value="collections">Several collections</option>
-                </select>
-                <select v-model="filter.described" class="field !mt-0" aria-label="Added metadata">
-                    <option value="">Any metadata</option>
-                    <option value="no">Without metadata</option>
-                    <option value="yes">With metadata</option>
-                </select>
+            <FilterPanel v-if="filtering" v-model="filter" v-model:show-names="showNames" class="max-h-[45vh] overflow-y-auto" :groups="panel" />
+            <div v-if="active.length" class="flex flex-wrap items-center gap-1.5 text-xs">
+                <template v-if="!filtering">
+                    <button v-for="{ key, icon, text } in active" :key="key" type="button" class="flex max-w-full items-center gap-1 rounded-full bg-teal-50 py-0.5 pl-2 pr-1.5 font-medium text-teal-800 hover:bg-teal-100" :aria-label="`Remove the filter ${text}`" @click="filter[key] = ''">
+                        <AppIcon :name="icon" class="!h-3.5 !w-3.5" /><span class="truncate">{{ text }}</span><AppIcon name="close" class="!h-3 !w-3" />
+                    </button>
+                </template>
+                <button type="button" class="ml-auto font-semibold text-teal-700 hover:underline" @click="clear">Clear {{ active.length > 1 ? 'all' : 'filter' }}</button>
             </div>
             <div class="flex items-center justify-between gap-2 text-xs text-gray-500">
                 <p aria-live="polite">{{ loading ? 'Loading…' : summary }}</p>
+                <button v-if="!showNames" type="button" class="ml-auto shrink-0 font-semibold text-teal-700 hover:underline" @click="showNames = true">Show names</button>
                 <button
                     v-if="downs || filter.vote === 'down'"
                     type="button"
@@ -90,7 +78,7 @@
                         </span>
                         <span class="block text-xs text-gray-500">{{ details(group) }}</span>
                         <span v-if="similarity(group) !== undefined" class="block text-xs font-medium text-teal-700">{{ Math.round(similarity(group) * 100) }}% similar</span>
-                        <span v-if="compoundOf(group)?.review" class="block text-xs text-amber-800" :title="compoundOf(group).review">To check</span>
+                        <span v-if="compoundOf(group)?.review" class="block text-xs text-amber-800" :title="compoundOf(group).review">Needs review</span>
                     </span>
                     <ThumbIcon v-if="voters(review.votes, group.id, 'down').length" down class="shrink-0 text-red-700" />
                     <ThumbIcon v-else-if="voters(review.votes, group.id, 'up').length" class="shrink-0 text-green-700" />
@@ -109,9 +97,13 @@
 import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue';
 import { formatFormula } from '@viewer/bag/chem.js';
 import { collectionName } from './collections.js';
+import AppIcon from './AppIcon.vue';
+import FilterPanel from './FilterPanel.vue';
 import StructureSearch from './StructureSearch.vue';
 import ThumbIcon from './ThumbIcon.vue';
 import { MODES, REVIEW, choices, filterGroups, isReviewed, unknownName, voters } from './filters.js';
+import { written } from './solvents.js';
+import { isotopes } from './spectra.js';
 import { structureSvg, thumbnail } from './structure.js';
 
 const props = defineProps({
@@ -128,8 +120,22 @@ const props = defineProps({
 
 const emit = defineEmits(['select', 'fold', 'around']);
 
+/** Whether names and structures are shown, here and on the other pages. */
+const showNames = defineModel('showNames', { type: Boolean, required: true });
 const button = ref(null);
-defineExpose({ focus: () => button.value?.focus() });
+const root = ref(null);
+const field = ref(null);
+defineExpose({
+    focus: () => button.value?.focus(),
+    search: () => field.value.focus(),
+    draw: () => (searching.value = true),
+    /** The start page shows one part of the dataset. */
+    narrow(key, value) {
+        clear();
+        filter[key] = value;
+        root.value.scrollIntoView({ block: 'nearest' }); // on a phone the list stands above
+    },
+});
 
 const PAGE = 100; // thousands of rows at once make every search slow
 const from = ref(0); // the first row that is drawn
@@ -144,29 +150,56 @@ watch(typed, (text) => {
     clearTimeout(waiting); // the list is drawn after the last key, not after each
     waiting = setTimeout(() => (filter.text = text), 150);
 });
-const filters = computed(() => Object.entries(filter).filter(([name, value]) => name !== 'text' && value).length);
-const nuclei = computed(() => choices(props.samples, 'nuclei'));
-const solvents = computed(() => choices(props.samples, 'solvent'));
-const collections = computed(() => choices(props.samples, 'collection'));
 const foundCompounds = computed(() => structure.value && new Map(structure.value.found.map((f, index) => [f.compound, index])));
 const shown = computed(() => filterGroups(props.groups, filter, props.answers, foundCompounds.value, props.review));
-const reviews = computed(() => {
-    const known = props.groups.filter((g) => !g.unknown);
-
-    return Object.entries(REVIEW).map(([key, { any, choices: values }]) => ({
-        key,
-        any,
-        choices: values.map(([value, label]) => ({ value, label, count: known.filter((g) => isReviewed(props.review, g.id, key, value)).length })),
-    }));
-});
-const downs = computed(() => reviews.value.find(({ key }) => key === 'vote').choices.find(({ value }) => value === 'down').count);
+const known = computed(() => props.groups.filter((g) => !g.unknown));
+const reviewed = (key) => REVIEW[key].choices.map(([value, label]) => ({ value, label, count: known.value.filter((g) => isReviewed(props.review, g.id, key, value)).length }));
+const inSamples = (key, name = String) => choices(props.samples, key).map(({ value, count }) => ({ value, label: name(value), count }));
+/** The filters, those that belong together in one group. */
+const panel = computed(() => [
+    {
+        title: 'Spectra',
+        fields: [
+            { key: 'nuclei', icon: 'spectrum', label: 'Spectrum', choices: inSamples('nuclei', (value) => isotopes(value).replace('-', '–')) },
+            { key: 'solvent', icon: 'solvent', label: 'Solvent', choices: inSamples('solvent', written) },
+        ],
+    },
+    {
+        title: 'Review',
+        fields: [
+            { key: 'check', icon: 'check', label: 'Quick check', choices: reviewed('check') },
+            { key: 'assigned', icon: 'assigned', label: 'Assignment', choices: reviewed('assigned') },
+            { key: 'vote', icon: 'vote', label: 'Votes', choices: reviewed('vote') },
+        ],
+    },
+    {
+        title: 'Samples',
+        fields: [
+            { key: 'collection', icon: 'collection', label: 'Source', choices: inSamples('collection', collectionName) },
+            { key: 'several', icon: 'several', label: 'Number', choices: [{ value: 'samples', label: 'Several samples' }, { value: 'collections', label: 'Several sources' }] },
+            { key: 'described', icon: 'described', label: 'Metadata', choices: [{ value: 'yes', label: 'Added' }, { value: 'no', label: 'None added' }] },
+        ],
+    },
+]);
+const active = computed(() =>
+    panel.value
+        .flatMap(({ fields }) => fields)
+        .filter(({ key }) => filter[key])
+        .map(({ key, icon, label, choices: values }) => ({ key, icon, text: ['described', 'assigned', 'check'].includes(key) ? `${label}: ${values.find((c) => c.value === filter[key])?.label}` : (values.find((c) => c.value === filter[key])?.label ?? filter[key]) })),
+);
+function clear() {
+    for (const { key } of active.value) {
+        filter[key] = '';
+    }
+}
+const downs = computed(() => known.value.filter((g) => isReviewed(props.review, g.id, 'vote', 'down')).length);
 const summary = computed(() => {
     const known = (groups) => groups.filter((g) => !g.unknown).length;
     const unknown = shown.value.length - known(shown.value);
-
     const [some, total] = [known(shown.value), known(props.groups)];
+    const number = (value) => value.toLocaleString('en');
 
-    return `${some === total ? '' : `${some} of `}${total} compounds${unknown ? ` · ${unknown} unknown samples` : ''}`;
+    return `${some === total ? '' : `${number(some)} of `}${number(total)} compounds${unknown ? ` · ${number(unknown)} unidentified samples` : ''}`;
 });
 const compoundOf = (group) => props.answers?.compounds[group.id];
 const similarity = (group) => structure.value?.found[foundCompounds.value.get(group.id)]?.similarity;

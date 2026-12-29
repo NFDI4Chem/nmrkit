@@ -27,6 +27,12 @@ const SOLVENTS = [
     ['H2O', /^h2o/, { '1H': [[4.6, 4.9, 'water']] }],
 ];
 
+/** In these the water exchanges its hydrogens for deuterium. */
+const EXCHANGING = new Set(['D2O', 'CD3OD', 'CH3OH + D2O']);
+
+/** The name with small numbers: CDCl₃, DMSO-d₆. */
+export const written = (solvent) => solvent.replace(/(?<=[A-Za-z])\d/g, (digit) => String.fromCharCode(0x2080 + Number(digit)));
+
 /** One name for each solvent, however the spectrometer wrote it. */
 export function solventOf(recorded) {
     const plain = String(recorded ?? '').toLowerCase().replace(/[\s_<>-]/g, '');
@@ -68,7 +74,7 @@ export function solventBands(spectra, nuclei, moved) {
         for (const nucleus of new Set(nuclei)) {
             for (const [low, high, what] of ranges[nucleus] ?? []) {
                 const off = moved(sample, nucleus);
-                const band = { nucleus, from: low - off, to: high - off, name: what ? `${what} in ${solvent}` : solvent, off };
+                const band = { nucleus, from: low - off, to: high - off, name: what && solvent !== 'H2O' && solvent !== 'H2O + D2O' ? `Residual water (${EXCHANGING.has(solvent) ? 'HDO' : 'H₂O'})` : `Solvent (${what ? 'H₂O' : written(solvent)})`, off };
                 bands.set(`${nucleus} ${band.name} ${low} ${off}`, band);
             }
         }

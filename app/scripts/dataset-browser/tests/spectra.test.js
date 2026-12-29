@@ -1,5 +1,5 @@
-import { expect, it } from 'vitest';
-import { combine, eachOf, inOrder, sampleFacts, showing, typesOf, withinBudget } from '../src/spectra.js';
+import { describe, expect, it } from 'vitest';
+import { combine, eachOf, groupSamples, inOrder, sampleFacts, showing, typesOf, withinBudget } from '../src/spectra.js';
 
 const spectrum = (nuclei, size = 1) => ({ nuclei, files: { entries: [{ path: 'data/a/1/fid', size }] } });
 
@@ -44,20 +44,30 @@ it('says how a sample was measured', () => {
     expect(sampleFacts({ collection: '', solvent: '' })).toBe('');
 });
 
-it('names each spectrum as short as is clear, and shows one alone', () => {
+it('puts spectra of one kind together, named as short as is clear, and shows one kind alone', () => {
     const result = (id, nucleus, ...names) => ({ names, state: { version: 1, data: { spectra: [{ id, info: { nucleus, dimension: Array.isArray(nucleus) ? 2 : 1 }, display: {} }] } } });
     const all = combine([
-        result('a', '1H', '¹H', '¹H', '1H'),
-        result('b', '1H', '¹H', '¹H', '1H'),
-        result('c', ['1H', '13C'], 'HSQC', 'HSQC ¹H-¹³C', 'HSQC'),
-        result('d', ['1H', '13C'], 'HMBC', 'HMBC ¹H-¹³C', 'HMBC'),
-        result('e', ['1H', '15N'], 'HMBC', 'HMBC ¹H-¹⁵N', 'HMBC'),
+        result('a', '1H', '¹H', '¹H'),
+        result('b', '13C', '¹³C', '¹³C'),
+        result('c', '1H', '¹H', '¹H'),
+        result('d', ['1H', '13C'], 'HSQC', 'HSQC ¹H-¹³C'),
+        result('e', ['1H', '13C'], 'HMBC', 'HMBC ¹H-¹³C'),
+        result('f', ['1H', '15N'], 'HMBC', 'HMBC ¹H-¹⁵N'),
+        result('g', ['1H', '13C'], 'HMBC', 'HMBC ¹H-¹³C'),
     ]);
-    expect([...all.names.values()]).toEqual(['¹H', '¹H (2)', 'HSQC', 'HMBC ¹H-¹³C', 'HMBC ¹H-¹⁵N']);
+    expect(all.groups.map(({ name, ids }) => [name, ids.join()])).toEqual([['All ¹H', 'a,c'], ['¹³C', 'b'], ['HSQC', 'd'], ['All HMBC ¹H-¹³C', 'e,g'], ['HMBC ¹H-¹⁵N', 'f']]);
+    expect(all.state.data.spectra.filter((s) => s.display.positiveColor).map((s) => s.id)).toEqual(['g']);
 
-    const { data, view } = showing(all.state, 'd');
+    const { data, view } = showing(all.state, ['e', 'g']);
     expect(view.spectra.activeTab).toBe('1H,13C');
-    expect(data.spectra.map((s) => s.id)).toEqual(['d', 'a', 'b', 'c', 'e']);
-    expect(data.spectra.map((s) => s.display.isPositiveVisible)).toEqual([true, undefined, undefined, false, undefined]);
-    expect(showing(all.state, 'a').data.spectra.map((s) => s.display.isVisible)).toEqual([true, false, undefined, undefined, undefined]);
+    expect(data.spectra.map((s) => s.id)).toEqual(['e', 'g', 'a', 'b', 'c', 'd', 'f']);
+    expect(data.spectra.map((s) => s.display.isPositiveVisible)).toEqual([true, true, undefined, undefined, undefined, false, undefined]);
+    expect(showing(all.state, ['a', 'c']).data.spectra.map((s) => s.display.isVisible)).toEqual([true, true, undefined, undefined, undefined, undefined, undefined]);
+});
+
+describe('groupSamples', () => {
+    it('puts the largest group first and samples without a value last', () => {
+        const samples = [{}, { row: { collection: 'a' } }, { row: { collection: '' } }, { row: { collection: 'b' } }, { row: { collection: 'b' } }];
+        expect(groupSamples(samples, 'collection').map((g) => [g.key, g.samples.length])).toEqual([['b', 2], ['a', 1], ['', 2]]);
+    });
 });

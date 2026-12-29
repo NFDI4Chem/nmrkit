@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 from app import cli
-from app.modules import ailsa_record
+from app.modules import ailsa_record, ailsa_runs
 
 GRADER = '''
 import argparse, csv, json, os, pathlib
@@ -66,8 +66,13 @@ COORDINATOR = lines(answered(0), said(2, 5, name="a"), said(4, 10, "Bash", name=
                     {"type": "cost-state", "sessionId": "s", "totalCostUSD": 0.25, "modelUsage": {"claude": USAGE}})
 CHEMIST = lines(answered(4), said(6, 15, "Bash", "SendMessage"), answered(9, "Bash"), answered(12, "SendMessage"))
 VIEW = {"structures": {"A": {"molblock": "of ada@example.org"}}, "atoms": [{"atom": 1, "obs": 58.3, "predA": 57.0, "errA": -1.3, "h": "–"}, {"atom": 2, "obs": 18.0}],
-        "ledger": [{"kind": "HMBC", "ga": [2, 3], "gb": [1], "removed": None, "c_ppm": 18.0}, {"kind": "HMBC", "ga": [2], "gb": [2], "removed": 2}],
-        "story": [{"t": at(5), "from": "coordinator", "to": "ailsa-nmr-chemist", "expert": "Begin."}]}
+        "ledger": [{"kind": "HMBC", "ga": [2, 3], "gb": [1], "removed": None, "c_ppm": 18.0, "line": "HMBC (2 3) 1", "comment": "18.0", "added": 1, "njA": 2, "njB": 4},
+                   {"kind": "HMBC", "ga": [2], "gb": [2], "removed": 2, "line": "HMBC 2 2", "added": 1}],
+        "iterations": [{"id": "it01", "round": 1, "hmbc": 2, "cosy": 0}],
+        "assumptions": [{"what": "Bond C1-O3 fixed", "basis": "C 58.3", "kind": "hard constraint"}],
+        "story": [{"t": at(2), "from": "coordinator", "to": "nmr-chemist", "kind": "brief", "expert": "Wait."},
+                  {"t": at(5), "from": "coordinator", "to": "ailsa-nmr-chemist", "kind": "request", "expert": "Begin."},
+                  {"t": at(12), "from": "ailsa-nmr-chemist", "to": "coordinator", "kind": "report", "expert": "Done."}]}
 
 
 class PublishTest(unittest.TestCase):
@@ -103,7 +108,7 @@ class PublishTest(unittest.TestCase):
         self.write(f"{run}/view.json", json.dumps(VIEW))
         self.write(f"{run}/final/declaration.1.json", json.dumps({"ranking_id": "rk01", "candidate": 1, "iterations": ["it01"], "confidence": "high", "caveats": ["One."]}))
         self.write(f"{run}/rankings/rk01.json", json.dumps({"candidates": [{"smiles": answers[0], "mae": 0.4, "posterior": 0.9}]}))
-        self.write(f"{run}/iterations/it01/compound.lsd", "MULT 1 C 3 2 ; 58.3 CH2\nMULT 2 C 3 3 ; 18.0 CH3\nHSQC 1 1 ; 58.3 / 3.6 / 3.5\n")
+        self.write(f"{run}/iterations/it01/compound.lsd", "MULT 1 C 3 2 ; 58.3 CH2\nMULT 2 C 3 3 ; 18.0 CH3\nMULT 3 O 3 1\nHSQC 1 1 ; 58.3 / 3.6 / 3.5\n")
         self.write(f"cases/{case}/1/fid", "")
 
     def publish(self):
@@ -138,7 +143,10 @@ class PublishTest(unittest.TestCase):
         self.assertEqual([(s["stage"], s["round"], s["seconds"]) for s in found["stages"]],
                          [("start", "", 5), ("spectra", "", 15), ("search", "1", 30), ("ranking", "", 20), ("check", "", 15), ("end", "", 5)])
         self.assertEqual(found["team"], [{"name": "Coordinator", "model": 5.0, "commands": None, "output": 15}, {"name": "NMR chemist", "model": 2.0, "commands": 3.0, "output": 15}])
-        self.assertEqual(found["searches"], [{"name": "it01", "outcome": "solutions", "count": 4, "seconds": 0.5}])
+        self.assertEqual(found["searches"], [{"name": "it01", "outcome": "solutions", "count": 4, "seconds": 0.5, "at": 30, "round": 1, "hmbc": 2, "cosy": 0,
+                          "input": ["MULT 1 C 3 2 ; 58.3 CH2", "MULT 2 C 3 3 ; 18.0 CH3", "MULT 3 O 3 1", "HSQC 1 1 ; 58.3 / 3.6 / 3.5"]}])
+        self.assertEqual(found["answerFrom"], "it01")
+        self.assertEqual(found["phases"][:2], [{"at": 5, "name": "peak-picking"}, {"at": 20, "name": "lsd-iteration-01"}])
         run = json.loads((self.work / "out/ailsa/runs.json").read_text())["runs"][0]
         self.assertEqual((run["cost"]["usd"], sum(run["stages"].values())), (0.25, 90))
 
@@ -150,7 +158,27 @@ class PublishTest(unittest.TestCase):
                          [("13C", [0], 58.3, 1.3), ("1H", [0], 3.6, None), ("1H", [0], 3.5, None), ("13C", [1], 18.0, None)])
         self.assertEqual(found["correlations"], [{"type": "HMBC", "from": [0], "to": [1, 2], "at": [None, 18.0]}])
         self.assertEqual(found["candidates"], [{"smiles": "CCO", "mae": 0.4, "probability": 0.9, "within": None, "compared": None, "proposed": True}])
-        self.assertEqual(found["story"], [{"at": 5, "from": "Coordinator", "to": "NMR chemist", "text": "Begin."}])
+        self.assertEqual(found["story"][1], {"at": 5, "kind": "request", "from": "Coordinator", "to": "NMR chemist", "text": "Begin."})
+        self.assertEqual(found["work"], [{"agent": "NMR chemist", "from": 5, "to": 12}])
+        self.assertEqual(found["constraints"], [{"line": "HMBC (2 3) 1", "note": "18.0", "added": 1, "removed": None, "bonds": 2, "other": 4},
+                                                {"line": "HMBC 2 2", "note": "", "added": 1, "removed": 2, "bonds": None, "other": None}])
+        self.assertEqual(found["assumptions"], [{"what": "Bond C1-O3 fixed", "basis": "C 58.3"}])
+
+    def test_moves_the_credits_out_of_sight(self):
+        self.write("ailsa/LICENSE", "MIT")
+        page = ailsa_runs.without_credits('<p>a</p><div class="block"><h3>Credits</h3>\n <ul x><li>LSD</li></ul></div><p>b</p>', self.work / "ailsa")
+        self.assertTrue(page.startswith("<p>a</p><p>b</p>\n<!--"))
+        self.assertIn("MIT", page)
+
+    def test_reads_the_record_also_without_an_atom_map(self):
+        run = self.work / "results/CASE001/ailsa-runs/run"
+        copy = ailsa_runs.with_atom_map(run, self.work / "copy")
+        self.assertFalse((copy / "transcript").exists())
+        chosen = json.loads((copy / "rankings/rk01.json").read_text())["candidates"][0]
+        self.assertEqual([(m["lsd_atom"], m["element"]) for m in chosen["atom_map"]], [(1, "C"), (2, "C"), (3, "O")])
+        self.assertNotIn("atom_map", (run / "rankings/rk01.json").read_text())
+        kept = ailsa_runs.without_atoms(VIEW)
+        self.assertEqual((sorted(kept), kept["ledger"][0]["njA"]), (["assumptions", "iterations", "ledger", "story"], None))
 
     def test_reads_hydrogen_shifts_from_the_notes_in_the_input(self):
         text = "MULT 1 C 2 0 ; 150.3 Cq\nMULT 2 C 2 1 ; 130.4 CH, H 7.416 t 7.7 Hz\nMULT 3 C 3 2 ; 36.2 CH2, H 2.065 (a) / 1.38 (b)\nMULT 4 C 3 3 ; 20.8 CH3\nMULT 5 O 3 1\n"

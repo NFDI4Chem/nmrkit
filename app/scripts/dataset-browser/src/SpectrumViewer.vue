@@ -1,7 +1,7 @@
 <template>
     <div>
         <div v-if="buttons" class="flex h-9 items-start gap-1 overflow-x-auto" role="group" aria-label="Spectrum">
-            <button v-for="[id, name] in prepared.names" :key="id" type="button" class="chip h-7 shrink-0 whitespace-nowrap !py-0" :class="{ 'chip-on': shown.has(id) }" :aria-pressed="shown.has(id)" :title="titleOf(id)" @click="show(id)">{{ name }}</button>
+            <button v-for="{ name, ids } in prepared.groups" :key="ids[0]" type="button" class="chip h-7 shrink-0 whitespace-nowrap !py-0" :class="{ 'chip-on': isShown(ids) }" :aria-pressed="isShown(ids)" :title="ids.map(titleOf).join('\n')" @click="show(ids)">{{ name }}</button>
         </div>
         <div class="relative">
             <div ref="host" class="nmrium-host" @pointerdown.capture="down = $event" @pointerup.capture="up"></div>
@@ -30,9 +30,7 @@ import '@blueprintjs/select/lib/css/blueprint-select.css';
 /** `prepared` is the result of the viewer's prepareLocalNmriumFiles; a new one needs a new `key`. */
 const props = defineProps({
     prepared: { type: Object, required: true },
-    /** Open the panel that lists the spectra. */
-    list: { type: Boolean, default: false },
-    /** A button for each spectrum, to show it alone. */
+    /** A button for each kind of spectrum, which shows all of that kind together. */
     buttons: { type: Boolean, default: false },
     /** The peaks to mark, from signalsAt. */
     signals: { type: Array, default: () => [] },
@@ -65,13 +63,13 @@ const panel = (open = false) => ({ display: true, visible: true, open });
 const on = (...names) => Object.fromEntries(names.map((name) => [name, true]));
 
 /** NMRium's own "embedded" workspace, except that a wide window does not open the panels. */
-const workspace = (list) => ({
+const workspace = {
     version: 1,
     label: 'Dataset browser',
     general: { verticalSplitterCloseThreshold: null },
     display: {
         general: {
-            hidePanelOnLoad: !list,
+            hidePanelOnLoad: true,
             hideHelp: true,
             hideLogs: true,
             hideWorkspaces: true,
@@ -92,13 +90,13 @@ const workspace = (list) => ({
             'zeroFilling', 'fft', 'realImaginary', 'spectraStackAlignments', 'spectraCenterAlignments', 'exportAs',
         ),
     },
-});
+};
 
 const host = ref(null);
 const view = shallowRef({ nuclei: [], spectra: [], samples: new Set() });
 const bands = computed(() => (highlighting.value ? solventBands(view.value.spectra, view.value.nuclei, props.moved) : []));
 const shown = shallowRef(new Set());
-const workspaces = { datasetBrowser: workspace(props.list) };
+const workspaces = { datasetBrowser: workspace };
 let root = null;
 
 let latest = null; // with what a person did in NMRium since
@@ -113,12 +111,13 @@ function render(state) {
     root.render(createElement(NMRium, { state, aggregator, core, onChange, workspace: 'datasetBrowser', customWorkspaces: workspaces }));
 }
 const titleOf = (id) => props.prepared.state.data.spectra.find((s) => s.id === id)?.info.name;
-const show = (id) => render(showing(latest?.data?.spectra?.length ? { ...props.prepared.state, data: latest.data } : props.prepared.state, id));
+const isShown = (ids) => ids.some((id) => shown.value.has(id));
+const show = (ids) => render(showing(latest?.data?.spectra?.length ? { ...props.prepared.state, data: latest.data } : props.prepared.state, ids));
 
 onMounted(() => {
     root = createRoot(host.value);
-    const { state, names } = props.prepared;
-    render(props.buttons ? showing(state, names.keys().next().value) : state);
+    const { state, groups } = props.prepared;
+    render(props.buttons ? showing(state, groups[0].ids) : state);
 });
 onBeforeUnmount(() => root?.unmount());
 </script>

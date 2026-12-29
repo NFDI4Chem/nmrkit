@@ -27,11 +27,11 @@ from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Callable, Hashable, Iterator, Literal, Optional
 from urllib.parse import quote
 
-from fastapi import FastAPI, HTTPException, Path as PathParam, Request
+from fastapi import FastAPI, HTTPException, Path as PathParam, Query as QueryParam, Request
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 from rdkit import Chem
 from rdkit.Chem.rdMolDescriptors import CalcMolFormula
 
@@ -56,13 +56,14 @@ COMPOUND_COLUMNS = ["name", "other_names", "cas", "formula", "smiles", "inchikey
 # NMRium compiles code at run time, hence unsafe-eval. The page may only talk to this server.
 CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; worker-src 'self' blob:; "
-       "frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+       "frame-src 'self' about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 # A stored page must not be able to use this server.
 REPORT_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
 EMPTY = b"{}"
 # The interactive page has its own scripts. They run without an origin, so they cannot reach this server either.
 INTERACTIVE = "hose/diversity.html"
 INTERACTIVE_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:"
+STATISTICS = "statistics/page.html"  # the page with the statistics, written with every update of them
 # The same for AILSA's pages, which bring their fonts along.
 AILSA_CSP = INTERACTIVE_CSP + "; font-src data:"
 CASE = r"^CASE\d{1,6}$"  # a run of AILSA
@@ -280,12 +281,12 @@ class Buffer:
         return data
 
 
-def zipped(store, prefix: str, files: dict[str, int]) -> Iterator[bytes]:
-    """The files below prefix as one zip, with bagit.txt at its root like nmrXiv's archives."""
+def zipped(store, files: dict[str, tuple[str, int]]) -> Iterator[bytes]:
+    """Stored files as one zip. For each path in the zip, `files` gives the key and the size."""
     out = Buffer()
     with zipfile.ZipFile(out, "w") as z:  # not compressed: the signals hardly get smaller
-        for key, size in files.items():
-            info = zipfile.ZipInfo(key[len(prefix):])
+        for path, (key, size) in files.items():
+            info = zipfile.ZipInfo(path)
             info.file_size = size  # lets zipfile choose the format for files over 2 GB
             with z.open(info, "w") as f:
                 for chunk in store.open(key)[1]:
@@ -428,21 +429,31 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
     @app.get("/api/settings")
     def settings():
-        interactive, diversity, prediction, ailsa = pool.map(store.version, [INTERACTIVE, DIVERSITY, PREDICTION, ailsa_runs.RUNS])
-        return {"statistics": statistics if statistics.startswith("https://") else "", "diversity": bool(interactive or diversity), "prediction": bool(prediction),
-                "ailsa": bool(ailsa)}
+        """Which pages there are. Those about the whole dataset come with their version, so that an open one can be renewed."""
+        found = pool.map(store.version, [STATISTICS, INTERACTIVE, DIVERSITY, PREDICTION, ailsa_runs.RUNS])
+        figures, interactive, diversity, prediction, ailsa = (str(version or "") for version in found)
+        link = "" if figures or not statistics.startswith("https://") else statistics
+        return {"statistics": figures, "statisticsLink": link, "diversity": interactive or diversity, "prediction": bool(prediction), "ailsa": bool(ailsa)}
+
+    def interactive_page(key: str, request: Request) -> Optional[Response]:
+        def make() -> Optional[bytes]:
+            page = read(store, key)
+            return gzip.compress(page, 5) if page else None
+
+        page = kept(key, [key], make)
+        if page is None:
+            return None
+        answer = unpacked_for(request, page, "text/html; charset=utf-8")
+        answer.headers["Content-Security-Policy"] = INTERACTIVE_CSP
+        return answer
 
     @app.get("/api/diversity.html")
     def diversity(request: Request):
-        def make() -> Optional[bytes]:
-            page = read(store, INTERACTIVE)
-            return gzip.compress(page, 5) if page else None
+        return interactive_page(INTERACTIVE, request) or stored_page(DIVERSITY, "There is no diversity analysis in the dataset")
 
-        if page := kept("interactive", [INTERACTIVE], make):
-            answer = unpacked_for(request, page, "text/html; charset=utf-8")
-            answer.headers["Content-Security-Policy"] = INTERACTIVE_CSP
-            return answer
-        return stored_page(DIVERSITY, "There is no diversity analysis in the dataset")
+    @app.get("/api/statistics.html")
+    def statistics_page(request: Request):
+        return interactive_page(STATISTICS, request) or stored_page(STATISTICS, "There are no statistics in the dataset")
 
     # The large tables are kept ready to send. What people save is read anew each time.
     def sample_rows() -> tuple[Hashable, list[dict]]:
@@ -642,12 +653,23 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
     @app.get("/api/samples/{sid}/bag.zip")
     def bag(sid: SampleId):
-        prefix = f"standardised/{sid}/"
-        found = store.list(prefix)
+        """One bag, with bagit.txt at the root of the zip like nmrXiv's archives."""
+        found = {f["path"]: (f"standardised/{sid}/{f['path']}", f["size"]) for f in files_of(sid)}
         if not found:
             raise HTTPException(404, "There is no bag for this sample")
-        return StreamingResponse(zipped(store, prefix, found), media_type="application/zip",
-                                 headers={"Content-Disposition": f'attachment; filename="{sid}.zip"'})
+        return as_zip(sid, found)
+
+    @app.get("/api/compounds/{cid}/bags.zip")
+    def several_bags(cid: CompoundId, sample: Annotated[list[Annotated[str, StringConstraints(pattern=ID_RE.pattern)]], QueryParam(min_length=1, max_length=500)]):
+        """The bags of several samples in one zip, each in a folder with its id."""
+        wanted = list(dict.fromkeys(sample))
+        found = {f"{sid}/{f['path']}": (f"standardised/{sid}/{f['path']}", f["size"]) for sid, files in zip(wanted, pool.map(files_of, wanted)) for f in files}
+        if not found:
+            raise HTTPException(404, "There are no bags for these samples")
+        return as_zip(cid, found)
+
+    def as_zip(name: str, files: dict[str, tuple[str, int]]) -> Response:
+        return StreamingResponse(zipped(store, files), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}.zip"'})
 
     @app.get("/api/samples/{sid}/metadata")
     def metadata(sid: SampleId):

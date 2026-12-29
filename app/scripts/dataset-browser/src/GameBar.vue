@@ -10,7 +10,7 @@
         <span class="leading-tight" title="Days in a row on which you checked something"><b class="tabular-nums"><span aria-hidden="true">🔥</span> {{ done.streak }}</b><span class="block text-xs text-gray-500">{{ done.streak === 1 ? 'day' : 'days' }}</span></span>
         <span class="leading-tight"><b>{{ done.level }}</b><span class="block text-xs tabular-nums text-gray-500">{{ done.next ? `${done.next[1] - done.total} to ${done.next[0]}` : `${done.total} checked` }}</span></span>
         <InfoTip about="your progress">
-            <p>Every verdict counts the same, also <b>Not sure</b>. There is no reward for speed.</p>
+            <p>Every verdict counts the same, also <b>Uncertain</b>. There is no reward for speed.</p>
             <p>The goal is {{ GOAL }} compounds a day. Levels: {{ LEVELS.map(([name, from]) => `${name} ${from}`).join(', ') }}.</p>
             <p v-if="people.length">Checked so far: {{ people.map((p) => `${p.name} ${p.count}`).join(', ') }}.</p>
         </InfoTip>

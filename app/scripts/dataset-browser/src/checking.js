@@ -1,14 +1,16 @@
 /** The compounds that a person should compare with their spectra, and what people found. */
 
+import { VERDICT_NAMES } from './filters.js';
+
 /** The lists to work through: [name, label, whether a compound's status belongs to it]. */
 export const QUEUES = [
-    ['all', 'All to check', (status) => Boolean(status.doubts) || status.check === 'does not fit' || status.check === 'look at it'],
-    ['doubtful', 'Doubtful samples', (status) => Boolean(status.doubts)],
-    ['does not fit', 'Does not fit', (status) => status.check === 'does not fit'],
-    ['look at it', 'Look at it', (status) => status.check === 'look at it'],
+    ['all', 'All to review', (status) => Boolean(status.doubts) || status.check === 'does not fit' || status.check === 'look at it'],
+    ['doubtful', 'Questionable samples', (status) => Boolean(status.doubts)],
+    ['does not fit', VERDICT_NAMES['does not fit'], (status) => status.check === 'does not fit'],
+    ['look at it', VERDICT_NAMES['look at it'], (status) => status.check === 'look at it'],
 ];
 
-export const VERDICTS = { correct: 'Correct', wrong: 'Wrong', unsure: 'Not sure' };
+export const VERDICTS = { correct: 'Correct', wrong: 'Incorrect', unsure: 'Uncertain' };
 
 const rankOf = (status) => status.doubts?.[0].rank ?? Infinity;
 

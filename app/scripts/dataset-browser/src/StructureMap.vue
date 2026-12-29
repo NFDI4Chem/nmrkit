@@ -17,18 +17,18 @@
                     <span class="w-4 border-t-2 border-current" :class="{ 'border-dashed': origin === 'quick check' || origin === 'ailsa' }" aria-hidden="true"></span>{{ LABELS[origin] }}
                 </b>
                 <template v-if="misses.length">
-                    <span class="ml-1">¹³C off by</span>
+                    <span class="ml-1">¹³C deviation</span>
                     <span v-for="miss in misses" :key="miss.from" class="whitespace-nowrap"><span class="inline-block h-2.5 w-2.5 rounded-full" :style="{ background: miss.color }"></span> {{ miss.label }}</span>
                 </template>
                 <InfoTip class="ml-auto" about="the structure">
                     <p>Point at an atom to mark its peaks in the spectrum. Click to keep them marked.</p>
-                    <p v-if="origins.includes('ailsa')"><b :style="{ color: COLORS.ailsa }">AILSA</b>: assigned by its agents, checked by nobody.</p>
+                    <p v-if="origins.includes('ailsa')"><b :style="{ color: COLORS.ailsa }">AILSA</b>: assigned by its agents, not reviewed.</p>
                     <template v-else>
                         <p><b :style="{ color: COLORS.author }">Authors</b>: assigned by the people who published the data.</p>
-                        <p><b :style="{ color: COLORS['quick check'] }">Automatic</b>: matched with predicted shifts by a program, checked by nobody.</p>
-                        <p><b :style="{ color: COLORS.user }">Users</b>: assigned in this browser. They replace automatic ones.</p>
+                        <p><b :style="{ color: COLORS['quick check'] }">Automatic</b>: matched with predicted shifts by a program, not reviewed.</p>
+                        <p><b :style="{ color: COLORS.user }">Users</b>: assigned manually in this browser. They replace automatic ones.</p>
                     </template>
-                    <p v-if="misses.length">The discs show how far a measured ¹³C shift is from the predicted one.</p>
+                    <p v-if="misses.length">The discs show the deviation of the observed ¹³C shift from the predicted one.</p>
                 </InfoTip>
             </div>
         </figcaption>

@@ -1,18 +1,18 @@
 <template>
     <section class="overflow-auto px-3 py-2 text-sm" aria-label="Quick check">
         <div class="float-right flex h-4 items-center gap-2">
-            <InfoTip about="the quick check">A program compares the 1D peaks with predicted shifts. It finds problems to look at and proves nothing.</InfoTip>
+            <InfoTip about="the quick check">A program compares the observed 1D signals with predicted shifts. It flags possible errors. It does not prove a structure.</InfoTip>
             <a :href="`/api/compounds/${id}/quickcheck.html`" class="text-xs font-semibold text-teal-700 hover:underline" target="_blank" rel="noopener">Full report ↗</a>
         </div>
         <div v-for="sample in check.samples" :key="sample.sample" class="mb-3">
             <h4 class="font-mono text-xs font-semibold">{{ sample.sample }}</h4>
             <p v-for="note in sample.notes" :key="note" class="text-xs text-gray-600">{{ note }}</p>
-            <p v-if="!sample.results.length && !sample.notes.length" class="text-xs text-gray-600">Nothing to compare</p>
+            <p v-if="!sample.results.length && !sample.notes.length" class="text-xs text-gray-600">No comparable data</p>
             <div v-for="result in sample.results" :key="result.nucleus" class="mt-1 grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3">
                 <div><b>{{ isotopes(result.nucleus) }}</b> <Verdict :verdict="result.verdict" /><span class="block text-xs text-gray-500">{{ solventOf(result.solvent) }}</span></div>
                 <div class="text-xs text-gray-700">
-                    <p class="first-letter:uppercase">{{ result.reason }}{{ result.mean_deviation === null ? '' : `, off by ${result.mean_deviation} ppm` }}</p>
-                    <p v-if="result.moved" title="The solvent was not where it belongs">Scale moved by {{ result.moved }} ppm</p>
+                    <p class="first-letter:uppercase">{{ result.reason }}{{ result.mean_deviation === null ? '' : `, mean deviation ${result.mean_deviation} ppm` }}</p>
+                    <p v-if="result.moved" title="The solvent signal was not at its reference shift">Shift reference corrected by {{ result.moved }} ppm</p>
                     <p v-if="result.unexplained.length">
                         Unexplained:
                         <button
