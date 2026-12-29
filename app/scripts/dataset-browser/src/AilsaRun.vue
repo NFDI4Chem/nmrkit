@@ -125,7 +125,7 @@
 
 <script setup>
 /** One run of AILSA, shown like a compound: its answer with the shifts it gave to the atoms, how it got there, and the spectra. */
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { formatFormula } from '@viewer/bag/chem.js';
 import CorrelationPanel from './CorrelationPanel.vue';
 import InfoTip from './InfoTip.vue';
@@ -147,6 +147,8 @@ import { canJoin, combine, eachOf, inOrder, loadSpectrum, openSamples, withinBud
 import { thumbnail } from './structure.js';
 
 const props = defineProps({
+    /** While the samples are still on their way; the spectra wait for them. */
+    loading: { type: Boolean, default: false },
     /** From runs.json. */
     run: { type: Object, required: true },
     /** What the compound is called. */
@@ -276,7 +278,11 @@ async function loadSpectra() {
 
 onMounted(() => {
     loadAilsaRun(props.run.case).then((value) => (details.value = value), (e) => (error.value = e.message));
-    loadSpectra().catch((e) => (progress.value = e.message));
 });
+watch(
+    () => props.loading,
+    (loading) => loading || loadSpectra().catch((e) => (progress.value = e.message)),
+    { immediate: true },
+);
 onBeforeUnmount(() => (left = true));
 </script>

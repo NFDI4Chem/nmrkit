@@ -5,7 +5,7 @@
         <p v-else-if="!found" class="p-6 text-sm text-gray-500">Loading…</p>
 
         <template v-else-if="caseId">
-            <AilsaRun v-if="run" :key="run.case" :run="run" :name="answers?.compounds[run.compound]?.name ?? ''" :row="samples.find((s) => s.id === run.sample)" :before="before?.case" :after="after?.case" />
+            <AilsaRun v-if="run" :key="run.case" :loading="loading" :run="run" :name="answers?.compounds[run.compound]?.name ?? ''" :row="samples.find((s) => s.id === run.sample)" :before="before?.case" :after="after?.case" />
             <p v-else class="p-10 text-center text-sm text-gray-600">There is no finished run {{ caseId }}. <a href="#ailsa" class="font-semibold text-teal-700 underline">All runs</a></p>
         </template>
 
@@ -94,6 +94,8 @@ import { loadAilsa } from './api.js';
 import { thumbnail } from './structure.js';
 
 const props = defineProps({
+    /** While the samples are still on their way. */
+    loading: { type: Boolean, default: false },
     /** The run in the address; empty for the list. */
     caseId: { type: String, default: '' },
     /** The table of samples, and what the compounds are. */
