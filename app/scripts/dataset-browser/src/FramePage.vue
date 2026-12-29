@@ -1,7 +1,7 @@
 <template>
     <div class="relative flex w-full flex-1 bg-white max-lg:h-[calc(100vh-6rem)] max-lg:flex-none">
         <p v-if="loaded !== version" class="absolute inset-x-0 top-0 p-10 text-center text-sm text-gray-500" role="status">Loading…</p>
-        <iframe :key="version" :src="src" :title="title" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" class="relative block w-full flex-1 border-0" @load="loaded = version"></iframe>
+        <iframe :key="version" :src="src" :title="title" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" class="relative block w-full flex-1 border-0" :class="{ invisible: loaded !== version }" @load="loaded = version"></iframe>
     </div>
 </template>
 

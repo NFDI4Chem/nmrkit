@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import json
 import logging
 import os
 import shutil
@@ -20,12 +21,15 @@ from rdkit import Chem
 from rdkit.Chem import rdDepictor
 
 from app.modules.dataset.common import UsageError
-from app.modules.hose.combined import Weights
-from app.modules.hose.cumulative import CUMULATIVE, CumulativeTable
+from app.modules.hose.codes import SPHERES
+from app.modules.hose.combined import FAR, Weights
+from app.modules.hose.cumulative import CUMULATIVE, WITH_CSP5, CumulativeTable
 from app.modules.hose.predict import spectrum
-from app.modules.hose.table import StoredTable
+from app.modules.hose.table import NUCLEI, StoredTable
 
 DATABASES = ("hose/cumulative.sqlt.gz", "hose/corpus.sqlt.gz")  # the first one that is there
+SUMMARY = "hose/cumulative.json"  # with the errors on the test group
+TESTED_ON = "dataset, assigned by authors"
 CACHE = Path(os.environ.get("NMRKIT_CACHE") or Path.home() / ".cache" / "nmrkit")
 
 
@@ -89,6 +93,26 @@ class ShiftPrediction:
             except Exception:  # the network and its libraries raise many kinds
                 logging.getLogger(__name__).exception("CSP5 failed, so the shifts come from the table alone")
         return spectrum(smiles, table)
+
+    def about(self) -> dict:
+        """How much CSP5 counts by the spheres that the table knows, and the mean errors with and without it. Empty without CSP5."""
+        path = self.database()
+        db = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
+        try:
+            weights = Weights.read(db) if find_spec("csp5") else None
+        finally:
+            db.close()
+        if not weights:
+            return {}
+        try:
+            tests = json.loads(b"".join(self.store.open(SUMMARY)[1]))["prediction"]
+        except KeyError:
+            tests = []
+        errors = {(t["nucleus"], t["table"]): t for t in tests if t["tested_on"] == TESTED_ON}
+        return {"weights": {n: [weights.weights.get((n, spheres), 1.0) for spheres in range(1, SPHERES + 1)] for n in NUCLEI},
+                "far": FAR,
+                "errors": {n: {"table": errors[n, CUMULATIVE]["mean_error"], "joined": errors[n, WITH_CSP5]["mean_error"], "signals": errors[n, WITH_CSP5]["signals"]}
+                           for n in NUCLEI if (n, CUMULATIVE) in errors and (n, WITH_CSP5) in errors}}
 
     def predict(self, smiles: str, solvent: str = "") -> dict:
         try:

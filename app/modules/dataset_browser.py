@@ -518,6 +518,14 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         except UsageError as error:
             raise HTTPException(422, str(error))
 
+    @app.get("/api/prediction")
+    def about_prediction():
+        """How the shifts of the lookup table are joined with those of CSP5; empty where the server predicts with the table alone."""
+        try:
+            return prediction.about()
+        except KeyError:
+            raise HTTPException(404, "The dataset has no table to predict shifts from")
+
     def author_shifts() -> dict[str, list[dict]]:
         def make():
             table = read(store, SHIFTS)

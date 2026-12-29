@@ -1,7 +1,13 @@
 import { expect, it } from 'vitest';
 import { Molecule } from 'openchemlib';
-import { isJoined, predictedRows, supportOf } from '../src/prediction.js';
+import { isJoined, predictedRows, supportOf, tellingSignal } from '../src/prediction.js';
 import { predictedSignals, predictedState } from '../src/predictedSpectra.js';
+
+it('takes the signal on which the table and CSP5 differ most as the example', () => {
+    const signal = (table, csp5) => ({ table_shift: table, csp5_shift: csp5 });
+    expect(tellingSignal({ signals: { '13C': [signal(20, 20.5), signal(138, 137), { shift: 5 }] } }).table_shift).toBe(138);
+    expect(tellingSignal({ signals: { '13C': [{ shift: 5 }] } })).toBeUndefined();
+});
 
 it('marks predicted shifts as predicted and tells what they rest on', () => {
     const signal = { shift: 160.7, atoms: [6], compounds: 26, origins: { dataset: 2, nmrshiftdb2: 25 } };

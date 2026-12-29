@@ -29,6 +29,9 @@ function draw() {
     }
 }
 
+/** Show a structure that was put into the model. */
+defineExpose({ draw: () => nextTick(draw) });
+
 onMounted(async () => {
     await nextTick(); // a dialog around it opens first, and the editor needs its size
     editor = new CanvasEditor(canvas.value, { initialMode: 'molecule' });
