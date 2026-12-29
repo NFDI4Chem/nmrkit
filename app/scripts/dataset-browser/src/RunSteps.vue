@@ -4,7 +4,7 @@
             <h3 class="text-base font-bold">Who said what to whom</h3>
             <InfoTip about="the messages">
                 <p>One row for each message or event, in order. The columns are the agents. A filled column means that this agent was working then.</p>
-                <p>An arrow runs from the sender to the receiver. A square is an event, such as a result of the structure generator, and a diamond is the final answer. The texts are shortened by AILSA.</p>
+                <p>An arrow runs from the sender to the receiver. A square is an event, such as a result of the structure generator, and a diamond is the proposed structure. The texts are shortened by AILSA.</p>
             </InfoTip>
         </div>
         <div class="flex flex-wrap items-center gap-1 px-4 py-2" role="group" aria-label="Whose messages">
@@ -63,7 +63,7 @@ const props = defineProps({
 });
 
 const PAUSE = 600;
-const EVENTS = { start: 'new stage', end: 'end of the run', declare: 'answer declared', solver: 'result', ranking: 'ranking', gate: 'check' };
+const EVENTS = { start: 'new stage', end: 'end of the run', declare: 'structure proposed', solver: 'result', ranking: 'ranking', gate: 'check' };
 
 const only = ref('');
 const lanes = computed(() => LANES.filter((agent) => agent === 'Coordinator' || props.story.some((s) => s.from === agent || s.to === agent)));
