@@ -365,7 +365,8 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   dataset, or `hose/report.html` if there is no diversity page. They run without access to the server. An open page is
   loaded again within a minute of a change. While there is no `statistics/page.html`, the link goes to the page given with
   `--statistics-url` or the variable `DATASET_STATISTICS_URL`. Links to missing pages are not shown.
-- **Contribute** leads to the pages **Check** and **Solve**.
+- **Contribute** leads to the pages **Check** and **Solve**, and to **Confirm** once there are structures that AILSA proposed
+  for samples without a known compound (see [AILSA runs](./ailsa#samples-without-a-known-compound)).
 - **Structure**, below the search, takes a drawing, a SMILES or a SMARTS and finds compounds that contain
   it, are similar to it (Tanimoto similarity of Morgan fingerprints of at least 0.4), are exactly it, or have the same
   connectivity with any stereochemistry. The index is built in

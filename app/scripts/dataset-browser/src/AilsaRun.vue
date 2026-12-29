@@ -1,16 +1,16 @@
 <template>
     <div class="space-y-4 p-4">
         <header>
-            <a href="#ailsa" class="text-xs font-semibold text-teal-700 hover:underline">All runs</a>
+            <a :href="open ? '#ailsa/proposals' : '#ailsa'" class="text-xs font-semibold text-teal-700 hover:underline">{{ open ? 'All proposed structures' : 'All runs' }}</a>
             <div class="flex items-start gap-2">
                 <h2 class="min-w-0 flex-1 text-xl font-bold [overflow-wrap:anywhere]">
                     {{ run.case }}
-                    <span class="ml-1 inline-block rounded px-1.5 py-0.5 align-middle text-xs font-semibold" :class="RESULTS[run.result].chip">{{ labelOf(run) }}</span>
+                    <span class="ml-1 inline-block rounded px-1.5 py-0.5 align-middle text-xs font-semibold" :class="open ? STATES[stateOf(run, review)].chip : RESULTS[run.result].chip">{{ open ? openLabel : labelOf(run) }}</span>
                 </h2>
                 <a v-for="{ to, name, sign } in [{ to: before, name: 'Previous run', sign: '‹' }, { to: after, name: 'Next run', sign: '›' }]" :key="name" :href="to && `#ailsa/${to}`" class="chip h-7 !py-0" :class="{ 'opacity-40': !to }" :aria-label="name" :aria-disabled="!to" :title="to">{{ sign }}</a>
             </div>
             <p class="text-sm text-gray-600">
-                <a :href="`#${run.compound}`" class="font-semibold text-teal-700 hover:underline">{{ name || run.compound }}</a>
+                <a :href="`#${run.compound ?? run.sample}`" class="font-semibold text-teal-700 hover:underline">{{ open ? 'Unidentified sample' : name || run.compound }}</a>
                 · {{ facts }}
             </p>
         </header>
@@ -27,13 +27,15 @@
                 <template #tools><SolventBar :solvents="solvents" /></template>
             </SpectraCard>
         </div>
+        <ProposalReview v-if="open && run.proposed" :run="run" :review="review" @reviewed="$emit('reviewed', $event)" />
+        <p v-if="open && details?.confidence" class="text-sm text-gray-700">AILSA’s confidence in the proposed structure: <b>{{ details.confidence }}</b></p>
         <p v-for="note in notes" :key="note" class="text-sm text-amber-700">{{ note }}</p>
 
         <p v-if="error" role="alert" class="text-sm text-red-700">{{ error }}</p>
         <p v-else-if="!details" class="text-sm text-gray-500">Loading…</p>
         <div v-else class="rounded-lg border border-gray-200 bg-white">
             <div class="flex flex-wrap gap-1 border-b border-gray-200 px-2 pt-1.5">
-                <button v-for="{ key, name: label } in tabs" :key="key" type="button" class="tab" :class="{ 'tab-on': tab === key }" :aria-pressed="tab === key" @click="open(key)">{{ label }}</button>
+                <button v-for="{ key, name: label } in tabs" :key="key" type="button" class="tab" :class="{ 'tab-on': tab === key }" :aria-pressed="tab === key" @click="show(key)">{{ label }}</button>
             </div>
 
             <ul v-if="tab === 'answers'" class="grid max-h-80 grid-cols-2 gap-2 overflow-auto p-3 sm:grid-cols-3 xl:grid-cols-4">
@@ -130,6 +132,7 @@ import { formatFormula } from '@viewer/bag/chem.js';
 import CorrelationPanel from './CorrelationPanel.vue';
 import InfoTip from './InfoTip.vue';
 import PeakTable from './PeakTable.vue';
+import ProposalReview from './ProposalReview.vue';
 import RunConstraints from './RunConstraints.vue';
 import RunSolver from './RunSolver.vue';
 import RunSteps from './RunSteps.vue';
@@ -142,6 +145,7 @@ import { allTokens, correlationsOf, dollars, duration, labelOf, RESULTS, short, 
 import { loadAilsaRun } from './api.js';
 import { peakRows } from './assignments.js';
 import { arrowsOf, chosen } from './correlations.js';
+import { stateLabel, STATES, stateOf } from './reviewing.js';
 import { solventsOf } from './solvents.js';
 import { canJoin, combine, eachOf, inOrder, loadSpectrum, openSamples, withinBudget } from './spectra.js';
 import { thumbnail } from './structure.js';
@@ -151,6 +155,9 @@ const props = defineProps({
     loading: { type: Boolean, default: false },
     /** From runs.json. */
     run: { type: Object, required: true },
+    /** Whether the compound is not known, so that people are asked about the proposed structure, and what they said. */
+    open: { type: Boolean, default: false },
+    review: { type: Object, default: undefined },
     /** What the compound is called. */
     name: { type: String, default: '' },
     /** The sample in the table of samples. */
@@ -159,6 +166,7 @@ const props = defineProps({
     before: { type: String, default: undefined },
     after: { type: String, default: undefined },
 });
+defineEmits(['reviewed']);
 
 const details = shallowRef(null);
 const error = ref(null);
@@ -175,6 +183,7 @@ const facts = computed(() => {
 
     return [formatFormula(formula), sample, `${Math.round(minutes)} min`, cost && `${short(allTokens(cost))} tokens`, cost && dollars(cost.usd)].filter(Boolean).join(' · ');
 });
+const openLabel = computed(() => (stateOf(props.run, props.review) === 'open' ? 'Proposed structure, awaiting confirmation' : stateLabel(props.run, props.review)));
 const assigned = computed(() => {
     if (!details.value) {
         return error.value ? { signals: [], error: error.value } : null;
@@ -198,9 +207,9 @@ const tabs = computed(() => [
     { key: 'time', name: 'Time and cost' },
     { key: 'report', name: 'Report' },
 ]);
-/** The structure in the dataset, then those that AILSA ranked. */
+/** The structure in the dataset, if it is known, then those that AILSA ranked. */
 const answers = computed(() => [
-    { key: 'truth', truth: true, smiles: props.run.smiles, title: 'Reference structure', text: 'In the dataset' },
+    ...(props.open ? [] : [{ key: 'truth', truth: true, smiles: props.run.smiles, title: 'Reference structure', text: 'In the dataset' }]),
     ...details.value.candidates.map((c, index) => ({
         key: index,
         smiles: c.smiles,
@@ -224,7 +233,7 @@ function percent(value) {
     return value < 0.01 ? 'under 1%' : `${Math.round(100 * value)}%`;
 }
 
-function open(key) {
+function show(key) {
     tab.value = key;
     kept.value = null;
 }

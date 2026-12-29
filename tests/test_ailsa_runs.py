@@ -128,6 +128,23 @@ class PublishTest(unittest.TestCase):
         self.assertEqual([(r["case"], r["compound"], r["result"], r["rank"], r["atoms"], r["minutes"], r["page"]) for r in found["runs"]],
                          [("CASE001", "C1", "first", 1, 3, 1.5, True), ("CASE002", "C2", "lower", 2, 3, 1.5, True)])
 
+    def test_lists_samples_without_a_known_compound_on_their_own(self):
+        self.publish()
+        before = (self.work / "out/ailsa/runs.json").read_text()
+        self.write("results/CASE001/meta.json", json.dumps({"answers": ["CCO"], "top_smiles": "CCO", "mf": "C2H6O", "runtime_s": 90}))
+        (self.work / "compounds.csv").unlink()  # nothing is compared, so nothing is asked for
+        w = self.work
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = cli.main(["ailsa", "publish", str(w / "results"), "--ailsa", str(w / "ailsa"), "--data", str(w / "cases"), "--cases", str(w / "key.csv"),
+                             "--proposals", "--out", str(w / "out")])
+        self.assertEqual(code, 0)
+        self.assertIn("2 of 3 runs: 2 with a proposed structure", out.getvalue())
+        self.assertEqual((w / "out/ailsa/runs.json").read_text(), before)
+        run = json.loads((w / "out/ailsa/proposals.json").read_text())["runs"][0]
+        self.assertEqual({k: run[k] for k in ("case", "sample", "formula", "atoms", "proposed", "inchikey", "confidence")},
+                         {"case": "CASE001", "sample": "S1", "formula": "C2H6O", "atoms": 3, "proposed": "CCO", "inchikey": "LFQSCWFLJHTTHZ-UHFFFAOYSA-N", "confidence": "high"})
+        self.assertFalse({"result", "smiles", "compound"} & set(run))
+
     def test_pages_do_not_tell_whose_computer_it_was(self):
         self.publish()
         page = gzip.decompress((self.work / "out/ailsa/runs/CASE001.html.gz").read_bytes()).decode()
