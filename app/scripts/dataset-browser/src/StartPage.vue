@@ -2,7 +2,7 @@
     <div class="mx-auto max-w-6xl space-y-4 p-4 lg:p-6">
         <div class="flex flex-col gap-3 xl:flex-row">
             <dl class="grid min-w-0 flex-1 grid-cols-2 gap-3 xl:grid-cols-4" aria-label="The dataset in numbers">
-                <div v-for="{ icon, label, value, note, checks } in tiles" :key="label" class="flex items-start gap-3 rounded-lg border border-gray-200 bg-white p-3 sm:p-4">
+                <div v-for="{ icon, label, value, note, checks, about } in tiles" :key="label" class="flex items-start gap-3 rounded-lg border border-gray-200 bg-white p-3 sm:p-4">
                     <span class="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700 sm:flex"><AppIcon :name="icon" class="!h-5 !w-5" /></span>
                     <div class="flex min-w-0 flex-col-reverse">
                         <dt class="text-sm text-gray-600">
@@ -20,6 +20,10 @@
                                     </tbody>
                                 </table>
                                 <p>Consistent is no proof: a similar isomer can fit the same spectra.</p>
+                            </InfoTip>
+                            <InfoTip v-else-if="about" class="!flex" :about="label">
+                                <template #label><span class="text-xs text-gray-500 underline decoration-dotted underline-offset-2">{{ note }}</span></template>
+                                <p v-for="text in about" :key="text">{{ text }}</p>
                             </InfoTip>
                             <span v-else class="block text-xs text-gray-500">{{ note }}</span>
                         </dt>
@@ -103,7 +107,7 @@ const tiles = computed(() => {
 
     return [
         { icon: 'structure', label: 'Compounds', value: f.compounds, note: `${percent(f.checks.fits, f.compounds)} of structures agree with their measured spectra`, checks },
-        { icon: 'several', label: 'Samples', value: f.samples, note: `${number(f.unknown)} unidentified` },
+        { icon: 'several', label: 'Samples', value: f.samples, note: `${number(f.unknown)} unidentified`, about: ['Unidentified: the structure of the sample is not known.', 'Only samples with spectra that can be opened here are counted. The statistics page counts the others too.'] },
         { icon: 'spectrum', label: 'Spectra', value: f.spectra, note: `from ${f.collections} sources` },
         { icon: 'twoD', label: 'Samples with 2D spectra', value: f.twoD, note: `${percent(f.twoD, f.samples)} of all samples` },
     ];
