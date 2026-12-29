@@ -1,4 +1,31 @@
-const NAMES = { johannes: 'Johannes', nmrxiv: 'nmrXiv', npmrd: 'NP-MRD', chemotion: 'Chemotion' };
+const NAMES = {
+    johannes: 'Johannes',
+    nmrxiv: 'nmrXiv',
+    npmrd: 'NP-MRD',
+    chemotion: 'Chemotion',
+    zenodo: 'Zenodo',
+    bmrb: 'BMRB',
+    angewandte: 'Angew. Chem.',
+    'acs-joc': 'J. Org. Chem.',
+    'acs-orglett': 'Org. Lett.',
+    'acs-jacs': 'JACS',
+    'acs-jnatprod': 'J. Nat. Prod.',
+    'acs-acscatal': 'ACS Catal.',
+    'acs-omega': 'ACS Omega',
+    'acs-centsci': 'ACS Cent. Sci.',
+    'acs-orginorgau': 'ACS Org. Inorg. Au',
+    'acs-jmedchem': 'J. Med. Chem.',
+    'acs-jacsau': 'JACS Au',
+    'acs-organomet': 'Organometallics',
+    'acs-analchem': 'Anal. Chem.',
+    'acs-oprd': 'Org. Process Res. Dev.',
+    'acs-suschemeng': 'ACS Sustain. Chem. Eng.',
+    'acs-inorgchem': 'Inorg. Chem.',
+    'acs-medchemlett': 'ACS Med. Chem. Lett.',
+    'acs-bioconjchem': 'Bioconjug. Chem.',
+    'acs-infecdis': 'ACS Infect. Dis.',
+    'acs-jafc': 'J. Agric. Food Chem.',
+};
 
 /** How a collection is written for people. Others are shown as they are registered. */
 export const collectionName = (source) => NAMES[source] ?? source;

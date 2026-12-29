@@ -1,15 +1,14 @@
 <template>
     <div class="flex min-h-screen flex-col lg:h-screen">
         <header class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-gray-200 bg-white px-4 py-2.5">
-            <div class="flex items-center gap-3">
+            <a href="#" class="flex items-center gap-3" title="Start page">
                 <AppLogo />
                 <span class="hidden h-6 w-px bg-gray-200 sm:block" aria-hidden="true"></span>
                 <h1 class="sr-only text-lg font-bold sm:not-sr-only">Dataset browser</h1>
-            </div>
+            </a>
             <nav class="order-last flex w-full flex-wrap gap-x-2.5 gap-y-1 text-xs sm:order-none sm:ml-auto sm:w-auto sm:gap-x-4 sm:text-sm font-semibold text-gray-700" aria-label="Pages">
                 <a :href="`#${group?.id ?? lastGroup ?? ''}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': !predicting && !checking && !ailsa && !challenge }">Compounds</a>
-                <a :href="`#${CHECK}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': checking }">Check</a>
-                <a :href="`#${CHALLENGE}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': challenge }">Solve</a>
+                <ContributeMenu :current="checking ? CHECK : challenge ? CHALLENGE : null" />
                 <template v-if="settings.prediction">
                     <a :href="`#${PREDICTION}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': predicting }">Prediction</a>
                 </template>
@@ -41,7 +40,7 @@
                 ref="list"
                 :foldable="Boolean(group)"
                 @fold="fold(true)"
-                class="max-h-80 border-b border-gray-200 lg:max-h-none lg:border-b-0 lg:border-r"
+                class="border-b border-gray-200 lg:border-b-0 lg:border-r"
                 :samples="samples"
                 :groups="groups"
                 :answers="shownAnswers"
@@ -69,9 +68,11 @@
                     @dirty="dirty = $event"
                     @saved="markDescribed"
                 />
-                <p v-else-if="!loading && !error" class="p-10 text-center text-sm text-gray-500">
-                    {{ emptyText }}
-                </p>
+                <template v-else-if="!loading && !error">
+                    <p v-if="emptyText" class="p-4 text-center text-sm text-gray-600" :class="{ 'border-b border-gray-200 bg-white': samples.length }">{{ emptyText }}</p>
+                    <StartPage v-if="samples.length" :samples="samples" :groups="groups" :status="status" :answers="shownAnswers" @narrow="(...choice) => list.narrow(...choice)" @draw="list.draw()" />
+                </template>
+                <p v-else-if="loading" class="p-10 text-center text-sm text-gray-500">Loading…</p>
             </main>
         </div>
     </div>
@@ -85,7 +86,9 @@ import ChallengePage from './ChallengePage.vue';
 import CheckPage from './CheckPage.vue';
 import CompoundList from './CompoundList.vue';
 import CompoundPage from './CompoundPage.vue';
+import ContributeMenu from './ContributeMenu.vue';
 import PredictionPage from './PredictionPage.vue';
+import StartPage from './StartPage.vue';
 import { loadAnswers, loadGroups, loadSamples, loadSettings, loadStatus, loadVotes } from './api.js';
 import { groupByCompound } from './filters.js';
 
@@ -140,7 +143,7 @@ const emptyText = computed(() => {
         return 'There are no standardised samples yet. Build them first, then reload this page.';
     }
 
-    return selected.value ? `There is no compound or sample ${selected.value}.` : 'Choose a compound.';
+    return selected.value ? `There is no compound or sample ${selected.value}.` : '';
 });
 
 const idInAddress = () => decodeURIComponent(window.location.hash.slice(1)) || null;
