@@ -1,5 +1,5 @@
 <template>
-    <aside ref="root" class="flex min-h-0 flex-col bg-white lg:max-h-none" :class="filtering ? 'max-h-[85vh]' : 'max-h-80'" aria-label="Compounds">
+    <aside ref="root" class="flex min-h-0 flex-col bg-white lg:max-h-none" :class="[filtering ? 'max-h-[85vh]' : 'max-h-80', { 'max-lg:h-80': loading }]" aria-label="Compounds">
         <div class="flex min-h-0 shrink-0 flex-col gap-2 border-b border-gray-200 p-3">
             <div class="flex items-center gap-2">
                 <div class="relative min-w-0 flex-1">

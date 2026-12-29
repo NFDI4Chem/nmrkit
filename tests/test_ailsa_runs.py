@@ -1,5 +1,6 @@
 """ailsa publish, with stand-ins for AILSA's programs."""
 
+import argparse
 import contextlib
 import datetime as dt
 import gzip
@@ -13,6 +14,8 @@ from pathlib import Path
 
 from app import cli
 from app.modules import ailsa_record, ailsa_runs
+from app.modules.dataset.common import UsageError
+from tests.test_dataset_browser import FakeS3
 
 GRADER = '''
 import argparse, csv, json, os, pathlib
@@ -144,6 +147,19 @@ class PublishTest(unittest.TestCase):
         self.assertEqual({k: run[k] for k in ("case", "sample", "formula", "atoms", "proposed", "inchikey", "confidence")},
                          {"case": "CASE001", "sample": "S1", "formula": "C2H6O", "atoms": 3, "proposed": "CCO", "inchikey": "LFQSCWFLJHTTHZ-UHFFFAOYSA-N", "confidence": "high"})
         self.assertFalse({"result", "smiles", "compound"} & set(run))
+
+    def test_refuses_a_case_that_the_other_list_has(self):
+        w = self.work
+        a = argparse.Namespace(results=w / "results", ailsa=w / "ailsa", data=w / "cases", cases=w / "key.csv", compounds=None, samples=None, proposals=True,
+                               out=w / "out", title="", about="", jobs=1, bucket="b", upload=True)
+        s3 = FakeS3({"ailsa/runs.json": b'{"runs": [{"case": "CASE002"}]}'})
+        with self.assertRaisesRegex(UsageError, "CASE002"):
+            ailsa_runs.publish(a, None, s3)
+        self.assertEqual(list(s3.files), ["ailsa/runs.json"])
+        s3.files["ailsa/runs.json"] = b'{"runs": [{"case": "CASE777"}]}'
+        with contextlib.redirect_stdout(io.StringIO()):
+            ailsa_runs.publish(a, None, s3)
+        self.assertIn("ailsa/proposals.json", s3.files)
 
     def test_pages_do_not_tell_whose_computer_it_was(self):
         self.publish()
