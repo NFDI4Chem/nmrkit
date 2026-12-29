@@ -120,9 +120,21 @@ def candidates(run: Path, declared: dict) -> list[dict]:
              "compared": c.get("compared"), "proposed": i == (declared.get("candidate") or 1)} for i, c in enumerate(ranking.get("candidates", []), 1)]
 
 
-def searches(events: list[dict]) -> list[dict]:
-    return [{"name": e["payload"].get("iteration"), "outcome": e["payload"].get("outcome"), "count": e["payload"].get("count") or 0,
-             "seconds": e["payload"].get("elapsed_s") or 0} for e in events if e["type"] == "solver.finished"]
+def searches(run: Path, events: list[dict], view: dict) -> list[dict]:
+    """Each run of the structure generator with its input. AILSA's viewer knows which round it belongs to."""
+    known = {i["id"]: i for i in view.get("iterations", [])}
+    begun = seconds(events[0]["utc"])
+    found = []
+    for e in events:
+        if e["type"] != "solver.finished":
+            continue
+        name = e["payload"].get("iteration")
+        more = known.get(name, {})
+        path = run / "iterations" / str(name) / "compound.lsd"
+        found.append({"name": name, "outcome": e["payload"].get("outcome"), "count": e["payload"].get("count") or 0, "seconds": e["payload"].get("elapsed_s") or 0,
+                      "at": round(seconds(e["utc"]) - begun), "round": more.get("round"), "hmbc": more.get("hmbc"), "cosy": more.get("cosy"),
+                      "input": path.read_text("utf-8", "replace").splitlines() if path.exists() else []})
+    return found
 
 
 PPM = r"\d+\.\d+"
@@ -169,13 +181,42 @@ def correlations(view: dict) -> list[dict]:
             for c in view.get("ledger", []) if c.get("removed") is None]
 
 
+def constraints(view: dict) -> list[dict]:
+    """Every correlation given to the structure generator, with the round it came in and went out, and the bonds between its atoms
+    in AILSA's answer and in the closest other candidate."""
+    return [{"line": c["line"], "note": c.get("comment") or "", "added": c.get("added"), "removed": c.get("removed"),
+             "bonds": c.get("njA"), "other": c.get("njB")} for c in view.get("ledger", []) if c.get("line")]
+
+
+def agent_name(agent: str | None) -> str:
+    return ROLES.get((agent or "").removeprefix("ailsa-"), (agent or "").capitalize())
+
+
 def story(view: dict, events: list[dict]) -> list[dict]:
     begun = seconds(events[0]["utc"])
+    return [{"at": round(seconds(s["t"]) - begun), "kind": s.get("kind") or "", "from": agent_name(s.get("from")), "to": agent_name(s.get("to")),
+             "text": s.get("expert") or s.get("chem") or ""} for s in view.get("story", [])]
 
-    def name(agent: str | None) -> str:
-        return ROLES.get((agent or "").removeprefix("ailsa-"), (agent or "").capitalize())
-    return [{"at": round(seconds(s["t"]) - begun), "from": name(s.get("from")), "to": name(s.get("to")), "text": s.get("expert") or s.get("chem") or ""}
-            for s in view.get("story", [])]
+
+def shifts_of_work(told: list[dict], total: float) -> list[dict]:
+    """When each specialist worked: from a request to the next message the specialist sends, like in AILSA's viewer. The first briefing is no request."""
+    found = []
+    for agent in ROLES.values():
+        since = None
+        for s in told:
+            if since is None and s["to"] == agent and s["kind"] != "brief":
+                since = s["at"]
+            elif since is not None and s["from"] == agent and s["to"]:
+                found.append({"agent": agent, "from": since, "to": max(s["at"], since + 1)})
+                since = None
+        if since is not None:
+            found.append({"agent": agent, "from": since, "to": round(total)})
+    return found
+
+
+def phases(events: list[dict]) -> list[dict]:
+    begun = seconds(events[0]["utc"])
+    return [{"at": round(seconds(e["utc"]) - begun), "name": e["payload"].get("name") or ""} for e in events if e["type"] == "phase.started"]
 
 
 def details(folder: Path, run: Path, total: float, view: dict) -> dict:
@@ -192,12 +233,16 @@ def details(folder: Path, run: Path, total: float, view: dict) -> dict:
             team[name][key] = round(team[name][key] + value, 1)
     if "Coordinator" in team:
         team["Coordinator"]["commands"] = None  # its commands wait for the others
+    told = story(view, events)
     return {
         "cost": cost(logs),
         "seconds": round(total, 1),
         "stages": stages(events, total),
         "team": [{"name": name, **work} for name, work in team.items()],
-        "searches": searches(events),
+        "searches": searches(run, events, view),
+        "answerFrom": (declared.get("iterations") or [""])[0],
+        "constraints": constraints(view),
+        "assumptions": [{"what": a["what"], "basis": a.get("basis") or ""} for a in view.get("assumptions", [])],
         "confidence": declared.get("confidence") or "",
         "candidates": candidates(run, declared),
         "caveats": declared.get("caveats") or [],
@@ -205,7 +250,9 @@ def details(folder: Path, run: Path, total: float, view: dict) -> dict:
         "next": declared.get("next_steps") or [],
         "molfile": (view.get("structures") or {}).get("A", {}).get("molblock") or "",
         "signals": signals(view, noted),
-        "correlations": correlations(view),
-        "story": story(view, events),
+        "correlations": correlations(view) if view.get("structures") else [],
+        "story": told,
+        "work": shifts_of_work(told, total),
+        "phases": phases(events),
         "report": report.read_text("utf-8", "replace") if report.exists() else "",
     }

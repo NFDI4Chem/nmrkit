@@ -108,7 +108,7 @@ export async function loadSpectrum({ files, nmrium, path, sample, solvent, title
         spectrum.originalInfo &&= { ...spectrum.originalInfo, name }; // NMRium starts from this one
     }
 
-    return { ...result, core: getNmriumCore(), aggregator: markRaw(aggregator), sample, solvent, names: [technique || isotopes(nuclei ?? '') || title, `${technique ? `${technique} ` : ''}${isotopes(nuclei ?? '')}`.trim() || title, title] };
+    return { ...result, core: getNmriumCore(), aggregator: markRaw(aggregator), sample, solvent, names: [technique || isotopes(nuclei ?? '') || title, `${technique ? `${technique} ` : ''}${isotopes(nuclei ?? '')}`.trim() || title] };
 }
 
 /**
@@ -134,33 +134,48 @@ export function combine(results) {
         return { ...spectrum, display: { ...spectrum.display, color: COLORS[index % COLORS.length] } };
     });
 
-    // The shortest name that no other spectrum has; if there is none, they are numbered.
-    const names = new Map();
-    for (const { names: own = [], state } of results) {
-        const name = own.find((each, i) => results.filter((r) => r.names?.[i] === each).length === 1) ?? own[0] ?? '';
-        for (const { id } of state.data.spectra) {
-            const same = [...names.values()].filter((other) => other === name || other.startsWith(`${name} (`)).length;
-            names.set(id, same ? `${name} (${same + 1})` : name);
+    // Spectra of one kind belong together, so "All ¹H" stands for several. Those with other axes cannot be shown together.
+    const kinds = new Map();
+    for (const { names: [short = '', long = short] = [], state } of results) {
+        for (const spectrum of state.data.spectra) {
+            const key = `${long} ${axes(spectrum)}`;
+            const kind = kinds.get(key) ?? { short, long, ids: [] };
+            kind.ids.push(spectrum.id);
+            kinds.set(key, kind);
         }
     }
+    const groups = [...kinds.values()].map(({ short, long, ids }, _, all) => {
+        const name = all.filter((other) => other.short === short).length > 1 ? long : short;
+
+        return { name: ids.length > 1 ? `All ${name}` : name, ids };
+    });
+
+    // 2D spectra keep NMRium's colours, except the second and later ones of a kind.
+    const repeated = new Map(groups.flatMap(({ ids }) => ids.slice(1).map((id, index) => [id, COLORS[index % COLORS.length]])));
+    const distinct = coloured.map((spectrum) => {
+        const color = spectrum.info.dimension === 2 && repeated.get(spectrum.id);
+
+        return color ? { ...spectrum, display: { ...spectrum.display, positiveColor: color, negativeColor: `${color}80` } } : spectrum;
+    });
 
     const owners = new Map(results.flatMap((r) => r.state.data.spectra.map(({ id }) => [id, { sample: r.sample, solvent: r.solvent }])));
 
-    return markRaw({ ...first, owners, names, state: markRaw({ ...first.state, data: { ...first.state.data, spectra: coloured }, view: { spectra: { activeTab: first.state.data.spectra[0].info.nucleus } } }) });
+    return markRaw({ ...first, owners, groups, state: markRaw({ ...first.state, data: { ...first.state.data, spectra: distinct }, view: { spectra: { activeTab: first.state.data.spectra[0].info.nucleus } } }) });
 }
 
 const axes = ({ info }) => [info.nucleus].flat().join(',');
 
-/** What NMRium shows with `id` alone on its axes. NMRium draws all visible spectra of its axes, and selects the first of the 2D ones. */
-export function showing(state, id) {
-    const chosen = state.data.spectra.find((s) => s.id === id);
-    const others = state.data.spectra.filter((s) => s !== chosen);
+/** What NMRium shows with only the spectra `ids` on their axes. NMRium draws all visible spectra of its axes, and selects the first of the 2D ones. */
+export function showing(state, ids) {
+    const chosen = state.data.spectra.filter((s) => ids.includes(s.id));
+    const others = state.data.spectra.filter((s) => !ids.includes(s.id));
+    const tab = axes(chosen[0]);
     const seen = (spectrum, visible) => ({ ...spectrum, display: { ...spectrum.display, isVisible: visible, ...(spectrum.info.dimension === 2 && { isPositiveVisible: visible, isNegativeVisible: visible }) } });
 
     return markRaw({
         ...state,
-        data: { ...state.data, spectra: [seen(chosen, true), ...others.map((s) => (axes(s) === axes(chosen) ? seen(s, false) : s))] },
-        view: { spectra: { activeTab: axes(chosen) } },
+        data: { ...state.data, spectra: [...chosen.map((s) => seen(s, true)), ...others.map((s) => (axes(s) === tab ? seen(s, false) : s))] },
+        view: { spectra: { activeTab: tab } },
     });
 }
 

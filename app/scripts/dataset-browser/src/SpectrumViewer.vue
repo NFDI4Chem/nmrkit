@@ -1,7 +1,7 @@
 <template>
     <div>
         <div v-if="buttons" class="flex h-9 items-start gap-1 overflow-x-auto" role="group" aria-label="Spectrum">
-            <button v-for="[id, name] in prepared.names" :key="id" type="button" class="chip h-7 shrink-0 whitespace-nowrap !py-0" :class="{ 'chip-on': shown.has(id) }" :aria-pressed="shown.has(id)" :title="titleOf(id)" @click="show(id)">{{ name }}</button>
+            <button v-for="{ name, ids } in prepared.groups" :key="ids[0]" type="button" class="chip h-7 shrink-0 whitespace-nowrap !py-0" :class="{ 'chip-on': isShown(ids) }" :aria-pressed="isShown(ids)" :title="ids.map(titleOf).join('\n')" @click="show(ids)">{{ name }}</button>
         </div>
         <div class="relative">
             <div ref="host" class="nmrium-host" @pointerdown.capture="down = $event" @pointerup.capture="up"></div>
@@ -32,7 +32,7 @@ const props = defineProps({
     prepared: { type: Object, required: true },
     /** Open the panel that lists the spectra. */
     list: { type: Boolean, default: false },
-    /** A button for each spectrum, to show it alone. */
+    /** A button for each kind of spectrum, which shows all of that kind together. */
     buttons: { type: Boolean, default: false },
     /** The peaks to mark, from signalsAt. */
     signals: { type: Array, default: () => [] },
@@ -113,12 +113,13 @@ function render(state) {
     root.render(createElement(NMRium, { state, aggregator, core, onChange, workspace: 'datasetBrowser', customWorkspaces: workspaces }));
 }
 const titleOf = (id) => props.prepared.state.data.spectra.find((s) => s.id === id)?.info.name;
-const show = (id) => render(showing(latest?.data?.spectra?.length ? { ...props.prepared.state, data: latest.data } : props.prepared.state, id));
+const isShown = (ids) => ids.some((id) => shown.value.has(id));
+const show = (ids) => render(showing(latest?.data?.spectra?.length ? { ...props.prepared.state, data: latest.data } : props.prepared.state, ids));
 
 onMounted(() => {
     root = createRoot(host.value);
-    const { state, names } = props.prepared;
-    render(props.buttons ? showing(state, names.keys().next().value) : state);
+    const { state, groups } = props.prepared;
+    render(props.buttons ? showing(state, groups[0].ids) : state);
 });
 onBeforeUnmount(() => root?.unmount());
 </script>

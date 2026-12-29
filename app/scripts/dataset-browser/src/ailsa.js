@@ -119,6 +119,74 @@ export function duration(seconds) {
     return [minutes && `${minutes} min`, (rest || !minutes) && `${rest} s`].filter(Boolean).join(' ');
 }
 
+/** 185 as "3:05" */
+export const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+
+/** The agents, side by side as on AILSA's own pages. */
+export const LANES = ['NMR chemist', 'LSD engineer', 'Coordinator', "Devil's advocate", 'Solution analyst'];
+
+const command = (line) => line.split(';')[0].trim();
+const MEANINGS = [
+    [/^BOND\b/, 'These two atoms are bound to each other'],
+    [/^(DEFF|FEXP)\b/, 'Structures with or without certain parts, such as no rings of 3 or 4 atoms'],
+    [/^(PROP|LIST|ELEM|QUAT|CH|CH2|CH3|FULL|DIFF|UNIO|INTE)\b/, 'What may be next to a group of atoms'],
+    [/^ELIM\b/, 'How many correlations may be wrong, and by how far'],
+    [/^DUPL\b/, 'How to count equal structures'],
+    [/^MAXS\b/, 'Stop at this many structures'],
+    [/^MAXT\b/, 'Stop after this time'],
+    [/^(SHIX|SHIH)\b/, 'Shifts of the atoms'],
+];
+
+/** What the last input told the structure generator besides correlations, with AILSA's reasons, and what else it assumed. */
+export function rulesOf({ searches, assumptions, answerFrom }) {
+    const last = (searches.find((s) => s.name === answerFrom) ?? searches.at(-1))?.input.map(command) ?? [];
+    const count = (kind) => last.filter((line) => line.startsWith(`${kind} `)).length;
+    const reasons = new Set();
+    const groups = new Map(); // the lines of one meaning together, but each bond alone
+    for (const line of last) {
+        const means = MEANINGS.find(([pattern]) => pattern.test(line))?.[1];
+        if (!means) {
+            continue;
+        }
+        const reason = line.startsWith('BOND') && assumptions.find((a) => a.what.includes(`(${line})`));
+        if (reason) {
+            reasons.add(reason);
+        }
+        const key = line.startsWith('BOND') ? line : means;
+        const group = groups.get(key) ?? { means, basis: reason?.basis, lines: [] };
+        group.lines.push(line);
+        groups.set(key, group);
+    }
+    const atoms = [
+        { line: `MULT × ${count('MULT')}`, means: 'Each atom with its element, hybridisation and number of hydrogens' },
+        { line: `HSQC × ${count('HSQC')}`, means: 'Which carbon holds which hydrogens' },
+    ].filter(({ line }) => !line.endsWith(' 0'));
+
+    return { rules: [...atoms, ...[...groups.values()].map(({ lines, ...rest }) => ({ ...rest, line: lines.join('; ') }))], assumed: assumptions.filter((a) => !reasons.has(a)) };
+}
+
+const LIMITS = { limit_reached: 'or more, stopped at the limit', timeout: 'stopped at the time limit', failed: 'failed' };
+
+/** How many structures a run or a round found. */
+export function foundBy({ count, outcome }) {
+    if (outcome === 'failed' || (outcome === 'timeout' && !count)) {
+        return `unknown, ${LIMITS[outcome]}`;
+    }
+
+    return [count ? count.toLocaleString('en') : 'no', LIMITS[outcome] ?? (count === 1 ? 'structure' : 'structures')].join(' ');
+}
+
+/** The lines of an input, marked with + if new and followed by those taken out since `before`. Changed comments do not count, and lines with nothing but a comment are left out. */
+export function compareInputs(input, previous) {
+    const [lines, before] = [input, previous].map((all) => all?.filter(command));
+    if (!before) {
+        return lines.map((text) => ({ text, change: '' }));
+    }
+    const [now, then] = [lines, before].map((all) => new Set(all.map(command)));
+
+    return [...lines.map((text) => ({ text, change: then.has(command(text)) ? '' : '+' })), ...before.filter((text) => !now.has(command(text))).map((text) => ({ text, change: '-' }))];
+}
+
 /** The shifts that AILSA gave to the atoms, in the form of the browser's other signals. */
 export const signalsOf = ({ signals }, sample) => signals.map((signal) => ({ ...signal, sample, origin: 'ailsa', status: 'good' }));
 
