@@ -52,3 +52,15 @@ Time and cost come from the record of each run:
 Runs that have not ended are left out. While a test is going, make sure that its agents can read neither
 the bucket nor the browser.
 :::
+
+## Samples without a known compound
+
+With `--proposals` instead of `--compounds` and `--samples` nothing is compared, because nobody knows the compounds. The list
+goes to `ailsa/proposals.json` and the runs form a group of their own, **Unidentified samples**, so they do not count in the
+results above. Each case name must be used only once in both lists.
+
+A proposed structure is marked **Awaiting confirmation** until a spectroscopist says that it is **Correct**, **Incorrect** or
+**Uncertain**, with a note and, if they like, a structure of their own. The browser keeps this in `reviews/<person>.json`. How
+many gave which verdict is always shown, who and why only after the person's own verdict. A verdict counts for the structure it
+was given for: if the run is repeated with another answer, it has to be reviewed again. Neither proposals nor verdicts change the
+dataset. **Solve** mentions AILSA's proposal only to people who have proposed a structure for that sample themselves.

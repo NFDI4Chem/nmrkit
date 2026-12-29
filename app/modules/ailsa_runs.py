@@ -5,6 +5,9 @@ tools/run-viewer/build_record.py reads the record of each run and makes a page o
 dataset each run was about, and its time and cost. It writes ailsa/runs.json, with the list, and for each run
 ailsa/runs/<case>.json.gz, which the browser shows, and ailsa/runs/<case>.html.gz, AILSA's page. They name the compounds,
 so a test that is still going must not be able to read them. Runs that have not ended are left out.
+
+With --proposals the samples have no known compound. Nothing is compared then: the list goes to ailsa/proposals.json, and
+people say in the browser whether a proposed structure is right.
 """
 
 from __future__ import annotations
@@ -23,9 +26,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from app.modules import ailsa_record
+from app.modules.challenge import heavy_atoms as atoms_in
 from app.modules.dataset.common import UsageError
 
 RUNS = "ailsa/runs.json"
+PROPOSALS = "ailsa/proposals.json"  # runs on samples whose compound nobody knows
 GRADER = "tests/case-benchmark/grade_blind.py"
 VIEWER = "tools/run-viewer/build_record.py"
 RESULTS = {"SOLVED_TOP1": "first", "WRONG": "wrong", "NO_RESULT": "none"}
@@ -86,6 +91,18 @@ def summary(folder: Path, truth: dict, grade: tuple[str, int | None]) -> dict:
     return {"case": folder.name, "sample": truth["sample"], "compound": truth["compound_id"], "smiles": truth["smiles"], "formula": truth["formula"],
             "atoms": heavy_atoms(truth["smiles"]), "proposed": meta.get("top_smiles") or "", "result": result, "rank": rank,
             "outcome": meta.get("outcome") or "", "minutes": round((meta.get("runtime_s") or 0) / 60, 1), "model": meta.get("model") or ""}
+
+
+def proposal(folder: Path, sample: str) -> dict:
+    """The same for a sample without a known compound."""
+    from rdkit import Chem
+
+    meta = json.loads((folder / "meta.json").read_text())
+    smiles = meta.get("top_smiles") or ""
+    mol = Chem.MolFromSmiles(smiles) if smiles else None
+    return {"case": folder.name, "sample": sample, "formula": meta.get("mf") or "", "atoms": atoms_in(meta.get("mf") or ""), "proposed": smiles,
+            "inchikey": Chem.MolToInchiKey(mol) if mol else "", "outcome": meta.get("outcome") or "", "minutes": round((meta.get("runtime_s") or 0) / 60, 1),
+            "model": meta.get("model") or ""}
 
 
 def heavy_atoms(smiles: str) -> int:
@@ -169,6 +186,8 @@ def write(path: Path, text: str) -> None:
 def publish(a, rules, s3=None) -> int:
     if a.upload and not a.bucket:
         raise UsageError("--upload needs --bucket")
+    if not a.proposals and not (a.compounds and a.samples):
+        raise UsageError("Name the tables --compounds and --samples, or use --proposals for samples without a known compound")
     for path in (a.ailsa / GRADER, a.ailsa / VIEWER, a.ailsa / ".venv/bin/python"):
         if not path.exists():
             raise UsageError(f"{path} is missing")
@@ -176,30 +195,35 @@ def publish(a, rules, s3=None) -> int:
     folders = finished(a.results)
     if unknown := [d.name for d in folders if d.name not in cases]:
         raise UsageError(f"Not in the list of cases: {', '.join(unknown)}")
-    truth = truths(a, {d.name: cases[d.name] for d in folders})  # those still to run need not be known here
-    graded = grades(a, truth)
+    truth = {} if a.proposals else truths(a, {d.name: cases[d.name] for d in folders})  # those still to run need not be known here
+    graded = {} if a.proposals else grades(a, truth)
     runs = []
     with ThreadPoolExecutor(a.jobs) as pool:
         for folder, (details, problem) in zip(folders, pool.map(lambda d: write_run(a, d), folders)):
             spent = dict.fromkeys(ailsa_record.STAGES, 0.0)
             for stage in details["stages"]:
                 spent[stage["stage"]] += stage["seconds"]
-            runs.append({**summary(folder, truth[folder.name], graded[folder.name]), "cost": details["cost"], "stages": spent, "page": not problem})
+            about = {**proposal(folder, cases[folder.name]), "confidence": details["confidence"]} if a.proposals else summary(folder, truth[folder.name], graded[folder.name])
+            runs.append({**about, "cost": details["cost"], "stages": spent, "page": not problem})
             if problem:
                 print(f"{folder.name}: AILSA made no page, {problem}", file=sys.stderr)
-    listing = a.out / RUNS
+    key = PROPOSALS if a.proposals else RUNS
+    listing = a.out / key
     listing.parent.mkdir(parents=True, exist_ok=True)
     listing.write_text(json.dumps({"title": a.title, "about": a.about, "planned": len(cases), "runs": runs,
                                    "updated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}, ensure_ascii=False, indent=1), encoding="utf-8")
-    counts = {name: sum(run["result"] == name for run in runs) for name in ("first", "lower", "wrong", "none")}
-    print(f"{len(runs)} of {len(cases)} runs: {counts['first']} right first, {counts['lower']} right but lower, {counts['wrong']} wrong, "
-          f"{counts['none']} without a structure; {sum(run['page'] for run in runs)} pages by AILSA's viewer")
+    if a.proposals:
+        said = f"{sum(bool(run['proposed']) for run in runs)} with a proposed structure"
+    else:
+        counts = {name: sum(run["result"] == name for run in runs) for name in ("first", "lower", "wrong", "none")}
+        said = f"{counts['first']} right first, {counts['lower']} right but lower, {counts['wrong']} wrong, {counts['none']} without a structure"
+    print(f"{len(runs)} of {len(cases)} runs: {said}; {sum(run['page'] for run in runs)} pages by AILSA's viewer")
     if a.upload:
         if s3 is None:
             from app.modules.dataset import storage
             s3 = storage.connect()
         for run in runs:  # the list last, so that it names no page that is not there yet
-            for key in [details_key(run["case"]), *([page_key(run["case"])] if run["page"] else [])]:
-                s3.put_object(Bucket=a.bucket, Key=key, Body=(a.out / key).read_bytes(), ContentType="application/gzip")
-        s3.put_object(Bucket=a.bucket, Key=RUNS, Body=listing.read_bytes(), ContentType="application/json")
+            for file in [details_key(run["case"]), *([page_key(run["case"])] if run["page"] else [])]:
+                s3.put_object(Bucket=a.bucket, Key=file, Body=(a.out / file).read_bytes(), ContentType="application/gzip")
+        s3.put_object(Bucket=a.bucket, Key=key, Body=listing.read_bytes(), ContentType="application/json")
     return 0
