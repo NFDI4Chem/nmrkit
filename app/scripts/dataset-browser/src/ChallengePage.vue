@@ -35,7 +35,7 @@
                                 <div class="flex items-center gap-1.5">
                                     <b class="text-xl tabular-nums">{{ formatFormula(sample.formula) }}</b>
                                     <InfoTip about="the formula">
-                                        <p>Read by a program from the paper's supporting information. The mass printed beside it fits. For samples whose structure is known, about {{ RIGHT[sample.grade] }} of 100 such formulas were right.</p>
+                                        <p>Read by a program from the paper's supporting information. The mass printed beside it fits. It can still belong to another compound of the same paper: when we read some of the papers ourselves, about {{ RIGHT[sample.grade] }} of 100 such formulas were right.</p>
                                     </InfoTip>
                                 </div>
                                 <p class="text-gray-600">Formula from the paper, tentative<template v-if="rings !== null"> · {{ rings }} {{ rings === 1 ? 'degree' : 'degrees' }} of unsaturation</template></p>
