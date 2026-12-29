@@ -3,9 +3,9 @@ import { Molecule } from 'openchemlib';
 import { closest } from './correlations.js';
 
 export const RESULTS = {
-    first: { label: 'Right', color: '#0f766e', chip: 'bg-green-100 text-green-900' },
-    lower: { label: 'Right, not first', color: '#d97706', chip: 'bg-amber-100 text-amber-900' },
-    wrong: { label: 'Wrong', color: '#b91c1c', chip: 'bg-red-100 text-red-900' },
+    first: { label: 'Correct', color: '#0f766e', chip: 'bg-green-100 text-green-900' },
+    lower: { label: 'Correct, not ranked first', color: '#d97706', chip: 'bg-amber-100 text-amber-900' },
+    wrong: { label: 'Incorrect', color: '#b91c1c', chip: 'bg-red-100 text-red-900' },
     none: { label: 'No structure', color: '#6b7280', chip: 'bg-gray-200 text-gray-800' },
 };
 
@@ -76,20 +76,20 @@ const ORDERS = {
 export const chosen = (runs, result, order) => runs.filter((run) => !result || run.result === result).sort((a, b) => ORDERS[order](a, b) || ORDERS.case(a, b));
 
 
-export const labelOf = ({ result, rank }) => (result === 'lower' ? `Right, place ${rank}` : RESULTS[result].label);
+export const labelOf = ({ result, rank }) => (result === 'lower' ? `Correct, rank ${rank}` : RESULTS[result].label);
 
 /** The stages of a run, in order, as app/modules/ailsa_record.py names them. */
 export const STAGES = {
-    start: { label: 'Getting ready', color: '#9ca3af' },
-    spectra: { label: 'Reading the spectra', color: '#257de0' },
-    search: { label: 'Searching structures', color: '#f47230' },
+    start: { label: 'Preparation', color: '#9ca3af' },
+    spectra: { label: 'Spectral analysis', color: '#257de0' },
+    search: { label: 'Structure generation', color: '#f47230' },
     ranking: { label: 'Ranking', color: '#00b894' },
-    check: { label: 'Checking the answer', color: '#f2a600' },
-    end: { label: 'Finishing', color: '#d1d5db' },
+    check: { label: 'Validation', color: '#f2a600' },
+    end: { label: 'Completion', color: '#d1d5db' },
 };
-export const stageName = ({ stage, round }) => (round ? `Search, round ${round}` : STAGES[stage].label);
+export const stageName = ({ stage, round }) => (round ? `Structure generation, iteration ${round}` : STAGES[stage].label);
 
-export const TOKENS = { input: 'Read anew', cache_write: 'Stored for reading again', cache_read: 'Read again', output: 'Written' };
+export const TOKENS = { input: 'Input', cache_write: 'Cache write', cache_read: 'Cache read', output: 'Output' };
 
 export const mean = (values) => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0);
 
@@ -127,14 +127,14 @@ export const LANES = ['NMR chemist', 'LSD engineer', 'Coordinator', "Devil's adv
 
 const command = (line) => line.split(';')[0].trim();
 const MEANINGS = [
-    [/^BOND\b/, 'These two atoms are bound to each other'],
-    [/^(DEFF|FEXP)\b/, 'Structures with or without certain parts, such as no rings of 3 or 4 atoms'],
-    [/^(PROP|LIST|ELEM|QUAT|CH|CH2|CH3|FULL|DIFF|UNIO|INTE)\b/, 'What may be next to a group of atoms'],
-    [/^ELIM\b/, 'How many correlations may be wrong, and by how far'],
-    [/^DUPL\b/, 'How to count equal structures'],
-    [/^MAXS\b/, 'Stop at this many structures'],
-    [/^MAXT\b/, 'Stop after this time'],
-    [/^(SHIX|SHIH)\b/, 'Shifts of the atoms'],
+    [/^BOND\b/, 'Bond between these two atoms'],
+    [/^(DEFF|FEXP)\b/, 'Substructures required or excluded, such as three- and four-membered rings'],
+    [/^(PROP|LIST|ELEM|QUAT|CH|CH2|CH3|FULL|DIFF|UNIO|INTE)\b/, 'Allowed neighbours of a set of atoms'],
+    [/^ELIM\b/, 'Number of correlations that may exceed the usual coupling range, and the longest range allowed'],
+    [/^DUPL\b/, 'Handling of duplicate structures'],
+    [/^MAXS\b/, 'Maximum number of structures'],
+    [/^MAXT\b/, 'Time limit'],
+    [/^(SHIX|SHIH)\b/, 'Chemical shifts of the atoms'],
 ];
 
 /** What the last input told the structure generator besides correlations, with AILSA's reasons, and what else it assumed. */
@@ -158,8 +158,8 @@ export function rulesOf({ searches, assumptions, answerFrom }) {
         groups.set(key, group);
     }
     const atoms = [
-        { line: `MULT × ${count('MULT')}`, means: 'Each atom with its element, hybridisation and number of hydrogens' },
-        { line: `HSQC × ${count('HSQC')}`, means: 'Which carbon holds which hydrogens' },
+        { line: `MULT × ${count('MULT')}`, means: 'Element, hybridisation and multiplicity (attached hydrogens) of each atom' },
+        { line: `HSQC × ${count('HSQC')}`, means: 'One-bond C–H connectivities' },
     ].filter(({ line }) => !line.endsWith(' 0'));
 
     return { rules: [...atoms, ...[...groups.values()].map(({ lines, ...rest }) => ({ ...rest, line: lines.join('; ') }))], assumed: assumptions.filter((a) => !reasons.has(a)) };

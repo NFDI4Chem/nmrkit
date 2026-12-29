@@ -11,7 +11,7 @@
                     <td class="w-14 py-0.5 text-right text-gray-600">{{ share(part.seconds, total) }}</td>
                 </tr>
                 <tr class="border-t border-gray-200 font-semibold">
-                    <td class="py-0.5">In all</td>
+                    <td class="py-0.5">Total</td>
                     <td class="py-0.5 text-right">{{ duration(total) }}</td>
                     <td></td>
                 </tr>

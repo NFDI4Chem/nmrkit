@@ -15,8 +15,8 @@
                 <InfoTip about="the runs">
                     <p>AILSA finds the structure of an unknown compound from its NMR spectra. Agents choose the constraints, and the program LSD generates the structures that meet them.</p>
                     <p v-if="found.about">{{ found.about }}</p>
-                    <p>A structure counts as right if its constitution is that of the compound in the dataset, or a tautomer of it. Stereochemistry is not compared.</p>
-                    <p>Sizes count the atoms other than hydrogen.</p>
+                    <p>A structure counts as correct if its constitution is that of the compound in the dataset, or a tautomer of it. Stereochemistry is not compared.</p>
+                    <p>Sizes are numbers of heavy (non-hydrogen) atoms.</p>
                     <p>Costs are what Claude Code counted, at the list prices of the Claude API. With a subscription nothing extra was paid.</p>
                 </InfoTip>
                 <span v-if="found.title" class="ml-1 text-sm text-gray-600">{{ found.title }}</span>
@@ -30,8 +30,8 @@
             </dl>
 
             <div v-if="runs.length" class="grid gap-3 lg:grid-cols-2">
-                <section class="rounded-lg border border-gray-200 bg-white p-4" aria-label="Results by size">
-                    <h3 class="mb-2 text-base font-bold">Results by size</h3>
+                <section class="rounded-lg border border-gray-200 bg-white p-4" aria-label="Results by number of heavy atoms">
+                    <h3 class="mb-2 text-base font-bold">Results by number of heavy atoms</h3>
                     <div v-for="size in bySize(runs)" :key="size.label" class="grid grid-cols-[6.5rem_minmax(0,1fr)_2.5rem] items-center gap-3 py-1 text-sm">
                         <span class="text-gray-700">{{ size.label }}</span>
                         <span class="flex h-5 gap-0.5 overflow-hidden rounded" role="img" :aria-label="size.results.map((r) => `${RESULTS[r.key].label}: ${r.count}`).join(', ')">
@@ -40,8 +40,8 @@
                         <span class="text-right tabular-nums text-gray-600">{{ size.count }}</span>
                     </div>
                 </section>
-                <section class="rounded-lg border border-gray-200 bg-white p-4" aria-label="Average time of a run">
-                    <h3 class="mb-2 text-base font-bold">Average time of a run</h3>
+                <section class="rounded-lg border border-gray-200 bg-white p-4" aria-label="Mean run time">
+                    <h3 class="mb-2 text-base font-bold">Mean run time</h3>
                     <TimeBar :stages="meanStages(runs)" />
                 </section>
                 <section class="rounded-lg border border-gray-200 bg-white p-4 lg:col-span-2" aria-label="Molecular weights">
@@ -116,15 +116,15 @@ const before = computed(() => shown.value[place.value - 1]);
 const after = computed(() => (place.value < 0 ? undefined : shown.value[place.value + 1]));
 const facts = computed(() => {
     const costs = runs.value.flatMap(({ cost }) => cost ?? []);
-    const right = runs.value.filter((r) => r.result === 'first').length;
+    const correct = runs.value.filter((r) => r.result === 'first').length;
 
     return [
         { name: 'runs finished', value: `${runs.value.length} of ${found.value.planned ?? runs.value.length}` },
-        { name: 'right', value: `${right} (${share(right, runs.value.length)})` },
+        { name: 'correct', value: `${correct} (${share(correct, runs.value.length)})` },
         { name: 'minutes, median', value: runs.value.length ? Math.round(median(runs.value.map((r) => r.minutes))) : '–' },
-        { name: 'tokens per run, average', value: costs.length ? short(Math.round(mean(costs.map(allTokens)))) : '–' },
-        { name: 'per run, average', value: costs.length ? dollars(mean(costs.map((c) => c.usd))) : '–' },
-        { name: 'for all these runs', value: costs.length ? dollars(costs.reduce((sum, c) => sum + c.usd, 0)) : '–' },
+        { name: 'tokens per run, mean', value: costs.length ? short(Math.round(mean(costs.map(allTokens)))) : '–' },
+        { name: 'per run, mean', value: costs.length ? dollars(mean(costs.map((c) => c.usd))) : '–' },
+        { name: 'total for these runs', value: costs.length ? dollars(costs.reduce((sum, c) => sum + c.usd, 0)) : '–' },
     ];
 });
 
