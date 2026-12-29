@@ -22,7 +22,7 @@ from pathlib import Path
 
 from app.modules.dataset.common import UsageError
 from app.modules.dataset.storage import connect
-from app.modules.hose import coconut, combined, evaluate, external, ranges
+from app.modules.hose import coconut, combined, evaluate, external, page, ranges
 from app.modules.hose.codes import KINDS, SPHERES, cut, hybridisation
 from app.modules.hose.table import NUCLEI, Prediction, Table, median_of, quantile
 
@@ -267,10 +267,47 @@ def compare_nucleus(corpus: Path, sources: Sources, folder: Path, nucleus: str, 
             result.append({"tested_on": name, "nucleus": nucleus, "table": table, "signals": len(tests), "predicted": round(len(off) / len(tests), 4),
                            "mean_error": round(statistics.mean(off), 3), "median_error": round(statistics.median(off), 3),
                            "with_4_spheres": round(sum(p.spheres >= 4 for p, _ in pairs) / len(tests), 3),
+                           **({"by_spheres": by_spheres([(p.spheres, o) for o, (p, _) in zip(off, pairs)])} if table in (CUMULATIVE, WITH_CSP5) else {}),
                            **({"inside_range": ranges.covered(within, [(nucleus, p, ppm) for p, ppm in pairs])} if table == CUMULATIVE else {}),
                            **({"inside_range": round(sum(o <= p.within for o, (p, _) in zip(off, pairs) if p.within) / max(1, sum(p.within is not None for p, _ in pairs)), 3)}
                               if table == WITH_CSP5 else {})})
     return result, within
+
+
+def by_spheres(found: list[tuple[int, float]]) -> list[dict]:
+    """How many of the tested shifts were predicted from codes of each length, and how far off they were."""
+    off = defaultdict(list)
+    for spheres, error in found:
+        off[spheres].append(error)
+    return [{"spheres": n, "signals": len(off[n]), "mean_error": round(statistics.mean(off[n]), 3), "median_error": round(statistics.median(off[n]), 3)}
+            for n in sorted(off)]
+
+
+def coverage(db) -> list[dict]:
+    """Codes of each nucleus and length: with measured shifts, and those that only have calculated or predicted ones."""
+    names = ("nucleus", "kind", "spheres", "codes", "measured", "calculated_only", "predicted_only")
+    return [dict(zip(names, row)) for row in db.execute(f"""
+        select nucleus, kind, spheres, count(*), sum(measured_compounds > 0), sum(measured_compounds = 0 and dft8k_compounds > 0),
+            sum(measured_compounds = 0 and dft8k_compounds = 0 and coconut_compounds > 0) from {CUMULATIVE} group by nucleus, kind, spheres""")]
+
+
+def contents(corpus: Path, sources: Sources) -> list[dict]:
+    """The shifts and constitutions that each source gives to the table; those left out as contradictions are not counted."""
+    import duckdb
+
+    with sqlite3.connect(f"file:{corpus}?mode=ro", uri=True) as stored:
+        shifts = {(o, n): c for o, n, c in stored.execute("select origin, nucleus, count(*) from shifts where flag = '' group by origin, nucleus")}
+        known = dict(stored.execute("select origin, count(distinct skeleton) from shifts where flag = '' group by origin"))
+    for origin in ("nmrexp", "dft8k", "coconut"):
+        if path := getattr(sources, origin):
+            read = f"read_parquet('{path}')"
+            if origin == "coconut":
+                shifts[origin, "13C"] = duckdb.execute(f"select count(*) from {read}").fetchone()[0]
+            else:
+                shifts |= {(origin, n): c for n, c in duckdb.execute(f"select nucleus, count(*) from {read} group by nucleus").fetchall()}
+            known[origin] = duckdb.execute(f"select count(distinct skeleton) from {read}").fetchone()[0]
+    return [{"origin": origin, "constitutions": count, "13C": shifts.get((origin, "13C"), 0), "1H": shifts.get((origin, "1H"), 0)}
+            for origin, count in known.items()]
 
 
 def cumulative(a, rules, s3=None) -> int:
@@ -293,11 +330,12 @@ def cumulative(a, rules, s3=None) -> int:
     db.execute("create table about (key text primary key, value text)")
     counts = db.execute(f"select count(*), sum(measured_compounds > 0), sum(coconut_compounds > 0), "
                         f"sum(measured_compounds > 0 and coconut_compounds > 0) from {CUMULATIVE}").fetchone()
+    found = {"coverage": coverage(db), "sources": contents(corpus, sources), "example": page.example(db)}
     errors, within, weights = compare(corpus, sources, root)
     ranges.write(db, within)
     if weights.weights:
         weights.write(db)
-    summary = {"rows": counts[0], "measured": counts[1], "coconut": counts[2], "in_both": counts[3], "prediction": errors,
+    summary = {"rows": counts[0], "measured": counts[1], "coconut": counts[2], "in_both": counts[3], **found, "prediction": errors,
                "coconut_source": coconut.URL, "nmrexp_and_dft8k_source": external.SOURCE if a.nmrexp or a.dft8k else "", "measured_enough": MEASURED_ENOUGH}
     db.executemany("insert into about values (?, ?)", [(k, json.dumps(v)) for k, v in summary.items()])
     db.commit()
@@ -308,6 +346,10 @@ def cumulative(a, rules, s3=None) -> int:
     for r in summary["prediction"]:
         print(f"{r['tested_on']:52}{r['nucleus']:5}{r['table']:22}{r['predicted']:7.1%} predicted, mean error {r['mean_error']:.2f}, median {r['median_error']:.2f} ppm"
               + (f", {r['inside_range']:.0%} inside the range" if r.get("inside_range") is not None else ""))
+    built = root / "summary.json"  # of hose build
+    described = built.is_file() and errors
+    if described:
+        (root / page.PAGE).write_text(page.write(json.loads(built.read_text()), summary), encoding="utf-8")
     if a.upload:
         s3 = s3 or connect()
         packed = root / (DATABASE + ".gz")
@@ -316,5 +358,7 @@ def cumulative(a, rules, s3=None) -> int:
         s3.upload_file(os.fspath(packed), a.bucket, f"hose/{DATABASE}.gz")
         for path in filter(None, (root / "cumulative.json", sources.coconut, sources.nmrexp, sources.dft8k)):
             s3.upload_file(os.fspath(path), a.bucket, f"hose/{path.name}")
+        if described:
+            s3.upload_file(os.fspath(root / page.PAGE), a.bucket, f"hose/{page.PAGE}")
         print(f"uploaded to {a.bucket}/hose/", flush=True)
     return 0

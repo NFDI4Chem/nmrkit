@@ -18,7 +18,7 @@ from rdkit.Chem import AllChem
 from app.modules.dataset.common import UsageError
 from app.modules.dataset import compounds, registry as dataset_registry
 from app.modules.dataset.tables import read_table, table_bytes
-from app.modules.hose import (assignments, bmrb, build, codes, contradictions, cumulative, diversity, external, mnova, multiplicity, predict, ranges, scales, solvents,
+from app.modules.hose import (assignments, bmrb, build, codes, contradictions, cumulative, diversity, external, mnova, multiplicity, page, predict, ranges, scales, solvents,
                               table, testgroup)
 from app.modules.quickcheck.review import Review
 from app.modules.hose.automatic import match_sample
@@ -525,7 +525,28 @@ class Cumulative(unittest.TestCase):
             errors, *_ = cumulative.compare(root / "corpus.sqlt", sources, root)
             self.assertEqual({e["table"]: e["mean_error"] for e in errors if e["tested_on"] == "nmrshiftdb2"},
                              {"measured": 0.1, "measured with NMRexp": 0.1, "DFT8K added": 0.1, "cumulative": 0.1})
+            joined = next(e for e in errors if e["table"] == "cumulative")
+            self.assertEqual(joined["by_spheres"], [{"spheres": 6, "signals": 1, "mean_error": 0.1, "median_error": 0.1}])
+            self.assertIn({"origin": "nmrexp", "constitutions": 1, "13C": 0, "1H": 1}, cumulative.contents(root / "corpus.sqlt", sources))
+            stored = sqlite3.connect(":memory:")
+            stored.execute(cumulative.SCHEMA)
+            stored.executemany(f"insert into cumulative values ({', '.join('?' * len(cumulative.COLUMNS))})", [tuple(r.values()) for r in rows])
+            flat = next(c for c in cumulative.coverage(stored) if (c["nucleus"], c["kind"], c["spheres"]) == ("1H", "2D", 6))
+            self.assertEqual((flat["codes"], flat["measured"], flat["calculated_only"]), (2, 1, 1))
             db.close()
+
+    def test_the_page_holds_the_numbers_of_the_table(self):
+        db = sqlite3.connect(":memory:")
+        db.execute(cumulative.SCHEMA)
+        db.execute("insert into cumulative (nucleus, kind, spheres, code, measured_compounds, measured_shift) values ('13C', '2D', 2, ?, 7, 45.2)",
+                   (codes.cut(page.EXAMPLE["code"], 2),))
+        self.assertEqual([(r["spheres"], r["compounds"], r["shift"]) for r in page.example(db)], [(2, 7, 45.2)])
+        own = {"table": "dataset", "codes": "3D and 2D", "tested_on": "</script>", "nucleus": "13C", "mean_error": 3.7}
+        text = page.write({"prediction": [own, {**own, "codes": "2D"}], "contradictions": {"a": 2, "b": 3}}, {"rows": 25, "prediction": []})
+        self.assertEqual(text.count("</script>"), 1)
+        line = next(x for x in text.splitlines() if x.startswith("const D = "))
+        figures = json.loads(line.removeprefix("const D = ").removesuffix(";"))
+        self.assertEqual((figures["rows"], figures["contradictions"], figures["prediction"]), (25, 5, [own]))
 
     def test_shifts_from_training_data_get_codes(self):
         duckdb = pytest.importorskip("duckdb")

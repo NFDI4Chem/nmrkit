@@ -27,6 +27,8 @@ Nothing is sent to a service: all structures stay on your computer and in the bu
 | `corpus.sqlt.gz` | SQLite file with the registry, atoms, shifts and lookup table |
 | `contradictions.csv` | Shifts that contradict others, of the dataset and of nmrshiftdb2 |
 | `report.html`, `summary.json` | The numbers of the build |
+| `cumulative.sqlt.gz`, `cumulative.json` | The [cumulative table](#the-cumulative-table) and its numbers: codes, sources, errors |
+| `lookup.html` | The page about the table in the dataset browser. `hose cumulative` writes it from the two JSON files, so it always shows the table beside it |
 
 They name the compounds. Never copy them into `anonymised/`.
 
