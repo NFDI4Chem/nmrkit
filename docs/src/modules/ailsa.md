@@ -21,11 +21,18 @@ python -m app.cli ailsa publish results --ailsa ailsa --data cases --cases key.c
 | `--title`, `--about` | What was tested, and how. Both are shown on the page |
 
 AILSA's own programs do the work: `grade_blind.py` finds the place of the true structure in each report, and
-`tools/run-viewer/build_record.py` reads the record of a run and makes a page of it. The browser shows the run in its own
-way: the structure with the shifts AILSA gave to the atoms beside the spectra in NMRium, with a button for each kind of spectrum, and below them the candidates, the
-correlations and the steps. The list of runs also shows how heavy the compounds are. AILSA's page is linked under **Report**. AILSA's viewer needs to know which signal belongs to which atom. Where the
-record does not say, the browser leaves out peaks, correlations and steps. A structure is right if its constitution, or a tautomer of it, is that of
-the compound. Stereochemistry is not compared.
+`tools/run-viewer/build_record.py` reads the record of a run and makes a page of it. The browser shows the run in its own way:
+the structure with the shifts AILSA gave to the atoms beside the spectra in NMRium, with a button for each kind of spectrum. Below
+them are the candidates, the peaks and correlations, what the structure generator was given (**Constraints**) and each of its runs, a
+timeline, who said what to whom (**Steps**), and time and cost. The list of runs also shows how heavy the compounds are. AILSA's page is
+linked under **Report**. AILSA's viewer needs to know which signal belongs to which atom. Where the record does not say, the browser
+leaves out peaks and correlations and has no link to AILSA's page. A structure is right if its constitution, or a tautomer of it, is
+that of the compound. Stereochemistry is not compared.
+
+AILSA's page says where the data came from (`--title`). It notes that this label was added after the run. The list of credits is left
+out of the page. They belong to: [AILSA](https://github.com/steinbeck/ailsa) and its viewer (Christoph Steinbeck, MIT licence, which stays
+in the source of each page), the structure generator [LSD](https://github.com/nuzillard/lsd) (Jean-Marc Nuzillard, CNRS, Reims), AILSA's
+reference database (doi:10.6084/m9.figshare.31073554), RDKit and nmrglue.
 
 | File | Content |
 |------|---------|

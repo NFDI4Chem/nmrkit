@@ -78,9 +78,6 @@
                             </tr>
                         </tbody>
                     </table>
-                    <p v-if="details.searches.length" class="mt-2 text-sm text-gray-700">
-                        The structure generator LSD ran {{ details.searches.length === 1 ? 'once' : `${details.searches.length} times` }}, {{ duration(generator) }} in all. Structures found: {{ details.searches.map((s) => s.count.toLocaleString('en')).join(', ') }}.
-                    </p>
                 </section>
                 <section v-if="details.cost" aria-label="Tokens and cost">
                     <div class="mb-1 flex items-center gap-1">
@@ -108,12 +105,10 @@
                     </table>
                 </section>
             </div>
-            <ol v-else-if="tab === 'steps'" class="h-80 divide-y divide-gray-100 overflow-auto text-sm">
-                <li v-for="(step, index) in details.story" :key="index" class="grid grid-cols-[3rem_minmax(0,1fr)] gap-2 px-3 py-1.5">
-                    <span class="text-right tabular-nums text-gray-500">{{ clock(step.at) }}</span>
-                    <span class="[overflow-wrap:anywhere]"><b>{{ step.from }}<template v-if="step.to"> to {{ step.to }}</template></b> {{ step.text }}</span>
-                </li>
-            </ol>
+            <RunConstraints v-else-if="tab === 'constraints'" :run="details" />
+            <RunSolver v-else-if="tab === 'solver'" :run="details" />
+            <RunTimeline v-else-if="tab === 'timeline'" :run="details" />
+            <RunSteps v-else-if="tab === 'steps'" :story="details.story" :work="details.work" :seconds="details.seconds" />
             <div v-else-if="tab === 'report'" class="max-h-80 space-y-3 overflow-auto p-4 text-sm">
                 <p v-if="details.confidence">AILSA’s confidence in its answer: <b>{{ details.confidence }}</b></p>
                 <section v-for="part in remarks" :key="part.name">
@@ -137,6 +132,10 @@ import { formatFormula } from '@viewer/bag/chem.js';
 import CorrelationPanel from './CorrelationPanel.vue';
 import InfoTip from './InfoTip.vue';
 import PeakTable from './PeakTable.vue';
+import RunConstraints from './RunConstraints.vue';
+import RunSolver from './RunSolver.vue';
+import RunSteps from './RunSteps.vue';
+import RunTimeline from './RunTimeline.vue';
 import SpectrumViewer from './SpectrumViewer.vue';
 import StructureMap from './StructureMap.vue';
 import TimeBar from './TimeBar.vue';
@@ -190,8 +189,11 @@ const tabs = computed(() => [
     { key: 'answers', name: 'Candidates' },
     ...(details.value.signals.length ? [{ key: 'peaks', name: 'Peaks' }] : []),
     ...(details.value.correlations.length ? [{ key: 'correlations', name: 'Correlations' }] : []),
-    { key: 'time', name: 'Time and cost' },
+    { key: 'constraints', name: 'Constraints' },
+    { key: 'solver', name: 'Solver runs' },
+    { key: 'timeline', name: 'Timeline' },
     ...(details.value.story.length ? [{ key: 'steps', name: 'Steps' }] : []),
+    { key: 'time', name: 'Time and cost' },
     { key: 'report', name: 'Report' },
 ]);
 /** The true structure, then those that AILSA ranked. */
@@ -211,7 +213,6 @@ const remarks = computed(() =>
         { name: 'Next steps', texts: details.value.next },
     ].filter(({ texts }) => texts.length),
 );
-const generator = computed(() => details.value.searches.reduce((sum, { seconds }) => sum + seconds, 0));
 
 function percent(value) {
     if (value > 0.99 && value < 1) {
@@ -220,7 +221,6 @@ function percent(value) {
 
     return value < 0.01 ? 'under 1%' : `${Math.round(100 * value)}%`;
 }
-const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
 function open(key) {
     tab.value = key;

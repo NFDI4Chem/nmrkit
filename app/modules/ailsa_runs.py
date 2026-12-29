@@ -15,6 +15,7 @@ import gzip
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,7 @@ RUNS = "ailsa/runs.json"
 GRADER = "tests/case-benchmark/grade_blind.py"
 VIEWER = "tools/run-viewer/build_record.py"
 RESULTS = {"SOLVED_TOP1": "first", "WRONG": "wrong", "NO_RESULT": "none"}
+CREDITS = re.compile(r'<div class="block"><h3>Credits</h3>\s*<ul.*?</ul></div>', re.S)
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b", re.I)
 HOME = re.compile(r"/(?:Users(?!/Shared)|home)/[^/\s\"'<>\\]+")
 
@@ -100,6 +102,40 @@ def without_person(text: str, run: Path) -> str:
     return re.sub(rf"(?<![\w.-]){re.escape(host)}(?![\w-])", "computer", text) if host else text
 
 
+def without_credits(page: str, ailsa: Path) -> str:
+    """The page without its list of credits, which the docs give instead. AILSA's licence stays in the source of the page, as it asks."""
+    page = CREDITS.sub("", page, count=1)
+    licence = ailsa / "LICENSE"
+    return page + (f"\n<!-- This page was made with AILSA's run viewer.\n\n{licence.read_text('utf-8')}-->\n" if licence.exists() else "")
+
+
+def with_atom_map(run: Path, work: Path) -> Path:
+    """A copy of the run whose ranking says which atom is which, by element only. AILSA's viewer needs that to read the rest of the record."""
+    from rdkit import Chem
+
+    copy = work / "run"
+    shutil.copytree(run, copy, ignore=shutil.ignore_patterns("transcript"))
+    declared = ailsa_record.newest(run / "final", "declaration.*.json")
+    ranking = copy / "rankings" / f"{declared.get('ranking_id')}.json"
+    content = json.loads(ranking.read_text("utf-8"))
+    chosen = content["candidates"][(declared.get("candidate") or 1) - 1]
+    text = (run / "iterations" / declared["iterations"][0] / "compound.lsd").read_text("utf-8", "replace")
+    free = [(int(n), element) for n, element in re.findall(r"^MULT\s+(\d+)\s+([A-Z][a-z]?)", text, re.M)]
+    chosen["atom_map"] = []
+    for atom in Chem.MolFromSmiles(chosen["smiles"]).GetAtoms():
+        match = next(f for f in free if f[1] == atom.GetSymbol())
+        free.remove(match)
+        chosen["atom_map"].append({"lsd_atom": match[0], "depiction_index": atom.GetIdx(), "element": match[1]})
+    ranking.write_text(json.dumps(content))
+    return copy
+
+
+def without_atoms(view: dict) -> dict:
+    """What the viewer says about such a copy, except everything that rests on the atoms."""
+    kept = {key: view[key] for key in ("story", "iterations", "assumptions") if key in view}
+    return {**kept, "ledger": [{**c, "njA": None, "njB": None} for c in view.get("ledger", [])]}
+
+
 def write_run(a, folder: Path) -> tuple[dict, str]:
     """Write the details of a run, and AILSA's page of it. Returns the details, and why there is no page."""
     runs = [d for d in sorted((folder / "ailsa-runs").glob("*")) if (d / "events.jsonl").exists()]
@@ -109,11 +145,16 @@ def write_run(a, folder: Path) -> tuple[dict, str]:
     view = {}
     with tempfile.TemporaryDirectory() as work:
         made = Path(work, "index.html")
-        done = run_ailsa(a, VIEWER, run, a.data / folder.name, "-o", made, "--label", folder.name, "--data-note", a.title)
+        said = ("-o", made, "--label", folder.name, "--data-note", f"{a.title} (label added when this page was made, after the run; AILSA did not see it)")
+        done = run_ailsa(a, VIEWER, run, a.data / folder.name, *said)
         problem = "" if not done.returncode and made.exists() else (done.stderr.strip() or "no reason given").splitlines()[-1]
         if not problem:
-            write(a.out / page_key(folder.name), without_person(made.read_text("utf-8"), run))
+            write(a.out / page_key(folder.name), without_credits(without_person(made.read_text("utf-8"), run), a.ailsa))
             view = json.loads((made.parent / "data.json").read_text("utf-8"))
+        elif "atom map" in problem:
+            again = run_ailsa(a, VIEWER, with_atom_map(run, Path(work)), a.data / folder.name, *said)
+            if not again.returncode:
+                view = without_atoms(json.loads((made.parent / "data.json").read_text("utf-8")))
     total = json.loads((folder / "meta.json").read_text()).get("runtime_s") or 0
     text = without_person(json.dumps(ailsa_record.details(folder, run, total, view), ensure_ascii=False), run)
     write(a.out / details_key(folder.name), text)

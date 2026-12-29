@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { allTokens, bySize, byWeight, chosen, correlationsOf, countResults, dollars, duration, meanStages, median, share, short, signalsOf } from '../src/ailsa.js';
+import { allTokens, bySize, byWeight, chosen, compareInputs, correlationsOf, countResults, dollars, duration, foundBy, meanStages, median, rulesOf, share, short, signalsOf } from '../src/ailsa.js';
 
 const runs = [
     { case: 'CASE010', atoms: 7, minutes: 12, result: 'first' },
@@ -59,4 +59,20 @@ it('shows what AILSA assigned and used like the rest of the browser', () => {
     expect(sure).toMatchObject([{ type: 'HMBC', pairs: [{ from: [0], to: [1], bonds: 2 }], peaks: [{ sample: 'S1', at: [1.2, 58.3] }] }]);
     expect(ambiguous[0].pairs.map((p) => p.bonds)).toEqual([2, 1]);
     expect(correlationsOf({ correlations, molfile: '' }, signals, 'S1').sure).toEqual([]);
+});
+
+it('says what the structure generator was told besides correlations', () => {
+    const input = ['MULT 1 C 2 0 ; 194.4', 'MULT 2 O 2 0', 'HMBC 1 2', 'BOND 1 2 ; carbonyl', 'DEFF F1 "ring3"', 'FEXP "NOT F1"', 'EXIT'];
+    const assumptions = [{ what: 'Bond C1–O2 fixed (BOND 1 2)', basis: 'C=O' }, { what: 'No 3-membered rings', basis: 'standard' }];
+    const { rules, assumed } = rulesOf({ searches: [{ name: 'it01', input }, { name: 'it02', input: [] }], assumptions, answerFrom: 'it01' });
+    expect(rules.map((r) => [r.line, r.basis])).toEqual([['MULT × 2', undefined], ['BOND 1 2', 'C=O'], ['DEFF F1 "ring3"; FEXP "NOT F1"', undefined]]);
+    expect(assumed).toEqual([assumptions[1]]);
+});
+
+it('compares an input with the one before', () => {
+    expect(compareInputs(['; about', 'A 1 ; new note', 'B 2'], ['A 1', 'C 3'])).toEqual([{ text: 'A 1 ; new note', change: '' }, { text: 'B 2', change: '+' }, { text: 'C 3', change: '-' }]);
+    expect(foundBy({ count: 1, outcome: 'solutions' })).toBe('1 structure');
+    expect(foundBy({ count: 20000, outcome: 'limit_reached' })).toBe('20,000 or more, stopped at the limit');
+    expect(foundBy({ count: 0, outcome: 'no_solution' })).toBe('no structures');
+    expect(compareInputs(['A 1'], null)).toEqual([{ text: 'A 1', change: '' }]);
 });
