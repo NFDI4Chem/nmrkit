@@ -9,7 +9,8 @@
                 <div class="flex items-center gap-3">
                     <button type="submit" class="rounded-md bg-teal-600 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50" :disabled="busy || !smiles.trim()">Predict</button>
                     <p v-if="busy" class="text-sm text-gray-500">Predicting… The first time takes a minute.</p>
-                    <InfoTip class="ml-auto" about="the prediction">
+                    <a v-if="lookup" :href="lookup" class="ml-auto text-sm font-semibold text-teal-700 hover:underline">About the lookup table</a>
+                    <InfoTip :class="{ 'ml-auto': !lookup }" about="the prediction">
                         <p>The shifts come from measured shifts of similar atoms, in our dataset, in nmrshiftdb2 and in NMRexp, which holds peak lists from papers. Where those know the surroundings of an atom too little, they come from calculated or predicted shifts, which are marked.</p>
                         <p v-if="joined">They are joined with those of CSP5, a neural network that learned from measured spectra.</p>
                         <p>Nothing is saved, and the structure is not sent to any other service.</p>
@@ -118,6 +119,11 @@ import { predictShifts } from './api.js';
 import { COUPLINGS, predictedState } from './predictedSpectra.js';
 import { isJoined, predictedRows, SOLVENTS, supportOf } from './prediction.js';
 import { isotopes } from './spectra.js';
+
+defineProps({
+    /** The address of the page about the lookup table, if there is one. */
+    lookup: { type: String, default: '' },
+});
 
 const smiles = ref('');
 const FREQUENCIES = [300, 400, 500, 600, 800];
