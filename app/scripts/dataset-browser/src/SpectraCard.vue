@@ -1,7 +1,7 @@
 <template>
     <section class="rounded-lg border border-gray-200 bg-white" :class="$attrs.class" aria-label="Spectra viewer">
         <div class="bar flex-wrap">
-            <div class="flex min-w-0 flex-1 items-center">
+            <div class="flex min-w-0 flex-1 items-center max-sm:basis-full">
                 <!-- SpectrumViewer puts its buttons here, so that this bar stays in place while other spectra load. -->
                 <div ref="kinds" @pointerdown="$emit('touch')" class="flex min-w-0 gap-0.5 overflow-x-auto rounded-lg bg-gray-100 p-0.5 empty:hidden" role="group" aria-label="Spectrum"></div>
                 <span v-if="!prepared" class="text-sm font-semibold text-gray-700">Spectra</span>
