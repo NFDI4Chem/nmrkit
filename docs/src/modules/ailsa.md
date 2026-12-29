@@ -57,7 +57,8 @@ the bucket nor the browser.
 
 With `--proposals` instead of `--compounds` and `--samples` nothing is compared, because nobody knows the compounds. The list
 goes to `ailsa/proposals.json` and the runs form a group of their own, **Unidentified samples**, so they do not count in the
-results above. Each case name must be used only once in both lists.
+results above. A case name can be used
+in one of the two lists only: with `--upload` the command refuses a name that the other list has already.
 
 A proposed structure is marked **Awaiting confirmation** until a spectroscopist says that it is **Correct**, **Incorrect** or
 **Uncertain**, with a note and, if they like, a structure of their own. The browser keeps this in `reviews/<person>.json`. How

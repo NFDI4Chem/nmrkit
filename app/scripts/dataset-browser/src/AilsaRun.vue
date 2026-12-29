@@ -28,7 +28,13 @@
             </SpectraCard>
         </div>
         <ProposalReview v-if="open && run.proposed" :run="run" :review="review" @reviewed="$emit('reviewed', $event)" />
-        <p v-if="open && details?.confidence" class="text-sm text-gray-700">AILSA’s confidence in the proposed structure: <b>{{ details.confidence }}</b></p>
+        <section v-if="open && details?.confidence" class="space-y-1 text-sm text-gray-700" aria-label="What AILSA says itself">
+            <p>AILSA’s confidence in the proposed structure: <b>{{ details.confidence }}</b></p>
+            <details v-if="details.caveats.length" open>
+                <summary class="cursor-pointer font-semibold">Its own caveats ({{ details.caveats.length }})</summary>
+                <ul class="mt-1 max-w-5xl list-disc space-y-1 pl-5"><li v-for="text in details.caveats" :key="text">{{ text }}</li></ul>
+            </details>
+        </section>
         <p v-for="note in notes" :key="note" class="text-sm text-amber-700">{{ note }}</p>
 
         <p v-if="error" role="alert" class="text-sm text-red-700">{{ error }}</p>

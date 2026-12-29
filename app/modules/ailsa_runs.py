@@ -183,6 +183,23 @@ def write(path: Path, text: str) -> None:
     path.write_bytes(gzip.compress(text.encode(), 9, mtime=0))
 
 
+def connected():
+    from app.modules.dataset import storage
+    return storage.connect()
+
+
+def in_other_list(a, s3) -> set[str]:
+    """The cases that the runs of the other kind have in the bucket."""
+    from botocore.exceptions import ClientError
+    try:
+        stored = s3.get_object(Bucket=a.bucket, Key=RUNS if a.proposals else PROPOSALS)["Body"].read()
+    except ClientError as e:
+        if e.response["Error"]["Code"] in ("NoSuchKey", "404"):
+            return set()
+        raise
+    return {run["case"] for run in json.loads(stored)["runs"]}
+
+
 def publish(a, rules, s3=None) -> int:
     if a.upload and not a.bucket:
         raise UsageError("--upload needs --bucket")
@@ -195,6 +212,11 @@ def publish(a, rules, s3=None) -> int:
     folders = finished(a.results)
     if unknown := [d.name for d in folders if d.name not in cases]:
         raise UsageError(f"Not in the list of cases: {', '.join(unknown)}")
+    if a.upload:
+        s3 = s3 or connected()
+        listed = in_other_list(a, s3)
+        if twice := [d.name for d in folders if d.name in listed]:  # a case has one file, whichever list names it
+            raise UsageError(f"The other list of runs has these cases already: {', '.join(twice)}")
     truth = {} if a.proposals else truths(a, {d.name: cases[d.name] for d in folders})  # those still to run need not be known here
     graded = {} if a.proposals else grades(a, truth)
     runs = []
@@ -219,9 +241,6 @@ def publish(a, rules, s3=None) -> int:
         said = f"{counts['first']} right first, {counts['lower']} right but lower, {counts['wrong']} wrong, {counts['none']} without a structure"
     print(f"{len(runs)} of {len(cases)} runs: {said}; {sum(run['page'] for run in runs)} pages by AILSA's viewer")
     if a.upload:
-        if s3 is None:
-            from app.modules.dataset import storage
-            s3 = storage.connect()
         for run in runs:  # the list last, so that it names no page that is not there yet
             for file in [details_key(run["case"]), *([page_key(run["case"])] if run["page"] else [])]:
                 s3.put_object(Bucket=a.bucket, Key=file, Body=(a.out / file).read_bytes(), ContentType="application/gzip")
