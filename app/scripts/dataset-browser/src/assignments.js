@@ -18,6 +18,16 @@ export function viewOf(state, owners) {
     return { nuclei: tab.split(',').filter(Boolean), spectra, samples: new Set(spectra.map((s) => s.sample)) };
 }
 
+/** The ids of the spectra on the screen: the visible 1D ones, but one of the 2D ones. */
+export function shownIn(state) {
+    const { activeTab = '', activeSpectra = {} } = state.view?.spectra ?? {};
+    if (activeTab.includes(',')) {
+        return new Set((activeSpectra[activeTab] ?? []).filter((s) => s.selected).map((s) => s.id));
+    }
+
+    return new Set((state.data?.spectra ?? []).filter((s) => s.info.nucleus === activeTab && s.display?.isVisible !== false).map((s) => s.id));
+}
+
 /**
  * From ppm to pixels, read off the ticks of an axis. That follows every zoom.
  *

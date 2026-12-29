@@ -31,7 +31,33 @@ export function bySize(runs) {
     }).filter(({ count }) => count);
 }
 
-export const share = (count, all) => (all ? `${Math.round((100 * count) / all)}%` : '–');
+const STEP = 20;
+
+/** Molecular weight in g/mol. */
+export const weightOf = ({ smiles }) => Molecule.fromSmiles(smiles).getMolecularFormula().relativeWeight;
+
+/** The runs in steps of molecular weight, from the lightest to the heaviest compound, also the steps without any. */
+export function byWeight(runs) {
+    const weights = runs.map(weightOf);
+    const steps = weights.map((weight) => Math.floor(weight / STEP));
+    const first = Math.min(...steps);
+    const groups = runs.length ? Array.from({ length: Math.max(...steps) - first + 1 }, (_, i) => runs.filter((_, j) => steps[j] === first + i)) : [];
+
+    return {
+        weights,
+        steps: groups.map((those, i) => ({ from: (first + i) * STEP, to: (first + i + 1) * STEP, count: those.length, results: countResults(those) })),
+    };
+}
+
+/** Never 100% of what is not all. */
+export function share(count, all) {
+    if (!all) {
+        return '–';
+    }
+    const percent = (100 * count) / all;
+
+    return percent > 99 && percent < 100 ? `${(Math.floor(percent * 10) / 10).toFixed(1)}%` : `${Math.round(percent)}%`;
+}
 
 export function median(values) {
     const sorted = [...values].sort((a, b) => a - b);

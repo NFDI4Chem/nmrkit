@@ -94,7 +94,7 @@ export function withinBudget(spectra, budget = BUDGET) {
     return [now, later];
 }
 
-export async function loadSpectrum({ files, nmrium, path, sample, solvent, title, label }, withRaw = false) {
+export async function loadSpectrum({ files, nmrium, path, sample, solvent, title, label, technique, nuclei }, withRaw = false) {
     const wanted = withoutUnread(withRaw ? files : withoutRaw(files));
     await fetchTogether(wanted.entries, loadSeveral);
     const blobs = await Promise.all(wanted.entries.map(async (entry) => ({ path: entry.path, blob: await entry.getBlob() })));
@@ -108,7 +108,7 @@ export async function loadSpectrum({ files, nmrium, path, sample, solvent, title
         spectrum.originalInfo &&= { ...spectrum.originalInfo, name }; // NMRium starts from this one
     }
 
-    return { ...result, core: getNmriumCore(), aggregator: markRaw(aggregator), sample, solvent };
+    return { ...result, core: getNmriumCore(), aggregator: markRaw(aggregator), sample, solvent, names: [technique || isotopes(nuclei ?? '') || title, `${technique ? `${technique} ` : ''}${isotopes(nuclei ?? '')}`.trim() || title, title] };
 }
 
 /**
@@ -134,9 +134,34 @@ export function combine(results) {
         return { ...spectrum, display: { ...spectrum.display, color: COLORS[index % COLORS.length] } };
     });
 
+    // The shortest name that no other spectrum has; if there is none, they are numbered.
+    const names = new Map();
+    for (const { names: own = [], state } of results) {
+        const name = own.find((each, i) => results.filter((r) => r.names?.[i] === each).length === 1) ?? own[0] ?? '';
+        for (const { id } of state.data.spectra) {
+            const same = [...names.values()].filter((other) => other === name || other.startsWith(`${name} (`)).length;
+            names.set(id, same ? `${name} (${same + 1})` : name);
+        }
+    }
+
     const owners = new Map(results.flatMap((r) => r.state.data.spectra.map(({ id }) => [id, { sample: r.sample, solvent: r.solvent }])));
 
-    return markRaw({ ...first, owners, state: markRaw({ ...first.state, data: { ...first.state.data, spectra: coloured }, view: { spectra: { activeTab: first.state.data.spectra[0].info.nucleus } } }) });
+    return markRaw({ ...first, owners, names, state: markRaw({ ...first.state, data: { ...first.state.data, spectra: coloured }, view: { spectra: { activeTab: first.state.data.spectra[0].info.nucleus } } }) });
+}
+
+const axes = ({ info }) => [info.nucleus].flat().join(',');
+
+/** What NMRium shows with `id` alone on its axes. NMRium draws all visible spectra of its axes, and selects the first of the 2D ones. */
+export function showing(state, id) {
+    const chosen = state.data.spectra.find((s) => s.id === id);
+    const others = state.data.spectra.filter((s) => s !== chosen);
+    const seen = (spectrum, visible) => ({ ...spectrum, display: { ...spectrum.display, isVisible: visible, ...(spectrum.info.dimension === 2 && { isPositiveVisible: visible, isNegativeVisible: visible }) } });
+
+    return markRaw({
+        ...state,
+        data: { ...state.data, spectra: [seen(chosen, true), ...others.map((s) => (axes(s) === axes(chosen) ? seen(s, false) : s))] },
+        view: { spectra: { activeTab: axes(chosen) } },
+    });
 }
 
 /** Whether NMRium can show the spectrum next to others. */

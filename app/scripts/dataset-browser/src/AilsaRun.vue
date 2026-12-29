@@ -1,132 +1,132 @@
 <template>
     <div class="space-y-4 p-4">
-        <div class="flex flex-wrap items-start gap-4 lg:flex-nowrap">
-            <div class="w-[25rem] max-w-full shrink-0">
-                <p class="mb-1 text-xs font-semibold text-gray-600">AILSA’s answer</p>
-                <StructureMap v-if="run.proposed" :smiles="run.proposed" :assigned="assigned" :focus="focus" :arrows="arrows" @point="pointed = $event" @keep="keep">
+        <header>
+            <a href="#ailsa" class="text-xs font-semibold text-teal-700 hover:underline">All runs</a>
+            <div class="flex items-start gap-2">
+                <h2 class="min-w-0 flex-1 text-xl font-bold [overflow-wrap:anywhere]">
+                    {{ run.case }}
+                    <span class="ml-1 inline-block rounded px-1.5 py-0.5 align-middle text-xs font-semibold" :class="RESULTS[run.result].chip">{{ labelOf(run) }}</span>
+                </h2>
+                <a v-for="{ to, name, sign } in [{ to: before, name: 'Previous run', sign: '‹' }, { to: after, name: 'Next run', sign: '›' }]" :key="name" :href="to && `#ailsa/${to}`" class="chip h-7 !py-0" :class="{ 'opacity-40': !to }" :aria-label="name" :aria-disabled="!to" :title="to">{{ sign }}</a>
+            </div>
+            <p class="text-sm text-gray-600">
+                <a :href="`#${run.compound}`" class="font-semibold text-teal-700 hover:underline">{{ name || run.compound }}</a>
+                · {{ facts }}
+            </p>
+        </header>
+        <div class="flex flex-col gap-4 lg:flex-row">
+            <div class="flex w-[25rem] max-w-full shrink-0 flex-col">
+                <p class="flex items-center text-xs font-semibold text-gray-600 lg:h-9 lg:pb-2 max-lg:mb-1">AILSA’s answer</p>
+                <StructureMap v-if="run.proposed" fill class="flex-1" :smiles="run.proposed" :assigned="assigned" :focus="focus" :arrows="arrows" @point="pointed = $event" @keep="keep">
                     <template v-if="tab === 'correlations'" #default>
                         <CorrelationPanel v-model:filter="filter" v-model:as="as" class="flex-1" v-bind="panel" @point="pointed = $event" @keep="keep" />
                     </template>
                 </StructureMap>
                 <p v-else class="rounded-lg border border-gray-200 bg-white p-10 text-center text-sm text-gray-600">None</p>
             </div>
-            <div class="min-w-0 flex-1 space-y-2">
-                <header>
-                    <a href="#ailsa" class="text-xs font-semibold text-teal-700 hover:underline">All runs</a>
-                    <div class="flex items-start gap-2">
-                        <h2 class="min-w-0 flex-1 text-xl font-bold [overflow-wrap:anywhere]">
-                            {{ run.case }}
-                            <span class="ml-1 inline-block rounded px-1.5 py-0.5 align-middle text-xs font-semibold" :class="RESULTS[run.result].chip">{{ labelOf(run) }}</span>
-                        </h2>
-                        <a v-for="{ to, name, sign } in [{ to: before, name: 'Previous run', sign: '‹' }, { to: after, name: 'Next run', sign: '›' }]" :key="name" :href="to && `#ailsa/${to}`" class="chip h-7 !py-0" :class="{ 'opacity-40': !to }" :aria-label="name" :aria-disabled="!to" :title="to">{{ sign }}</a>
-                    </div>
-                    <p class="text-sm text-gray-600">
-                        <a :href="`#${run.compound}`" class="font-semibold text-teal-700 hover:underline">{{ name || run.compound }}</a>
-                        · {{ facts }}
-                    </p>
-                </header>
-                <p v-if="error" role="alert" class="text-sm text-red-700">{{ error }}</p>
-                <p v-else-if="!details" class="text-sm text-gray-500">Loading…</p>
-                <div v-else class="rounded-lg border border-gray-200 bg-white">
-                    <div class="flex flex-wrap gap-1 border-b border-gray-200 px-2 pt-1.5">
-                        <button v-for="{ key, name: label } in tabs" :key="key" type="button" class="tab" :class="{ 'tab-on': tab === key }" :aria-pressed="tab === key" @click="open(key)">{{ label }}</button>
-                    </div>
-
-                    <ul v-if="tab === 'answers'" class="grid max-h-80 grid-cols-2 gap-2 overflow-auto p-3 sm:grid-cols-3 xl:grid-cols-4">
-                        <li v-for="each in answers" :key="each.key" class="rounded-md border p-2 text-xs" :class="each.truth ? 'border-green-700 bg-green-50' : 'border-gray-200'">
-                            <span class="flex h-24 items-center justify-center [&>svg]:h-full [&>svg]:w-full" v-html="thumbnail(each.smiles)"></span>
-                            <span class="mt-1 block font-semibold">{{ each.title }}</span>
-                            <span class="block text-gray-600">{{ each.text }}</span>
-                        </li>
-                    </ul>
-                    <PeakTable v-else-if="tab === 'peaks'" class="h-80" :signals="assigned.signals" :focus="focus" @point="pointed = $event" @keep="keep" />
-                    <CorrelationPanel v-else-if="tab === 'correlations'" v-model:filter="filter" v-model:as="as" class="h-80" v-bind="panel" @point="pointed = $event" @keep="keep" />
-                    <div v-else-if="tab === 'time'" class="grid gap-x-8 gap-y-5 p-4 xl:grid-cols-2">
-                        <section aria-label="Time">
-                            <h3 class="mb-2 text-base font-bold">Time</h3>
-                            <TimeBar :stages="details.stages" />
-                        </section>
-                        <section aria-label="Agents">
-                            <div class="mb-1 flex items-center gap-1">
-                                <h3 class="text-base font-bold">Agents</h3>
-                                <InfoTip about="the agents">
-                                    <p>Agents often work at the same time, so their times add up to more than the run took.</p>
-                                    <p>Programs are the commands an agent ran. Those of the coordinator mostly wait for the other agents, so they are not counted.</p>
-                                </InfoTip>
-                            </div>
-                            <table class="w-full text-sm tabular-nums">
-                                <thead class="text-xs text-gray-600">
-                                    <tr>
-                                        <th scope="col" class="py-1 text-left font-semibold">Agent</th>
-                                        <th scope="col" class="py-1 pl-2 text-right font-semibold">Claude</th>
-                                        <th scope="col" class="py-1 pl-2 text-right font-semibold">Programs</th>
-                                        <th scope="col" class="py-1 pl-2 text-right font-semibold">Tokens written</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <tr v-for="agent in details.team" :key="agent.name" class="border-t border-gray-100">
-                                        <td class="py-1">{{ agent.name }}</td>
-                                        <td class="whitespace-nowrap py-1 pl-2 text-right">{{ duration(agent.model) }}</td>
-                                        <td class="whitespace-nowrap py-1 pl-2 text-right">{{ agent.commands === null ? '–' : duration(agent.commands) }}</td>
-                                        <td class="py-1 pl-2 text-right">{{ agent.output.toLocaleString('en') }}</td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                            <p v-if="details.searches.length" class="mt-2 text-sm text-gray-700">
-                                The structure generator LSD ran {{ details.searches.length === 1 ? 'once' : `${details.searches.length} times` }}, {{ duration(generator) }} in all. Structures found: {{ details.searches.map((s) => s.count.toLocaleString('en')).join(', ') }}.
-                            </p>
-                        </section>
-                        <section v-if="details.cost" aria-label="Tokens and cost">
-                            <div class="mb-1 flex items-center gap-1">
-                                <h3 class="text-base font-bold">Tokens and cost</h3>
-                                <InfoTip about="the cost">
-                                    <p>Counted by Claude Code, at the list prices of the Claude API. With a subscription nothing extra was paid.</p>
-                                    <p>Agents send their whole conversation with every step. Most of it is stored and read again at a low price.</p>
-                                </InfoTip>
-                            </div>
-                            <table class="w-full text-sm tabular-nums">
-                                <tbody>
-                                    <tr v-for="(label, key) in TOKENS" :key="key" class="border-t border-gray-100">
-                                        <td class="py-1">{{ label }}</td>
-                                        <td class="py-1 text-right">{{ details.cost.tokens[key].toLocaleString('en') }}</td>
-                                    </tr>
-                                    <tr class="border-t border-gray-200 font-semibold">
-                                        <td class="py-1">Tokens in all</td>
-                                        <td class="py-1 text-right">{{ allTokens(details.cost).toLocaleString('en') }}</td>
-                                    </tr>
-                                    <tr class="font-semibold">
-                                        <td class="py-1">Cost</td>
-                                        <td class="py-1 text-right">{{ dollars(details.cost.usd) }}</td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                        </section>
-                    </div>
-                    <ol v-else-if="tab === 'steps'" class="h-80 divide-y divide-gray-100 overflow-auto text-sm">
-                        <li v-for="(step, index) in details.story" :key="index" class="grid grid-cols-[3rem_minmax(0,1fr)] gap-2 px-3 py-1.5">
-                            <span class="text-right tabular-nums text-gray-500">{{ clock(step.at) }}</span>
-                            <span class="[overflow-wrap:anywhere]"><b>{{ step.from }}<template v-if="step.to"> to {{ step.to }}</template></b> {{ step.text }}</span>
-                        </li>
-                    </ol>
-                    <div v-else-if="tab === 'report'" class="max-h-80 space-y-3 overflow-auto p-4 text-sm">
-                        <p v-if="details.confidence">AILSA’s confidence in its answer: <b>{{ details.confidence }}</b></p>
-                        <section v-for="part in remarks" :key="part.name">
-                            <h3 class="font-bold">{{ part.name }}</h3>
-                            <ul class="list-disc space-y-1 pl-5"><li v-for="text in part.texts" :key="text">{{ text }}</li></ul>
-                        </section>
-                        <details v-if="details.report">
-                            <summary class="cursor-pointer font-bold">Whole report</summary>
-                            <pre class="mt-2 whitespace-pre-wrap font-mono text-xs [overflow-wrap:anywhere]">{{ details.report }}</pre>
-                        </details>
-                        <a v-if="run.page" :href="`/api/ailsa/${run.case}/page.html`" target="_blank" rel="noopener" class="inline-block font-semibold text-teal-700 hover:underline">AILSA’s own page of this run ↗</a>
-                    </div>
-                </div>
+            <div class="min-w-0 flex-1">
+                <SpectrumViewer v-if="prepared" :prepared="prepared" buttons :signals="focus?.signals" />
+                <div v-else class="nmrium-host lg:mt-9 flex items-center justify-center rounded-lg border border-gray-200 bg-white p-6 text-center text-sm text-gray-600">{{ progress }}</div>
             </div>
         </div>
-
         <p v-for="note in notes" :key="note" class="text-sm text-amber-700">{{ note }}</p>
-        <SpectrumViewer v-if="prepared" :prepared="prepared" list :signals="focus?.signals" />
-        <div v-else class="nmrium-host flex items-center justify-center rounded-lg border border-gray-200 bg-white p-6 text-center text-sm text-gray-600">{{ progress }}</div>
+
+        <p v-if="error" role="alert" class="text-sm text-red-700">{{ error }}</p>
+        <p v-else-if="!details" class="text-sm text-gray-500">Loading…</p>
+        <div v-else class="rounded-lg border border-gray-200 bg-white">
+            <div class="flex flex-wrap gap-1 border-b border-gray-200 px-2 pt-1.5">
+                <button v-for="{ key, name: label } in tabs" :key="key" type="button" class="tab" :class="{ 'tab-on': tab === key }" :aria-pressed="tab === key" @click="open(key)">{{ label }}</button>
+            </div>
+
+            <ul v-if="tab === 'answers'" class="grid max-h-80 grid-cols-2 gap-2 overflow-auto p-3 sm:grid-cols-3 xl:grid-cols-4">
+                <li v-for="each in answers" :key="each.key" class="rounded-md border p-2 text-xs" :class="each.truth ? 'border-green-700 bg-green-50' : 'border-gray-200'">
+                    <span class="flex h-24 items-center justify-center [&>svg]:h-full [&>svg]:w-full" v-html="thumbnail(each.smiles)"></span>
+                    <span class="mt-1 block font-semibold">{{ each.title }}</span>
+                    <span class="block text-gray-600">{{ each.text }}</span>
+                </li>
+            </ul>
+            <PeakTable v-else-if="tab === 'peaks'" class="h-80" :signals="assigned.signals" :focus="focus" @point="pointed = $event" @keep="keep" />
+            <CorrelationPanel v-else-if="tab === 'correlations'" v-model:filter="filter" v-model:as="as" class="h-80" v-bind="panel" @point="pointed = $event" @keep="keep" />
+            <div v-else-if="tab === 'time'" class="grid gap-x-8 gap-y-5 p-4 xl:grid-cols-2">
+                <section aria-label="Time">
+                    <h3 class="mb-2 text-base font-bold">Time</h3>
+                    <TimeBar :stages="details.stages" />
+                </section>
+                <section aria-label="Agents">
+                    <div class="mb-1 flex items-center gap-1">
+                        <h3 class="text-base font-bold">Agents</h3>
+                        <InfoTip about="the agents">
+                            <p>Agents often work at the same time, so their times add up to more than the run took.</p>
+                            <p>Programs are the commands an agent ran. Those of the coordinator mostly wait for the other agents, so they are not counted.</p>
+                        </InfoTip>
+                    </div>
+                    <table class="w-full text-sm tabular-nums">
+                        <thead class="text-xs text-gray-600">
+                            <tr>
+                                <th scope="col" class="py-1 text-left font-semibold">Agent</th>
+                                <th scope="col" class="py-1 pl-2 text-right font-semibold">Claude</th>
+                                <th scope="col" class="py-1 pl-2 text-right font-semibold">Programs</th>
+                                <th scope="col" class="py-1 pl-2 text-right font-semibold">Tokens written</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="agent in details.team" :key="agent.name" class="border-t border-gray-100">
+                                <td class="py-1">{{ agent.name }}</td>
+                                <td class="whitespace-nowrap py-1 pl-2 text-right">{{ duration(agent.model) }}</td>
+                                <td class="whitespace-nowrap py-1 pl-2 text-right">{{ agent.commands === null ? '–' : duration(agent.commands) }}</td>
+                                <td class="py-1 pl-2 text-right">{{ agent.output.toLocaleString('en') }}</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                    <p v-if="details.searches.length" class="mt-2 text-sm text-gray-700">
+                        The structure generator LSD ran {{ details.searches.length === 1 ? 'once' : `${details.searches.length} times` }}, {{ duration(generator) }} in all. Structures found: {{ details.searches.map((s) => s.count.toLocaleString('en')).join(', ') }}.
+                    </p>
+                </section>
+                <section v-if="details.cost" aria-label="Tokens and cost">
+                    <div class="mb-1 flex items-center gap-1">
+                        <h3 class="text-base font-bold">Tokens and cost</h3>
+                        <InfoTip about="the cost">
+                            <p>Counted by Claude Code, at the list prices of the Claude API. With a subscription nothing extra was paid.</p>
+                            <p>Agents send their whole conversation with every step. Most of it is stored and read again at a low price.</p>
+                        </InfoTip>
+                    </div>
+                    <table class="w-full text-sm tabular-nums">
+                        <tbody>
+                            <tr v-for="(label, key) in TOKENS" :key="key" class="border-t border-gray-100">
+                                <td class="py-1">{{ label }}</td>
+                                <td class="py-1 text-right">{{ details.cost.tokens[key].toLocaleString('en') }}</td>
+                            </tr>
+                            <tr class="border-t border-gray-200 font-semibold">
+                                <td class="py-1">Tokens in all</td>
+                                <td class="py-1 text-right">{{ allTokens(details.cost).toLocaleString('en') }}</td>
+                            </tr>
+                            <tr class="font-semibold">
+                                <td class="py-1">Cost</td>
+                                <td class="py-1 text-right">{{ dollars(details.cost.usd) }}</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </section>
+            </div>
+            <ol v-else-if="tab === 'steps'" class="h-80 divide-y divide-gray-100 overflow-auto text-sm">
+                <li v-for="(step, index) in details.story" :key="index" class="grid grid-cols-[3rem_minmax(0,1fr)] gap-2 px-3 py-1.5">
+                    <span class="text-right tabular-nums text-gray-500">{{ clock(step.at) }}</span>
+                    <span class="[overflow-wrap:anywhere]"><b>{{ step.from }}<template v-if="step.to"> to {{ step.to }}</template></b> {{ step.text }}</span>
+                </li>
+            </ol>
+            <div v-else-if="tab === 'report'" class="max-h-80 space-y-3 overflow-auto p-4 text-sm">
+                <p v-if="details.confidence">AILSA’s confidence in its answer: <b>{{ details.confidence }}</b></p>
+                <section v-for="part in remarks" :key="part.name">
+                    <h3 class="font-bold">{{ part.name }}</h3>
+                    <ul class="list-disc space-y-1 pl-5"><li v-for="text in part.texts" :key="text">{{ text }}</li></ul>
+                </section>
+                <details v-if="details.report">
+                    <summary class="cursor-pointer font-bold">Whole report</summary>
+                    <pre class="mt-2 whitespace-pre-wrap font-mono text-xs [overflow-wrap:anywhere]">{{ details.report }}</pre>
+                </details>
+                <a v-if="run.page" :href="`/api/ailsa/${run.case}/page.html`" target="_blank" rel="noopener" class="inline-block font-semibold text-teal-700 hover:underline">AILSA’s own page of this run ↗</a>
+            </div>
+        </div>
     </div>
 </template>
 

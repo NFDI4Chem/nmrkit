@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { allTokens, bySize, chosen, correlationsOf, countResults, dollars, duration, meanStages, median, share, short, signalsOf } from '../src/ailsa.js';
+import { allTokens, bySize, byWeight, chosen, correlationsOf, countResults, dollars, duration, meanStages, median, share, short, signalsOf } from '../src/ailsa.js';
 
 const runs = [
     { case: 'CASE010', atoms: 7, minutes: 12, result: 'first' },
@@ -11,9 +11,23 @@ it('counts how the runs ended, in all and for each size', () => {
     expect(countResults(runs)).toEqual([{ key: 'first', count: 2 }, { key: 'wrong', count: 1 }]);
     expect(bySize(runs).map(({ label, count }) => [label, count])).toEqual([['Up to 7 atoms', 1], ['8 to 10', 1], ['Over 15', 1]]);
     expect(share(2, 3)).toBe('67%');
+    expect(share(199, 200)).toBe('99.5%');
     expect(share(0, 0)).toBe('–');
     expect(median([12, 30, 12])).toBe(12);
     expect(median([10, 20])).toBe(15);
+});
+
+it('sorts the runs by molecular weight, with the empty steps between them', () => {
+    const { weights, steps } = byWeight([
+        { smiles: 'CCO', result: 'first' },
+        { smiles: 'c1ccccc1', result: 'wrong' },
+        { smiles: 'CC(C)=O', result: 'first' },
+    ]);
+    expect(weights.map((w) => w.toFixed(1))).toEqual(['46.1', '78.1', '58.1']);
+    expect(steps.map(({ from, to, count }) => [from, to, count])).toEqual([[40, 60, 2], [60, 80, 1]]);
+    expect(steps[1].results).toEqual([{ key: 'wrong', count: 1 }]);
+    expect(byWeight([{ smiles: 'O', result: 'first' }, { smiles: 'c1ccccc1', result: 'first' }]).steps.map((s) => s.count)).toEqual([1, 0, 0, 1]);
+    expect(byWeight([]).steps).toEqual([]);
 });
 
 it('chooses and orders runs without changing the list', () => {
