@@ -358,6 +358,7 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   shifts. Line width (1 Hz) and couplings (7 Hz, 8 Hz in aromatic rings, 12 Hz across a double bond) are assumed.
 - Without a compound chosen, the page shows the dataset in numbers. A click on a bar
   filters the list. The logo leads back there.
+- **Lookup table** at the top shows `hose/lookup.html`, which `hose cumulative` writes: how a shift is predicted, the sources and the errors.
 - **Statistics** and **Diversity** at the top show `statistics/page.html` and `hose/diversity.html` of the
   dataset, or `hose/report.html` if there is no diversity page. They run without access to the server. An open page is
   loaded again within a minute of a change. While there is no `statistics/page.html`, the link goes to the page given with

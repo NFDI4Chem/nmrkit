@@ -23,7 +23,7 @@
             <button type="button" class="ml-2 font-semibold underline" @click="load">Try again</button>
         </p>
 
-        <PredictionPage v-if="visited" v-show="predicting" />
+        <PredictionPage v-if="visited" v-show="predicting" :lookup="settings.lookup ? '#lookup' : ''" />
         <CheckPage v-if="checking" :id="checking.id" :loading="loading" :groups="groups" :answers="shownAnswers" :status="status" :votes="votes" @select="select($event ? `${CHECK}/${$event}` : CHECK)" @assigned="onAssigned" @show-names="showNames = true" />
         <ChallengePage v-if="challenge" :id="challenge.id" :loading="loading" :samples="samples" @select="select(`${CHALLENGE}/${$event}`)" />
         <AilsaPage v-if="ailsa" :case-id="ailsa.id" :samples="samples" :answers="shownAnswers" :show-names="showNames" @show-names="showNames = true" />
@@ -125,9 +125,10 @@ const checking = computed(() => pageOf(CHECK));
 const challenge = computed(() => pageOf(CHALLENGE));
 const ailsa = computed(() => pageOf(AILSA));
 /** Pages about the whole dataset, which it holds itself. */
-const frames = computed(() => [['statistics', 'Statistics'], ['diversity', 'Diversity']].map(([id, title]) => ({ id, title, version: settings.value[id] })).filter(({ version }) => version));
+const FRAMES = [['lookup', 'Lookup table'], ['statistics', 'Statistics'], ['diversity', 'Diversity']];
+const frames = computed(() => FRAMES.map(([id, title]) => ({ id, title, version: settings.value[id] })).filter(({ version }) => version));
 const seen = ref(new Set()); // these stay too: they are large
-watch(selected, (id) => ['statistics', 'diversity'].includes(id) && seen.value.add(id));
+watch(selected, (id) => FRAMES.some(([known]) => known === id) && seen.value.add(id));
 const elsewhere = computed(() => Boolean(predicting.value || checking.value || ailsa.value || challenge.value || frames.value.some(({ id }) => id === selected.value)));
 const visited = ref(false); // then the page stays, with the structure drawn on it
 const lastGroup = ref(null);

@@ -63,6 +63,8 @@ EMPTY = b"{}"
 # The interactive page has its own scripts. They run without an origin, so they cannot reach this server either.
 INTERACTIVE = "hose/diversity.html"
 INTERACTIVE_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:"
+LOOKUP = "hose/lookup.html"  # about the lookup table, written by hose cumulative. Its links lead to the sources, so it may open tabs.
+LOOKUP_CSP = INTERACTIVE_CSP.replace("allow-scripts", "allow-scripts allow-popups allow-popups-to-escape-sandbox")
 STATISTICS = "statistics/page.html"  # the page with the statistics, written with every update of them
 # The same for AILSA's pages, which bring their fonts along.
 AILSA_CSP = INTERACTIVE_CSP + "; font-src data:"
@@ -430,12 +432,12 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
     @app.get("/api/settings")
     def settings():
         """Which pages there are. Those about the whole dataset come with their version, so that an open one can be renewed."""
-        found = pool.map(store.version, [STATISTICS, INTERACTIVE, DIVERSITY, PREDICTION, ailsa_runs.RUNS])
-        figures, interactive, diversity, prediction, ailsa = (str(version or "") for version in found)
+        found = pool.map(store.version, [LOOKUP, STATISTICS, INTERACTIVE, DIVERSITY, PREDICTION, ailsa_runs.RUNS])
+        lookup, figures, interactive, diversity, prediction, ailsa = (str(version or "") for version in found)
         link = "" if figures or not statistics.startswith("https://") else statistics
-        return {"statistics": figures, "statisticsLink": link, "diversity": interactive or diversity, "prediction": bool(prediction), "ailsa": bool(ailsa)}
+        return {"lookup": lookup, "statistics": figures, "statisticsLink": link, "diversity": interactive or diversity, "prediction": bool(prediction), "ailsa": bool(ailsa)}
 
-    def interactive_page(key: str, request: Request) -> Optional[Response]:
+    def interactive_page(key: str, request: Request, policy: str = INTERACTIVE_CSP) -> Optional[Response]:
         def make() -> Optional[bytes]:
             page = read(store, key)
             return gzip.compress(page, 5) if page else None
@@ -444,8 +446,12 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         if page is None:
             return None
         answer = unpacked_for(request, page, "text/html; charset=utf-8")
-        answer.headers["Content-Security-Policy"] = INTERACTIVE_CSP
+        answer.headers["Content-Security-Policy"] = policy
         return answer
+
+    @app.get("/api/lookup.html")
+    def lookup_page(request: Request):
+        return interactive_page(LOOKUP, request, LOOKUP_CSP) or stored_page(LOOKUP, "The dataset has no page about the lookup table")
 
     @app.get("/api/diversity.html")
     def diversity(request: Request):

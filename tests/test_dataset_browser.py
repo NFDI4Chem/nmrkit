@@ -171,7 +171,7 @@ class BrowserTest(unittest.TestCase):
             self.assertNotIn("allow-same-origin", page.headers["content-security-policy"])
 
     def test_links_pages_about_the_dataset_that_exist(self):
-        self.assertEqual(self.client.get("/api/settings").json(), {"statistics": "", "statisticsLink": "", "diversity": "", "prediction": False, "ailsa": False})
+        self.assertEqual(self.client.get("/api/settings").json(), {"lookup": "", "statistics": "", "statisticsLink": "", "diversity": "", "prediction": False, "ailsa": False})
         self.assertEqual(self.client.get("/api/diversity.html").status_code, 404)
         (self.root / "hose").mkdir()
         (self.root / "hose/report.html").write_text("<p>diverse</p>")
@@ -189,6 +189,17 @@ class BrowserTest(unittest.TestCase):
             settings = client.get("/api/settings").json()
             self.assertEqual((settings["statistics"], settings["statisticsLink"]), ("", shown))
             self.assertTrue(settings["diversity"])
+
+    def test_shows_the_page_about_the_lookup_table(self):
+        self.assertEqual(self.client.get("/api/lookup.html").status_code, 404)
+        (self.root / "hose").mkdir()
+        (self.root / "hose/lookup.html").write_text("<script>1</script>")
+        page = self.client.get("/api/lookup.html")
+        self.assertEqual(page.text, "<script>1</script>")
+        policy = page.headers["content-security-policy"]
+        self.assertTrue(policy.startswith("sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; default-src 'none';"))
+        self.assertNotIn("allow-same-origin", policy)
+        self.assertTrue(self.client.get("/api/settings").json()["lookup"])
 
     def test_shows_the_statistics_page_of_the_dataset(self):
         client = TestClient(create_app(FolderStore(self.root), "", self.web, "https://example.org/stats"), base_url="http://localhost:8765")
