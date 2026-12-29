@@ -43,16 +43,16 @@ export function solventOf(recorded) {
     return SOLVENTS.find(([, pattern]) => pattern.test(plain))?.[0] ?? String(recorded).trim();
 }
 
-/** The solvents of a compound's spectra with the number of samples in each, the most frequent first. */
+/** The solvents of a compound's spectra with the number of spectra in each, the most frequent first. */
 export function solventsOf(samples) {
     const found = new Map();
-    for (const { id, spectra } of samples) {
+    for (const { spectra } of samples) {
         for (const { solvent } of spectra) {
-            found.set(solvent, (found.get(solvent) ?? new Set()).add(id));
+            found.set(solvent, (found.get(solvent) ?? 0) + 1);
         }
     }
 
-    return [...found].map(([name, ids]) => ({ name, samples: ids.size })).sort((a, b) => b.samples - a.samples || a.name.localeCompare(b.name));
+    return [...found].map(([name, spectra]) => ({ name, spectra })).sort((a, b) => b.spectra - a.spectra || a.name.localeCompare(b.name));
 }
 
 /** The samples with only their spectra in one solvent; all of them if there is no choice. */

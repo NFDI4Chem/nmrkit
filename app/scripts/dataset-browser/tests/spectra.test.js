@@ -55,7 +55,7 @@ it('puts spectra of one kind together, named as short as is clear, and shows one
         result('f', ['1H', '15N'], 'HMBC', 'HMBC ¹H-¹⁵N'),
         result('g', ['1H', '13C'], 'HMBC', 'HMBC ¹H-¹³C'),
     ]);
-    expect(all.groups.map(({ name, ids }) => [name, ids.join()])).toEqual([['All ¹H', 'a,c'], ['¹³C', 'b'], ['HSQC', 'd'], ['All HMBC ¹H-¹³C', 'e,g'], ['HMBC ¹H-¹⁵N', 'f']]);
+    expect(all.groups.map(({ name, ids }) => [name, ids.join()])).toEqual([['¹H', 'a,c'], ['¹³C', 'b'], ['HSQC', 'd'], ['HMBC ¹H-¹³C', 'e,g'], ['HMBC ¹H-¹⁵N', 'f']]);
     expect(all.state.data.spectra.filter((s) => s.display.positiveColor).map((s) => s.id)).toEqual(['g']);
 
     const { data, view } = showing(all.state, ['e', 'g']);

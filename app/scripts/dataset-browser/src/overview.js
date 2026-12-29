@@ -1,5 +1,7 @@
 /** What the start page says about the whole dataset. */
-import { choices } from './filters.js';
+import { choices, VERDICT_NAMES } from './filters.js';
+
+export const NOT_CHECKED = 'not checked';
 
 const isTwoD = (sample) => /\d*[A-Z][a-z]?-\d*[A-Z]/.test(sample.nuclei ?? '');
 
@@ -13,7 +15,7 @@ export function figures(groups, samples, status) {
 
     return {
         compounds: known.length,
-        fitting: known.filter((g) => status[g.id]?.check === 'fits').length,
+        checks: Object.fromEntries([...Object.keys(VERDICT_NAMES), NOT_CHECKED].map((verdict) => [verdict, known.filter((g) => (status[g.id]?.check || NOT_CHECKED) === verdict).length])),
         samples: samples.length,
         unknown: groups.length - known.length,
         spectra: samples.reduce((sum, s) => sum + (Number(s.experiments) || 0), 0),

@@ -301,9 +301,10 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   **i** in a circle explains what stands next to it. Samples without
   a known compound stand at the end of the list. This needs `original/compounds.csv` and
   `original/compound-samples.csv`.
-- If the spectra are in several **solvents**, choose one to load only the samples measured in it.
+- Above the spectra, a button for each kind shows all spectra of that kind; the small number says how many.
+- If the spectra are in several **solvents**, choose one there to load only the spectra measured in it.
   Different spellings count as one solvent, and "DMSO" or "MeOD" as the deuterated one. Spectra
-  without a solvent are under "Not recorded". **Highlight solvent** marks where the solvent
+  without a solvent are under "Not recorded". **Highlight** marks where the solvent
   and its water are expected. Where the quick check found the 13C scale to be off, the mark moves along.
 - **Hover over an atom** in the structure to mark its peaks, and click it to keep them marked.
   **Peaks** lists them all; pointing at a row marks the atoms. **Enlarge** shows both

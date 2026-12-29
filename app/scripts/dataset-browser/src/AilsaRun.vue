@@ -16,18 +16,16 @@
         </header>
         <div class="flex flex-col gap-4 lg:flex-row">
             <div class="flex w-[25rem] max-w-full shrink-0 flex-col">
-                <p class="flex items-center text-xs font-semibold text-gray-600 lg:h-9 lg:pb-2 max-lg:mb-1">Proposed structure</p>
-                <StructureMap v-if="run.proposed" fill class="flex-1" :smiles="run.proposed" :assigned="assigned" :focus="focus" :arrows="arrows" @point="pointed = $event" @keep="keep">
+                <StructureMap v-if="run.proposed" fill title="Proposed structure" class="flex-1" :smiles="run.proposed" :assigned="assigned" :focus="focus" :arrows="arrows" @point="pointed = $event" @keep="keep">
                     <template v-if="tab === 'correlations'" #default>
                         <CorrelationPanel v-model:filter="filter" v-model:as="as" class="flex-1" v-bind="panel" @point="pointed = $event" @keep="keep" />
                     </template>
                 </StructureMap>
                 <p v-else class="rounded-lg border border-gray-200 bg-white p-10 text-center text-sm text-gray-600">No structure proposed</p>
             </div>
-            <div class="min-w-0 flex-1">
-                <SpectrumViewer v-if="prepared" :prepared="prepared" buttons :signals="focus?.signals" />
-                <div v-else class="nmrium-host lg:mt-9 flex items-center justify-center rounded-lg border border-gray-200 bg-white p-6 text-center text-sm text-gray-600">{{ progress }}</div>
-            </div>
+            <SpectraCard class="min-w-0 flex-1" :prepared="prepared" :message="progress" :signals="focus?.signals">
+                <template #tools><SolventBar :solvents="solvents" /></template>
+            </SpectraCard>
         </div>
         <p v-for="note in notes" :key="note" class="text-sm text-amber-700">{{ note }}</p>
 
@@ -136,13 +134,15 @@ import RunConstraints from './RunConstraints.vue';
 import RunSolver from './RunSolver.vue';
 import RunSteps from './RunSteps.vue';
 import RunTimeline from './RunTimeline.vue';
-import SpectrumViewer from './SpectrumViewer.vue';
+import SolventBar from './SolventBar.vue';
+import SpectraCard from './SpectraCard.vue';
 import StructureMap from './StructureMap.vue';
 import TimeBar from './TimeBar.vue';
 import { allTokens, correlationsOf, dollars, duration, labelOf, RESULTS, short, signalsOf, TOKENS } from './ailsa.js';
 import { loadAilsaRun } from './api.js';
 import { peakRows } from './assignments.js';
 import { arrowsOf, chosen } from './correlations.js';
+import { solventsOf } from './solvents.js';
 import { canJoin, combine, eachOf, inOrder, loadSpectrum, openSamples, withinBudget } from './spectra.js';
 import { thumbnail } from './structure.js';
 
@@ -230,6 +230,7 @@ const keep = (choice) => (kept.value = choice && choice.key !== kept.value?.key 
 
 // NMRium's objects have private fields, so Vue must not wrap them.
 const prepared = shallowRef(null);
+const solvents = shallowRef([]);
 const progress = ref('Loading spectra…');
 const notes = ref([]);
 let left = false;
@@ -244,6 +245,7 @@ async function loadSpectra() {
     if (sample.error) {
         throw new Error(sample.error);
     }
+    solvents.value = solventsOf([sample]);
     const [now, later] = withinBudget(inOrder(sample.spectra.filter(canJoin)));
     const results = [];
     const problems = later.map(({ label }) => `${label}: too large to open here. The page of the compound can show it.`);

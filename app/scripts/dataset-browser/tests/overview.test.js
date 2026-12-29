@@ -12,7 +12,7 @@ const status = { C1: { check: 'fits' }, C2: { check: 'look at it' } };
 
 describe('start page', () => {
     it('counts what the dataset holds', () => {
-        expect(figures(groups, samples, status)).toEqual({ compounds: 3, fitting: 1, samples: 3, unknown: 1, spectra: 4, collections: 2, twoD: 1 });
+        expect(figures(groups, samples, status)).toEqual({ compounds: 3, checks: { fits: 1, 'cannot tell': 0, 'look at it': 1, 'does not fit': 0, 'not checked': 1 }, samples: 3, unknown: 1, spectra: 4, collections: 2, twoD: 1 });
     });
 
     it('names the commonest values and how many there are', () => {
