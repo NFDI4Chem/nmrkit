@@ -18,7 +18,7 @@ nav a{color:var(--soft);text-decoration:none}nav a:hover,nav a:focus{color:var(-
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:1rem;margin:1.2rem 0}
 .tile{border:1px solid var(--line);border-radius:10px;padding:.8rem 1rem}.tile b{display:block;font-size:1.7rem;font-weight:600;line-height:1.2}
 .controls{display:flex;flex-wrap:wrap;gap:.5rem 1.1rem;align-items:center;margin:.6rem 0}
-label{color:var(--soft);display:inline-flex;gap:.4rem;align-items:center}
+label{color:var(--soft);display:inline-flex;gap:.4rem;align-items:center;max-width:100%}label select{min-width:0}
 select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--axis);border-radius:6px;padding:.2rem .5rem;max-width:min(26rem,100%)}
 button{cursor:pointer}
 .map{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:1rem}
@@ -26,7 +26,7 @@ button{cursor:pointer}
 .side{border:1px solid var(--line);border-radius:10px;padding:.8rem;min-height:300px;overflow-wrap:anywhere}
 .side canvas,.cards canvas{width:100%;display:block}
 .pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr));gap:1.2rem 2.2rem}
-.chart{overflow-x:auto}.chart svg{display:block;max-width:none}
+.chart,details{overflow-x:auto}.chart svg{display:block;max-width:none}
 svg text{fill:var(--soft);font:12px system-ui,sans-serif}svg .strong{fill:var(--ink)}
 .cell:hover,.cell:focus{stroke:var(--ink);stroke-width:2;outline:none}
 .grid{stroke:var(--line)}.line{fill:none;stroke-width:2;stroke-linejoin:round}
@@ -37,6 +37,7 @@ svg text{fill:var(--soft);font:12px system-ui,sans-serif}svg .strong{fill:var(--
 .card{border:1px solid var(--line);border-radius:10px;padding:.5rem .7rem;font-size:.85rem}
 details{margin:.3rem 0}summary{cursor:pointer;color:var(--soft);font-size:.85rem}
 table{border-collapse:collapse;font-size:.85rem;font-variant-numeric:tabular-nums}td,th{padding:.15rem .7rem .15rem 0;text-align:right;border-bottom:1px solid var(--line)}td:first-child,th:first-child{text-align:left;white-space:nowrap}
+@media(pointer:coarse){.map canvas.plot{touch-action:pan-y}}
 @media(max-width:800px){.map{grid-template-columns:1fr}.map canvas.plot{height:420px}}
 </style>
 <nav><div id="nav"></div></nav>
@@ -192,6 +193,7 @@ function scatter(host, {place, behind = () => [], frame}) {
   canvas.addEventListener("pointerdown", e => { from = [e.clientX, e.clientY, view[0], view[1], false]; canvas.setPointerCapture(e.pointerId); });
   canvas.addEventListener("pointermove", e => { if (from) { const dx = e.clientX - from[0], dy = e.clientY - from[1]; if (Math.hypot(dx, dy) > 4) from[4] = true; if (from[4]) { view[0] = from[2] + dx; view[1] = from[3] + dy; later(); } return; } if (pinned) return; const c = find(e); if (c !== near) { near = c; if (c) describe(c); later(); } });
   canvas.addEventListener("pointerup", e => { if (from && !from[4]) { pinned = find(e); near = pinned; describe(pinned); later(); } from = null; });
+  canvas.addEventListener("pointercancel", () => { from = null; });
   canvas.addEventListener("wheel", e => { e.preventDefault(); const b = canvas.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top, z = Math.max(1, Math.min(60, view[2] * Math.exp(-e.deltaY * .0016))), k = z / view[2]; view = z === 1 ? [0, 0, 1] : [x - (x - view[0]) * k, y - (y - view[1]) * k, z]; later(); }, {passive: false});
   addEventListener("resize", later); dark.addEventListener("change", later); describe(null); requestAnimationFrame(paint);
   return {key, paint: later, style(c, b) { colour = c; big = b; later(); }, reset() { view = [0, 0, 1]; box = limits(); later(); }};
