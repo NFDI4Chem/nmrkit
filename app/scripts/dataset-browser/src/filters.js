@@ -20,6 +20,36 @@ export function choices(samples, column) {
     return [...counts].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
 }
 
+export const NEW_DAYS = 30;
+
+/** What is new, as choices of the side bar. */
+export const NEWS = { added: 'New samples', identified: 'Newly identified' };
+
+/** Whether a sample was 'added' or 'identified' in the last days; null if neither. The server sends no dates of what was there at the start. */
+export function newsOf({ added = '', identified = '' }, now = Date.now()) {
+    if (!added && !identified) {
+        return null;
+    }
+    const first = new Date(now - NEW_DAYS * 24 * 3600 * 1000).toISOString().slice(0, 10);
+
+    return added >= first ? 'added' : identified >= first ? 'identified' : null;
+}
+
+/** The sample to mark a compound with, or null: a new one, else one that was newly identified. */
+export const newestOf = (group) => ['added', 'identified'].map((kind) => group.samples.find((s) => newsOf(s) === kind)).find(Boolean) ?? null;
+
+/** The ids of all new samples: { added, identified }. A sample with several compounds counts once. */
+export function newSamples(groups) {
+    const found = { added: new Set(), identified: new Set() };
+    for (const { samples } of groups) {
+        for (const sample of samples) {
+            found[newsOf(sample)]?.add(sample.id);
+        }
+    }
+
+    return found;
+}
+
 const { compare } = new Intl.Collator(); // the order of localeCompare, but many times faster on a long list
 
 const texts = new WeakMap();
@@ -39,7 +69,7 @@ function textOf(sample, id, label) {
 /**
  * A test for one sample.
  *
- * @param {{ text: string, collection: string, nuclei: string, solvent: string, described: string }} filter
+ * @param {{ text: string, collection: string, nuclei: string, solvent: string, described: string, news: string }} filter
  * @returns {(sample: object, id: string, label: object|undefined) => boolean} `label` is what the
  *   person may see of the compound `id`: a search must not reveal a compound that is hidden
  */
@@ -51,6 +81,7 @@ function matcher(filter) {
             (filter.collection && sample.collection !== filter.collection) ||
             (filter.nuclei && !split(sample.nuclei).includes(filter.nuclei)) ||
             (filter.solvent && !split(sample.solvent).includes(filter.solvent)) ||
+            (filter.news && newsOf(sample) !== filter.news) ||
             (filter.described && Boolean(sample.described) !== (filter.described === 'yes'))
         ) {
             return false;
@@ -67,7 +98,7 @@ function matcher(filter) {
 /**
  * Compounds with their samples. A sample without a known compound stands alone, marked `unknown`.
  *
- * @param {Array<{ compound: string, sample: string, collection: string }>} links
+ * @param {Array<{ compound: string, sample: string, collection: string, identified?: string }>} links
  * @param {Array<object>} samples rows of standardised/index.csv
  * @returns {Array<{ id: string, unknown: boolean, samples: Array<object> }>} a sample without a
  *   standardised copy is marked `missing`
@@ -77,12 +108,13 @@ export function groupByCompound(links, samples) {
     const linked = new Set(links.map((l) => l.sample));
     const rest = samples.filter((s) => !linked.has(s.id)).map((s) => ({ compound: '', sample: s.id }));
     const groups = new Map();
-    for (const { compound, sample, collection } of [...links, ...rest]) {
+    for (const { compound, sample, collection, identified } of [...links, ...rest]) {
         const id = compound || sample;
         if (!groups.has(id)) {
             groups.set(id, { id, unknown: !compound, samples: [] });
         }
-        groups.get(id).samples.push(known.get(sample) ?? { id: sample, collection, missing: true });
+        const row = known.get(sample) ?? { id: sample, collection, missing: true };
+        groups.get(id).samples.push(identified ? { ...row, identified } : row);
     }
 
     return [...groups.values()];

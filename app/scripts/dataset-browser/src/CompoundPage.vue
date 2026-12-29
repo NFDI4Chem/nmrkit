@@ -23,6 +23,7 @@
                 </div>
                 <div class="flex flex-wrap items-center gap-x-1.5 text-sm text-gray-600">
                     <span>{{ facts }}</span>
+                    <NewBadge :sample="newestOf(group)" />
                     <InfoTip v-if="compound?.inchikey" about="the compound"><p>InChIKey <span class="font-mono">{{ compound.inchikey }}</span></p></InfoTip>
                 </div>
                 <div v-if="compound?.stereo" class="flex items-center gap-1.5 text-sm">
@@ -139,11 +140,12 @@ import VoteButtons from './VoteButtons.vue';
 import { peakRows } from './assignments.js';
 import { arrowsOf, chosen as chosenOf, correlate, hasCorrelations, peaksOf } from './correlations.js';
 import { hasBoth } from './bag.js';
-import { unknownName } from './filters.js';
+import { newestOf, unknownName } from './filters.js';
 import { canJoin, combine, eachOf, inOrder, isotopes, loadSpectrum, sampleFacts, sizeOf, withinBudget } from './spectra.js';
 import { inSolvent, solventsOf } from './solvents.js';
 import { useAssigning } from './assigning.js';
 import { withUsers } from './users.js';
+import NewBadge from './NewBadge.vue';
 import StructureMap from './StructureMap.vue';
 
 const props = defineProps({

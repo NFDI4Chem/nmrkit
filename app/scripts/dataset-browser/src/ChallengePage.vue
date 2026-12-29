@@ -53,7 +53,11 @@
                             </div>
                             <SuggestionForm :key="`${group.id} ${mine?.at}`" :formula="sample.formula" :before="mine" :saving="saving" :error="error" @save="save" />
                         </div>
-                        <section v-if="mine && others.length" class="space-y-2 rounded-lg border border-gray-200 bg-white p-3 text-sm" aria-label="Proposals of others">
+                        <section v-if="mine && (others.length || known.ailsa)" class="space-y-2 rounded-lg border border-gray-200 bg-white p-3 text-sm" aria-label="Proposals of others">
+                            <div v-if="known.ailsa" class="flex items-start gap-2">
+                                <span class="flex h-16 w-24 shrink-0 items-center justify-center rounded border border-gray-200" v-html="thumbnail(known.ailsa.proposed)"></span>
+                                <p class="min-w-0"><b>AILSA</b> (computer-assisted)<span v-if="known.ailsa.inchikey === mine.inchikey" class="block font-semibold text-green-700">Same as yours</span><a :href="`#ailsa/${known.ailsa.case}`" class="block font-semibold text-teal-700 underline">Review its proposal</a></p>
+                            </div>
                             <div v-for="other in others" :key="other.person" class="flex items-start gap-2">
                                 <span class="flex h-16 w-24 shrink-0 items-center justify-center rounded border border-gray-200" v-html="thumbnail(other.smiles)"></span>
                                 <p class="min-w-0 [overflow-wrap:anywhere]"><b>{{ other.person }}</b> {{ SURE[other.sure] }}<span v-if="other.inchikey === mine.inchikey" class="block font-semibold text-green-700">Same as yours</span><span class="block text-gray-600">{{ other.note }}</span></p>

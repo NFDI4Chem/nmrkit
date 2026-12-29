@@ -45,6 +45,43 @@ class ChallengeTest(unittest.TestCase):
     def seen(self, person):
         return self.app.get("/api/suggestions", headers={"X-User": person}).json()
 
+    def propose(self, smiles="CC=O", inchikey="IKHGUXGNUITLKF-UHFFFAOYSA-N"):
+        self.s3.files["ailsa/proposals.json"] = json.dumps({"runs": [{"case": "CASE301", "sample": ONE, "proposed": smiles, "inchikey": inchikey},
+                                                                     {"case": "CASE302", "sample": TWO, "proposed": "", "inchikey": ""}]}).encode()
+
+    def review(self, person, verdict, case="CASE301", proposed="CC=O", **more):
+        return self.app.put(f"/api/ailsa/{case}/review", json={"verdict": verdict, "proposed": proposed, **more}, headers={**HERE, "X-User": person})
+
+    def reviews(self, person):
+        return self.app.get("/api/ailsa/reviews", headers={"X-User": person}).json()["reviews"]
+
+    def test_people_confirm_what_ailsa_proposed(self):
+        self.propose()
+        self.assertTrue(self.app.get("/api/settings").json()["proposals"])
+        self.assertEqual(self.reviews("bob"), {})
+        self.assertEqual(self.review("bob", "correct", note="fits").json()["review"]["counts"], {"correct": 1})
+        self.assertEqual(sorted(set(self.s3.files) - set(files())), ["ailsa/proposals.json", "reviews/bob.json"])  # nothing else is written
+        self.assertEqual(self.reviews("eve"), {"CASE301": {"mine": None, "counts": {"correct": 1}, "theirs": {}}})
+        found = self.review("eve", "wrong", structure="OCC").json()["review"]
+        self.assertEqual((found["mine"]["structure"]["smiles"], found["mine"]["sample"], found["theirs"]["bob"]["note"]), ("CCO", ONE, "fits"))
+        self.assertEqual(self.review("eve", "").json()["review"]["counts"], {"correct": 1})
+
+    def test_a_review_needs_the_structure_that_is_there(self):
+        self.propose()
+        self.assertEqual(self.review("", "correct").status_code, 403)
+        self.assertEqual(self.review("bob", "correct", case="CASE302", proposed="").status_code, 404)
+        self.assertEqual(self.review("bob", "correct", proposed="CCO").status_code, 409)
+        self.assertEqual(self.review("bob", "wrong", structure="O=CC").status_code, 422)
+        self.assertEqual(self.review("bob", "correct").status_code, 200)
+        self.propose("CCO", "LFQSCWFLJHTTHZ-UHFFFAOYSA-N")  # run again, with another answer
+        self.assertEqual(self.reviews("bob"), {})
+
+    def test_does_not_tell_what_ailsa_proposed_before_your_own(self):
+        self.propose()
+        self.suggest("bob", "CCO")
+        self.assertEqual(self.seen("bob")["samples"][ONE]["ailsa"], {"case": "CASE301", "proposed": "CC=O", "inchikey": "IKHGUXGNUITLKF-UHFFFAOYSA-N"})
+        self.assertNotIn("ailsa", self.seen("eve")["samples"][ONE])
+
     def test_lists_only_samples_with_spectra_and_without_a_compound(self):
         self.assertEqual(self.app.get("/api/challenge").json(), {
             ONE: {"formula": "C3H6O", "grade": "A", "doi": "10.1/x", "number": "3a"}, TWO: {"formula": "", "grade": "", "doi": "", "number": ""}})

@@ -32,6 +32,7 @@
                             <th scope="row" class="min-w-[8.5rem] max-w-[10rem] px-3 py-1 text-left font-normal">
                                 <button type="button" class="group text-left leading-tight disabled:opacity-60" :disabled="!sample.spectra.length" :title="`Show the spectra of ${sample.id}`" @click="$emit('show', sample.spectra)">
                                     <span class="font-mono text-xs font-semibold group-hover:text-teal-700 group-hover:underline">{{ sample.id }}</span>
+                                    <NewBadge class="ml-1.5" :sample="sample.row" />
                                     <span v-if="names[sample.id]" class="block text-xs text-gray-800 [overflow-wrap:anywhere]">{{ names[sample.id] }}</span>
                                     <span class="block text-xs text-gray-500">{{ sampleFacts(sample.row) }}</span>
                                 </button>
@@ -68,6 +69,7 @@
 
 <script setup>
 import { computed, ref } from 'vue';
+import NewBadge from './NewBadge.vue';
 import { collectionName } from './collections.js';
 import { canJoin, groupSamples, sampleFacts, typesOf } from './spectra.js';
 

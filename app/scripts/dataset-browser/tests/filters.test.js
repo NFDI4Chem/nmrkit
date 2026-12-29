@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { choices, filterGroups, groupByCompound } from '../src/filters.js';
+import { choices, filterGroups, groupByCompound, newestOf, newSamples, newsOf } from '../src/filters.js';
 
 const samples = [
     { id: 'N2345678A', nuclei: '1H;13C', collection: 'lab', solvent: 'CDCl3', pulse_programs: 'zg30', described: true },
@@ -82,4 +82,31 @@ describe('compounds', () => {
 
 it('keeps a sample that no table mentions', () => {
     expect(groupByCompound([], samples).map((g) => [g.id, g.unknown])).toEqual([['N2345678A', true], ['N2345678B', true]]);
+});
+
+describe('what is new', () => {
+    const day = (ago) => new Date(Date.now() - ago * 24 * 3600 * 1000).toISOString().slice(0, 10);
+    const groups = groupByCompound(
+        [
+            { compound: 'C1', sample: 'N1', identified: day(3) },
+            { compound: 'C1', sample: 'N2' },
+            { compound: 'C2', sample: 'N2' }, // a mixture
+            { compound: 'C3', sample: 'N3' },
+        ],
+        [{ id: 'N1' }, { id: 'N2', added: day(30) }, { id: 'N3', added: day(31) }],
+    );
+
+    it('stays new for 30 days', () => {
+        expect([newsOf({ added: day(30) }), newsOf({ added: day(31) }), newsOf({}), newsOf({ added: day(40), identified: day(1) })]).toEqual(['added', null, null, 'identified']);
+    });
+
+    it('counts each sample once', () => {
+        expect(newSamples(groups)).toEqual({ added: new Set(['N2']), identified: new Set(['N1']) });
+    });
+
+    it('marks and filters compounds', () => {
+        expect(groups.map((g) => newestOf(g)?.id)).toEqual(['N2', 'N2', undefined]);
+        const ids = (news) => filterGroups(groups, { ...none, news }, null).map((g) => g.id);
+        expect([ids('added'), ids('identified')]).toEqual([['C1', 'C2'], ['C1']]);
+    });
 });

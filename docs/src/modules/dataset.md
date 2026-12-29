@@ -253,7 +253,7 @@ tables from the index in the bucket. Run it again after every import.
 | File | Content |
 |------|---------|
 | `original/compounds.csv` | One row per compound: a `C` id, name, CAS number, structure, and all its samples |
-| `original/compound-samples.csv` | One row per compound and sample, and how they were matched |
+| `original/compound-samples.csv` | One row per compound and sample, and how they were matched. `identified` is the day on which an older sample got its compound |
 
 - A compound is one full InChIKey, so stereoisomers are separate compounds. `same_skeleton` lists
   the compounds that share the first block of the key.
@@ -365,7 +365,8 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   dataset, or `hose/report.html` if there is no diversity page. They run without access to the server. An open page is
   loaded again within a minute of a change. While there is no `statistics/page.html`, the link goes to the page given with
   `--statistics-url` or the variable `DATASET_STATISTICS_URL`. Links to missing pages are not shown.
-- **Contribute** leads to the pages **Check** and **Solve**.
+- **Contribute** leads to the pages **Check** and **Solve**, and to **Confirm** once there are structures that AILSA proposed
+  for samples without a known compound (see [AILSA runs](./ailsa#samples-without-a-known-compound)).
 - **Structure**, below the search, takes a drawing, a SMILES or a SMARTS and finds compounds that contain
   it, are similar to it (Tanimoto similarity of Morgan fingerprints of at least 0.4), are exactly it, or have the same
   connectivity with any stereochemistry. The index is built in
@@ -377,6 +378,9 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
 - **Download**, beside the name, gives the bag of the chosen sample as one zip file, which nmrXiv's own viewer opens too.
   While no sample is chosen it gives the bags of all listed samples, each in a folder with its id.
 - The details of a sample show once you choose it in the tab **Samples**, where samples are grouped by source.
+- Samples added after 28 December 2026 are marked **New** for 30 days, by the date that every import writes to the
+  column `added` of `original/index.csv`. Rebuilding a sample or its bag does not change it. Samples that were there
+  before and whose compound became known since are marked **Newly identified**. The filter **New data** finds both.
 - Untick **Compound names** in the filters to look at spectra without knowing the compound. Your browser
   remembers the choice.
 - Metadata is saved in `metadata/<id>.json`, next to `original/` and `standardised/`, because

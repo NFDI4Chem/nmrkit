@@ -94,6 +94,7 @@ import PredictionPage from './PredictionPage.vue';
 import StartPage from './StartPage.vue';
 import { loadAnswers, loadGroups, loadSamples, loadSettings, loadStatus, loadVotes } from './api.js';
 import { groupByCompound } from './filters.js';
+import { PROPOSALS } from './reviewing.js';
 
 const PREDICTION = 'prediction'; // its address, beside those of the compounds
 const CHECK = 'check'; // alone, or before the id of a compound: check/C2345678A
@@ -137,10 +138,11 @@ const FRAMES = [
 ];
 const frames = computed(() => FRAMES.map((page) => ({ ...page, version: settings.value[page.id] })).filter(({ version }) => version));
 const about = computed(() => FRAMES.map((page) => (page.id === 'statistics' && settings.value.statisticsLink ? { ...page, link: settings.value.statisticsLink } : page)).filter(({ id, link }) => asking.value || link || settings.value[id]));
-const CONTRIBUTE = [
+const CONTRIBUTE = computed(() => [
     { id: CHECK, icon: 'check', name: 'Check', about: 'Confirm structures against their spectra' },
     { id: CHALLENGE, icon: 'structure', name: 'Solve', about: 'Propose structures for unidentified samples' },
-];
+    ...(settings.value.proposals ? [{ id: `${AILSA}/${PROPOSALS}`, icon: 'several', name: 'Confirm', about: 'Review the structures AILSA proposed' }] : []),
+]);
 const seen = ref(new Set()); // these stay too: they are large
 const framed = computed(() => (FRAMES.some(({ id }) => id === selected.value) && (asking.value || settings.value[selected.value]) ? selected.value : null));
 watch(framed, (id) => id && seen.value.add(id), { immediate: true });

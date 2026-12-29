@@ -82,6 +82,14 @@ export const saveVote = (compound, vote) =>
     });
 export const loadAilsa = () => json('/ailsa');
 export const loadAilsaRun = (id) => json(`/ailsa/${id}`);
+export const loadProposals = () => json('/ailsa/proposals');
+export const loadReviews = () => json('/ailsa/reviews');
+export const saveReview = (id, review) =>
+    json(`/ailsa/${id}/review`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(review),
+    });
 export const loadChecks = () => json('/checks');
 export const saveCheck = (compound, check) =>
     json(`/compounds/${compound}/check`, {
