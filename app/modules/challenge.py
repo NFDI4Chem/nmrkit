@@ -2,8 +2,8 @@
 
 `dataset challenge TABLE` stores these formulas in challenge/formulas.csv, where the dataset browser finds them. TABLE has
 the columns sample_id, printed_formula, neutral_formula, grade and mass_fits ("yes" if a mass printed beside the formula
-belongs to it). Grades A and B whose mass fits are kept, from nine atoms other than hydrogen on: 96 and 90 of 100 were right for samples with a known structure,
-against 76 and 69 where no mass fits. A formula is also left out if it lacks an element that the sample has a spectrum of. The formulas are compound information, so they must never be copied to anonymised/.
+belongs to it, as the ion that the paper names). Grades A and B whose mass fits are kept, from nine atoms other than hydrogen
+on: 99 and 94 of 100 were right for samples with a known structure. A formula is also left out if it lacks an element that the sample has a spectrum of. The formulas are compound information, so they must never be copied to anonymised/.
 """
 
 from __future__ import annotations

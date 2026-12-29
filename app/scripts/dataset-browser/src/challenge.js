@@ -12,7 +12,7 @@ export const QUEUES = [
 export const VIEWS = { open: 'To solve', mine: 'My proposals', others: 'Proposed by others' };
 export const SURE = { sure: 'Certain', likely: 'Likely', guess: 'Tentative' };
 /** How often a formula of each grade was right, among samples whose structure is known. */
-export const RIGHT = { A: 96, B: 90 };
+export const RIGHT = { A: 99, B: 94 };
 export const GOAL = 3; // samples a day: solving takes longer than checking
 
 const split = (nuclei) => String(nuclei || '').split(';');

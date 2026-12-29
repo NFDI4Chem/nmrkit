@@ -8,9 +8,13 @@
                     <CorrelationPanel v-model:filter="filter" v-model:as="as" class="flex-1" v-bind="panel" @point="pointed = $event" @keep="keep" />
                 </template>
             </StructureMap>
+            <div v-else-if="unnamed" class="order-2 h-72 rounded-lg border border-gray-200 bg-white lg:h-auto" role="status">
+                <div class="bar text-sm font-semibold text-gray-700">Structure</div>
+                <p class="p-3 text-xs text-gray-600">Loading…</p>
+            </div>
             <header :class="{ 'order-1 lg:col-span-2': !checking }">
                 <div class="flex items-start gap-2">
-                    <h2 class="min-w-0 flex-1 font-bold [overflow-wrap:anywhere]" :class="[checking ? 'text-base leading-snug' : 'text-xl', { 'font-mono': !compound?.name && !group.unknown }]">{{ title }}</h2>
+                    <h2 class="min-w-0 flex-1 font-bold [overflow-wrap:anywhere]" :class="[checking ? 'text-base leading-snug' : 'text-xl', { 'font-mono': !compound?.name && !group.unknown && !unnamed }]"><span v-if="unnamed" class="inline-block h-5 w-72 max-w-full animate-pulse rounded bg-gray-200 align-middle"><span class="sr-only">{{ title }}</span></span><template v-else>{{ title }}</template></h2>
                     <a v-if="checking" :href="`#${group.id}`" class="shrink-0 pt-1 text-xs font-semibold text-teal-700 hover:underline" title="The page of this compound, with all its spectra">Full page</a>
                     <a v-if="!checking && download" :href="download.href" class="chip flex h-7 shrink-0 items-center gap-1.5 !py-0 hover:border-teal-600" :title="download.title" download><AppIcon name="download" class="text-gray-500" /><span class="max-sm:sr-only">{{ download.label }}</span></a>
                     <VoteButtons v-if="!checking && !group.unknown" :id="group.id" :votes="votes" @voted="$emit('voted', $event)" />
@@ -156,6 +160,8 @@ const props = defineProps({
     votes: { type: Object, required: true },
     /** The compounds before and after this one in the list: { previous, next }. */
     around: { type: Object, default: () => ({}) },
+    /** While names and structures are on their way. Their places stay free. */
+    naming: { type: Boolean, default: false },
     showNames: { type: Boolean, default: true },
     /** On the page for checking compounds: { doubts }, what somebody found wrong with the samples. Then only what helps to decide is shown.
      * With `single`, one spectrum at a time, as for samples without a compound. */
@@ -169,8 +175,9 @@ const current = shallowRef(null);
 /** Whether the person chose one sample. Its details stand below then; they always do if there is only one. */
 const picked = ref(false);
 const detailed = computed(() => picked.value || samples.value.length === 1);
+const unnamed = computed(() => props.naming && !props.checking && !props.group.unknown);
 /** Beside the structure, if there is one. */
-const place = computed(() => (props.checking ? '' : ['order-3 min-w-0', compound.value?.smiles ? '' : 'lg:col-span-2']));
+const place = computed(() => (props.checking ? '' : ['order-3 min-w-0', compound.value?.smiles || unnamed.value ? '' : 'lg:col-span-2']));
 const shown = shallowRef(new Set()); // the spectra on the screen, or on their way there
 const active = computed(() => (shown.value.size === 1 ? [...shown.value][0] : null));
 const asked = shallowRef([]); // what the person chose, also what is too large to load at once

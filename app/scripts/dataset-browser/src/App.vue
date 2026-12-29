@@ -59,6 +59,7 @@
                     :first="selected"
                     :answers="shownAnswers"
                     :show-names="showNames"
+                    :naming="naming"
                     :may-leave="mayLeave"
                     :votes="votes"
                     :around="around"
@@ -109,6 +110,7 @@ const status = shallowRef({}); // for each compound, its verdict and who assigne
 const review = computed(() => ({ votes: votes.value.votes, status: status.value })); // one object, not a new one for each drawing
 const around = shallowRef({}); // the compounds before and after this one in the list
 const showNames = ref(localStorage.getItem('hide-names') !== 'yes');
+const naming = ref(showNames.value); // while names and structures are on their way
 const idInAddress = () => decodeURIComponent(window.location.hash.slice(1)) || null;
 const selected = ref(idInAddress()); // from the start, so that a page opens before the lists are there
 const dirty = ref(false);
@@ -210,10 +212,13 @@ async function loadNames() {
     if (!showNames.value || answers.value) {
         return;
     }
+    naming.value = true;
     try {
         answers.value = await loadAnswers();
     } catch (e) {
         error.value = e.message;
+    } finally {
+        naming.value = false;
     }
 }
 
