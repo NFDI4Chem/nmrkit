@@ -171,7 +171,7 @@ class BrowserTest(unittest.TestCase):
             self.assertNotIn("allow-same-origin", page.headers["content-security-policy"])
 
     def test_links_pages_about_the_dataset_that_exist(self):
-        self.assertEqual(self.client.get("/api/settings").json(), {"statistics": "", "diversity": False, "prediction": False, "ailsa": False})
+        self.assertEqual(self.client.get("/api/settings").json(), {"statistics": "", "statisticsLink": "", "diversity": "", "prediction": False, "ailsa": False})
         self.assertEqual(self.client.get("/api/diversity.html").status_code, 404)
         (self.root / "hose").mkdir()
         (self.root / "hose/report.html").write_text("<p>diverse</p>")
@@ -186,7 +186,24 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(self.client.get("/api/diversity.html").text, "<p>diverse</p>")
         for url, shown in (("https://example.org/stats", "https://example.org/stats"), ("javascript:alert(1)", "")):
             client = TestClient(create_app(FolderStore(self.root), "", self.web, url), base_url="http://localhost:8765")
-            self.assertEqual(client.get("/api/settings").json(), {"statistics": shown, "diversity": True, "prediction": False, "ailsa": False})
+            settings = client.get("/api/settings").json()
+            self.assertEqual((settings["statistics"], settings["statisticsLink"]), ("", shown))
+            self.assertTrue(settings["diversity"])
+
+    def test_shows_the_statistics_page_of_the_dataset(self):
+        client = TestClient(create_app(FolderStore(self.root), "", self.web, "https://example.org/stats"), base_url="http://localhost:8765")
+        self.assertEqual(client.get("/api/statistics.html").status_code, 404)
+        (self.root / "statistics").mkdir()
+        (self.root / "statistics/page.html").write_text("<p>one</p>")
+        before = client.get("/api/settings").json()
+        self.assertTrue(before["statistics"])
+        self.assertEqual(before["statisticsLink"], "")
+        page = client.get("/api/statistics.html")
+        self.assertEqual(page.text, "<p>one</p>")
+        self.assertTrue(page.headers["content-security-policy"].startswith("sandbox allow-scripts; default-src 'none';"))
+        (self.root / "statistics/page.html").write_text("<p>newer</p>")
+        self.assertEqual(client.get("/api/statistics.html").text, "<p>newer</p>")
+        self.assertNotEqual(client.get("/api/settings").json()["statistics"], before["statistics"])
 
     def renewed(self, arrived):
         """Ask until the table made in the background is there."""

@@ -259,7 +259,7 @@ const reasons = computed(() => [
     ...(assigned.value?.check?.samples ?? []).flatMap(({ sample, results }) =>
         results
             .filter(({ verdict }) => verdict === 'look at it' || verdict === 'does not fit')
-            .map((r) => ({ key: `${sample} ${r.nucleus}`, sample, about: isotopes(r.nucleus), text: `${r.reason}${r.mean_deviation === null ? '' : `, off by ${r.mean_deviation} ppm`}` })),
+            .map((r) => ({ key: `${sample} ${r.nucleus}`, sample, about: isotopes(r.nucleus), text: `${r.reason}${r.mean_deviation === null ? '' : `, mean deviation ${r.mean_deviation} ppm`}` })),
     ),
 ]);
 const facts = computed(() => {

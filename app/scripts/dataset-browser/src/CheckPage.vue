@@ -18,14 +18,14 @@
 
         <p v-if="failed" role="alert" class="p-6 text-sm text-red-700">{{ failed }}</p>
         <p v-else-if="loading || !checks" class="p-6 text-sm text-gray-500">Loading…</p>
-        <p v-else-if="!answers" class="p-6 text-sm text-gray-700">Turn on <b>Names</b> at the top: checking needs the structures.</p>
+        <p v-else-if="!answers" class="p-6 text-sm text-gray-700">Names and structures are hidden. <button type="button" class="font-semibold text-teal-700 underline" @click="$emit('show-names')">Show compound names</button></p>
         <p v-else-if="!group" class="p-10 text-center text-sm text-gray-600">{{ id ? `There is no compound ${id}.` : 'Nothing here.' }}</p>
         <div v-else class="flex min-h-0 flex-1">
             <ol v-show="!deciding" ref="rows" class="hidden w-44 shrink-0 overflow-y-auto border-r border-gray-200 bg-white xl:block" aria-label="Compounds in this list">
                 <li v-for="each in nearby" :key="each">
                     <button type="button" class="flex w-full items-center gap-2 border-b border-gray-100 px-2 py-1.5 text-left" :class="each === group.id ? 'bg-teal-50' : 'hover:bg-gray-50'" :aria-current="each === group.id ? 'true' : undefined" :title="answers.compounds[each]?.name" @click="$emit('select', each)">
                         <span class="flex h-16 w-24 shrink-0 items-center justify-center rounded border border-gray-200 bg-white" v-html="thumbnail(answers.compounds[each]?.smiles)"></span>
-                        <span class="text-lg font-bold" :class="LOOK[verdict(each)]?.text"><span aria-hidden="true">{{ LOOK[verdict(each)]?.sign }}</span><span class="sr-only">{{ VERDICTS[verdict(each)] ?? 'To check' }}</span></span>
+                        <span class="text-lg font-bold" :class="LOOK[verdict(each)]?.text"><span aria-hidden="true">{{ LOOK[verdict(each)]?.sign }}</span><span class="sr-only">{{ VERDICTS[verdict(each)] ?? 'Not reviewed' }}</span></span>
                     </button>
                 </li>
             </ol>
@@ -43,16 +43,16 @@
                     </div>
                     <div class="mx-auto grid max-w-3xl grid-cols-[2.75rem_1fr_1fr_1fr_2.75rem] gap-1.5 sm:gap-2">
                         <button type="button" class="big text-xl" aria-label="Previous compound" title="Previous (←)" :disabled="!previous" @click="$emit('select', previous)">‹</button>
-                        <button v-for="(name, key) in VERDICTS" :key="key" type="button" class="big" :class="[LOOK[key].button, { [LOOK[key].on]: mine?.verdict === key || (key === 'wrong' && deciding) }]" :aria-pressed="mine?.verdict === key" :title="mine?.verdict === key && key !== 'wrong' ? 'Click again to take it back' : `${name} (${key[0].toUpperCase()})`" :disabled="saving" @click="choose(key)">
+                        <button v-for="(name, key) in VERDICTS" :key="key" type="button" class="big" :class="[LOOK[key].button, { [LOOK[key].on]: mine?.verdict === key || (key === 'wrong' && deciding) }]" :aria-pressed="mine?.verdict === key" :title="mine?.verdict === key && key !== 'wrong' ? 'Click again to withdraw it' : `${name} (${key[0].toUpperCase()})`" :disabled="saving" @click="choose(key)">
                             <span aria-hidden="true">{{ LOOK[key].sign }}</span> {{ name }}
                         </button>
                         <button type="button" class="big text-xl" aria-label="Next compound" title="Next (→)" :disabled="!next" @click="$emit('select', next)">›</button>
                     </div>
                 </div>
             </div>
-            <aside v-if="deciding" class="fixed inset-0 z-30 overflow-y-auto bg-white p-4 lg:static lg:w-96 lg:shrink-0 lg:border-l lg:border-gray-200" aria-label="Wrong">
+            <aside v-if="deciding" class="fixed inset-0 z-30 overflow-y-auto bg-white p-4 lg:static lg:w-96 lg:shrink-0 lg:border-l lg:border-gray-200" aria-label="Incorrect">
                 <WrongForm :key="group.id" :smiles="answers.compounds[group.id]?.smiles" :samples="group.samples.map((s) => s.id)" :before="mine?.verdict === 'wrong' ? mine : null" :saving="saving" :error="error" @save="save" @close="deciding = false" />
-                <button v-if="mine?.verdict === 'wrong'" type="button" class="mt-3 text-sm font-semibold text-gray-600 underline" :disabled="saving" @click="save({ verdict: '' })">Take it back</button>
+                <button v-if="mine?.verdict === 'wrong'" type="button" class="mt-3 text-sm font-semibold text-gray-600 underline" :disabled="saving" @click="save({ verdict: '' })">Withdraw</button>
             </aside>
         </div>
         <div v-if="party" class="pointer-events-none fixed inset-x-0 top-24 z-40 flex justify-center" role="status">
@@ -85,9 +85,9 @@ const props = defineProps({
     status: { type: Object, required: true },
     votes: { type: Object, required: true },
 });
-const emit = defineEmits(['select', 'assigned']);
+const emit = defineEmits(['show-names', 'select', 'assigned']);
 
-const VIEWS = { open: 'To check', ...VERDICTS };
+const VIEWS = { open: 'Not reviewed', ...VERDICTS };
 const LOOK = {
     correct: { sign: '✓', text: 'text-green-700', button: 'text-green-800 border-green-600', on: '!bg-green-700 !text-white' },
     wrong: { sign: '✕', text: 'text-red-700', button: 'text-red-800 border-red-600', on: '!bg-red-700 !text-white' },

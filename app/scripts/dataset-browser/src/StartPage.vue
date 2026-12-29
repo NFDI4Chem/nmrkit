@@ -24,48 +24,32 @@
             </section>
         </div>
 
-        <section class="pt-2" aria-labelledby="choose">
-            <div class="flex flex-wrap items-end gap-x-3 gap-y-2">
-                <div class="w-full min-w-0 sm:w-auto sm:flex-1">
-                    <h2 id="choose" class="text-xl font-bold">Choose a compound</h2>
-                    <p class="text-sm text-gray-600">Search the list, or start with one of these examples.</p>
-                </div>
-                <button type="button" class="chip flex items-center gap-1.5 !py-1.5" @click="$emit('draw')"><AppIcon name="structure" />Search by structure</button>
-                <button type="button" class="chip flex items-center gap-1.5 !py-1.5" @click="turn++"><AppIcon name="shuffle" />Other examples</button>
+        <section class="flex flex-col items-center rounded-lg border border-dashed border-gray-300 bg-white px-6 py-10 text-center lg:py-14" aria-labelledby="choose">
+            <span class="flex h-16 w-16 items-center justify-center rounded-full bg-teal-50 text-teal-700"><AppIcon name="structure" class="!h-8 !w-8" /></span>
+            <h2 id="choose" class="mt-4 text-lg font-bold">Choose a compound</h2>
+            <p class="mt-1 max-w-sm text-sm text-gray-600">Select one from the list to see its structure, spectra and assignments.</p>
+            <div class="mt-5 flex flex-wrap justify-center gap-2">
+                <button type="button" class="chip flex items-center gap-1.5 !px-3 !py-1.5" @click="$emit('search')"><AppIcon name="search" class="text-gray-500" />Search by name</button>
+                <button type="button" class="chip flex items-center gap-1.5 !px-3 !py-1.5" @click="$emit('draw')"><AppIcon name="structure" class="text-gray-500" />Search by structure</button>
             </div>
-            <ul class="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
-                <li v-for="group in picked" :key="group.id">
-                    <a :href="`#${group.id}`" class="block h-full overflow-hidden rounded-lg border border-gray-200 bg-white transition hover:-translate-y-0.5 hover:border-teal-600 hover:shadow-md motion-reduce:transform-none">
-                        <span v-if="answers" class="flex h-32 items-center justify-center p-2 [&>svg]:h-full [&>svg]:w-full" v-html="thumbnail(compoundOf(group)?.smiles)"></span>
-                        <span class="block p-3" :class="{ 'border-t border-gray-100': answers }">
-                            <span class="block truncate text-sm font-semibold" :class="{ 'font-mono': !compoundOf(group)?.name }" :title="compoundOf(group)?.name">{{ compoundOf(group)?.name || group.id }}</span>
-                            <span class="block truncate text-xs text-gray-500">{{ about(group) }}</span>
-                        </span>
-                    </a>
-                </li>
-            </ul>
         </section>
     </div>
 </template>
 
 <script setup>
 /** What the browser shows before a compound is chosen. */
-import { computed, ref } from 'vue';
-import { formatFormula } from '@viewer/bag/chem.js';
+import { computed } from 'vue';
 import AppIcon from './AppIcon.vue';
 import { collectionName } from './collections.js';
-import { commonest, draw, examples, figures } from './overview.js';
+import { commonest, figures } from './overview.js';
 import { isotopes } from './spectra.js';
-import { thumbnail } from './structure.js';
 
 const props = defineProps({
     samples: { type: Array, required: true },
     groups: { type: Array, required: true },
     status: { type: Object, required: true },
-    /** null while names are hidden. */
-    answers: { type: Object, default: null },
 });
-defineEmits(['narrow', 'draw']);
+defineEmits(['narrow', 'search', 'draw']);
 
 const number = (value) => value.toLocaleString('en');
 const percent = (part, all) => `${all ? Math.round((100 * part) / all) : 0}%`;
@@ -74,7 +58,7 @@ const tiles = computed(() => {
     const f = figures(props.groups, props.samples, props.status);
 
     return [
-        { icon: 'structure', label: 'Compounds', value: f.compounds, note: `${percent(f.fitting, f.compounds)} fit the quick check` },
+        { icon: 'structure', label: 'Compounds', value: f.compounds, note: `${percent(f.fitting, f.compounds)} consistent with their spectra` },
         { icon: 'several', label: 'Samples', value: f.samples, note: `${number(f.unknown)} unidentified` },
         { icon: 'spectrum', label: 'Spectra', value: f.spectra, note: `from ${f.collections} sources` },
         { icon: 'twoD', label: 'Samples with 2D spectra', value: f.twoD, note: `${percent(f.twoD, f.samples)} of all samples` },
@@ -91,15 +75,4 @@ const charts = computed(() =>
         return { ...chart, ...found, most: found.rows[0]?.count };
     }),
 );
-
-const turn = ref(0);
-const pool = computed(() => examples(props.groups, props.status));
-const picked = computed(() => (turn.value, draw(pool.value, 8)));
-const compoundOf = (group) => props.answers?.compounds[group.id];
-function about(group) {
-    const formula = compoundOf(group)?.formula;
-    const count = group.samples.reduce((sum, s) => sum + (Number(s.experiments) || 0), 0);
-
-    return [formula && formatFormula(formula), `${count} ${count === 1 ? 'spectrum' : 'spectra'}`].filter(Boolean).join(' · ');
-}
 </script>

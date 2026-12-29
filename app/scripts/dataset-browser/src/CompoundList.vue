@@ -5,6 +5,7 @@
                 <div class="relative min-w-0 flex-1">
                     <AppIcon name="search" class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
                     <input
+                        ref="field"
                         v-model="typed"
                         type="search"
                         class="field !mt-0 !pl-8"
@@ -32,7 +33,7 @@
                 </button>
             </div>
             <StructureSearch v-if="searching" :last="structure" @close="searching = false" @found="structure = $event" />
-            <FilterPanel v-if="filtering" v-model="filter" class="max-h-[45vh] overflow-y-auto" :groups="panel" />
+            <FilterPanel v-if="filtering" v-model="filter" v-model:show-names="showNames" class="max-h-[45vh] overflow-y-auto" :groups="panel" />
             <div v-if="active.length" class="flex flex-wrap items-center gap-1.5 text-xs">
                 <template v-if="!filtering">
                     <button v-for="{ key, icon, text } in active" :key="key" type="button" class="flex max-w-full items-center gap-1 rounded-full bg-teal-50 py-0.5 pl-2 pr-1.5 font-medium text-teal-800 hover:bg-teal-100" :aria-label="`Remove the filter ${text}`" @click="filter[key] = ''">
@@ -43,6 +44,7 @@
             </div>
             <div class="flex items-center justify-between gap-2 text-xs text-gray-500">
                 <p aria-live="polite">{{ loading ? 'Loading…' : summary }}</p>
+                <button v-if="!showNames" type="button" class="ml-auto shrink-0 font-semibold text-teal-700 hover:underline" @click="showNames = true">Show names</button>
                 <button
                     v-if="downs || filter.vote === 'down'"
                     type="button"
@@ -76,7 +78,7 @@
                         </span>
                         <span class="block text-xs text-gray-500">{{ details(group) }}</span>
                         <span v-if="similarity(group) !== undefined" class="block text-xs font-medium text-teal-700">{{ Math.round(similarity(group) * 100) }}% similar</span>
-                        <span v-if="compoundOf(group)?.review" class="block text-xs text-amber-800" :title="compoundOf(group).review">To check</span>
+                        <span v-if="compoundOf(group)?.review" class="block text-xs text-amber-800" :title="compoundOf(group).review">Needs review</span>
                     </span>
                     <ThumbIcon v-if="voters(review.votes, group.id, 'down').length" down class="shrink-0 text-red-700" />
                     <ThumbIcon v-else-if="voters(review.votes, group.id, 'up').length" class="shrink-0 text-green-700" />
@@ -117,10 +119,14 @@ const props = defineProps({
 
 const emit = defineEmits(['select', 'fold', 'around']);
 
+/** Whether names and structures are shown, here and on the other pages. */
+const showNames = defineModel('showNames', { type: Boolean, required: true });
 const button = ref(null);
 const root = ref(null);
+const field = ref(null);
 defineExpose({
     focus: () => button.value?.focus(),
+    search: () => field.value.focus(),
     draw: () => (searching.value = true),
     /** The start page shows one part of the dataset. */
     narrow(key, value) {

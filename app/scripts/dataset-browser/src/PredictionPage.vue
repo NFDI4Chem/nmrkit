@@ -61,7 +61,7 @@
                         <thead class="sticky top-0 bg-gray-50 text-left text-xs text-gray-600">
                             <tr>
                                 <th scope="col" class="px-3 py-1 font-semibold">Atoms</th>
-                                <th scope="col" class="px-2 py-1 text-right font-semibold">ppm</th>
+                                <th scope="col" class="px-2 py-1 text-right font-semibold">δ (ppm)</th>
                                 <th scope="col" class="px-2 py-1 text-right font-semibold">±</th>
                                 <template v-if="joined">
                                     <th scope="col" class="px-2 py-1 text-right font-semibold">Table</th>
@@ -92,7 +92,7 @@
                                 </template>
                                 <td class="whitespace-nowrap px-2 py-1">
                                     {{ row.spheres }}
-                                    <span v-if="row.rough" class="ml-1 rounded bg-amber-100 px-1 text-xs text-amber-900">rough</span>
+                                    <span v-if="row.rough" class="ml-1 rounded bg-amber-100 px-1 text-xs text-amber-900">low confidence</span>
                                 </td>
                                 <td class="px-2 py-1 text-right text-gray-600" :title="supportOf(row)">
                                     <span v-if="row.origin === 'coconut'" class="mr-1 rounded bg-violet-100 px-1 text-xs text-violet-900">COCONUT</span>

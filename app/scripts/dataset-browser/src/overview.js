@@ -28,21 +28,3 @@ export function commonest(samples, column, count = 6) {
 
     return { rows: all.slice(0, count), of: all.length };
 }
-
-/** The compounds worth showing first: they fit their spectra, and one of their samples has 2D spectra. */
-export function examples(groups, status) {
-    const known = groups.filter((g) => !g.unknown && g.samples.some((s) => !s.missing));
-    const good = known.filter((g) => status[g.id]?.check === 'fits' && g.samples.some(isTwoD));
-
-    return good.length ? good : known;
-}
-
-/** Up to `count` of the items, each at most once, in random order. */
-export function draw(items, count, random = Math.random) {
-    const chosen = new Set();
-    while (chosen.size < Math.min(count, items.length)) {
-        chosen.add(items[Math.floor(random() * items.length)]);
-    }
-
-    return [...chosen];
-}

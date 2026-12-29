@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { groupByCompound } from '../src/filters.js';
-import { commonest, draw, examples, figures } from '../src/overview.js';
+import { commonest, figures } from '../src/overview.js';
 
 const samples = [
     { id: 'N1', nuclei: '1H;13C;1H-13C', experiments: '3', collection: 'a', solvent: 'CDCl3' },
@@ -17,16 +17,5 @@ describe('start page', () => {
 
     it('names the commonest values and how many there are', () => {
         expect(commonest(samples, 'nuclei', 2)).toEqual({ rows: [{ value: '1H', count: 3 }, { value: '13C', count: 2 }], of: 3 });
-    });
-
-    it('offers compounds that fit and have 2D spectra, or any with spectra', () => {
-        expect(examples(groups, status).map((g) => g.id)).toEqual(['C1']);
-        expect(examples(groups, {}).map((g) => g.id)).toEqual(['C1', 'C2']);
-    });
-
-    it('draws each compound once', () => {
-        expect(draw([1, 2, 3], 8).sort()).toEqual([1, 2, 3]);
-        expect(draw([1, 2, 3, 4], 2)).toHaveLength(2);
-        expect(draw([], 8)).toEqual([]);
     });
 });

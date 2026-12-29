@@ -56,13 +56,14 @@ COMPOUND_COLUMNS = ["name", "other_names", "cas", "formula", "smiles", "inchikey
 # NMRium compiles code at run time, hence unsafe-eval. The page may only talk to this server.
 CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; worker-src 'self' blob:; "
-       "frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+       "frame-src 'self' about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 # A stored page must not be able to use this server.
 REPORT_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
 EMPTY = b"{}"
 # The interactive page has its own scripts. They run without an origin, so they cannot reach this server either.
 INTERACTIVE = "hose/diversity.html"
 INTERACTIVE_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:"
+STATISTICS = "statistics/page.html"  # the page with the statistics, written with every update of them
 # The same for AILSA's pages, which bring their fonts along.
 AILSA_CSP = INTERACTIVE_CSP + "; font-src data:"
 CASE = r"^CASE\d{1,6}$"  # a run of AILSA
@@ -428,21 +429,31 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
     @app.get("/api/settings")
     def settings():
-        interactive, diversity, prediction, ailsa = pool.map(store.version, [INTERACTIVE, DIVERSITY, PREDICTION, ailsa_runs.RUNS])
-        return {"statistics": statistics if statistics.startswith("https://") else "", "diversity": bool(interactive or diversity), "prediction": bool(prediction),
-                "ailsa": bool(ailsa)}
+        """Which pages there are. Those about the whole dataset come with their version, so that an open one can be renewed."""
+        found = pool.map(store.version, [STATISTICS, INTERACTIVE, DIVERSITY, PREDICTION, ailsa_runs.RUNS])
+        figures, interactive, diversity, prediction, ailsa = (str(version or "") for version in found)
+        link = "" if figures or not statistics.startswith("https://") else statistics
+        return {"statistics": figures, "statisticsLink": link, "diversity": interactive or diversity, "prediction": bool(prediction), "ailsa": bool(ailsa)}
+
+    def interactive_page(key: str, request: Request) -> Optional[Response]:
+        def make() -> Optional[bytes]:
+            page = read(store, key)
+            return gzip.compress(page, 5) if page else None
+
+        page = kept(key, [key], make)
+        if page is None:
+            return None
+        answer = unpacked_for(request, page, "text/html; charset=utf-8")
+        answer.headers["Content-Security-Policy"] = INTERACTIVE_CSP
+        return answer
 
     @app.get("/api/diversity.html")
     def diversity(request: Request):
-        def make() -> Optional[bytes]:
-            page = read(store, INTERACTIVE)
-            return gzip.compress(page, 5) if page else None
+        return interactive_page(INTERACTIVE, request) or stored_page(DIVERSITY, "There is no diversity analysis in the dataset")
 
-        if page := kept("interactive", [INTERACTIVE], make):
-            answer = unpacked_for(request, page, "text/html; charset=utf-8")
-            answer.headers["Content-Security-Policy"] = INTERACTIVE_CSP
-            return answer
-        return stored_page(DIVERSITY, "There is no diversity analysis in the dataset")
+    @app.get("/api/statistics.html")
+    def statistics_page(request: Request):
+        return interactive_page(STATISTICS, request) or stored_page(STATISTICS, "There are no statistics in the dataset")
 
     # The large tables are kept ready to send. What people save is read anew each time.
     def sample_rows() -> tuple[Hashable, list[dict]]:

@@ -1,23 +1,23 @@
 <template>
-    <form class="space-y-3 text-sm" aria-label="What is wrong" @submit.prevent="$emit('save', given())">
+    <form class="space-y-3 text-sm" aria-label="What is incorrect" @submit.prevent="$emit('save', given())">
         <div class="flex items-center justify-between">
-            <h3 class="font-bold">What is wrong?</h3>
+            <h3 class="font-bold">What is incorrect?</h3>
             <button type="button" class="fold" aria-label="Close" @click="$emit('close')">✕</button>
         </div>
-        <div role="group" aria-label="What is wrong" class="flex flex-wrap gap-1.5">
+        <div role="group" aria-label="What is incorrect" class="flex flex-wrap gap-1.5">
             <button v-for="(name, key) in KINDS" :key="key" type="button" class="chip" :class="{ 'chip-on': wrong === key }" :aria-pressed="wrong === key" @click="wrong = wrong === key ? '' : key">{{ name }}</button>
         </div>
         <fieldset v-if="samples.length > 1" class="space-y-1">
-            <legend class="label">Only these samples, if not all</legend>
+            <legend class="label">Affected samples, if not all</legend>
             <label v-for="id in samples" :key="id" class="mr-3 inline-flex items-center gap-1.5 font-mono text-xs"><input v-model="chosen" type="checkbox" :value="id" class="h-4 w-4 accent-teal-600" /> {{ id }}</label>
         </fieldset>
         <template v-if="wrong === 'structure'">
-            <StructureInput v-model="structure" label="Right structure, if you know it" />
-            <p class="text-xs text-gray-600">It is saved as a proposal. The compound itself stays as it is.</p>
+            <StructureInput v-model="structure" label="Correct structure, if known" />
+            <p class="text-xs text-gray-600">Saved as a proposal. The compound record is not changed.</p>
         </template>
         <label class="label">Note <textarea v-model="note" class="field" rows="2" maxlength="2000"></textarea></label>
         <p v-if="error" role="alert" class="text-red-700">{{ error }}</p>
-        <button type="submit" class="w-full rounded-md bg-red-700 px-3 py-2 font-semibold text-white disabled:opacity-50" :disabled="saving">Save as wrong</button>
+        <button type="submit" class="w-full rounded-md bg-red-700 px-3 py-2 font-semibold text-white disabled:opacity-50" :disabled="saving">Save as incorrect</button>
     </form>
 </template>
 
@@ -38,7 +38,7 @@ const props = defineProps({
 });
 defineEmits(['save', 'close']);
 
-const KINDS = { structure: 'Structure', spectra: 'Spectra', other: 'Something else' };
+const KINDS = { structure: 'Structure', spectra: 'Spectra', other: 'Other' };
 const wrong = ref(props.before?.wrong ?? '');
 const chosen = ref([...(props.before?.samples ?? [])]);
 const start = props.before?.structure?.smiles ?? props.smiles;

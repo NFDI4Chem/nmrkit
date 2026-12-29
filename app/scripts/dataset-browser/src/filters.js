@@ -122,10 +122,13 @@ export function filterGroups(groups, filter, answers, found = null, review = { v
         );
 }
 
+/** How the verdicts of the quick check are written for people. */
+export const VERDICT_NAMES = { fits: 'Consistent', 'cannot tell': 'Inconclusive', 'look at it': 'Needs review', 'does not fit': 'Inconsistent' };
+
 /** What is known about a compound besides its spectra, as choices of the side bar: [value, label]. */
 export const REVIEW = {
-    check: { choices: [['does not fit', 'Does not fit'], ['look at it', 'Look at it'], ['cannot tell', 'Cannot tell'], ['fits', 'Fits']] },
-    assigned: { choices: [['none', 'Not assigned'], ['automatic', 'Automatic only'], ['authors', 'By authors'], ['users', 'By users']] },
+    check: { choices: Object.entries(VERDICT_NAMES).reverse() },
+    assigned: { choices: [['none', 'Unassigned'], ['automatic', 'Automatic'], ['authors', 'Published by authors'], ['users', 'Manual, by users']] },
     vote: { choices: [['down', 'Thumbs down'], ['up', 'Thumbs up'], ['none', 'No vote']] },
 };
 

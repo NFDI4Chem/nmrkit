@@ -1,15 +1,15 @@
 <template>
-    <form class="space-y-3 rounded-lg border border-gray-200 bg-white p-3 text-sm" aria-label="Your suggestion" @submit.prevent="submit">
+    <form class="space-y-3 rounded-lg border border-gray-200 bg-white p-3 text-sm" aria-label="Your proposal" @submit.prevent="submit">
         <StructureInput v-model="structure" label="SMILES" />
         <p class="min-h-[1.25rem]" role="status">
             <template v-if="drawn">
                 <b class="tabular-nums">{{ formatFormula(drawn) }}</b>
                 <template v-if="formula">
-                    <span v-if="!off.length" class="ml-1.5 font-semibold text-green-700">✓ fits the formula</span>
+                    <span v-if="!off.length" class="ml-1.5 font-semibold text-green-700">✓ matches the formula</span>
                     <span v-else class="ml-1.5 text-amber-800">{{ offText }}</span>
                 </template>
             </template>
-            <span v-else-if="structure.trim()" class="text-amber-800">This structure cannot be read yet.</span>
+            <span v-else-if="structure.trim()" class="text-amber-800">This structure is not valid yet.</span>
         </p>
         <div role="group" aria-label="How sure are you" class="flex flex-wrap items-center gap-1.5">
             <button v-for="(name, key) in SURE" :key="key" type="button" class="chip" :class="{ 'chip-on': sure === key }" :aria-pressed="sure === key" @click="sure = sure === key ? '' : key">{{ name }}</button>
@@ -17,8 +17,8 @@
         <label class="label">Note <textarea v-model="note" class="field" rows="2" maxlength="2000"></textarea></label>
         <p v-if="error" role="alert" class="text-red-700">{{ error }}</p>
         <div class="flex items-center gap-3">
-            <button type="submit" class="flex-1 rounded-md bg-teal-700 px-3 py-2 font-semibold text-white disabled:opacity-50" :disabled="saving || !drawn">{{ before ? 'Save changes' : 'Suggest this molecule' }}</button>
-            <button v-if="before" type="button" class="font-semibold text-gray-600 underline" :disabled="saving" @click="$emit('save', { structure: '' })">Take it back</button>
+            <button type="submit" class="flex-1 rounded-md bg-teal-700 px-3 py-2 font-semibold text-white disabled:opacity-50" :disabled="saving || !drawn">{{ before ? 'Save changes' : 'Propose this structure' }}</button>
+            <button v-if="before" type="button" class="font-semibold text-gray-600 underline" :disabled="saving" @click="$emit('save', { structure: '' })">Withdraw</button>
         </div>
     </form>
 </template>

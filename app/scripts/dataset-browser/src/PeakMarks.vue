@@ -44,7 +44,7 @@ const areas = ref([]);
 const hint = computed(() => {
     const off = [...new Set(props.bands.filter((b) => b.off).map((b) => Math.abs(b.off).toFixed(1)))];
 
-    return off.length ? `Scale off by ${off.join(' and ')} ppm, solvent moved along` : '';
+    return off.length ? `Shift reference off by ${off.join(' and ')} ppm, solvent band moved along` : '';
 });
 const shown = computed(() => props.signals.filter((s) => props.view.nuclei.includes(s.nucleus) && props.view.samples.has(s.sample)));
 const lines = computed(() => describe(shown.value));

@@ -1,23 +1,23 @@
 <template>
     <main class="flex min-h-0 flex-1 flex-col">
         <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-gray-200 bg-white px-3 py-2 lg:px-4">
-            <h2 class="sr-only">Suggest molecules</h2>
+            <h2 class="sr-only">Propose structures</h2>
             <div v-if="given" class="flex items-center gap-4 text-sm" role="group" aria-label="Your progress">
                 <span class="leading-tight"><b class="tabular-nums">{{ done.today }}/{{ GOAL }}</b><span class="block text-xs text-gray-500">today</span></span>
-                <span class="leading-tight" title="Days in a row on which you suggested something"><b class="tabular-nums"><span aria-hidden="true">🔥</span> {{ done.streak }}</b><span class="block text-xs text-gray-500">{{ done.streak === 1 ? 'day' : 'days' }}</span></span>
-                <span class="leading-tight"><b class="tabular-nums">{{ done.total }}</b><span class="block text-xs text-gray-500">suggested</span></span>
+                <span class="leading-tight" title="Days in a row on which you proposed a structure"><b class="tabular-nums"><span aria-hidden="true">🔥</span> {{ done.streak }}</b><span class="block text-xs text-gray-500">{{ done.streak === 1 ? 'day' : 'days' }}</span></span>
+                <span class="leading-tight"><b class="tabular-nums">{{ done.total }}</b><span class="block text-xs text-gray-500">proposed</span></span>
                 <InfoTip about="the challenge">
-                    <p>Nobody has named the compound of these samples yet. Draw the molecule that explains the spectra.</p>
-                    <p>Your suggestion is saved as a proposal. The sample stays without a compound.</p>
-                    <p>You see what others suggested after you have given a suggestion of your own.</p>
-                    <p v-if="people.length">Suggestions so far: {{ people.map(([name, count]) => `${name} ${count}`).join(', ') }}.</p>
+                    <p>The compound of these samples is not identified yet. Draw the structure that explains the spectra.</p>
+                    <p>Your proposal is saved. The sample itself stays unidentified.</p>
+                    <p>You see the proposals of others after you have given your own.</p>
+                    <p v-if="people.length">Proposals so far: {{ people.map(([name, count]) => `${name} ${count}`).join(', ') }}.</p>
                 </InfoTip>
             </div>
             <div class="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:flex-1 sm:justify-end">
                 <select v-model="queue" class="field !mt-0 !w-auto min-w-0 flex-1 !py-1 sm:flex-none" aria-label="Which samples">
                     <option v-for="[key, name] in QUEUES" :key="key" :value="key">{{ name }} ({{ queues[key].length.toLocaleString() }})</option>
                 </select>
-                <select v-model="view" class="field !mt-0 !w-auto min-w-0 flex-1 !py-1 sm:flex-none" aria-label="Which suggestions">
+                <select v-model="view" class="field !mt-0 !w-auto min-w-0 flex-1 !py-1 sm:flex-none" aria-label="Which proposals">
                     <option v-for="(name, key) in VIEWS" :key="key" :value="key">{{ name }} ({{ counts[key].toLocaleString() }})</option>
                 </select>
             </div>
@@ -38,11 +38,11 @@
                                         <p>Read by a program from the paper's supporting information. The mass printed beside it fits. For samples whose structure is known, about {{ RIGHT[sample.grade] }} of 100 such formulas were right.</p>
                                     </InfoTip>
                                 </div>
-                                <p class="text-gray-600">Formula from the paper, not certain<template v-if="rings !== null"> · {{ rings }} {{ rings === 1 ? 'ring or double bond' : 'rings and double bonds' }}</template></p>
+                                <p class="text-gray-600">Formula from the paper, tentative<template v-if="rings !== null"> · {{ rings }} {{ rings === 1 ? 'degree' : 'degrees' }} of unsaturation</template></p>
                             </template>
                             <p v-else class="font-semibold text-gray-700">No formula known</p>
                             <template v-if="sample.doi">
-                                <button v-if="!sawPaper" type="button" class="mt-1 font-semibold text-teal-700 underline" title="It is saved with your suggestion that you have seen the paper" @click="opened = new Set([...opened, group.id])">Hint: show the paper</button>
+                                <button v-if="!sawPaper" type="button" class="mt-1 font-semibold text-teal-700 underline" title="Your proposal will note that you have seen the paper" @click="opened = new Set([...opened, group.id])">Hint: show the paper</button>
                                 <p v-else class="mt-1 [overflow-wrap:anywhere]">{{ sample.number ? `Compound ${sample.number} of ` : 'From ' }}<a :href="`https://doi.org/${sample.doi}`" class="text-teal-700 underline" target="_blank" rel="noopener noreferrer">{{ sample.doi }}</a></p>
                             </template>
                         </section>
@@ -53,7 +53,7 @@
                             </div>
                             <SuggestionForm :key="`${group.id} ${mine?.at}`" :formula="sample.formula" :before="mine" :saving="saving" :error="error" @save="save" />
                         </div>
-                        <section v-if="mine && others.length" class="space-y-2 rounded-lg border border-gray-200 bg-white p-3 text-sm" aria-label="Suggestions of others">
+                        <section v-if="mine && others.length" class="space-y-2 rounded-lg border border-gray-200 bg-white p-3 text-sm" aria-label="Proposals of others">
                             <div v-for="other in others" :key="other.person" class="flex items-start gap-2">
                                 <span class="flex h-16 w-24 shrink-0 items-center justify-center rounded border border-gray-200" v-html="thumbnail(other.smiles)"></span>
                                 <p class="min-w-0 [overflow-wrap:anywhere]"><b>{{ other.person }}</b> {{ SURE[other.sure] }}<span v-if="other.inchikey === mine.inchikey" class="block font-semibold text-green-700">Same as yours</span><span class="block text-gray-600">{{ other.note }}</span></p>
@@ -65,11 +65,11 @@
             <div class="sticky bottom-0 z-20 border-t border-gray-200 bg-white px-3 py-2 [padding-bottom:max(0.5rem,env(safe-area-inset-bottom))]">
                 <div class="mx-auto flex max-w-3xl flex-wrap items-center gap-2">
                     <button type="button" class="big w-11 shrink-0 text-xl" aria-label="Previous sample" title="Previous (←)" :disabled="!previous" @click="$emit('select', previous)">‹</button>
-                    <button v-if="!wide" type="button" class="big flex-1 !border-teal-700 !bg-teal-700 text-white" @click="drawing = true">{{ mine ? 'Change my suggestion' : 'Suggest a molecule' }}</button>
+                    <button v-if="!wide" type="button" class="big flex-1 !border-teal-700 !bg-teal-700 text-white" @click="drawing = true">{{ mine ? 'Change my proposal' : 'Propose a structure' }}</button>
                     <p class="order-first w-full text-center text-xs text-gray-600 lg:order-none lg:w-auto lg:flex-1" role="status">
                         <span class="tabular-nums">{{ place }}</span>
                         <span v-if="saved === group.id" class="ml-2 font-semibold text-green-700">Saved</span>
-                        <span v-else-if="!mine && known?.others" class="ml-2">{{ known.others }} {{ known.others === 1 ? 'suggestion' : 'suggestions' }} by others</span>
+                        <span v-else-if="!mine && known?.others" class="ml-2">{{ known.others }} {{ known.others === 1 ? 'proposal' : 'proposals' }} by others</span>
                     </p>
                     <button type="button" class="big w-11 shrink-0 text-xl" aria-label="Next sample" title="Next (→)" :disabled="!next" @click="$emit('select', next)">›</button>
                 </div>

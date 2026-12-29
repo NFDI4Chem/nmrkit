@@ -15,6 +15,14 @@
                 </label>
             </div>
         </section>
+        <section aria-label="Display">
+            <h3 class="mb-1 px-1 text-xs font-semibold text-gray-500">Display</h3>
+            <label class="flex h-9 cursor-pointer items-center gap-2 rounded-md border border-gray-200 bg-white pl-2.5 pr-2 text-sm text-gray-700 hover:bg-gray-50" title="Untick it to look at spectra without knowing the compound">
+                <AppIcon name="names" :class="showNames ? 'text-teal-700' : 'text-gray-400'" />
+                <span class="flex-1">Compound names</span>
+                <input v-model="showNames" type="checkbox" class="h-4 w-4 accent-teal-600" />
+            </label>
+        </section>
     </div>
 </template>
 
@@ -27,4 +35,6 @@ defineProps({
 });
 /** The reactive object of the list: a choice changes it at once. */
 const filter = defineModel({ type: Object, required: true });
+/** Whether names and structures are shown. */
+const showNames = defineModel('showNames', { type: Boolean, required: true });
 </script>

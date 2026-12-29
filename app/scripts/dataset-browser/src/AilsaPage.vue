@@ -1,6 +1,6 @@
 <template>
     <main class="flex min-h-0 min-w-0 flex-1 flex-col lg:overflow-y-auto">
-        <p v-if="!showNames" class="p-6 text-sm text-gray-700">Turn on <b>Names</b> at the top: this page shows the structures.</p>
+        <p v-if="!showNames" class="p-6 text-sm text-gray-700">Names and structures are hidden. <button type="button" class="font-semibold text-teal-700 underline" @click="$emit('show-names')">Show compound names</button></p>
         <p v-else-if="error" role="alert" class="p-6 text-sm text-red-700">{{ error }}</p>
         <p v-else-if="!found" class="p-6 text-sm text-gray-500">Loading…</p>
 
@@ -101,6 +101,7 @@ const props = defineProps({
     answers: { type: Object, default: null },
     showNames: { type: Boolean, required: true },
 });
+defineEmits(['show-names']);
 
 const found = shallowRef(null);
 const error = ref(null);
