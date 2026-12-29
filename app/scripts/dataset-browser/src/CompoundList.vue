@@ -23,7 +23,7 @@
                 <button type="button" class="font-semibold text-teal-700 hover:underline" @click="structure = null">Clear</button>
             </div>
             <div class="flex gap-2">
-                <button v-if="!structure && groups.length" type="button" class="chip flex flex-1 items-center justify-center gap-1.5 !py-1.5" title="Search by structure" @click="searching = true">
+                <button v-if="!structure && (loading || groups.length)" type="button" :disabled="loading" class="chip flex flex-1 items-center justify-center gap-1.5 !py-1.5" title="Search by structure" @click="searching = true">
                     <AppIcon name="structure" class="text-gray-500" />Structure
                 </button>
                 <button type="button" class="chip flex flex-1 items-center justify-center gap-1.5 !py-1.5" :class="{ '!border-teal-600 bg-teal-50': filtering || active.length }" :aria-expanded="filtering" @click="filtering = !filtering">

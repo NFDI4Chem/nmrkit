@@ -9,11 +9,11 @@
             <nav class="order-last flex w-full flex-wrap gap-x-2.5 gap-y-1 text-xs sm:order-none sm:ml-auto sm:w-auto sm:gap-x-4 sm:text-sm font-semibold text-gray-700" aria-label="Pages">
                 <a :href="`#${group?.id ?? lastGroup ?? ''}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': !elsewhere }">Compounds</a>
                 <HeaderMenu id="contribute" title="Contribute" :pages="CONTRIBUTE" :current="checking ? CHECK : challenge ? CHALLENGE : null" />
-                <template v-if="settings.prediction">
+                <template v-if="settings.prediction || asking">
                     <a :href="`#${PREDICTION}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': predicting }">Prediction</a>
                 </template>
-                <a v-if="settings.ailsa" :href="`#${AILSA}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': ailsa }">AILSA</a>
-                <HeaderMenu v-if="about.length" id="about" title="About the data" :pages="about" :current="frames.some(({ id }) => id === selected) ? selected : null" at-end />
+                <a v-if="settings.ailsa || asking" :href="`#${AILSA}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': ailsa }">AILSA</a>
+                <HeaderMenu v-if="about.length" id="about" title="About the data" :pages="about" :current="framed" at-end />
             </nav>
         </header>
 
@@ -25,10 +25,11 @@
         <PredictionPage v-if="visited" v-show="predicting" :lookup="settings.lookup ? '#lookup' : ''" />
         <CheckPage v-if="checking" :id="checking.id" :loading="loading" :groups="groups" :answers="shownAnswers" :status="status" :votes="votes" @select="select($event ? `${CHECK}/${$event}` : CHECK)" @assigned="onAssigned" @show-names="showNames = true" />
         <ChallengePage v-if="challenge" :id="challenge.id" :loading="loading" :samples="samples" @select="select(`${CHALLENGE}/${$event}`)" />
-        <AilsaPage v-if="ailsa" :case-id="ailsa.id" :samples="samples" :answers="shownAnswers" :show-names="showNames" @show-names="showNames = true" />
+        <AilsaPage v-if="ailsa" :case-id="ailsa.id" :loading="loading" :samples="samples" :answers="shownAnswers" :show-names="showNames" @show-names="showNames = true" />
         <template v-for="{ id, name, version } in frames" :key="id">
             <FramePage v-if="seen.has(id)" v-show="selected === id" :src="`/api/${id}.html`" :title="name" :version="version" />
         </template>
+        <p v-if="framed && asking" class="flex-1 bg-white p-10 text-center text-sm text-gray-500" role="status">Loading…</p>
         <div v-show="!elsewhere" class="grid min-h-0 flex-1" :class="folded ? 'lg:grid-cols-[2.75rem_minmax(0,1fr)]' : 'lg:grid-cols-[20rem_minmax(0,1fr)]'">
             <div v-if="folded" class="border-b border-gray-200 bg-white p-1.5 lg:border-b-0 lg:border-r">
                 <button ref="unfold" type="button" class="fold" aria-label="Show the list of compounds" title="Show the list of compounds" aria-expanded="false" data-collapse @click="fold(false)">»</button>
@@ -71,7 +72,7 @@
                     <p v-if="emptyText" class="p-4 text-center text-sm text-gray-600" :class="{ 'border-b border-gray-200 bg-white': samples.length }">{{ emptyText }}</p>
                     <StartPage v-if="samples.length" :samples="samples" :groups="groups" :status="status" :statistics="settings.statistics ? '#statistics' : settings.statisticsLink" @narrow="(...choice) => list.narrow(...choice)" @search="list.search()" @draw="list.draw()" />
                 </template>
-                <p v-else-if="loading" class="p-10 text-center text-sm text-gray-500">Loading…</p>
+                <PageOutline v-else-if="loading" :compound="Boolean(selected)" />
             </main>
         </div>
     </div>
@@ -87,6 +88,7 @@ import CompoundList from './CompoundList.vue';
 import CompoundPage from './CompoundPage.vue';
 import FramePage from './FramePage.vue';
 import HeaderMenu from './HeaderMenu.vue';
+import PageOutline from './PageOutline.vue';
 import PredictionPage from './PredictionPage.vue';
 import StartPage from './StartPage.vue';
 import { loadAnswers, loadGroups, loadSamples, loadSettings, loadStatus, loadVotes } from './api.js';
@@ -101,12 +103,14 @@ const samples = ref([]);
 const links = shallowRef([]);
 const answers = shallowRef(null);
 const settings = ref({}); // which pages to link
+const asking = ref(true); // until the server has said which there are; the header shows all until then, so that it does not grow
 const votes = shallowRef({ me: '', votes: {} });
 const status = shallowRef({}); // for each compound, its verdict and who assigned its peaks
 const review = computed(() => ({ votes: votes.value.votes, status: status.value })); // one object, not a new one for each drawing
 const around = shallowRef({}); // the compounds before and after this one in the list
 const showNames = ref(localStorage.getItem('hide-names') !== 'yes');
-const selected = ref(null);
+const idInAddress = () => decodeURIComponent(window.location.hash.slice(1)) || null;
+const selected = ref(idInAddress()); // from the start, so that a page opens before the lists are there
 const dirty = ref(false);
 const loading = ref(true);
 const error = ref(null);
@@ -130,21 +134,22 @@ const FRAMES = [
     { id: 'lookup', icon: 'collection', name: 'HOSE code lookup', about: 'How shifts are predicted, sources and errors' },
 ];
 const frames = computed(() => FRAMES.map((page) => ({ ...page, version: settings.value[page.id] })).filter(({ version }) => version));
-const about = computed(() => FRAMES.map((page) => (page.id === 'statistics' && settings.value.statisticsLink ? { ...page, link: settings.value.statisticsLink } : page)).filter(({ id, link }) => link || settings.value[id]));
+const about = computed(() => FRAMES.map((page) => (page.id === 'statistics' && settings.value.statisticsLink ? { ...page, link: settings.value.statisticsLink } : page)).filter(({ id, link }) => asking.value || link || settings.value[id]));
 const CONTRIBUTE = [
     { id: CHECK, icon: 'check', name: 'Check', about: 'Confirm structures against their spectra' },
     { id: CHALLENGE, icon: 'structure', name: 'Solve', about: 'Propose structures for unidentified samples' },
 ];
 const seen = ref(new Set()); // these stay too: they are large
-watch(selected, (id) => FRAMES.some((page) => page.id === id) && seen.value.add(id));
-const elsewhere = computed(() => Boolean(predicting.value || checking.value || ailsa.value || challenge.value || frames.value.some(({ id }) => id === selected.value)));
-const visited = ref(false); // then the page stays, with the structure drawn on it
+const framed = computed(() => (FRAMES.some(({ id }) => id === selected.value) && (asking.value || settings.value[selected.value]) ? selected.value : null));
+watch(framed, (id) => id && seen.value.add(id), { immediate: true });
+const elsewhere = computed(() => Boolean(predicting.value || checking.value || ailsa.value || challenge.value || framed.value));
+const visited = ref(predicting.value); // then the page stays, with the structure drawn on it
 const lastGroup = ref(null);
 watch(predicting, (now) => (visited.value ||= now));
 watch(group, (now) => (lastGroup.value = now?.id ?? lastGroup.value));
 /** The list can be folded away beside a compound; without one it is needed to choose. */
 const wantsFolded = ref(localStorage.getItem('fold-list') === 'yes');
-const folded = computed(() => wantsFolded.value && Boolean(group.value));
+const folded = computed(() => wantsFolded.value && Boolean(group.value || (loading.value && selected.value)));
 const unfold = ref(null);
 const list = ref(null);
 async function fold(value) {
@@ -161,7 +166,6 @@ const emptyText = computed(() => {
     return selected.value ? `There is no compound or sample ${selected.value}.` : '';
 });
 
-const idInAddress = () => decodeURIComponent(window.location.hash.slice(1)) || null;
 const mayLeave = () => !dirty.value || window.confirm('Discard the metadata you have not saved?');
 
 async function load() {
@@ -170,7 +174,6 @@ async function load() {
     void loadNames();
     try {
         [samples.value, links.value, votes.value, status.value] = await Promise.all([loadSamples(), loadGroups(), loadVotes(), loadStatus()]);
-        selected.value = idInAddress();
     } catch (e) {
         error.value = e.message;
     } finally {
@@ -238,7 +241,7 @@ const renew = () =>
     loadSettings().then(
         (found) => (settings.value = found),
         () => {}, // the page works without the links
-    );
+    ).finally(() => (asking.value = false));
 let timer = null;
 
 onMounted(() => {
