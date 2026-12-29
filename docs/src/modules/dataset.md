@@ -356,6 +356,8 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   6 GB on disk with the packages for graphics cards, which are not used: install the CPU build of `torch` first to
   avoid them. Without `csp5` the shifts come from the table alone. The page also draws ¹H and ¹³C spectra from the
   shifts. Line width (1 Hz) and couplings (7 Hz, 8 Hz in aromatic rings, 12 Hz across a double bond) are assumed.
+- While there is no prediction yet, the page explains it with ibuprofen: what the table and CSP5 say, how much each counts
+  by the number of matching spheres, and the mean deviation. The numbers come from the table and `hose/cumulative.json`.
 - Without a compound chosen, the page shows the dataset in numbers. A click on a bar
   filters the list. The logo leads back there.
 - **About the data** leads to the next three pages. **HOSE code lookup** shows `hose/lookup.html`, which `hose cumulative` writes: how a shift is predicted, the sources and the errors.

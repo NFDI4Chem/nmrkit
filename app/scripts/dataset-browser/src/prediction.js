@@ -25,6 +25,13 @@ export function predictedRows(found) {
     );
 }
 
+/** A known molecule, to show how a shift is predicted. */
+export const EXAMPLE = { name: 'ibuprofen', smiles: 'CC(C)Cc1ccc(cc1)C(C)C(=O)O', solvent: 'CDCl3' };
+
+/** The carbon signal that shows the joining best: the table and CSP5 are farthest apart. Undefined without CSP5. */
+export const tellingSignal = (found) =>
+    found.signals['13C'].filter((s) => s.csp5_shift != null).sort((a, b) => Math.abs(b.table_shift - b.csp5_shift) - Math.abs(a.table_shift - a.csp5_shift))[0];
+
 /** What a prediction rests on, such as "26 compounds: 2 of ours, 25 in nmrshiftdb2". */
 export function supportOf({ compounds, origins, origin }) {
     if (origin === 'coconut') {

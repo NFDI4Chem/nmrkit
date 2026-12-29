@@ -4,7 +4,7 @@
         <!-- The structure stands alone in the middle until there is something to show beside it. -->
         <div :class="found ? 'grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[24rem_minmax(0,1fr)]' : 'm-auto w-full max-w-2xl'">
             <form class="space-y-3 rounded-lg border border-gray-200 bg-white p-4" @submit.prevent="predict(smiles.trim())">
-                <StructureInput v-model="smiles" label="SMILES" />
+                <StructureInput ref="input" v-model="smiles" label="SMILES" />
                 <p v-if="error" role="alert" class="text-sm text-red-700">{{ error }}</p>
                 <div class="flex items-center gap-3">
                     <button type="submit" class="rounded-md bg-teal-600 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50" :disabled="busy || !smiles.trim()">Predict</button>
@@ -17,6 +17,7 @@
                     </InfoTip>
                 </div>
             </form>
+            <PredictionSteps v-if="!found" class="mt-4" :busy="busy" @try="tryExample" />
             <section v-if="found && prepared" class="min-w-0 space-y-2 rounded-lg border border-gray-200 bg-white p-3" aria-label="Predicted spectra">
                 <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
                     <h3 class="font-bold">Spectra</h3>
@@ -113,6 +114,7 @@
 import { computed, ref, shallowRef, watch } from 'vue';
 import AtomDrawing from './AtomDrawing.vue';
 import InfoTip from './InfoTip.vue';
+import PredictionSteps from './PredictionSteps.vue';
 import StructureInput from './StructureInput.vue';
 import SpectrumViewer from './SpectrumViewer.vue';
 import { predictShifts } from './api.js';
@@ -126,6 +128,7 @@ defineProps({
 });
 
 const smiles = ref('');
+const input = ref(null);
 const FREQUENCIES = [300, 400, 500, 600, 800];
 
 const found = shallowRef(null);
@@ -162,6 +165,13 @@ function keep(choice) {
 function choose(row) {
     keep(drawn(row));
     nucleus.value = row.nucleus;
+}
+
+function tryExample(example) {
+    smiles.value = example.smiles;
+    solvent.value = example.solvent;
+    input.value.draw();
+    void predict(example.smiles);
 }
 
 async function predict(structure) {
