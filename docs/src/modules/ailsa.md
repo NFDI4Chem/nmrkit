@@ -22,7 +22,7 @@ python -m app.cli ailsa publish results --ailsa ailsa --data cases --cases key.c
 
 AILSA's own programs do the work: `grade_blind.py` finds the place of the true structure in each report, and
 `tools/run-viewer/build_record.py` reads the record of a run and makes a page of it. The browser shows the run in its own
-way: the structure with the shifts AILSA gave to the atoms beside the spectra in NMRium, and below them the candidates, the
+way: the structure with the shifts AILSA gave to the atoms beside the spectra in NMRium, with a button for each kind of spectrum, and below them the candidates, the
 correlations and the steps. The list of runs also shows how heavy the compounds are. AILSA's page is linked under **Report**. AILSA's viewer needs to know which signal belongs to which atom. Where the
 record does not say, the browser leaves out peaks, correlations and steps. A structure is right if its constitution, or a tautomer of it, is that of
 the compound. Stereochemistry is not compared.
