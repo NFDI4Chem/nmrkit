@@ -1,5 +1,5 @@
 <template>
-    <span class="whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold" :class="LOOK[verdict] ?? LOOK['cannot tell']">{{ VERDICT_NAMES[verdict] ?? verdict }}</span>
+    <span class="whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold" :class="LOOK[verdict] ?? LOOK['cannot tell']">{{ VERDICT_NAMES[verdict] ?? `${verdict[0].toUpperCase()}${verdict.slice(1)}` }}</span>
 </template>
 
 <script setup>

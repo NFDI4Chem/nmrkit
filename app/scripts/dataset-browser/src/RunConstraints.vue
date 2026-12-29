@@ -4,11 +4,11 @@
             <div class="mb-2 flex flex-wrap items-center gap-2">
                 <h3 class="text-base font-bold">Correlations</h3>
                 <InfoTip about="the correlations given to the structure generator">
-                    <p>Every HMBC and COSY correlation that the agents gave to LSD, the structure generator. HMBC names the carbon first, then the atom that holds the hydrogen. Atoms in brackets mean one of them.</p>
-                    <p>The bonds are counted in AILSA’s answer and in the closest other candidate. HMBC usually spans 2 or 3, COSY 3. The note is the agents’ own.</p>
+                    <p>Every HMBC and COSY correlation that the agents gave to LSD, the structure generator. HMBC lines name the carbon first, then the atom that bears the proton. Atoms in brackets are ambiguous: one of them is meant.</p>
+                    <p>ⁿJ gives the number of bonds between the two atoms in the proposed structure and in the best alternative candidate. HMBC usually shows ²J and ³J, COSY ³J. The comments are the agents’ own.</p>
                 </InfoTip>
                 <div v-if="removed" class="ml-auto flex gap-1" role="group" aria-label="Which correlations">
-                    <button v-for="(label, key) in { all: 'All', used: 'Used in the end', removed: 'Taken out' }" :key="key" type="button" class="chip h-7 !py-0" :class="{ 'chip-on': which === key }" :aria-pressed="which === key" @click="which = key">{{ label }}</button>
+                    <button v-for="(label, key) in { all: 'All', used: 'In the final input', removed: 'Removed' }" :key="key" type="button" class="chip h-7 !py-0" :class="{ 'chip-on': which === key }" :aria-pressed="which === key" @click="which = key">{{ label }}</button>
                 </div>
             </div>
             <p v-if="!run.constraints.length" class="text-gray-600">No correlation was given to the structure generator in this run.</p>
@@ -16,17 +16,17 @@
                 <table class="w-full tabular-nums">
                     <thead class="sticky top-0 bg-white text-xs text-gray-600">
                         <tr>
-                            <th scope="col" class="whitespace-nowrap py-1 text-left font-semibold">Line for LSD</th>
-                            <th scope="col" class="whitespace-nowrap py-1 pl-5 text-right font-semibold">Round</th>
-                            <th v-if="counted" scope="col" class="whitespace-nowrap py-1 pl-5 text-right font-semibold">Bonds in the answer</th>
-                            <th v-if="compared" scope="col" class="whitespace-nowrap py-1 pl-5 text-right font-semibold">In the closest other</th>
-                            <th scope="col" class="w-full py-1 pl-6 text-left font-semibold">Note</th>
+                            <th scope="col" class="whitespace-nowrap py-1 text-left font-semibold">LSD command</th>
+                            <th scope="col" class="whitespace-nowrap py-1 pl-5 text-right font-semibold">Iteration</th>
+                            <th v-if="counted" scope="col" class="whitespace-nowrap py-1 pl-5 text-right font-semibold">ⁿJ, proposed</th>
+                            <th v-if="compared" scope="col" class="whitespace-nowrap py-1 pl-5 text-right font-semibold">ⁿJ, best alternative</th>
+                            <th scope="col" class="w-full py-1 pl-6 text-left font-semibold">Comment</th>
                         </tr>
                     </thead>
                     <tbody>
                         <tr v-for="c in shown" :key="c.line" class="border-t border-gray-100" :class="{ 'text-gray-500': c.removed }">
                             <td class="whitespace-nowrap py-1 font-mono text-xs" :class="{ 'line-through': c.removed }">{{ c.line }}</td>
-                            <td class="whitespace-nowrap py-1 pl-3 text-right">{{ c.added }}<template v-if="c.removed">, out in {{ c.removed }}</template></td>
+                            <td class="whitespace-nowrap py-1 pl-3 text-right">{{ c.added }}<template v-if="c.removed">, removed in {{ c.removed }}</template></td>
                             <td v-if="counted" class="py-1 pl-3 text-right" :class="{ 'font-bold': c.bonds > 3 }">{{ c.bonds ?? '–' }}</td>
                             <td v-if="compared" class="py-1 pl-3 text-right" :class="{ 'font-bold': c.other > 3 }">{{ c.other ?? '–' }}</td>
                             <td class="min-w-40 py-1 pl-6 [overflow-wrap:anywhere]">{{ c.note }}</td>
@@ -36,8 +36,8 @@
             </div>
         </section>
 
-        <section aria-label="Other rules">
-            <h3 class="mb-2 text-base font-bold">Other rules</h3>
+        <section aria-label="Other constraints">
+            <h3 class="mb-2 text-base font-bold">Other constraints</h3>
             <table class="w-full">
                 <tbody>
                     <tr v-for="rule in rules" :key="rule.line" class="border-t border-gray-100 align-top">
@@ -45,7 +45,7 @@
                         <td class="w-full py-1">{{ rule.means }}<span v-if="rule.basis" class="block text-gray-600 [overflow-wrap:anywhere]">{{ rule.basis }}</span></td>
                     </tr>
                     <tr v-for="a in assumed" :key="a.what" class="border-t border-gray-100 align-top">
-                        <td class="py-1 pr-4 text-gray-600">Assumed</td>
+                        <td class="py-1 pr-4 text-gray-600">Assumption</td>
                         <td class="py-1">{{ a.what }}<span v-if="a.basis" class="block text-gray-600 [overflow-wrap:anywhere]">{{ a.basis }}</span></td>
                     </tr>
                 </tbody>

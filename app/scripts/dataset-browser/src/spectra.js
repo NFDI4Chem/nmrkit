@@ -134,7 +134,7 @@ export function combine(results) {
         return { ...spectrum, display: { ...spectrum.display, color: COLORS[index % COLORS.length] } };
     });
 
-    // Spectra of one kind belong together, so "All ¹H" stands for several. Those with other axes cannot be shown together.
+    // Spectra of one kind belong together, so one button shows them all. Those with other axes cannot be shown together.
     const kinds = new Map();
     for (const { names: [short = '', long = short] = [], state } of results) {
         for (const spectrum of state.data.spectra) {
@@ -147,7 +147,7 @@ export function combine(results) {
     const groups = [...kinds.values()].map(({ short, long, ids }, _, all) => {
         const name = all.filter((other) => other.short === short).length > 1 ? long : short;
 
-        return { name: ids.length > 1 ? `All ${name}` : name, ids };
+        return { name, ids };
     });
 
     // 2D spectra keep NMRium's colours, except the second and later ones of a kind.

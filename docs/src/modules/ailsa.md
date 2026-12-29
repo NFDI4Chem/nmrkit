@@ -26,7 +26,7 @@ the structure with the shifts AILSA gave to the atoms beside the spectra in NMRi
 them are the candidates, the peaks and correlations, what the structure generator was given (**Constraints**) and each of its runs, a
 timeline, who said what to whom (**Steps**), and time and cost. The list of runs also shows how heavy the compounds are. AILSA's page is
 linked under **Report**. AILSA's viewer needs to know which signal belongs to which atom. Where the record does not say, the browser
-leaves out peaks and correlations and has no link to AILSA's page. A structure is right if its constitution, or a tautomer of it, is
+leaves out peaks and correlations and has no link to AILSA's page. A structure is correct if its constitution, or a tautomer of it, is
 that of the compound. Stereochemistry is not compared.
 
 AILSA's page says where the data came from (`--title`). It notes that this label was added after the run. The list of credits is left
@@ -36,7 +36,7 @@ reference database (doi:10.6084/m9.figshare.31073554), RDKit and nmrglue.
 
 | File | Content |
 |------|---------|
-| `ailsa/runs.json` | The list: compound, AILSA's answer, result, time, tokens and cost |
+| `ailsa/runs.json` | The list: compound, the proposed structure, result, time, tokens and cost |
 | `ailsa/runs/<case>.json.gz` | What the browser shows of a run |
 | `ailsa/runs/<case>.html.gz` | AILSA's page of the run |
 

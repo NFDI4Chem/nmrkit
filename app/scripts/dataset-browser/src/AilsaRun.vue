@@ -16,18 +16,16 @@
         </header>
         <div class="flex flex-col gap-4 lg:flex-row">
             <div class="flex w-[25rem] max-w-full shrink-0 flex-col">
-                <p class="flex items-center text-xs font-semibold text-gray-600 lg:h-9 lg:pb-2 max-lg:mb-1">AILSA’s answer</p>
-                <StructureMap v-if="run.proposed" fill class="flex-1" :smiles="run.proposed" :assigned="assigned" :focus="focus" :arrows="arrows" @point="pointed = $event" @keep="keep">
+                <StructureMap v-if="run.proposed" fill title="Proposed structure" class="flex-1" :smiles="run.proposed" :assigned="assigned" :focus="focus" :arrows="arrows" @point="pointed = $event" @keep="keep">
                     <template v-if="tab === 'correlations'" #default>
                         <CorrelationPanel v-model:filter="filter" v-model:as="as" class="flex-1" v-bind="panel" @point="pointed = $event" @keep="keep" />
                     </template>
                 </StructureMap>
-                <p v-else class="rounded-lg border border-gray-200 bg-white p-10 text-center text-sm text-gray-600">None</p>
+                <p v-else class="rounded-lg border border-gray-200 bg-white p-10 text-center text-sm text-gray-600">No structure proposed</p>
             </div>
-            <div class="min-w-0 flex-1">
-                <SpectrumViewer v-if="prepared" :prepared="prepared" buttons :signals="focus?.signals" />
-                <div v-else class="nmrium-host lg:mt-9 flex items-center justify-center rounded-lg border border-gray-200 bg-white p-6 text-center text-sm text-gray-600">{{ progress }}</div>
-            </div>
+            <SpectraCard class="min-w-0 flex-1" :prepared="prepared" :message="progress" :signals="focus?.signals">
+                <template #tools><SolventBar :solvents="solvents" /></template>
+            </SpectraCard>
         </div>
         <p v-for="note in notes" :key="note" class="text-sm text-amber-700">{{ note }}</p>
 
@@ -66,7 +64,7 @@
                                 <th scope="col" class="py-1 text-left font-semibold">Agent</th>
                                 <th scope="col" class="py-1 pl-2 text-right font-semibold">Claude</th>
                                 <th scope="col" class="py-1 pl-2 text-right font-semibold">Programs</th>
-                                <th scope="col" class="py-1 pl-2 text-right font-semibold">Tokens written</th>
+                                <th scope="col" class="py-1 pl-2 text-right font-semibold">Output tokens</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -94,7 +92,7 @@
                                 <td class="py-1 text-right">{{ details.cost.tokens[key].toLocaleString('en') }}</td>
                             </tr>
                             <tr class="border-t border-gray-200 font-semibold">
-                                <td class="py-1">Tokens in all</td>
+                                <td class="py-1">Total tokens</td>
                                 <td class="py-1 text-right">{{ allTokens(details.cost).toLocaleString('en') }}</td>
                             </tr>
                             <tr class="font-semibold">
@@ -110,13 +108,13 @@
             <RunTimeline v-else-if="tab === 'timeline'" :run="details" />
             <RunSteps v-else-if="tab === 'steps'" :story="details.story" :work="details.work" :seconds="details.seconds" />
             <div v-else-if="tab === 'report'" class="max-h-80 space-y-3 overflow-auto p-4 text-sm">
-                <p v-if="details.confidence">AILSA’s confidence in its answer: <b>{{ details.confidence }}</b></p>
+                <p v-if="details.confidence">AILSA’s confidence in the proposed structure: <b>{{ details.confidence }}</b></p>
                 <section v-for="part in remarks" :key="part.name">
                     <h3 class="font-bold">{{ part.name }}</h3>
                     <ul class="list-disc space-y-1 pl-5"><li v-for="text in part.texts" :key="text">{{ text }}</li></ul>
                 </section>
                 <details v-if="details.report">
-                    <summary class="cursor-pointer font-bold">Whole report</summary>
+                    <summary class="cursor-pointer font-bold">Full report</summary>
                     <pre class="mt-2 whitespace-pre-wrap font-mono text-xs [overflow-wrap:anywhere]">{{ details.report }}</pre>
                 </details>
                 <a v-if="run.page" :href="`/api/ailsa/${run.case}/page.html`" target="_blank" rel="noopener" class="inline-block font-semibold text-teal-700 hover:underline">AILSA’s own page of this run ↗</a>
@@ -136,13 +134,15 @@ import RunConstraints from './RunConstraints.vue';
 import RunSolver from './RunSolver.vue';
 import RunSteps from './RunSteps.vue';
 import RunTimeline from './RunTimeline.vue';
-import SpectrumViewer from './SpectrumViewer.vue';
+import SolventBar from './SolventBar.vue';
+import SpectraCard from './SpectraCard.vue';
 import StructureMap from './StructureMap.vue';
 import TimeBar from './TimeBar.vue';
 import { allTokens, correlationsOf, dollars, duration, labelOf, RESULTS, short, signalsOf, TOKENS } from './ailsa.js';
 import { loadAilsaRun } from './api.js';
 import { peakRows } from './assignments.js';
 import { arrowsOf, chosen } from './correlations.js';
+import { solventsOf } from './solvents.js';
 import { canJoin, combine, eachOf, inOrder, loadSpectrum, openSamples, withinBudget } from './spectra.js';
 import { thumbnail } from './structure.js';
 
@@ -178,7 +178,7 @@ const assigned = computed(() => {
         return error.value ? { signals: [], error: error.value } : null;
     }
     const signals = signalsOf(details.value, props.run.sample);
-    const notes = signals.length ? [] : ['AILSA’s record of this run does not say which peak belongs to which atom.'];
+    const notes = signals.length ? [] : ['AILSA’s record of this run contains no assignments.'];
 
     return { molfile: details.value.molfile, signals, check: { samples: [{ notes }] } };
 });
@@ -196,14 +196,14 @@ const tabs = computed(() => [
     { key: 'time', name: 'Time and cost' },
     { key: 'report', name: 'Report' },
 ]);
-/** The true structure, then those that AILSA ranked. */
+/** The structure in the dataset, then those that AILSA ranked. */
 const answers = computed(() => [
-    { key: 'truth', truth: true, smiles: props.run.smiles, title: 'True structure', text: 'In the dataset' },
+    { key: 'truth', truth: true, smiles: props.run.smiles, title: 'Reference structure', text: 'In the dataset' },
     ...details.value.candidates.map((c, index) => ({
         key: index,
         smiles: c.smiles,
-        title: `${index + 1}. ${c.proposed ? 'AILSA’s answer' : 'Candidate'}`,
-        text: [c.mae !== null && `¹³C off by ${c.mae.toFixed(1)} ppm`, c.probability !== null && `probability ${percent(c.probability)}`].filter(Boolean).join(', '),
+        title: `${index + 1}. ${c.proposed ? 'Proposed by AILSA' : 'Candidate'}`,
+        text: [c.mae !== null && `¹³C MAE ${c.mae.toFixed(1)} ppm`, c.probability !== null && `probability ${percent(c.probability)}`].filter(Boolean).join(', '),
     })),
 ]);
 const remarks = computed(() =>
@@ -230,6 +230,7 @@ const keep = (choice) => (kept.value = choice && choice.key !== kept.value?.key 
 
 // NMRium's objects have private fields, so Vue must not wrap them.
 const prepared = shallowRef(null);
+const solvents = shallowRef([]);
 const progress = ref('Loading spectra…');
 const notes = ref([]);
 let left = false;
@@ -244,6 +245,7 @@ async function loadSpectra() {
     if (sample.error) {
         throw new Error(sample.error);
     }
+    solvents.value = solventsOf([sample]);
     const [now, later] = withinBudget(inOrder(sample.spectra.filter(canJoin)));
     const results = [];
     const problems = later.map(({ label }) => `${label}: too large to open here. The page of the compound can show it.`);

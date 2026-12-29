@@ -1,8 +1,10 @@
 <template>
     <div>
-        <div v-if="buttons" class="flex h-9 items-start gap-1 overflow-x-auto" role="group" aria-label="Spectrum">
-            <button v-for="{ name, ids } in prepared.groups" :key="ids[0]" type="button" class="chip h-7 shrink-0 whitespace-nowrap !py-0" :class="{ 'chip-on': isShown(ids) }" :aria-pressed="isShown(ids)" :title="ids.map(titleOf).join('\n')" @click="show(ids)">{{ name }}</button>
-        </div>
+        <Teleport v-if="bar" :to="bar">
+            <button v-for="{ name, ids } in prepared.groups" :key="ids[0]" type="button" class="segment" :class="{ 'segment-on': isShown(ids) }" :aria-pressed="isShown(ids)" :title="ids.map(titleOf).join('\n')" @click="show(ids)">
+                {{ name }}<span v-if="ids.length > 1" class="ml-1 text-xs font-normal tabular-nums opacity-70">{{ ids.length }}</span>
+            </button>
+        </Teleport>
         <div class="relative">
             <div ref="host" class="nmrium-host" @pointerdown.capture="down = $event" @pointerup.capture="up"></div>
             <PeakMarks v-if="host" :host="host" :signals="signals" :view="view" :bands="bands" />
@@ -30,8 +32,8 @@ import '@blueprintjs/select/lib/css/blueprint-select.css';
 /** `prepared` is the result of the viewer's prepareLocalNmriumFiles; a new one needs a new `key`. */
 const props = defineProps({
     prepared: { type: Object, required: true },
-    /** A button for each kind of spectrum, which shows all of that kind together. */
-    buttons: { type: Boolean, default: false },
+    /** The element for the buttons, one for each kind of spectrum, which shows all of that kind together. */
+    bar: { type: Object, default: null },
     /** The peaks to mark, from signalsAt. */
     signals: { type: Array, default: () => [] },
     /** (sample, nucleus) => ppm that its scale is off, as the quick check found from the solvent. */
@@ -96,7 +98,10 @@ const host = ref(null);
 const view = shallowRef({ nuclei: [], spectra: [], samples: new Set() });
 const bands = computed(() => (highlighting.value ? solventBands(view.value.spectra, view.value.nuclei, props.moved) : []));
 const shown = shallowRef(new Set());
-const workspaces = { datasetBrowser: workspace };
+/** NMRium writes the name on each line. With many lines the names cover each other and the signals. */
+const NAMED = 8;
+const crowded = Math.max(0, ...(props.prepared.groups ?? []).map(({ ids }) => ids.length)) > NAMED;
+const workspaces = { datasetBrowser: crowded ? { ...workspace, spectraLabel: { visible: false, fields: [] } } : workspace };
 let root = null;
 
 let latest = null; // with what a person did in NMRium since
@@ -117,7 +122,7 @@ const show = (ids) => render(showing(latest?.data?.spectra?.length ? { ...props.
 onMounted(() => {
     root = createRoot(host.value);
     const { state, groups } = props.prepared;
-    render(props.buttons ? showing(state, groups[0].ids) : state);
+    render(props.bar ? showing(state, groups[0].ids) : state);
 });
 onBeforeUnmount(() => root?.unmount());
 </script>

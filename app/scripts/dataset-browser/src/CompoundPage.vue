@@ -3,7 +3,7 @@
          Otherwise structure and spectra stand side by side, and the rest below them. -->
     <div :class="checking ? 'space-y-3 p-3 lg:flex lg:gap-4 lg:space-y-0 lg:p-4' : 'flex flex-col gap-4 p-4 lg:grid lg:grid-cols-[25rem_minmax(0,1fr)]'">
         <div :class="checking ? 'flex flex-col gap-2 lg:w-[25rem] lg:shrink-0' : 'contents'">
-            <StructureMap v-if="compound?.smiles" :fill="!checking" :class="checking ? 'order-2 shrink-0' : ['order-2', { 'lg:mt-9': severalKinds }]" :smiles="compound.smiles" :assigned="assigned && { ...assigned, signals }" :focus="focus" :arrows="arrows" :assignable="tab === 'assign' ? assigning.assignable.value : null" @point="pointed = $event" @keep="keep">
+            <StructureMap v-if="compound?.smiles" :fill="!checking" :class="checking ? 'order-2 shrink-0' : 'order-2'" :smiles="compound.smiles" :assigned="assigned && { ...assigned, signals }" :focus="focus" :arrows="arrows" :assignable="tab === 'assign' ? assigning.assignable.value : null" @point="pointed = $event" @keep="keep">
                 <template v-if="tab === 'correlations'" #default>
                     <CorrelationPanel v-model:filter="filter" v-model:as="as" class="flex-1" v-bind="panel" @point="pointed = $event" @keep="keep" />
                 </template>
@@ -33,7 +33,6 @@
             <ul v-if="checking && reasons.length" class="order-1 max-h-40 space-y-1 overflow-auto rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" aria-label="Why to check it">
                 <li v-for="{ key, sample, about, text } in reasons" :key="key"><span v-if="samples?.length > 1" class="mr-1 font-mono text-xs">{{ sample }}</span><b v-if="about">{{ about }}</b> {{ text }}</li>
             </ul>
-            <SolventBar v-if="all.length" :class="checking ? 'order-3' : 'order-1 lg:col-span-2'" :solvents="solvents" :total="samples.length" :chosen="solvent" @choose="chooseSolvent" />
             <slot name="beside" />
             <div v-if="all.length" class="rounded-lg border border-gray-200 bg-white" :class="checking ? 'order-3' : 'order-4 lg:col-span-2'">
                 <div class="flex flex-wrap gap-1 px-2 pt-1.5" :class="tab ? 'border-b border-gray-200' : 'pb-1.5'">
@@ -67,16 +66,13 @@
                     Show the raw signal too
                 </label>
             </div>
-            <div v-if="prepared" class="relative" :class="place" @pointerdown.capture="touched = true" @wheel.capture.passive="touched = true">
-                <SpectrumViewer :key="`${turn} ${complete}`" :prepared="prepared" :buttons="severalKinds" :signals="focus?.signals" :moved="moved" @pick="tab === 'assign' && assigning.pick($event)" />
-                <p v-if="more || progress" role="status" class="absolute bottom-2 right-2 rounded bg-white/90 px-2 py-1 text-sm text-gray-700 shadow">
+            <SpectraCard :class="place" :prepared="prepared" :viewer="`${turn} ${complete}`" :message="!samples && !error ? `Opening ${count(available.length, 'sample')}…` : progress || 'No spectra to show.'" :signals="focus?.signals" :moved="moved" @pick="tab === 'assign' && assigning.pick($event)" @touch="touched = true">
+                <template #tools><SolventBar :solvents="solvents" choosable :chosen="solvent" @choose="chooseSolvent" /></template>
+                <p v-if="prepared && (more || progress)" role="status" class="absolute bottom-2 right-2 rounded bg-white/90 px-2 py-1 text-sm text-gray-700 shadow">
                     <button v-if="more" type="button" class="font-semibold text-teal-700 underline" @click="showAll(more)">Show the 2D spectra too</button>
                     <template v-else>{{ progress }}</template>
                 </p>
-            </div>
-            <div v-else class="nmrium-host flex items-center justify-center rounded-lg border border-gray-200 bg-white p-6 text-center text-sm text-gray-600" :class="[place, { 'lg:mt-9': severalKinds && !checking }]">
-                {{ !samples && !error ? `Opening ${count(available.length, 'sample')}…` : progress || 'No spectra to show.' }}
-            </div>
+            </SpectraCard>
         </div>
 
         <div v-if="samples?.length && !checking" class="order-5 space-y-4 empty:hidden lg:col-span-2">
@@ -132,8 +128,8 @@ import PeakTable from './PeakTable.vue';
 import QuickCheck from './QuickCheck.vue';
 import RecordInfo from './RecordInfo.vue';
 import SolventBar from './SolventBar.vue';
+import SpectraCard from './SpectraCard.vue';
 import SpectrumTable from './SpectrumTable.vue';
-import SpectrumViewer from './SpectrumViewer.vue';
 import Verdict from './Verdict.vue';
 import VoteButtons from './VoteButtons.vue';
 import { peakRows } from './assignments.js';
@@ -177,8 +173,6 @@ const detailed = computed(() => picked.value || samples.value.length === 1);
 const place = computed(() => (props.checking ? '' : ['order-3 min-w-0', compound.value?.smiles ? '' : 'lg:col-span-2']));
 const shown = shallowRef(new Set()); // the spectra on the screen, or on their way there
 const active = computed(() => (shown.value.size === 1 ? [...shown.value][0] : null));
-/** Then buttons above NMRium lead from one kind to the next. */
-const severalKinds = computed(() => new Set([...shown.value].map((s) => s.nuclei)).size > 1);
 const asked = shallowRef([]); // what the person chose, also what is too large to load at once
 const prepared = shallowRef(null);
 const assigned = shallowRef(null); // null: not loaded

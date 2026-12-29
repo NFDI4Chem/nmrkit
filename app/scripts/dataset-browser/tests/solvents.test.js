@@ -8,13 +8,13 @@ it('gives one name to each solvent', () => {
     expect(['', undefined, 'None', 'EtOD', 'Dioxane'].map(solventOf)).toEqual([NOT_RECORDED, NOT_RECORDED, NOT_RECORDED, 'EtOD', 'Dioxane']);
 });
 
-it('counts samples and keeps those in the chosen solvent, one without a solvent included', () => {
+it('counts spectra and keeps those in the chosen solvent, one without a solvent included', () => {
     const samples = [
         { id: 'N1', spectra: [{ solvent: 'CDCl3' }, { solvent: 'CDCl3' }, { solvent: 'D2O' }] },
         { id: 'N2', spectra: [{ solvent: 'CDCl3' }] },
         { id: 'N3', spectra: [{ solvent: NOT_RECORDED }] },
     ];
-    expect(solventsOf(samples)).toEqual([{ name: 'CDCl3', samples: 2 }, { name: 'D2O', samples: 1 }, { name: NOT_RECORDED, samples: 1 }]);
+    expect(solventsOf(samples)).toEqual([{ name: 'CDCl3', spectra: 3 }, { name: 'D2O', spectra: 1 }, { name: NOT_RECORDED, spectra: 1 }]);
     expect(inSolvent(samples, 'D2O')).toEqual([{ id: 'N1', spectra: [{ solvent: 'D2O' }] }]);
     expect(inSolvent(samples, NOT_RECORDED).map((s) => s.id)).toEqual(['N3']);
     expect(inSolvent(samples, null)).toBe(samples);

@@ -7,7 +7,7 @@
             </button>
             <span class="ml-auto text-xs font-semibold" :style="{ color: COLORS[byAilsa ? 'ailsa' : 'quick check'] }">{{ byAilsa ? 'AILSA' : 'Automatic' }}</span>
             <InfoTip about="the correlations">
-                <p v-if="byAilsa">These are the correlations that AILSA gave to the structure generator in its last round. It found the structures that meet them all.</p>
+                <p v-if="byAilsa">These are the correlations that AILSA gave to the structure generator in its final iteration.</p>
                 <p v-else>A program picked these 2D peaks and matched them with the assigned shifts. They are not reviewed. Matches over more than 3 bonds are often wrong.</p>
                 <p>Ambiguous peaks fit several atoms. They are hollow in the matrix.</p>
                 <p v-if="unmatched">Left out, because they fit no assigned shift: {{ unmatched }}.</p>
