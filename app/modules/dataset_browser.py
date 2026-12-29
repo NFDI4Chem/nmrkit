@@ -72,6 +72,7 @@ CASE = r"^CASE\d{1,6}$"  # a run of AILSA
 DIVERSITY = "hose/report.html"  # written by hose build, shown if there is no interactive page
 SHIFTS = "hose/shifts.csv.gz"
 CHECKS = "quickcheck/index.csv"
+NEW_SINCE = "2026-12-29"  # what was there before is the dataset people know; the app marks what came later as new for some time
 DOUBTFUL = "quickcheck/doubtful.csv"  # samples that somebody looked at and doubts, the worst first
 SCALES = "review/scales.csv"
 CHECKSUMS = {"anonymised_sha256", "manifest_sha256", "made_from"}  # most of the table, and of no use to the app
@@ -191,6 +192,11 @@ def right_structure(smiles: str) -> dict:
     if mol is None or not mol.GetNumAtoms():
         raise HTTPException(422, "This structure cannot be read")
     return {"smiles": Chem.MolToSmiles(mol), "inchikey": Chem.MolToInchiKey(mol), "formula": CalcMolFormula(mol)}
+
+
+def recent(name: str, day: Optional[str]) -> dict[str, str]:
+    """A date, only if it is after the start: the tables have too many rows to say it of each."""
+    return {name: day} if day and day >= NEW_SINCE else {}
 
 
 def read_table(store, key: str) -> list[dict]:
@@ -471,7 +477,8 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             def of(row: dict, column: str) -> str:
                 return origin.get(row["id"], {}).get(column) or ""
 
-            return [{**{k: v for k, v in row.items() if k not in CHECKSUMS}, "collection": of(row, "source"), "licence": of(row, "licence")}
+            return [{**{k: v for k, v in row.items() if k not in CHECKSUMS}, "collection": of(row, "source"), "licence": of(row, "licence"),
+                     **recent("added", of(row, "added"))}
                     for row in read_table(store, tables[1]) if ID_RE.match(row["id"])]
 
         return kept.versioned("sample rows", tables, make, later=True)
@@ -486,7 +493,8 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         """Which samples hold the same compound, by neutral ids: nothing here names a compound."""
         table = "original/compound-samples.csv"
         return kept.versioned("groups", [table], lambda: packed(
-            [{"compound": row["compound_id"], "sample": row["sample_id"], "collection": row["source"]} for row in read_table(store, table)]), later=True)[1]
+            [{"compound": row["compound_id"], "sample": row["sample_id"], "collection": row["source"],
+              **recent("identified", row.get("identified"))} for row in read_table(store, table)]), later=True)[1]
 
     def answers() -> bytes:
         """What the compounds are. The app does not ask for this while names are hidden."""

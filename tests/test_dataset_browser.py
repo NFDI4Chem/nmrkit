@@ -102,6 +102,16 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(answers.json()["compounds"]["C2345678A"]["cas"], "89-78-1")
         self.assertNotIn("someone", answers.text)
 
+    def test_new_samples(self):
+        # The date of the import is told only from the start on; what was there before is not news.
+        for day, told in (("2026-12-27", None), ("2026-12-31", "2026-12-31")):
+            (self.root / "original/index.csv").write_text(f"id,source,added\n{SID},lab,{day}\n", encoding="utf-8")
+            (self.root / "original/compound-samples.csv").write_text(
+                f"compound_id,sample_id,source,identified\nC2345678A,{SID},lab,{day}\n", encoding="utf-8")
+            client = self.serve(FolderStore(self.root))
+            self.assertEqual(client.get("/api/samples").json()[0].get("added"), told)
+            self.assertEqual(client.get("/api/groups").json()[0].get("identified"), told)
+
     def test_works_without_a_compound_table(self):
         (self.root / "original" / "compounds.csv").unlink()
         (self.root / "original" / "compound-samples.csv").unlink()

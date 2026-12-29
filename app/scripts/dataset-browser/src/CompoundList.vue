@@ -76,6 +76,7 @@
                         <span class="line-clamp-2 text-sm font-semibold [overflow-wrap:anywhere]" :class="{ 'font-mono': !group.unknown && !compoundOf(group)?.name }">
                             {{ nameOf(group) }}
                         </span>
+                        <NewBadge :sample="newestOf(group)" />
                         <span class="block text-xs text-gray-500">{{ details(group) }}</span>
                         <span v-if="similarity(group) !== undefined" class="block text-xs font-medium text-teal-700">{{ Math.round(similarity(group) * 100) }}% similar</span>
                         <span v-if="compoundOf(group)?.review" class="block text-xs text-amber-800" :title="compoundOf(group).review">Needs review</span>
@@ -101,7 +102,8 @@ import AppIcon from './AppIcon.vue';
 import FilterPanel from './FilterPanel.vue';
 import StructureSearch from './StructureSearch.vue';
 import ThumbIcon from './ThumbIcon.vue';
-import { MODES, REVIEW, choices, filterGroups, isReviewed, unknownName, voters } from './filters.js';
+import NewBadge from './NewBadge.vue';
+import { MODES, NEWS, REVIEW, choices, filterGroups, isReviewed, newSamples, newestOf, unknownName, voters } from './filters.js';
 import { written } from './solvents.js';
 import { isotopes } from './spectra.js';
 import { structureSvg, thumbnail } from './structure.js';
@@ -143,7 +145,7 @@ const limit = ref(PAGE);
 const searching = ref(false);
 const filtering = ref(false);
 const structure = shallowRef(null); // the last structure search: { structure, mode, found }
-const filter = reactive({ text: '', collection: '', nuclei: '', solvent: '', described: '', several: '', check: '', assigned: '', vote: '' });
+const filter = reactive({ text: '', collection: '', nuclei: '', solvent: '', described: '', news: '', several: '', check: '', assigned: '', vote: '' });
 const typed = ref('');
 let waiting = null;
 watch(typed, (text) => {
@@ -155,6 +157,8 @@ const shown = computed(() => filterGroups(props.groups, filter, props.answers, f
 const known = computed(() => props.groups.filter((g) => !g.unknown));
 const reviewed = (key) => REVIEW[key].choices.map(([value, label]) => ({ value, label, count: known.value.filter((g) => isReviewed(props.review, g.id, key, value)).length }));
 const inSamples = (key, name = String) => choices(props.samples, key).map(({ value, count }) => ({ value, label: name(value), count }));
+/** The samples that are new, by what is new about them. */
+const news = computed(() => newSamples(props.groups));
 /** The filters, those that belong together in one group. */
 const panel = computed(() => [
     {
@@ -175,6 +179,7 @@ const panel = computed(() => [
     {
         title: 'Samples',
         fields: [
+            { key: 'news', icon: 'news', label: 'New data', choices: Object.entries(NEWS).map(([value, label]) => ({ value, label, count: news.value[value].size })) },
             { key: 'collection', icon: 'collection', label: 'Source', choices: inSamples('collection', collectionName) },
             { key: 'several', icon: 'several', label: 'Number', choices: [{ value: 'samples', label: 'Several samples' }, { value: 'collections', label: 'Several sources' }] },
             { key: 'described', icon: 'described', label: 'Metadata', choices: [{ value: 'yes', label: 'Added' }, { value: 'no', label: 'None added' }] },

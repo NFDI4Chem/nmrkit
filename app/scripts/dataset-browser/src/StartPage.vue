@@ -38,6 +38,10 @@
             </a>
         </div>
 
+        <div v-if="news.length" class="flex flex-wrap gap-2">
+            <button v-for="{ kind, text } in news" :key="kind" type="button" class="flex items-center gap-2 rounded-lg border border-sky-300 bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-900 hover:bg-sky-100" @click="$emit('narrow', 'news', kind)"><AppIcon name="news" />{{ text }}</button>
+        </div>
+
         <div class="grid gap-3 md:grid-cols-3">
             <section v-for="{ key, icon, title, rows, of, most, name } in charts" :key="key" class="rounded-lg border border-gray-200 bg-white p-3 sm:p-4" :aria-label="title">
                 <h2 class="mb-1.5 flex items-center gap-2 text-sm font-bold">
@@ -72,6 +76,7 @@ import InfoTip from './InfoTip.vue';
 import Verdict from './Verdict.vue';
 import { collectionName } from './collections.js';
 import { commonest, figures, NOT_CHECKED } from './overview.js';
+import { NEW_DAYS, NEWS, newSamples } from './filters.js';
 import { written } from './solvents.js';
 import { isotopes } from './spectra.js';
 
@@ -111,6 +116,14 @@ const tiles = computed(() => {
         { icon: 'spectrum', label: 'Spectra', value: f.spectra, note: `from ${f.collections} sources` },
         { icon: 'twoD', label: 'Samples with 2D spectra', value: f.twoD, note: `${percent(f.twoD, f.samples)} of all samples` },
     ];
+});
+/** What came in the last days; nothing stands here otherwise. */
+const news = computed(() => {
+    const found = newSamples(props.groups);
+
+    return Object.keys(NEWS)
+        .filter((kind) => found[kind].size)
+        .map((kind) => ({ kind, text: `${number(found[kind].size)} ${kind === 'added' ? 'new' : 'newly identified'} ${found[kind].size === 1 ? 'sample' : 'samples'} in the last ${NEW_DAYS} days` }));
 });
 const charts = computed(() =>
     [
