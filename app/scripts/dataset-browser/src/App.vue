@@ -8,13 +8,12 @@
             </a>
             <nav class="order-last flex w-full flex-wrap gap-x-2.5 gap-y-1 text-xs sm:order-none sm:ml-auto sm:w-auto sm:gap-x-4 sm:text-sm font-semibold text-gray-700" aria-label="Pages">
                 <a :href="`#${group?.id ?? lastGroup ?? ''}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': !elsewhere }">Compounds</a>
-                <ContributeMenu :current="checking ? CHECK : challenge ? CHALLENGE : null" />
+                <HeaderMenu id="contribute" title="Contribute" :pages="CONTRIBUTE" :current="checking ? CHECK : challenge ? CHALLENGE : null" />
                 <template v-if="settings.prediction">
                     <a :href="`#${PREDICTION}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': predicting }">Prediction</a>
                 </template>
                 <a v-if="settings.ailsa" :href="`#${AILSA}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': ailsa }">AILSA</a>
-                <a v-for="{ id, title } in frames" :key="id" :href="`#${id}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': selected === id }">{{ title }}</a>
-                <a v-if="settings.statisticsLink" :href="settings.statisticsLink" class="hover:text-teal-700" target="_blank" rel="noopener noreferrer">Statistics ↗</a>
+                <HeaderMenu v-if="about.length" id="about" title="About the data" :pages="about" :current="frames.some(({ id }) => id === selected) ? selected : null" at-end />
             </nav>
         </header>
 
@@ -27,8 +26,8 @@
         <CheckPage v-if="checking" :id="checking.id" :loading="loading" :groups="groups" :answers="shownAnswers" :status="status" :votes="votes" @select="select($event ? `${CHECK}/${$event}` : CHECK)" @assigned="onAssigned" @show-names="showNames = true" />
         <ChallengePage v-if="challenge" :id="challenge.id" :loading="loading" :samples="samples" @select="select(`${CHALLENGE}/${$event}`)" />
         <AilsaPage v-if="ailsa" :case-id="ailsa.id" :samples="samples" :answers="shownAnswers" :show-names="showNames" @show-names="showNames = true" />
-        <template v-for="{ id, title, version } in frames" :key="id">
-            <FramePage v-if="seen.has(id)" v-show="selected === id" :src="`/api/${id}.html`" :title="title" :version="version" />
+        <template v-for="{ id, name, version } in frames" :key="id">
+            <FramePage v-if="seen.has(id)" v-show="selected === id" :src="`/api/${id}.html`" :title="name" :version="version" />
         </template>
         <div v-show="!elsewhere" class="grid min-h-0 flex-1" :class="folded ? 'lg:grid-cols-[2.75rem_minmax(0,1fr)]' : 'lg:grid-cols-[20rem_minmax(0,1fr)]'">
             <div v-if="folded" class="border-b border-gray-200 bg-white p-1.5 lg:border-b-0 lg:border-r">
@@ -86,8 +85,8 @@ import ChallengePage from './ChallengePage.vue';
 import CheckPage from './CheckPage.vue';
 import CompoundList from './CompoundList.vue';
 import CompoundPage from './CompoundPage.vue';
-import ContributeMenu from './ContributeMenu.vue';
 import FramePage from './FramePage.vue';
+import HeaderMenu from './HeaderMenu.vue';
 import PredictionPage from './PredictionPage.vue';
 import StartPage from './StartPage.vue';
 import { loadAnswers, loadGroups, loadSamples, loadSettings, loadStatus, loadVotes } from './api.js';
@@ -125,10 +124,19 @@ const checking = computed(() => pageOf(CHECK));
 const challenge = computed(() => pageOf(CHALLENGE));
 const ailsa = computed(() => pageOf(AILSA));
 /** Pages about the whole dataset, which it holds itself. */
-const FRAMES = [['lookup', 'Lookup table'], ['statistics', 'Statistics'], ['diversity', 'Diversity']];
-const frames = computed(() => FRAMES.map(([id, title]) => ({ id, title, version: settings.value[id] })).filter(({ version }) => version));
+const FRAMES = [
+    { id: 'statistics', icon: 'chart', name: 'Statistics', about: 'Compounds, samples and spectra in numbers' },
+    { id: 'diversity', icon: 'several', name: 'Diversity', about: 'Which chemistry the dataset covers' },
+    { id: 'lookup', icon: 'collection', name: 'HOSE code lookup', about: 'How shifts are predicted, sources and errors' },
+];
+const frames = computed(() => FRAMES.map((page) => ({ ...page, version: settings.value[page.id] })).filter(({ version }) => version));
+const about = computed(() => FRAMES.map((page) => (page.id === 'statistics' && settings.value.statisticsLink ? { ...page, link: settings.value.statisticsLink } : page)).filter(({ id, link }) => link || settings.value[id]));
+const CONTRIBUTE = [
+    { id: CHECK, icon: 'check', name: 'Check', about: 'Confirm structures against their spectra' },
+    { id: CHALLENGE, icon: 'structure', name: 'Solve', about: 'Propose structures for unidentified samples' },
+];
 const seen = ref(new Set()); // these stay too: they are large
-watch(selected, (id) => FRAMES.some(([known]) => known === id) && seen.value.add(id));
+watch(selected, (id) => FRAMES.some((page) => page.id === id) && seen.value.add(id));
 const elsewhere = computed(() => Boolean(predicting.value || checking.value || ailsa.value || challenge.value || frames.value.some(({ id }) => id === selected.value)));
 const visited = ref(false); // then the page stays, with the structure drawn on it
 const lastGroup = ref(null);
