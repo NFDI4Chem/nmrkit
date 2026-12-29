@@ -1,7 +1,7 @@
 <template>
-    <figure class="w-[25rem] max-w-full rounded-lg border border-gray-200 bg-white p-1">
-        <div class="relative">
-            <AtomDrawing :structure="structure" :signals="signals" :focus="focus" :arrows="arrows" :width="390" :height="240" :assignable="assignable" @point="$emit('point', $event)" @keep="(...choice) => $emit('keep', ...choice)" />
+    <figure class="w-[25rem] max-w-full rounded-lg border border-gray-200 bg-white p-1" :class="{ 'flex flex-col': fill }">
+        <div ref="room" class="relative" :class="{ 'h-60 lg:h-auto lg:flex-1': fill }">
+            <AtomDrawing :class="{ '!absolute inset-0': fill }" :structure="structure" :signals="signals" :focus="focus" :arrows="arrows" :width="size.width" :height="size.height" :assignable="assignable" @point="$emit('point', $event)" @keep="(...choice) => $emit('keep', ...choice)" />
             <button type="button" class="absolute right-1 top-1 rounded border border-gray-300 bg-white px-1.5 py-0.5 text-xs text-gray-700 hover:border-teal-600" @click="large = true">Enlarge</button>
         </div>
         <StructureDialog v-if="large" :structure="structure" :signals="signals" :focus="focus" :arrows="arrows" :assignable="assignable" @point="$emit('point', $event)" @keep="(...choice) => $emit('keep', ...choice)" @close="large = false">
@@ -36,7 +36,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import AtomDrawing from './AtomDrawing.vue';
 import InfoTip from './InfoTip.vue';
 import StructureDialog from './StructureDialog.vue';
@@ -53,11 +53,22 @@ const props = defineProps({
     assignable: { type: Set, default: null },
     /** From arrowsOf. */
     arrows: { type: Array, default: () => [] },
+    /** On a wide screen the drawing takes the height that the page gives it. */
+    fill: { type: Boolean, default: false },
 });
 /** The slot takes what stands beside the enlarged drawing, instead of the peaks of the atoms. */
 defineEmits(['point', 'keep']);
 
 const large = ref(false);
+const room = ref(null);
+const size = ref({ width: 390, height: 240 });
+const watcher = new ResizeObserver(([{ contentRect: { width, height } }]) => {
+    if (width && height) {
+        size.value = { width: Math.round(width), height: Math.round(height) };
+    }
+});
+onMounted(() => props.fill && watcher.observe(room.value));
+onBeforeUnmount(() => watcher.disconnect());
 const structure = computed(() => props.assigned?.molfile || props.smiles);
 const note = computed(() => props.assigned?.check?.samples.flatMap((s) => s.notes)[0]);
 const signals = computed(() => props.assigned?.signals ?? []);

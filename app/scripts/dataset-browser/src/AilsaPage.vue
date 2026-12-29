@@ -44,6 +44,10 @@
                     <h3 class="mb-2 text-base font-bold">Average time of a run</h3>
                     <TimeBar :stages="meanStages(runs)" />
                 </section>
+                <section class="rounded-lg border border-gray-200 bg-white p-4 lg:col-span-2" aria-label="Molecular weights">
+                    <h3 class="text-base font-bold">Molecular weights</h3>
+                    <WeightChart :runs="runs" />
+                </section>
             </div>
 
             <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Result">
@@ -84,6 +88,7 @@ import { formatFormula } from '@viewer/bag/chem.js';
 import AilsaRun from './AilsaRun.vue';
 import InfoTip from './InfoTip.vue';
 import TimeBar from './TimeBar.vue';
+import WeightChart from './WeightChart.vue';
 import { allTokens, bySize, chosen, countResults, dollars, labelOf, mean, meanStages, median, RESULTS, share, short } from './ailsa.js';
 import { loadAilsa } from './api.js';
 import { thumbnail } from './structure.js';

@@ -1,7 +1,12 @@
 <template>
-    <div class="relative">
-        <div ref="host" class="nmrium-host" @pointerdown.capture="down = $event" @pointerup.capture="up"></div>
-        <PeakMarks v-if="host" :host="host" :signals="signals" :view="view" :bands="bands" />
+    <div>
+        <div v-if="buttons" class="flex h-9 items-start gap-1 overflow-x-auto" role="group" aria-label="Spectrum">
+            <button v-for="[id, name] in prepared.names" :key="id" type="button" class="chip h-7 shrink-0 whitespace-nowrap !py-0" :class="{ 'chip-on': shown.has(id) }" :aria-pressed="shown.has(id)" :title="titleOf(id)" @click="show(id)">{{ name }}</button>
+        </div>
+        <div class="relative">
+            <div ref="host" class="nmrium-host" @pointerdown.capture="down = $event" @pointerup.capture="up"></div>
+            <PeakMarks v-if="host" :host="host" :signals="signals" :view="view" :bands="bands" />
+        </div>
     </div>
 </template>
 
@@ -15,8 +20,9 @@ import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { NMRium } from 'nmrium';
 import PeakMarks from './PeakMarks.vue';
-import { axesOf, scaleOf, viewOf } from './assignments.js';
+import { axesOf, scaleOf, shownIn, viewOf } from './assignments.js';
 import { highlighting, solventBands } from './solvents.js';
+import { showing } from './spectra.js';
 import '@blueprintjs/core/lib/css/blueprint.css';
 import '@blueprintjs/icons/lib/css/blueprint-icons.css';
 import '@blueprintjs/select/lib/css/blueprint-select.css';
@@ -26,6 +32,8 @@ const props = defineProps({
     prepared: { type: Object, required: true },
     /** Open the panel that lists the spectra. */
     list: { type: Boolean, default: false },
+    /** A button for each spectrum, to show it alone. */
+    buttons: { type: Boolean, default: false },
     /** The peaks to mark, from signalsAt. */
     signals: { type: Array, default: () => [] },
     /** (sample, nucleus) => ppm that its scale is off, as the quick check found from the solvent. */
@@ -89,13 +97,28 @@ const workspace = (list) => ({
 const host = ref(null);
 const view = shallowRef({ nuclei: [], spectra: [], samples: new Set() });
 const bands = computed(() => (highlighting.value ? solventBands(view.value.spectra, view.value.nuclei, props.moved) : []));
+const shown = shallowRef(new Set());
+const workspaces = { datasetBrowser: workspace(props.list) };
 let root = null;
 
+let latest = null; // with what a person did in NMRium since
+
+function render(state) {
+    const { aggregator, core, owners } = props.prepared;
+    const onChange = (now) => {
+        latest = now;
+        view.value = viewOf(now, owners);
+        shown.value = shownIn(now);
+    };
+    root.render(createElement(NMRium, { state, aggregator, core, onChange, workspace: 'datasetBrowser', customWorkspaces: workspaces }));
+}
+const titleOf = (id) => props.prepared.state.data.spectra.find((s) => s.id === id)?.info.name;
+const show = (id) => render(showing(latest?.data?.spectra?.length ? { ...props.prepared.state, data: latest.data } : props.prepared.state, id));
+
 onMounted(() => {
-    const { state, aggregator, core, owners } = props.prepared;
-    const onChange = (now) => (view.value = viewOf(now, owners));
     root = createRoot(host.value);
-    root.render(createElement(NMRium, { state, aggregator, core, onChange, workspace: 'datasetBrowser', customWorkspaces: { datasetBrowser: workspace(props.list) } }));
+    const { state, names } = props.prepared;
+    render(props.buttons ? showing(state, names.keys().next().value) : state);
 });
 onBeforeUnmount(() => root?.unmount());
 </script>

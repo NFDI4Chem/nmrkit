@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { combine, eachOf, inOrder, sampleFacts, typesOf, withinBudget } from '../src/spectra.js';
+import { combine, eachOf, inOrder, sampleFacts, showing, typesOf, withinBudget } from '../src/spectra.js';
 
 const spectrum = (nuclei, size = 1) => ({ nuclei, files: { entries: [{ path: 'data/a/1/fid', size }] } });
 
@@ -42,4 +42,22 @@ it('sorts the spectra into types and samples', () => {
 it('says how a sample was measured', () => {
     expect(sampleFacts({ collection: 'nmrxiv', solvent: 'CDCl3;D2O', proton_mhz: '600' })).toBe('nmrXiv, CDCl3 and D2O, 600 MHz');
     expect(sampleFacts({ collection: '', solvent: '' })).toBe('');
+});
+
+it('names each spectrum as short as is clear, and shows one alone', () => {
+    const result = (id, nucleus, ...names) => ({ names, state: { version: 1, data: { spectra: [{ id, info: { nucleus, dimension: Array.isArray(nucleus) ? 2 : 1 }, display: {} }] } } });
+    const all = combine([
+        result('a', '1H', '¹H', '¹H', '1H'),
+        result('b', '1H', '¹H', '¹H', '1H'),
+        result('c', ['1H', '13C'], 'HSQC', 'HSQC ¹H-¹³C', 'HSQC'),
+        result('d', ['1H', '13C'], 'HMBC', 'HMBC ¹H-¹³C', 'HMBC'),
+        result('e', ['1H', '15N'], 'HMBC', 'HMBC ¹H-¹⁵N', 'HMBC'),
+    ]);
+    expect([...all.names.values()]).toEqual(['¹H', '¹H (2)', 'HSQC', 'HMBC ¹H-¹³C', 'HMBC ¹H-¹⁵N']);
+
+    const { data, view } = showing(all.state, 'd');
+    expect(view.spectra.activeTab).toBe('1H,13C');
+    expect(data.spectra.map((s) => s.id)).toEqual(['d', 'a', 'b', 'c', 'e']);
+    expect(data.spectra.map((s) => s.display.isPositiveVisible)).toEqual([true, undefined, undefined, false, undefined]);
+    expect(showing(all.state, 'a').data.spectra.map((s) => s.display.isVisible)).toEqual([true, false, undefined, undefined, undefined]);
 });
