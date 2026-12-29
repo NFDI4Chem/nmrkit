@@ -445,6 +445,12 @@ def load_spectra(s3, bucket: str, root: str, index: list[dict]) -> list[dict]:
     return spectra
 
 
+def command(a) -> str:
+    """The command that makes these figures again."""
+    given = [f"--{name} {' '.join(values)}" for name, values in (("licence", a.licence), ("group", a.group)) if values]
+    return " ".join(["python -m app.cli dataset stats --bucket", a.bucket, "--root work", *given])
+
+
 def run(a, rules, s3=None) -> int:
     s3 = s3 or connect()
     index, _, _ = read_table(s3, a.bucket, "original/index.csv")
@@ -465,7 +471,7 @@ def run(a, rules, s3=None) -> int:
         figures.counts["totals", ALL]["", "samples not in the compound table"] = new
     rows = figures.rows({"solvent", "temperature", "pulse_program", "scans", "probe_model", "nucleus"})
     made = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-    (Path(a.root) / "stats.json").write_text(json.dumps({"made": made, "rows": rows}, ensure_ascii=False, indent=0), encoding="utf-8")
+    (Path(a.root) / "stats.json").write_text(json.dumps({"made": made, "command": command(a), "rows": rows}, ensure_ascii=False, indent=0), encoding="utf-8")
     total = figures.counts["totals", ALL]
     print(f"{total['', 'compounds']} compounds, {total['', 'samples']} samples, {total['', 'spectra']} spectra "
           f"in {total['', 'samples with spectra']} samples")

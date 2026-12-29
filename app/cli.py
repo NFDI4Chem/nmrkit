@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from app.modules import dataset
-from app.modules.dataset import anonymise, bags, bucket_bags, compounds, formulas, grouping, importer, reader, registry, stats, storage
+from app.modules.dataset import anonymise, bags, bucket_bags, compounds, formulas, grouping, importer, reader, registry, stats, stats_page, storage
 from app.modules.dataset.sources import SOURCES
 from app.modules.dataset.common import RULES, UsageError, load_rules
 
@@ -131,6 +131,14 @@ def add_dataset_commands(groups) -> None:
                          help="the licence of a source whose samples state none, for example my-collection=CC0-1.0")
     figures.add_argument("--group", nargs="+", default=[], metavar="NAME=SOURCE,SOURCE", help="count several small sources as one")
     figures.set_defaults(func=stats.run, rules=RULES)
+
+    shown = commands.add_parser("stats-page", help="make the browser's statistics page from the dashboard's page and the figures of stats",
+                                description=stats_page.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    shown.add_argument("--root", required=True, help="folder with stats.json")
+    shown.add_argument("--page", required=True, help="the dashboard's page file (its document files/index.html)")
+    shown.add_argument("--d3", required=True, help="d3.min.js, version 7")
+    shown.add_argument("--bucket", help="also write the page and stats.json to statistics/ in this bucket")
+    shown.set_defaults(func=stats_page.run, rules=RULES)
 
     known = commands.add_parser("formulas", help="list the molecular formulas of the samples that suit structure elucidation, by sample id",
                                 description=formulas.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

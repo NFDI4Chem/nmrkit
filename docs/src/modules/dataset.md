@@ -267,6 +267,24 @@ the bucket, and writes two files to `--root`:
 - `--licence` names the licence of a source whose samples state none.
 - `--group small=x,y` counts the sources `x` and `y` as one, called `small`, so that a compound in both counts once.
 
+### The page in the dataset browser
+
+```bash
+npm pack d3@7   # holds dist/d3.min.js
+python -m app.cli dataset stats-page --root work --page index.html --d3 d3.min.js --bucket my-bucket
+```
+
+The dataset browser shows the same page as the statistics dashboard, read-only. The command puts the dashboard's page file,
+`stats.json` and d3 into one HTML file and writes it to `statistics/page.html` in the bucket, with `stats.json` beside it.
+It also writes `dashboard.json` to `--root`: the same figures in the form the dashboard reads. Update both in one go:
+
+1. Get the dashboard's present page file (document `files/index.html`), because its design may have been changed there.
+2. Run `stats`, then `stats-page`.
+3. Upload `dashboard.json` to the dashboard and point its dataset `stats` at it.
+
+The command stops when the page uses a function of the dashboard that `stats_page.html` does not offer, and names sources
+that the page does not list yet. `stats.json` in the bucket holds the command that made the figures.
+
 ## Formulas for structure elucidation
 
 ```bash

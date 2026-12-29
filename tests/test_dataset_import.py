@@ -17,7 +17,7 @@ from unittest import mock
 from botocore.exceptions import ClientError
 
 from app import cli
-from app.modules.dataset import bags, bucket_bags, compounds, formulas, importer, jeol, registry, stats, varian
+from app.modules.dataset import bags, bucket_bags, compounds, formulas, importer, jeol, registry, stats, stats_page, varian
 from app.modules.dataset.common import RULES, Blocked, UsageError, load_rules
 from app.modules.dataset.registry import read_csv
 from app.modules.dataset.sources import Sample, Source, nmrxiv
@@ -523,6 +523,33 @@ class Statistics(unittest.TestCase):
         self.assertEqual((counts["solvent", "x", "DMSO-d6"], counts["temperature", "x", "298 K"], counts["magnet", "x", "400"]), (1, 1, 1))
         self.assertEqual((counts["weight", "all", "100–200"], counts["licence", "y", "CC0"], counts["licence", "z", "CC0"]), (1, 1, 1))
         self.assertEqual(counts["exports", "x", "without raw data of the same nuclei"], 1)
+
+    def test_statistics_page(self):
+        s3 = FakeS3()
+        page = """<p data-draw="n"></p><script>const S = ['x']; dash.draw('n', (el) => { el.textContent = dash.data('stats').data[0].count; });</script>"""
+        rows = [{"chart": "totals", "source": s, "group": "", "label": "</script>", "count": 7} for s in ("x", "new")]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "stats.json").write_text(json.dumps({"made": "2026-01-01T00:00:00+00:00", "command": "c", "rows": rows}), encoding="utf-8")
+            (root / "d3.js").write_text("var d3 = {};", encoding="utf-8")
+
+            def run(text):
+                (root / "index.html").write_text(text, encoding="utf-8")
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    stats_page.run(argparse.Namespace(root=folder, page=str(root / "index.html"), d3=str(root / "d3.js"), bucket="b"), {}, s3)
+                return out.getvalue()
+
+            self.assertIn("does not name the source new;", run(page))
+            self.assertEqual(sorted(s3.objects("b")), ["statistics/page.html", "statistics/stats.json"])
+            made = s3.objects("b")["statistics/page.html"].decode()
+            self.assertIn(page, made)
+            self.assertNotIn("%%", made)
+            # a figure cannot end the script it stands in
+            self.assertEqual(made.count("</script>"), 3)
+            self.assertEqual(json.loads((root / "dashboard.json").read_text(encoding="utf-8"))["rows"], rows)
+            with self.assertRaisesRegex(stats_page.UsageError, "dash.report"):
+                run(page + "<script>dash.report()</script>")
 
 
 if __name__ == "__main__":
