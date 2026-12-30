@@ -5,8 +5,8 @@
             <InfoTip about="the quick check">
                 <p>A program compares the observed 1D signals with predicted shifts. It flags possible errors. It does not prove a structure.</p>
                 <p>In each plot, the upper lines are the observed peaks and the lower lines the predicted shifts. A line between them joins a peak to its signal: the more it slants, the larger the deviation.</p>
-                <p v-if="check.method">The shifts are predicted by our HOSE code table and CSP5, without the measured shifts of this compound. The score runs from 1 to 10. An atom matches when its deviation is usual for such a prediction.</p>
-                <p v-if="check.method">As in nmrXiv, the score starts at 10. Each atom without a signal costs 2 points and each borderline atom 1, so a large molecule can score low although most of its signals agree. The verdict goes by the share of signals found and of peaks unexplained.</p>
+                <p v-if="check.method">The shifts are predicted by our HOSE code table and CSP5<template v-if="check.method.table">, without the measured shifts of this compound</template>. The score runs from 1 to 10. An atom matches when its deviation is usual for such a prediction.</p>
+                <p v-if="check.method">The score starts at 10. It loses 0.5 per ppm of mean deviation (¹H: 5 per ppm), and up to 10 for the share of atoms without a signal, or up to 5 for borderline ones. It counts less where the prediction is uncertain. The verdict goes by the share of signals found and of peaks unexplained. The scores are not those of nmrXiv.</p>
             </InfoTip>
             <ul class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-700" aria-label="Colours">
                 <li v-for="{ name, color, dashed } in KEY" :key="name" class="flex items-center gap-1"><svg class="h-3 w-1" aria-hidden="true"><line x1="2" x2="2" y1="0" y2="12" stroke-width="2.5" :stroke="color" :stroke-dasharray="dashed ? '3 2' : undefined" /></svg>{{ name }}</li>

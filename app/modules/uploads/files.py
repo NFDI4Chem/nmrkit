@@ -25,6 +25,7 @@ MOST_BATCH = 2048 * MB  # bytes of one upload, packed and unpacked
 MOST_SAMPLES = 50
 MOST_EXPERIMENTS = 60  # in one sample
 MOST_FILES = 60_000
+MOST_LIST = 50 * MB  # bytes of the list at the start of a bundle
 MOST_NOTE = 5 * MB  # bytes of a table or a structure file
 HEAD = 16  # digits that say how long the list at the start of a bundle is
 STRUCTURES = {".mol", ".sdf", ".sd"}
@@ -82,7 +83,10 @@ def bundle(file: Path) -> Iterator[tuple[dict[str, int], Callable[[str], IO[byte
     """The files in what the page sends for folders: the length of the list in HEAD digits, the list as JSON [[path, size], ...], then the contents."""
     with file.open("rb") as f:
         try:
-            listed = json.loads(f.read(int(f.read(HEAD))))
+            length = int(f.read(HEAD))
+            if not 0 <= length <= MOST_LIST:
+                raise ValueError(length)
+            listed = json.loads(f.read(length))
             sizes = {str(name): int(size) for name, size in listed}
         except (ValueError, TypeError) as e:
             raise Refused("The upload did not arrive completely. Please send it again.") from e
@@ -149,7 +153,9 @@ def about(place: Path) -> dict:
         info = {}
     form = ("varian" if (place / "procpar").is_file() else "bruker") if place.is_dir() else "jeol" if suffix == ".jdf" else "jcamp"
     nuclei = info.get("nucleus") or []
-    return {"form": form, "nuclei": nuclei if isinstance(nuclei, list) else [nuclei], "dimension": info.get("dimension") or 0, "kind": short_name(info) if info else "",
+    nuclei = [str(n).strip(" \t^") for n in (nuclei if isinstance(nuclei, list) else [nuclei])]  # JCAMP-DX writes ^1H, MestReNova with a tab before it
+    info = {**{k: v.strip() if isinstance(v, str) else v for k, v in info.items()}, "nucleus": nuclei} if info else info
+    return {"form": form, "nuclei": nuclei, "dimension": info.get("dimension") or 0, "kind": short_name(info) if info else "",
             "pulse": str(info.get("pulseSequence") or ""), "solvent": str(info.get("solvent") or "")}
 
 

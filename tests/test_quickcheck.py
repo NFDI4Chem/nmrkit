@@ -139,7 +139,7 @@ class Scoring(unittest.TestCase):
     def test_atoms_are_counted_and_cost_points(self):
         self.assertEqual(self.score(159.8, 129.5, 120.7, 114.0, 55.1)["score"], 10)
         found = self.score(159.8, 132.5, 120.7, 114.0)  # two borderline atoms, one missing, 1 ppm on average
-        self.assertEqual((found["score"], found["counts"]["match"], found["counts"]["borderline"], found["counts"]["missing"]), (6, 4, 2, 1))
+        self.assertEqual((found["score"], found["counts"]["match"], found["counts"]["borderline"], found["counts"]["missing"]), (7, 4, 2, 1))
         del self.expected[2]
         self.assertEqual(self.score(129.5, 120.7, 114.0, 55.1)["counts"]["impossible"], 1)
 

@@ -38,9 +38,11 @@ class Unclear(Problem):
 class Outbox(Protocol):
     """Where nmrXiv can fetch a file for a short time."""
 
-    def put(self, name: str, file: Path) -> str: ...
+    def put(self, name: str, file: Path) -> str:
+        ...
 
-    def remove(self, name: str) -> None: ...
+    def remove(self, name: str) -> None:
+        ...
 
 
 class BucketOutbox:

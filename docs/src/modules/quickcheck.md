@@ -48,8 +48,9 @@ Compounds that the HOSE table does not have yet get "cannot tell" and a note, un
 ## The score
 
 As in nmrXiv, each nucleus gets a score from 1 to 10. It starts at 10 and loses 0.5 points per ppm of mean deviation (¹H: 5),
-2 points for each atom without a signal, and 1 for each borderline atom, half of that where the prediction knows
-only one or two spheres. An atom matches within 2 ppm (¹H: 0.2) and is borderline within 4 ppm (0.4), 1.5 times that with
+and points for the share of atoms that are off: all 10 if every atom had no signal, 5 if every atom were borderline,
+and half of that for atoms whose prediction knows only one or two spheres. nmrXiv takes 2 points for each atom without a signal and
+1 for each borderline one, whatever the size of the molecule, so its scores of large molecules are lower. An atom matches within 2 ppm (¹H: 0.2) and is borderline within 4 ppm (0.4), 1.5 times that with
 three spheres and twice with fewer. Atoms under the solvent do not count. Unexplained peaks do not lower the score, but
 the verdict. A spectrum with the verdict "cannot tell" has no score.
 

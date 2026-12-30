@@ -3,7 +3,7 @@ import { loadBagMetadata } from '@viewer/bag/metadata.js';
 import { validateBag } from '@viewer/bag/validate.js';
 import { prepareLocalNmriumFiles } from '@viewer/nmrium/loadLocal.js';
 import { loadSeveral } from '../src/api.js';
-import { descriptionOf, experimentPath, experimentsOf, fetchTogether, hasBoth, onlyExperiment, onlyStored, remoteBag, webLink, withoutPictures, withoutRaw, withoutUnread, isNeutral, kindOfInfo } from '../src/bag.js';
+import { descriptionOf, experimentPath, experimentsOf, fetchTogether, hasBoth, onlyExperiment, onlyStored, remoteBag, webLink, withoutPictures, withoutRaw, withoutTuning, withoutUnread, isNeutral, kindOfInfo } from '../src/bag.js';
 
 const id = 'N2345678A';
 const bagWith = (contents, fetched = []) =>
@@ -231,6 +231,17 @@ describe('fetching the files of a bag', () => {
         const others = ['s/10/fid', 's/10/procpar', 's/10/text', 's/x.jdf'];
         const bag = remoteBag(id, [...bruker, ...others].map((path) => ({ path, size: 1 })));
         expect(paths(withoutUnread(bag))).toEqual(['s/1/acqus', 's/1/fid', 's/1/pdata/1/1r', 's/1/pdata/1/title', 's/1/own.jdx', ...others]);
+    });
+
+    it('leaves out what is left of a processed spectrum without its data, so that the raw signal is read', () => {
+        const bag = remoteBag(id, ['s/1/acqus', 's/1/fid', 's/1/pdata/1/procs', 's/1/pdata/2/procs', 's/1/pdata/2/1r', 's/3/acqus', 's/3/ser', 's/3/pdata/1/title'].map((path) => ({ path, size: 1 })));
+        expect(paths(withoutUnread(bag))).toEqual(['s/1/acqus', 's/1/fid', 's/1/pdata/2/procs', 's/1/pdata/2/1r', 's/3/acqus', 's/3/ser']);
+    });
+
+    it('takes no tuning curve for a spectrum', () => {
+        const of = (names) => paths(withoutTuning(remoteBag(id, names.map((path) => ({ path, size: 1 })))));
+        expect(of(['s/3/fid', 's/3/pdata/700/1r', 's/3/pdata/701/1r'])).toEqual(['s/3/fid']);
+        expect(of(['s/3/pdata/700/1r'])).toEqual(['s/3/pdata/700/1r']);
     });
 
     it('knows the files that describe the sample', () => {

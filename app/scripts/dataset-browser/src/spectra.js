@@ -5,7 +5,7 @@ import { getNmriumCore } from '@viewer/nmrium/loadLocal.js';
 import { fileFromPayloadEntry, payloadFileRelativePath } from '@viewer/nmrium/payloadFiles.js';
 import { FileCollection } from 'file-collection';
 import { loadFile, loadFileLists, loadSeveral } from './api.js';
-import { descriptionOf, experimentsOf, fetchTogether, kindOfInfo, onlyExperiment, remoteBag, withoutPictures, storedSpectra, withoutRaw, withoutUnread } from './bag.js';
+import { descriptionOf, experimentsOf, fetchTogether, kindOfInfo, onlyExperiment, remoteBag, withoutPictures, storedSpectra, withoutRaw, withoutTuning, withoutUnread } from './bag.js';
 import { collectionName } from './collections.js';
 import { read } from './readers.js';
 import { solventOf } from './solvents.js';
@@ -81,7 +81,7 @@ const LOOK = { bytes: 6e6, spectra: 12 };
 /** Those to show before the others are there: some of the first kind, 1H if there is any, small ones before large ones and doubtful ones last. */
 export function firstLook(spectra) {
     const kind = inOrder(spectra)[0]?.title;
-    const sized = spectra.filter((s) => s.title === kind).map((spectrum) => ({ spectrum, size: sizeOf(withoutRaw(spectrum.files)) }));
+    const sized = spectra.filter((s) => s.title === kind).map((spectrum) => ({ spectrum, size: sizeOf(withoutRaw(withoutTuning(spectrum.files))) }));
     sized.sort((a, b) => Boolean(a.spectrum.doubtful) - Boolean(b.spectrum.doubtful) || a.size - b.size);
     const chosen = [];
     let used = 0;
@@ -101,7 +101,7 @@ export function withinBudget(spectra, budget = BUDGET) {
     const now = [];
     const later = [];
     for (const spectrum of spectra) {
-        const size = sizeOf(withoutRaw(spectrum.files));
+        const size = sizeOf(withoutRaw(withoutTuning(spectrum.files)));
         if (now.length && used + size > budget) {
             later.push(spectrum);
         } else {
@@ -115,7 +115,8 @@ export function withinBudget(spectra, budget = BUDGET) {
 
 /** With `fetchSeveral`, the files come from elsewhere than the dataset. */
 export async function loadSpectrum({ files, nmrium, path, sample, solvent, title, label, technique, nuclei, fetchSeveral = loadSeveral }, withRaw = false) {
-    const wanted = withoutUnread(withRaw ? files : withoutRaw(files));
+    const measured = withoutTuning(files);
+    const wanted = withoutUnread(withRaw ? measured : withoutRaw(measured));
     await fetchTogether(wanted.entries, fetchSeveral);
     const blobs = await Promise.all(wanted.entries.map(async (entry) => ({ path: entry.path, blob: await entry.getBlob() })));
     const own = { nmriumState: { data: { spectra: storedSpectra(nmrium, path) } } }; // the whole file can be large
