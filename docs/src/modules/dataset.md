@@ -588,6 +588,84 @@ tables, and `--upload` copies them to `mnova/` in the bucket:
 Shifts that MestReNova predicted are left out. Integrals, and
 peaks that belong to no multiplet or assignment, are not read. The tables name compounds, so they must
 not be copied to `anonymised/`.
+## Statistics
+
+```bash
+python -m app.cli dataset stats --bucket my-bucket --root work --licence my-collection=CC0-1.0
+```
+
+Counts compounds, samples and spectra, and how they were measured: nuclei, solvents, temperatures, experiments,
+pulse programs, scans, magnets and probes, as on nmrXiv's statistics page. It also counts molecular weights, elements,
+licences, and how many compounds have a full set of spectra for structure elucidation. It needs RDKit, only reads from
+the bucket, and writes two files to `--root`:
+
+| File | Content |
+|------|---------|
+| `stats.json` | One row per bar of a chart: `chart`, `source`, `group`, `label`, `count`. No compound is named |
+| `spectra.csv` | One row per spectrum with its parameters. Keep it: the next run then reads only new spectra |
+
+- Every figure is given for each source and for `all`. Compounds do not add up, because one can be in several sources.
+- Samples that `compounds.csv` does not know yet are counted as compounds by their InChIKey. The numbers of compounds are
+  preliminary then, and the command says so; run `compounds` and count again.
+- Spectra are counted in `anonymised/`, so samples that are `held`, `blocked` or `withheld` add none.
+- JCAMP files count only in samples without raw data. `exports` says how many were left out, and how many of
+  these have no raw spectrum of the same nuclei beside them.
+- `--licence` names the licence of a source whose samples state none.
+- `--group small=x,y` counts the sources `x` and `y` as one, called `small`, so that a compound in both counts once.
+
+### The page in the dataset browser
+
+```bash
+npm pack d3@7   # holds dist/d3.min.js
+python -m app.cli dataset stats-page --root work --page index.html --d3 d3.min.js --bucket my-bucket
+```
+
+The dataset browser shows the same page as the statistics dashboard, read-only. The command puts the dashboard's page file,
+`stats.json` and d3 into one HTML file and writes it to `statistics/page.html` in the bucket, with `stats.json` beside it.
+It also writes `dashboard.json` to `--root`: the same figures in the form the dashboard reads. Update both in one go:
+
+1. Get the dashboard's present page file (document `files/index.html`), because its design may have been changed there.
+2. Run `stats`, then `stats-page`.
+3. Upload `dashboard.json` to the dashboard and point its dataset `stats` at it.
+
+The command stops when the page uses a function of the dashboard that `stats_page.html` does not offer, and names sources
+that the page does not list yet. `stats.json` in the bucket holds the command that made the figures.
+
+## Formulas for structure elucidation
+
+```bash
+python -m app.cli dataset formulas --bucket my-bucket --root work
+```
+
+Structure elucidation needs the molecular formula, which `anonymised/` leaves out. This writes it to
+`formulas/index.csv` in the bucket, by sample id, for samples with one compound, an HSQC (or HMQC) and an HMBC.
+Anything else that points to the compound stays out, and the anonymised copies do not change.
+
+| Column | Content |
+|--------|---------|
+| `formula` | The whole compound, without charge and with deuterium as H |
+| `largest_part` | For salts and solvates: the formula of the largest part. Empty otherwise |
+| `heavy_atoms` | Atoms other than hydrogen, in the largest part |
+| `usable` | `yes` if the sample meets the rules below |
+| `missing` | The rules it does not meet |
+| `spectra` | 1H, 13C, multiplicity, COSY, HSQC, HMBC: which of them the sample has, in any format |
+| `raw_only` | Those that the Bruker data hold only as a raw signal, without a processed spectrum |
+| `note` | Charge, deuterium, number of parts, spectra left out, or structure data that disagree |
+
+The rules are those by which the benchmark of [Ailsa](https://doi.org/10.26434/chemrxiv.15014849/v1) was chosen:
+
+- Bruker data, all in one sample. Raw data count, because they can be processed, for example with NMRPipe;
+- HSQC or HMQC, and HMBC;
+- a 13C spectrum that shows all carbons (13C, UDEFT, DEPTQ, APT or JMOD);
+- a source of multiplicities (DEPT, DEPTQ, APT, JMOD or an edited HSQC);
+- one compound without salts or solvates, of C, H, N, O, P, F, Cl, Br and I, with fewer than 40 heavy atoms.
+
+Whether the 13C spectrum really shows all carbons is not checked. 1H and COSY are not required.
+
+Spectra listed in `review/disputed.csv` (columns `id` and `experiment`), which occur under two different compounds, are
+left out if the bucket has that file. `note` names them.
+
+Run it again after an import, after `compounds`. The table is replaced as a whole.
 
 ## Where the ids are explained
 

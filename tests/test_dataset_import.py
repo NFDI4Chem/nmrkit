@@ -17,7 +17,9 @@ from unittest import mock
 from botocore.exceptions import ClientError
 
 from app import cli
-from app.modules.dataset import anonymise, bags, bucket_bags, compounds, importer, jeol, registry, varian
+from app.modules.dataset import (
+    anonymise, bags, bucket_bags, compounds, formulas, importer, jeol, registry, stats, stats_page, varian,
+)
 from app.modules.dataset.common import RULES, Blocked, UsageError, load_rules
 from app.modules.dataset.corrections import correct_solvent
 from app.modules.dataset.registry import read_csv
@@ -673,5 +675,144 @@ class Compounds(unittest.TestCase):
             self.build(s3, [{"id": "N1", "source": "x", "inchikey": self.MENTHOL}])
 
 
+class Statistics(unittest.TestCase):
+    def test_names(self):
+        for program, dimension, nuclei, expected in [
+                ("zg30", 1, ["1H"], "1H"), ("noesypr1d", 1, ["1H"], "1H"), ("deptsp135", 1, ["13C"], "DEPT"), ("jmod", 1, ["13C"], "APT"),
+                ("hsqcedetgpsisp2.3", 2, ["1H", "13C"], "HSQC"), ("hsqcdietgpsisp.2", 2, ["1H", "13C"], "HSQC"),
+                ("hsqcetgpml", 2, ["1H", "13C"], "HSQC-TOCSY"), ("dipsi2phpr", 2, ["1H", "1H"], "TOCSY"),
+                ("ledbpgp2s", 2, ["1H", "1H"], "DOSY"), ("unknown", 2, ["1H", "1H"], "Other 2D"), ("", 1, [], "Other 1D")]:
+            self.assertEqual(stats.experiment_name(program, dimension, nuclei), expected, program)
+        self.assertEqual([stats.magnet(m) for m in ("399.9", "601", "61", "", "431")], ["400", "600", "60", "", "Other"])
+        self.assertEqual(stats.weight_class(99), "under 100")
+        self.assertEqual(stats.weight_class(100), "100–200")
+        self.assertEqual(stats.weight_class(1200), "1000 or more")
+        self.assertEqual(stats.atoms("2C2H6O.HCl"), {"C": 4, "H": 13, "O": 2, "Cl": 1})
+        self.assertEqual(stats.licence_name("Creative Commons Attribution Non Commercial Share Alike 4.0 International (CC BY-NC-SA 4.0)"), "CC BY-NC-SA")
+        self.assertEqual(stats.licence_name("CC-BY-4.0"), "CC BY")
+        names = {"5 mm PABBO BB-1H/D Z-GRD Z108618/0120", "Z108618_0120", "CP TCI 600S3", ""}
+        full = stats.full_probe_names(names)
+        self.assertEqual(full["Z108618_0120"], "5 mm PABBO BB-1H/D Z-GRD Z108618/0120")
+        self.assertEqual({n: stats.probe_type(full[n]) for n in names}, {
+            "5 mm PABBO BB-1H/D Z-GRD Z108618/0120": "Broadband observe, room temperature", "Z108618_0120": "Broadband observe, room temperature",
+            "CP TCI 600S3": "Inverse, cryogenic", "": "Not stated"})
+        self.assertEqual(stats.fact_row(["Proton", "Carbon13"], 2, "", "None", "")["nuclei"], "1H-13C")
+
+    @unittest.skipUnless(importlib.util.find_spec("rdkit"), "needs RDKit")
+    def test_figures(self):
+        s3, spectrum = FakeS3(), "##.OBSERVE NUCLEUS= ^13C\n##.SOLVENT NAME= CDCl3\n##END=\n"
+        index = [{"id": "N2", "source": "x", "anonymised": "clean", "licence": "CC-BY-4.0"},
+                 {"id": "N3", "source": "y", "anonymised": "clean", "licence": "CC-BY-4.0"},
+                 {"id": "N4", "source": "y", "anonymised": "held", "licence": ""},
+                 # imported after the compound table was made: one of a known compound, two of a new one, one without a structure
+                 {"id": "N5", "source": "z", "anonymised": "clean", "licence": "cc-zero", "inchikey": "K1", "formula": "C10H20O"},
+                 {"id": "N6", "source": "z", "anonymised": "clean", "licence": "cc-by-4.0", "inchikey": "K2", "formula": "C2H6O"},
+                 {"id": "N7", "source": "z", "anonymised": "clean", "licence": "cc-by-4.0", "inchikey": "K2", "formula": "C2H6O"},
+                 {"id": "N8", "source": "z", "anonymised": "clean", "licence": "cc-by-4.0"}]
+        s3.objects("b").update({
+            "original/index.csv": table_bytes(index, registry.INDEX_COLUMNS),
+            "original/compounds.csv": table_bytes([{"compound_id": "C1", "formula": "C10H20O", "inchikey": "K1", "samples": "2", "sources": "x; y"}],
+                                                  compounds.COMPOUND_COLUMNS),
+            "original/compound-samples.csv": table_bytes([{"compound_id": "C1", "sample_id": s, "source": "-"} for s in ("N2", "N3")] + [
+                                                             {"compound_id": "", "sample_id": "N4", "source": "y"}],
+                                                         compounds.LINK_COLUMNS),
+            "anonymised/N2/1/acqus": b"##$NUC1= <1H>\n##$PULPROG= <zg30>\n##$SOLVENT= <DMSO>\n##$BF1= 400.1\n##$TE= 298.1\n##$NS= 16\n",
+            "anonymised/N2/1/fid": b"1", "anonymised/N2/jcamp/1.jdx": spectrum.encode(), "anonymised/N3/jcamp/1.jdx": spectrum.encode()})
+        with tempfile.TemporaryDirectory() as root:
+            def run(group=()):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(stats.run(argparse.Namespace(bucket="b", root=root, licence=["y=CC0-1.0"], group=group), {}, s3), 0)
+                rows = json.loads((Path(root) / "stats.json").read_text(encoding="utf-8"))["rows"]
+                return {(r["chart"], r["source"], r["label"]): r["count"] for r in rows}
+
+            counts = run()
+            before = dict(s3.objects("b"))
+            # the second run remembers the spectra, and reads none of them again
+            with mock.patch.object(stats, "bruker_facts", side_effect=AssertionError), mock.patch.object(stats, "jcamp_facts", side_effect=AssertionError):
+                self.assertEqual(run(), counts)
+            grouped = run(["both=x,y"])
+            self.assertEqual([grouped["totals", "both", x] for x in ("compounds", "samples", "spectra")], [1, 3, 2])
+            self.assertEqual((grouped["totals", "all", "compounds"], grouped["sources_per_compound", "all", "2"]), (2, 1))
+            self.assertEqual(s3.objects("b"), before)
+        # the JCAMP file beside raw data is not a second spectrum
+        self.assertEqual([counts["totals", s, "spectra"] for s in ("all", "x", "y")], [2, 1, 1])
+        self.assertEqual([counts["totals", s, "compounds"] for s in ("all", "x", "y", "z")], [2, 1, 1, 2])
+        self.assertEqual((counts["totals", "all", "samples"], counts["totals", "all", "samples with spectra"]), (7, 2))
+        self.assertEqual((counts["structure", "all", "With a known structure"], counts["structure", "all", "Without a structure"]), (5, 2))
+        self.assertEqual((counts["totals", "all", "samples not in the compound table"], counts["samples_per_compound", "all", "3"]), (4, 1))
+        self.assertEqual((counts["solvent", "x", "DMSO-d6"], counts["temperature", "x", "298 K"], counts["magnet", "x", "400"]), (1, 1, 1))
+        self.assertEqual((counts["weight", "all", "100–200"], counts["licence", "y", "CC0"], counts["licence", "z", "CC0"]), (1, 1, 1))
+        self.assertEqual(counts["exports", "x", "without raw data of the same nuclei"], 1)
+
+    def test_statistics_page(self):
+        s3 = FakeS3()
+        page = """<p data-draw="n"></p><script>const S = ['x']; dash.draw('n', (el) => { el.textContent = dash.data('stats').data[0].count; });</script>"""
+        rows = [{"chart": "totals", "source": s, "group": "", "label": "</script>", "count": 7} for s in ("x", "new")]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "stats.json").write_text(json.dumps({"made": "2026-01-01T00:00:00+00:00", "command": "c", "rows": rows}), encoding="utf-8")
+            (root / "d3.js").write_text("var d3 = {};", encoding="utf-8")
+
+            def run(text):
+                (root / "index.html").write_text(text, encoding="utf-8")
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    stats_page.run(argparse.Namespace(root=folder, page=str(root / "index.html"), d3=str(root / "d3.js"), bucket="b"), {}, s3)
+                return out.getvalue()
+
+            self.assertIn("does not name the source new;", run(page))
+            self.assertEqual(sorted(s3.objects("b")), ["statistics/page.html", "statistics/stats.json"])
+            made = s3.objects("b")["statistics/page.html"].decode()
+            self.assertIn(page, made)
+            self.assertNotIn("%%", made)
+            # a figure cannot end the script it stands in
+            self.assertEqual(made.count("</script>"), 3)
+            self.assertEqual(json.loads((root / "dashboard.json").read_text(encoding="utf-8"))["rows"], rows)
+            with self.assertRaisesRegex(stats_page.UsageError, "dash.report"):
+                run(page + "<script>dash.report()</script>")
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class Formulas(unittest.TestCase):
+    def test_rules(self):
+        def shows(experiment, program="", nuclei="1H-13C"):
+            return formulas.shows({"experiment": experiment, "program": program, "nuclei": nuclei})
+
+        self.assertEqual(shows("HSQC", "hsqcedetgpsisp2.3"), {"HSQC", "multiplicity"})
+        self.assertEqual(shows("HSQC", "hsqcetgpsi2"), {"HSQC"})
+        self.assertEqual(shows("HMQC"), {"HSQC"})
+        self.assertEqual(shows("HMBC", nuclei="1H-15N"), set())
+        self.assertEqual(shows("DEPT", "deptsp135", "13C"), {"multiplicity"})
+        self.assertEqual(shows("DEPT", "deptqgpsp", "13C"), {"multiplicity", "13C"})
+        self.assertEqual(shows("APT", "jmod", "13C"), {"multiplicity", "13C"})
+        full = {"HSQC", "HMBC", "13C", "multiplicity"}
+        self.assertEqual(formulas.lacking(full, full, "C10H16O", False, 11), [])
+        self.assertEqual(formulas.lacking({"multiplicity", "HMBC"}, full - {"13C"}, "C40H60KS", True, 40), [
+            "HSQC is not Bruker data", "no 13C", "contains K, S", "40 or more heavy atoms", "several parts"])
+
+    @unittest.skipUnless(importlib.util.find_spec("rdkit"), "needs RDKit")
+    def test_list(self):
+        def of(smiles, formula="", inchi=""):
+            return formulas.formula_of({"smiles": smiles, "formula": formula, "inchi": inchi})
+
+        self.assertEqual(of("CCO", "C2H6O"), ("C2H6O", "", ""))
+        self.assertEqual(of("CCN.Cl", "C2H7N.ClH"), ("C2H8ClN", "C2H7N", "2 parts"))
+        self.assertEqual(of("[2H]C([2H])([2H])O", "CHD3O"), ("CH4O", "", "contains deuterium, given as H"))
+        self.assertEqual(of("C[N+](C)(C)C", "C4H12N"), ("C4H12N", "", "charge +1"))
+        self.assertIn("disagree", of("CCO", "", "InChI=1S/CH4O/c1-2/h2H,1H3")[2])
+        self.assertEqual(of("", "C2H6O")[0], "C2H6O")
+
+        index = [{"id": i, "anonymised": state} for i, state in (("N1", "clean"), ("N2", "blocked"), ("N3", "clean"), ("N4", "clean"))]
+        links = [{"compound_id": "C1", "sample_id": i, "compounds_in_sample": n} for i, n in (("N4", "1"), ("N1", "1"), ("N2", "1"), ("N3", "2"))]
+        spectra = [{"id": i, "path": f"anonymised/{i}/{e}", "experiment": e, "program": "jmod", "nuclei": "", "format": "Bruker", "processed": "yes" if i == "N1" else ""}
+                   for i in ("N1", "N2", "N3", "N4") for e in ("APT", "HSQC", "HMBC")]
+        disputed = [{"id": "N4", "experiment": "APT"}]
+        rows = formulas.list_formulas(index, [{"compound_id": "C1", "smiles": "CCO", "formula": "C2H6O", "inchi": "", "name": "ethanol"}], links, spectra, disputed)
+        # neither blocked samples nor mixtures; and nothing but the listed columns
+        self.assertEqual([(r["id"], r["formula"], r["usable"], r["raw_only"]) for r in rows],
+                         [("N1", "C2H6O", "yes", ""), ("N4", "C2H6O", "", "HSQC;HMBC")])
+        self.assertEqual((rows[0]["note"], rows[1]["note"]), ("", "left out, also under another compound: APT"))
+        self.assertEqual((list(rows[0]), rows[0]["heavy_atoms"]), (formulas.COLUMNS, 3))
