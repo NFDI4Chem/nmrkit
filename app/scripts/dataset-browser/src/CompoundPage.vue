@@ -75,7 +75,7 @@
             <SpectraCard :class="place" :prepared="prepared" :viewer="`${turn} ${complete}`" :message="!samples && !error ? `Opening ${count(available.length, 'sample')}…` : progress || 'No spectra to show.'" :signals="focus?.signals" :moved="moved" @pick="tab === 'assign' && assigning.pick($event)" @touch="touched = true">
                 <template #tools><SolventBar :solvents="solvents" choosable :chosen="solvent" @choose="chooseSolvent" /></template>
                 <p v-if="prepared && (more || progress)" role="status" class="absolute bottom-2 right-2 rounded bg-white/90 px-2 py-1 text-sm text-gray-700 shadow">
-                    <button v-if="more" type="button" class="font-semibold text-teal-700 underline" @click="showAll(more)">Show the 2D spectra too</button>
+                    <button v-if="more" type="button" class="font-semibold text-teal-700 underline" @click="showAll(more)">Show all spectra</button>
                     <template v-else>{{ progress }}</template>
                 </p>
             </SpectraCard>
@@ -146,7 +146,7 @@ import { peakRows } from './assignments.js';
 import { arrowsOf, chosen as chosenOf, correlate, hasCorrelations, peaksOf } from './correlations.js';
 import { hasBoth } from './bag.js';
 import { newestOf, unknownName } from './filters.js';
-import { canJoin, combine, eachOf, inOrder, isotopes, loadSpectrum, sampleFacts, sizeOf, withinBudget } from './spectra.js';
+import { canJoin, combine, eachOf, firstLook, inOrder, isotopes, loadSpectrum, sampleFacts, sizeOf, typesOf, withinBudget } from './spectra.js';
 import { inSolvent, solventOf, solventsOf } from './solvents.js';
 import { useAssigning } from './assigning.js';
 import { withUsers } from './users.js';
@@ -233,9 +233,9 @@ const notes = ref([]);
 const progress = ref('');
 const withRaw = ref(false);
 const turn = ref(0);
-const complete = ref(true); // false while the 2D spectra are still coming
+const complete = ref(true); // false while more spectra are still coming
 const touched = ref(false); // whether the person has begun to look around in the spectra
-const more = shallowRef(null); // all spectra, when only the 1D ones are on screen
+const more = shallowRef(null); // all spectra, when only the first ones are on screen
 const error = ref(null);
 let left = false;
 const assigning = useAssigning({
@@ -355,7 +355,7 @@ function showAll(everything) {
     prepared.value = everything;
 }
 
-/** Show several spectra together, the 1D ones as soon as they are there. Very large ones only when the person asks. */
+/** Show several spectra together, the first of them as soon as they are there. Very large ones only when the person asks. */
 async function showMany(spectra, evenLarge = false) {
     const mine = start('Loading spectra…');
     asked.value = spectra;
@@ -365,9 +365,11 @@ async function showMany(spectra, evenLarge = false) {
     const found = [];
     const problems = [];
     let done = 0;
-    const flat = now.filter((spectrum) => !spectrum.nuclei.includes('-')).length; // these come first
-    let flatLeft = flat;
-    await eachOf(now, async (spectrum, index) => {
+    const look = new Set(firstLook(now));
+    let lookLeft = look.size;
+    const following = now.filter((spectrum) => !look.has(spectrum));
+    await eachOf([...look, ...following], async (spectrum) => {
+        const index = now.indexOf(spectrum);
         if (left || mine !== turn.value) {
             return;
         }
@@ -383,10 +385,13 @@ async function showMany(spectra, evenLarge = false) {
         done += 1;
         if (mine === turn.value) {
             progress.value = `Loading spectra… ${done} of ${now.length}`;
-            flatLeft -= index < flat ? 1 : 0;
-            if (index < flat && !flatLeft && done < now.length) {
-                complete.value = false;
-                prepared.value = combine(found.slice(0, flat).filter((r) => r?.state));
+            lookLeft -= look.has(spectrum) ? 1 : 0;
+            if (look.has(spectrum) && !lookLeft && done < now.length) {
+                const first = combine(found.filter((r, i) => r?.state && look.has(now[i])));
+                if (first) {
+                    complete.value = false;
+                    prepared.value = markRaw({ ...first, pending: typesOf(following).map(({ name }) => name).filter((name, i, all) => all.indexOf(name) === i && !first.groups.some((g) => g.name === name)) });
+                }
             }
         }
     });
@@ -410,6 +415,7 @@ async function showMany(spectra, evenLarge = false) {
     const everything = combine(found.filter((r) => r?.state));
     if (touched.value) {
         more.value = everything; // NMRium would start anew, and lose the place they are at
+        prepared.value = markRaw({ ...prepared.value, pending: [] });
     } else {
         showAll(everything);
     }

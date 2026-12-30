@@ -76,6 +76,25 @@ export function inOrder(spectra) {
     return [...spectra].sort((a, b) => rank(a) - rank(b));
 }
 
+const LOOK = { bytes: 6e6, spectra: 12 };
+
+/** Those to show before the others are there: some of the first kind, 1H if there is any, small ones before large ones and doubtful ones last. */
+export function firstLook(spectra) {
+    const kind = inOrder(spectra)[0]?.title;
+    const sized = spectra.filter((s) => s.title === kind).map((spectrum) => ({ spectrum, size: sizeOf(withoutRaw(spectrum.files)) }));
+    sized.sort((a, b) => Boolean(a.spectrum.doubtful) - Boolean(b.spectrum.doubtful) || a.size - b.size);
+    const chosen = [];
+    let used = 0;
+    for (const { spectrum, size } of sized) {
+        if (!chosen.length || (chosen.length < LOOK.spectra && used + size <= LOOK.bytes)) {
+            chosen.push(spectrum);
+            used += size;
+        }
+    }
+
+    return chosen;
+}
+
 /** Split into what opens at once and what is too much. The first spectrum always opens. */
 export function withinBudget(spectra, budget = BUDGET) {
     let used = 0;

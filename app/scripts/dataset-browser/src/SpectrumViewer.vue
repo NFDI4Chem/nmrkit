@@ -4,6 +4,7 @@
             <button v-for="{ name, ids } in prepared.groups" :key="ids[0]" type="button" class="segment" :class="{ 'segment-on': isShown(ids) }" :aria-pressed="isShown(ids)" :title="ids.map(titleOf).join('\n')" @click="show(ids)">
                 {{ name }}<span v-if="ids.length > 1" class="ml-1 text-xs font-normal tabular-nums opacity-70">{{ ids.length }}</span>
             </button>
+            <button v-for="name in prepared.pending" :key="name" type="button" class="segment animate-pulse" title="Loading" disabled>{{ name }}<span class="sr-only"> loading</span></button>
         </Teleport>
         <div class="relative">
             <div ref="host" class="nmrium-host" @pointerdown.capture="down = $event" @pointerup.capture="up"></div>
