@@ -239,7 +239,7 @@ def read(a, rules, s3=None, source: Acs | None = None, reader=read_page) -> int:
                     numbers.setdefault(number_of(row, a.known), []).append(row["id"])
                 pages = {x: (pdf, p, labels.formulas_in(texts[p])) for pdf, texts in reversed(files) for x, p in own_pages(texts, set(numbers)).items()}
                 keys = {x: labels.number_key(x) for x in pages}
-                printed = labels.mentions("\n".join(t for _, texts in files for t in texts), set(keys.values()))
+                printed = labels.mentions("\f\n".join(t for _, texts in files for t in texts), set(keys.values()))
                 target = place(source, a, doi)
                 begun = target.with_suffix(".begun")  # what an earlier run read before it stopped
                 readings = [Reading(**r) for r in json.loads(begun.read_text(encoding="utf-8"))] if begun.is_file() else []
@@ -250,7 +250,7 @@ def read(a, rules, s3=None, source: Acs | None = None, reader=read_page) -> int:
                     if time.monotonic() > end:
                         print(f"{doi}  time is up after {len(readings)} samples", flush=True)
                         return 1 if failed else 0
-                    formulas = list(dict.fromkeys(formulas + [f for m in printed.get(keys[x], []) for f in m.formulas[:3]]))
+                    formulas = list(dict.fromkeys(formulas + [f for m in printed.get(keys[x], []) for f in labels.own_formulas(m.formulas)]))
                     seen = reader(pdf, page, folder, formulas)
                     readings += [Reading(sid, x, pdf.stem, page + 1, seen, formulas) for sid in numbers[x]]
                     keep(begun, readings)
@@ -335,10 +335,10 @@ def suggested(path: Path, rows: dict[str, dict], source: Acs) -> list[Reading]:
     def paper(doi: str) -> list[Reading]:
         numbers = {sid: number_of(rows[sid], False) for sid, _ in papers[doi]}
         with tempfile.TemporaryDirectory() as work:
-            text = "\n".join(t for pdf in fetch(source, doi, Path(work)) for t in page_texts(pdf))
+            text = "\f\n".join(t for pdf in fetch(source, doi, Path(work)) for t in page_texts(pdf))
         printed = labels.mentions(text, {labels.number_key(x) for x in numbers.values() if x})
         return [Reading(sid, numbers[sid], "", 0, [(smiles, smiles, 1.0)],
-                        [f for m in printed.get(labels.number_key(numbers[sid]), []) for f in m.formulas[:3]]) for sid, smiles in papers[doi]]
+                        [f for m in printed.get(labels.number_key(numbers[sid]), []) for f in labels.own_formulas(m.formulas)]) for sid, smiles in papers[doi]]
 
     with ThreadPoolExecutor(8) as pool:
         return [r for found in pool.map(paper, papers) for r in found]

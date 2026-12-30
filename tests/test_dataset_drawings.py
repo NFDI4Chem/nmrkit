@@ -13,6 +13,7 @@ from app.modules.dataset.drawings import (
     skeletons,
     structure_of,
 )
+from app.modules.dataset.labels import mentions, own_formulas
 from app.modules.dataset.sources import acs
 from app.modules.dataset.tables import read_table
 from tests.test_dataset_acs import imported, rows  # noqa: F401
@@ -118,3 +119,23 @@ def test_structures_from_a_table(imported, monkeypatch, tmp_path):  # noqa: F811
     after = rows(s3)
     assert after["3a"]["review"] == drawings.READ_FROM_DOCUMENT and after["3a"]["formula"] == "C8H7NO"
     assert after["3b"] == before["3b"]  # the paper prints another formula
+
+
+def test_formula_of_the_right_compound():
+    numbers = {"3d", "3e", "3f"}
+
+    def formulas(text: str) -> dict[str, list[str]]:
+        return {n: [f for m in places for f in own_formulas(m.formulas)] for n, places in mentions(text, numbers).items()}
+
+    # the number below its mass: what follows is the mass of the next compound
+    below = "Calcd for C43H47N2O5 671.3479\nHRMS of compound (3d)\n\fcalcd for C43H47N2O6 687.3429\nHRMS of compound (3e)\n\f"
+    assert formulas(below) == {"3d": ["C43H47N2O5"], "3e": ["C43H47N2O6"]}
+    # the number above its mass, or in the same line
+    above = "HRMS of compound (3d)\nCalcd for C43H47N2O5 671.3479\n\fHRMS of compound (3e)\nCalcd for C43H47N2O6 687.3429\n\f"
+    assert formulas(above) == formulas(below)
+    assert formulas("Mass C9H9NO\nHRMS of (3d) calcd for C8H7NO") == {"3d": ["C8H7NO"]}
+    # a page with a formula on both sides says nothing
+    assert formulas("found C9H9NO\nHRMS of compound (3d)\nCalcd for C8H7NO") == {"3d": []}
+    # the usual text, followed by a compound that has no number of its own
+    text = "4-Methoxybenzonitrile (3f). 7.4 (m, C6H5). HRMS calcd for C8H7NONa 156.0420. The next: HRMS calcd for C9H9NO 147.0684."
+    assert formulas(text) == {"3f": ["C8H7NONa"]}

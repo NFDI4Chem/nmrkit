@@ -70,6 +70,7 @@ ATOM = re.compile(r"([A-Z][a-z]?)(\d*)")
 IONS = [{}, {"H": 1}, {"Na": 1}, {"K": 1}, {"Li": 1}, {"N": 1, "H": 4}, {"H": -1}, {"Cl": 1}, {"C": 1, "H": 1, "O": 2},
         {"C": 1, "H": 2, "O": 2}, {"O": -1, "H": -1}, {"H": -1, "Na": 2}, {"Br": -1}, {"Cl": -1}, {"I": -1}]
 BLOCKS = {"p", "list", "disp-quote", "fig", "table-wrap"}  # what an article may have within a paragraph
+MASS_CAPTION = re.compile(r"^[^\n]{0,40}?(?:HR-?(?:ESI-?)?MS|ESI-?MS|mass spectr\w+)\b[^\n]{0,40}$", re.I)  # up to the number
 AFTER_HEADING = 3000  # characters in which the data of a compound are expected
 BEFORE = 500  # characters in front of a number in which its name is expected
 STARTS = 6  # places tried as the start of one name
@@ -416,6 +417,27 @@ def with_hyphens(name: str) -> str:
     return re.sub(r"(?<=[a-z]{2})(?=\d+'?(?:[,-]|[A-Z]-))", "-", name)
 
 
+def formulas_of(text: str, start: int, end: int, stop: int) -> list[str]:
+    """The formulas printed with the number at text[start:end]; the next number stands at `stop`.
+
+    They follow the number, but 'HRMS of compound 3d' may be a caption below its own mass, and what follows is the mass
+    of the next compound. So a caption only gets a formula from its own page, and none if there are some on both sides.
+    """
+    before = text[text.rfind("\n", 0, start) + 1:start].strip("\f ") + " " + text[start:end]
+    if not MASS_CAPTION.match(before) or formulas_in(text[end:stop].split("\n")[0]):
+        return formulas_in(text[end:stop])
+    above = formulas_in(text[max(0, start - BEFORE, text.rfind("\f", 0, start) + 1):start])
+    below = formulas_in(text[end:stop].split("\f")[0])
+    return [] if above and below else above[-1:] or below
+
+
+def own_formulas(formulas: list[str]) -> list[str]:
+    """The first of the formulas found with a number and its isotopes and ions; the rest may belong to the next compound."""
+    formulas = [f for f in formulas[:3] if f != "C6H5"]  # C6H5 is a group in a list of signals
+    carbons = [re.match(r"C(\d*)(?![a-z])", f) for f in formulas]
+    return [f for f, c in zip(formulas, carbons) if c and carbons[0] and c[1] == carbons[0][1]]
+
+
 def mentions(text: str, numbers: set[str]) -> dict[str, list[Mention]]:
     """Number to the places where the text prints a name with it: 'name (3aa)', and '3aa: name' at the start of a line."""
     places = []
@@ -449,7 +471,7 @@ def mentions(text: str, numbers: set[str]) -> dict[str, list[Mention]]:
         others = [p for p, _, other, _ in places if p > end and other != number and other in numbers]
         stop = min([end + AFTER_HEADING, *others[:1]])
         heading = side in {"before", "above"} and (side == "above" or text[end:end + 1] in {".", ":", "\n"})
-        found.setdefault(number, []).append(Mention(names, formulas_in(text[end:stop]), heading))
+        found.setdefault(number, []).append(Mention(names, formulas_of(text, start, end, stop), heading))
     return found
 
 
