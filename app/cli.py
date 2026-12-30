@@ -2,7 +2,7 @@
 
 Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,
                                   list,compounds,quickcheck,browse,challenge,labels,match,zenodo-structures,mnova,
-                                  stats,formulas} --root ROOT ...
+                                  stats,formulas,review} --root ROOT ...
        python -m app.cli hose {build,cumulative,predict} ...
        python -m app.cli ailsa publish RESULTS ...
 
@@ -23,7 +23,6 @@ from app.modules.dataset import (
     reader, registry, stats, stats_page, storage,
 )
 from app.modules.dataset.mnova import collect
-from app.modules.dataset.sources import SOURCES
 from app.modules.dataset.common import RULES, UsageError, load_rules
 from app.modules.dataset.sources import SOURCES, zenodo
 
@@ -64,6 +63,17 @@ def run_hose(name: str):
             raise UsageError(f"hose {name} needs RDKit, numpy, jpype1 and pystow: {e}") from e
         return getattr(module, name)(a, rules)
     return run
+
+
+REVIEW_HELP = "Look for faults a spectroscopist would notice, in signals, scales, solvents, peaks and structures."
+
+
+def run_review(a, rules) -> int:
+    try:
+        from app.modules.review.run import review  # needs RDKit, which the other commands do not
+    except ImportError as e:
+        raise UsageError(f"review needs RDKit: {e}") from e
+    return review(a, rules)
 
 
 def add_dataset_commands(groups) -> None:
@@ -263,6 +273,16 @@ def add_dataset_commands(groups) -> None:
     documents.add_argument("--upload", action="store_true", help="copy the tables to mnova/ in the bucket")
     documents.add_argument("--workers", type=int, default=os.cpu_count(), help="processes; each reads several files at once")
     documents.set_defaults(func=collect.run, rules=RULES)
+
+    look = commands.add_parser("review", help="look for faults a spectroscopist would notice, and list them with a fix",
+                               description=REVIEW_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    look.add_argument("ids", nargs="*", metavar="SAMPLE_ID")
+    look.add_argument("--bucket", required=True)
+    look.add_argument("--source", nargs="+", metavar="NAME", help="all samples of these collections")
+    look.add_argument("--all", action="store_true")
+    look.add_argument("--force", action="store_true", help="read samples again that have not changed")
+    look.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="processes to use")
+    look.set_defaults(func=run_review, rules=RULES)
 
     table = commands.add_parser("compounds", help="list the compounds in an S3 bucket, each with its samples",
                                 description=compounds.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

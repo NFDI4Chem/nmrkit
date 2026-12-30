@@ -266,7 +266,7 @@ class Zenodo(Source):
         Path(z.filename).unlink()
 
     def read_record(self, rid: str, known: set[str]) -> list[Sample]:
-        record, options = self.record(rid), self.records[rid]
+        record = self.record(rid)
         archives = [f for f in record["files"] if f["key"].lower().endswith(".zip")]
         with ThreadPoolExecutor(6) as pool:
             read = list(pool.map(lambda f: self.groups(rid, f, known), archives))
