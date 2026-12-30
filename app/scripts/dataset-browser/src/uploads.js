@@ -54,20 +54,26 @@ export async function droppedFiles(transfer) {
 
 export const chosenFiles = (files) => [...files].map((file) => ({ path: file.webkitRelativePath || file.name, file })).filter(({ path }) => !JUNK.test(path));
 
+const folderOf = (path) => path.slice(0, path.lastIndexOf('/') + 1);
+const EXPERIMENT = /^([^/]+\/(fid|ser|acqus|procpar)|[^/]+\.(jdf|jdx|dx|jcamp))$/i; // as seen from the folder of the sample
+
 /**
- * What to send: each zip file as it is, and all other files as one bundle. The bundle is the
+ * What to send: each zip file as it is, and then all other files as one bundle, so that a table
+ * in it finds the samples of the zip files. A zip file among the spectra of a sample is an export
+ * of them, and is left out. The bundle is the
  * length of the list, the list of paths and sizes, and then the files. They are read while they are sent.
  */
 export function partsOf(files) {
     const loose = files.filter(({ path }) => !isZip(path));
-    const zips = files.filter(({ path }) => isZip(path)).map(({ path, file }) => ({ name: path.split('/').pop(), body: file }));
+    const isExport = (path) => /\.nmredata\.zip$/i.test(path) || (path.includes('/') && loose.some((other) => other.path.startsWith(folderOf(path)) && EXPERIMENT.test(other.path.slice(folderOf(path).length))));
+    const zips = files.filter(({ path }) => isZip(path) && !isExport(path)).map(({ path, file }) => ({ name: path.split('/').pop(), body: file }));
     if (!loose.length) {
         return zips;
     }
     const list = new TextEncoder().encode(JSON.stringify(loose.map(({ path, file }) => [path, file.size])));
     const tops = [...new Set(loose.map(({ path }) => path.split('/')[0]))];
 
-    return [{ name: tops.length === 1 ? tops[0] : `${tops[0]} and ${tops.length - 1} more`, body: new Blob([String(list.length).padStart(HEAD, '0'), list, ...loose.map(({ file }) => file)]) }, ...zips];
+    return [...zips, { name: tops.length === 1 ? tops[0] : `${tops[0]} and ${tops.length - 1} more`, body: new Blob([String(list.length).padStart(HEAD, '0'), list, ...loose.map(({ file }) => file)]) }];
 }
 
 const API = { beginPart, sendPiece, finishPart };

@@ -11,12 +11,21 @@ describe('partsOf', () => {
             { path: 'ä/1/acqus', file: file('de') },
             { path: 'more.zip', file: file('zip') },
         ]);
-        expect(parts.map((p) => p.name)).toEqual(['ä', 'more.zip']);
-        const bytes = new Uint8Array(await parts[0].body.arrayBuffer());
+        expect(parts.map((p) => p.name)).toEqual(['more.zip', 'ä']);
+        const bytes = new Uint8Array(await parts[1].body.arrayBuffer());
         const text = (from, to) => new TextDecoder().decode(bytes.slice(from, to));
         const length = Number(text(0, 16));
         expect(JSON.parse(text(16, 16 + length))).toEqual([['ä/1/fid', 3], ['ä/1/acqus', 2]]);
         expect(text(16 + length)).toBe('abcde');
+    });
+
+    it('leaves out zip files among the spectra of a sample, but not those beside samples', () => {
+        const names = (...paths) => partsOf(paths.map((path) => ({ path, file: file('x') }))).map((p) => p.name);
+        expect(names('A/1/fid', 'A/1/pdata/1/1r', 'A/export.zip')).toEqual(['A']);
+        expect(names('all/A/1/fid', 'all/A/x.nmredata.zip', 'all/B.zip')).toEqual(['B.zip', 'all']);
+        expect(names('all/A.zip', 'all/B.zip', 'all/structures.csv')).toEqual(['A.zip', 'B.zip', 'all']);
+        expect(names('all/A/1.jdx', 'all/B.zip')).toEqual(['B.zip', 'all']);
+        expect(names('A.zip', '1.jdx')).toEqual(['A.zip', '1.jdx']);
     });
 });
 

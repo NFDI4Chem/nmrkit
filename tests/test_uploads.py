@@ -308,6 +308,12 @@ class Site(unittest.TestCase):
         self.assertEqual(announce(11), 200)
         self.assertEqual([p["size"] for p in self.site.get(f"/api/uploads/{batch}").json()["parts"]], [11])
 
+    def test_leaves_out_the_fragments_of_the_spectrometer_software(self):
+        mol = structures.molfile(ANISOLE)
+        batch = self.send({**bruker("A/1"), "A/structure.mol": mol, "A/Fragments.sdf": structures.molfile("CCO") + "$$$$\n", "A/FragmentEditor.mol": structures.molfile("CC")})
+        (sample,) = self.samples(batch)
+        self.assertEqual(([m["from"] for m in sample["structures"]], sample["verdict"]), (["structure.mol"], FITS))
+
     def test_others_see_nothing(self):
         batch = self.checked()
         for headers, status in (({"x-user": "bob"}, 404), ({"x-user": ""}, 403)):
