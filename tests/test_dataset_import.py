@@ -490,6 +490,22 @@ class Compounds(unittest.TestCase):
         self.assertIn(again[self.ANISOLE]["compound_id"], (ids["100-66-3"], ids[self.ANISOLE]))
         self.assertEqual(again[self.ANISOLE]["samples"], "2")
 
+    def test_day_of_identification(self):
+        s3, rows = FakeS3(), [{"id": "N1", "source": "x", "inchikey": self.MENTHOL}, {"id": "N2", "source": "x", "compound_name": "sample 2"}]
+
+        def days():
+            return {x["sample_id"]: x["identified"] for x in self.build(s3, rows)[1]}
+
+        self.assertEqual(days(), {"N1": "", "N2": ""})
+        rows[1]["inchikey"] = self.ANISOLE
+        rows.append({"id": "N3", "source": "x", "inchikey": self.ANISOLE})  # new, and came with its compound
+        first = days()
+        self.assertRegex(first.pop("N2"), r"^20\d\d-\d\d-\d\d$")
+        self.assertEqual(first, {"N1": "", "N3": ""})
+        links = [{**x, "identified": x["identified"] and "2026-12-30"} for x in read_table(s3, "b", compounds.LINKS)[0]]
+        s3.objects("b")[compounds.LINKS] = table_bytes(links, compounds.LINK_COLUMNS)
+        self.assertEqual(days(), {"N1": "", "N2": "2026-12-30", "N3": ""})  # kept in later runs
+
     def test_placeholders_are_not_compounds(self):
         ethane = "OTMSDBZUPAUEDD-UHFFFAOYSA-N"
         table, links = self.build(FakeS3(), [{"id": "N1", "source": "x", "compound_name": "ethane", "inchikey": ethane},

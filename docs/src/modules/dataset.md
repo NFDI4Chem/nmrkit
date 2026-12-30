@@ -29,6 +29,7 @@ python -m app.cli dataset bag    --all --root nmr-data
 | `validate` | Checks the bags: checksums, completeness, and whether the description fits the files |
 | `sync` | Compares the folder with an S3 bucket. With `--upload` it uploads what differs. It never deletes |
 | `list` | Shows which id is which compound |
+| `browse` | Opens a web app to look at standardised samples and add metadata |
 
 The exit code is 0 when everything is clean, 1 when a sample has a problem and 2 for a
 usage error.
@@ -269,7 +270,7 @@ tables from the index in the bucket. Run it again after every import.
 | File | Content |
 |------|---------|
 | `original/compounds.csv` | One row per compound: a `C` id, name, CAS number, structure, and all its samples |
-| `original/compound-samples.csv` | One row per compound and sample, and how they were matched |
+| `original/compound-samples.csv` | One row per compound and sample, and how they were matched. `identified` is the day on which an older sample got its compound |
 
 - A compound is one full InChIKey, so stereoisomers are separate compounds. `same_skeleton` lists
   the compounds that share the first block of the key.
@@ -295,6 +296,140 @@ It also says where stereochemistry comes only from a sample name, or where names
 
 Compound ids are random and stay the same between runs, so keep `compounds.csv`. They are not
 written to `anonymised/` or `standardised/`.
+
+## Browsing and adding metadata
+
+`browse` starts a web app on your computer. It lists the compounds in `standardised/`, shows
+their spectra in **NMRium**, checks the bags, and lets you add metadata.
+
+```bash
+cd app/scripts/dataset-browser && npm ci && npm run build && cd -    # once, and after an update
+python -m app.cli dataset browse --bucket my-bucket --author Ada     # or --root nmr-data
+```
+
+Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `sync`, and
+`--port` changes the port.
+
+- Choose a compound to load the spectra of all its samples together. The 1D spectra show first, the
+  2D ones follow. Above 300 MB, the rest loads on request. **Samples** has a row for each sample and a column for each type
+  of spectrum: click a mark, a row or a column to see only those spectra. The details of a sample,
+  with its authors, licence, bag check and your metadata, are below the spectra. The arrows beside
+  the search hide the list of compounds and bring it back; your browser remembers the choice. A small
+  **i** in a circle explains what stands next to it. Samples without
+  a known compound stand at the end of the list. This needs `original/compounds.csv` and
+  `original/compound-samples.csv`.
+- Above the spectra, a button for each kind shows all spectra of that kind; the small number says how many.
+- If the spectra are in several **solvents**, choose one there to load only the spectra measured in it.
+  Different spellings count as one solvent, and "DMSO" or "MeOD" as the deuterated one. Spectra
+  without a solvent are under "Not recorded". **Highlight** marks where the solvent
+  and its water are expected. Where the quick check found the 13C scale to be off, the mark moves along.
+- **Hover over an atom** in the structure to mark its peaks, and click it to keep them marked.
+  **Peaks** lists them all; pointing at a row marks the atoms. **Enlarge** shows both
+  side by side. Purple solid lines are the authors' assignments, from `hose/shifts.csv.gz`. They stand
+  at the shift the authors gave, which can differ from the spectrum if it was referenced differently.
+  Blue dashed lines come from the quick check, from `quickcheck/reports/`: a program matched them with
+  predicted shifts, and nobody checked them. Yellow to red discs show 13C shifts that are 3, 6 or 10 ppm
+  off the prediction.
+- **Assign** lets you say which atoms a peak of a ¹H or ¹³C spectrum belongs to. Choose the peak in the table
+  or click it in the spectrum, then click its atoms in the structure. Equivalent atoms go together; hold
+  Shift for a single one. ✓ confirms an automatic assignment, ✕ says it is wrong or removes your own. Every
+  change is saved at once. These assignments are shown as **Users**, in orange, and replace automatic ones
+  in the tables, the structure and the correlations. The authors' stay beside them.
+- **Correlations** shows which atoms the COSY, HSQC and HMBC peaks connect: as arrows on the structure,
+  and as a list or a matrix of carbons against hydrogens. The peaks are the 2D peaks stored in the bag,
+  picked by a program. Each is matched with the shifts assigned in the same sample, within 0.05 ppm for ¹H
+  and 0.8 ppm for ¹³C. A peak that fits several atoms is shown with all of them, a peak that fits none is
+  only counted, and nothing is drawn that has no measured peak. Matches over more than 3 bonds are often wrong.
+- **Quick check** shows its verdict for each sample and nucleus, and the peaks it could not explain.
+- **AILSA** at the top shows blind runs of AILSA on samples of the dataset: how many structures it found, and for each
+  run the true structure, AILSA's answer and AILSA's own page of the run. It appears once there are [results](./ailsa).
+- **Check** at the top leads through the compounds that the quick check doubts, one after the other: first the
+  samples in `quickcheck/doubtful.csv` (if there is one), then those that do not fit, then those to look at, the worst first.
+  It opens the spectrum in question with **Assign** beside it, and says why the compound is in the list. Say **Correct**, **Incorrect**
+  or **Uncertain** and the next compound opens. For an incorrect one you can say what is incorrect, in which samples, and draw the
+  right structure. Keys: ← and → to move, C, W and N for the verdicts. What you save goes to
+  `checks/<you>.json` in the dataset and changes nothing else: a right structure is a proposal. If the structure of a
+  compound changes later, it has to be checked again. A daily goal, days in a row and levels count every verdict the same.
+  The page also works on a phone.
+- **Solve** at the top shows the samples whose compound nobody knows, one after the other, the easiest first, for people to
+  suggest the molecule. Where the paper prints a formula, the page shows it and says what a drawing has too much or too little;
+  a suggestion that does not fit is saved all the same, because the formula can be wrong. **Hint** shows the paper and
+  the compound's number in it, which is noted with the suggestion. What others suggested shows once you have given
+  a suggestion yourself. Suggestions go to `suggestions/<you>.json` and change no compound. The formulas come from
+  `challenge/formulas.csv`, which `python -m app.cli dataset challenge TABLE --bucket BUCKET` writes. Like `original/`,
+  it says what the compounds are, so keep it away from training data.
+- **Prediction** at the top gives the ¹³C and ¹H shifts of a structure you draw. It uses the
+  [cumulative table](./hose.md#the-cumulative-table), `hose/cumulative.sqlt.gz`, or `hose/corpus.sqlt.gz` if
+  there is none. For each shift it says how many spheres and compounds it rests on, and the HOSE code that
+  was found in the table. 9 of 10 such predictions are closer to the measured shift than the value under **±**. **COCONUT** marks shifts that rest on natural products whose shifts were predicted
+  themselves. **DFT8K** marks
+  ¹H shifts that were calculated. The structure is drawn with all its hydrogens. This needs Java, `jpype1` and `pystow`. The server
+  downloads the table (over 300 MB) when it starts and keeps it unpacked (over 2 GB) in `~/.cache/nmrkit`, or in the
+  folder named by `NMRKIT_CACHE`. The structure
+  is not sent anywhere, and predictions are never saved. If the package `csp5` is installed and the table holds
+  weights for it, each shift is [joined with that of CSP5](./hose.md), a neural network. The page then shows both values,
+  marks with **differ** where they are more than 2 ppm (¹³C) or 0.2 ppm (¹H) apart, and lets you choose the
+  solvent. CSP5 runs in the server and takes about 800 MB of memory from its first use on. Its PyTorch needs about
+  6 GB on disk with the packages for graphics cards, which are not used: install the CPU build of `torch` first to
+  avoid them. Without `csp5` the shifts come from the table alone. The page also draws ¹H and ¹³C spectra from the
+  shifts. Line width (1 Hz) and couplings (7 Hz, 8 Hz in aromatic rings, 12 Hz across a double bond) are assumed.
+- While there is no prediction yet, the page explains it with ibuprofen: what the table and CSP5 say, how much each counts
+  by the number of matching spheres, and the mean deviation. The numbers come from the table and `hose/cumulative.json`.
+- Without a compound chosen, the page shows the dataset in numbers. A click on a bar
+  filters the list. The logo leads back there.
+- **About the data** leads to the next three pages. **HOSE code lookup** shows `hose/lookup.html`, which `hose cumulative` writes: how a shift is predicted, the sources and the errors.
+- **Statistics** and **Diversity** show `statistics/page.html` and `hose/diversity.html` of the
+  dataset, or `hose/report.html` if there is no diversity page. They run without access to the server. An open page is
+  loaded again within a minute of a change. While there is no `statistics/page.html`, the link goes to the page given with
+  `--statistics-url` or the variable `DATASET_STATISTICS_URL`. Links to missing pages are not shown.
+- **Contribute** leads to the pages **Check** and **Solve**, and to **Confirm** once there are structures that AILSA proposed
+  for samples without a known compound (see [AILSA runs](./ailsa#samples-without-a-known-compound)).
+- **Structure**, below the search, takes a drawing, a SMILES or a SMARTS and finds compounds that contain
+  it, are similar to it (Tanimoto similarity of Morgan fingerprints of at least 0.4), are exactly it, or have the same
+  connectivity with any stereochemistry. The index is built in
+  memory from `original/compounds.csv` at the first search, so it needs no database. The text
+  search covers names, CAS numbers and formulas.
+- **Needs review** marks compounds with an open question in the column `review`, such as a SMILES
+  and an InChI that do not agree.
+  Structure searches follow the InChI for them.
+- **Download**, beside the name, gives the bag of the chosen sample as one zip file, which nmrXiv's own viewer opens too.
+  While no sample is chosen it gives the bags of all listed samples, each in a folder with its id.
+- The details of a sample show once you choose it in the tab **Samples**, where samples are grouped by source.
+- Samples added after 28 December 2026 are marked **New** for 30 days, by the date that every import writes to the
+  column `added` of `original/index.csv`. Rebuilding a sample or its bag does not change it. Samples that were there
+  before and whose compound became known since are marked **Newly identified**. The filter **New data** finds both.
+- Untick **Compound names** in the filters to look at spectra without knowing the compound. Your browser
+  remembers the choice.
+- Metadata is saved in `metadata/<id>.json`, next to `original/` and `standardised/`, because
+  it can name the compound. Training jobs must not read it. Bags are never changed.
+- Assignments are saved in `assignments/<compound id>/<sample id>/<person>.json`, never in the bag. The file
+  holds the structure as a molfile, and counts its atoms from 1, so it can still be read when the compound is
+  drawn anew. Each entry has the spectrum (its path below `data/` in the bag), the nucleus, the shift as the
+  spectrum shows it, the atoms and the time. `added` is what the bag had added to the shift scale by then, so
+  that the browser finds the peak again after a later correction. `confirms: automatic` marks one that was only confirmed, and an
+  entry without atoms says that the automatic one is wrong. A file with only `{}` is empty.
+- **Thumbs up or down** on a compound is your vote. A second click takes it back. The thumbs-down button
+  above the list shows only the compounds that anybody voted down, and ‹ and › step through them.
+  **Filters** also finds thumbs up, compounds without a vote, each verdict of the quick check, and
+  compounds whose peaks nobody assigned or only the program did, or users did. All filters can be combined. Votes are saved in `votes/<person>.json`,
+  one file for each person, with the time. The person is `--author`, or your account name on this computer.
+  A server with a login can pass on who it is in a header, named with `--user-header`.
+- Each save keeps the earlier versions in `history`. If someone else saved the sample since
+  you opened it, your save is refused instead of replacing theirs.
+- Changes made inside NMRium, such as picked peaks, are not saved.
+
+The server keeps the tables in memory and asks the storage each time whether they have changed. It reads
+a changed list of samples or compounds again in the background, at most once a minute. Until then it
+shows the one before, so nobody waits while an import is running. Bags, votes, assignments and metadata
+are always read anew.
+
+The storage keys stay in the server. It has no login, so it only accepts connections from
+your own computer and is not part of the NMRKit API.
+
+The app is built from the source of nmrXiv's
+[BagIt viewer](https://github.com/NFDI4Chem/nmrxiv/tree/main/resources/bagit-viewer),
+taken from a fixed commit by `tools/fetch-viewer.mjs`. To work on it, run `npm run dev` beside
+a running `browse`.
 
 ## Where the ids are explained
 

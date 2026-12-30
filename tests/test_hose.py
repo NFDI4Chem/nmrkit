@@ -140,6 +140,11 @@ class Lookup(unittest.TestCase):
         for pair in (self.near, self.far, ("C-4;C/O/P///", "C-4;C/O/P///")):
             self.assertEqual(table.StoredTable(db).predict("13C", pair), self.table.predict("13C", pair))
 
+    def test_stored_table_tells_where_a_shift_comes_from(self):
+        db = sqlite3.connect(":memory:")
+        build.write_lookup(db, {"all": self.table, "dataset": table.of([("x", "A", self.near, "13C", 10.0)])})
+        self.assertEqual(table.StoredTable(db).predict("13C", self.near).origins, {"dataset": 1})
+
 
 class Automatic(unittest.TestCase):
     def test_only_clear_matches_are_used(self):
@@ -216,6 +221,9 @@ class Build(unittest.TestCase):
             result = predict.spectrum("OCC", table.StoredTable(db, "dataset"))
             self.assertTrue(result["predicted"])
             self.assertEqual([(s["shift"], s["multiplicity"], s["spheres"]) for s in result["signals"]["13C"]], [(57.8, "t", 6), (18.1, "q", 6)])
+            for signal in result["signals"]["13C"]:  # the code is the one that is in the table
+                self.assertEqual(db.execute("select shift from lookup where nucleus = '13C' and basis = 'dataset' and kind = ? and spheres = ? and code = ?",
+                                            (signal["code"], signal["spheres"], signal["hose"])).fetchall(), [(signal["shift"],)])
             self.assertEqual(json.loads((Path(root) / "summary.json").read_text())["compounds_with_shifts"], 1)
             db.close()
 

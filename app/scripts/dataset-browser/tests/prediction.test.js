@@ -1,0 +1,52 @@
+import { expect, it } from 'vitest';
+import { Molecule } from 'openchemlib';
+import { isJoined, predictedRows, supportOf, tellingSignal } from '../src/prediction.js';
+import { predictedSignals, predictedState } from '../src/predictedSpectra.js';
+
+it('takes the signal on which the table and CSP5 differ most as the example', () => {
+    const signal = (table, csp5) => ({ table_shift: table, csp5_shift: csp5 });
+    expect(tellingSignal({ signals: { '13C': [signal(20, 20.5), signal(138, 137), { shift: 5 }] } }).table_shift).toBe(138);
+    expect(tellingSignal({ signals: { '13C': [{ shift: 5 }] } })).toBeUndefined();
+});
+
+it('marks predicted shifts as predicted and tells what they rest on', () => {
+    const signal = { shift: 160.7, atoms: [6], compounds: 26, origins: { dataset: 2, nmrshiftdb2: 25 } };
+    const [row, proton] = predictedRows({ hydrogens: [[], [], [], [], [7], [8], []], signals: { '13C': [signal], '1H': [{ ...signal, shift: 6.8, atoms: [4, 5] }] } });
+    expect(row.signals[0]).toMatchObject({ nucleus: '13C', atoms: [6], shift: 160.7, origin: 'predicted' });
+    expect(proton.atoms).toEqual([4, 5]); // the carbons, as the table names them
+    expect(proton.signals[0].atoms).toEqual([7, 8]); // the hydrogens, as the drawing lights them up
+    expect([row.key, proton.key]).toEqual(['13C 0', '1H 0']);
+    expect(supportOf(row)).toBe('26 compounds: 2 of ours, 25 in nmrshiftdb2');
+    expect(supportOf({ compounds: 9, origins: { nmrexp: 9 } })).toBe('9 compounds: 9 in NMRexp');
+    expect(supportOf({ compounds: 1, origins: {}, origin: 'dft8k' })).toBe('1 compound in DFT8K, whose shifts are calculated');
+    expect(supportOf({ compounds: 3, origins: {}, origin: 'coconut' })).toBe('3 natural products in COCONUT, whose shifts are predicted');
+    expect(supportOf({ compounds: 1, origins: { dataset: 1 } })).toBe('1 compound: 1 of ours');
+});
+
+it('splits a hydrogen signal by the hydrogens next to it, with assumed couplings', () => {
+    const molfile = Molecule.fromSmiles('CCOc1ccccc1').toMolfile();
+    const found = {
+        molfile,
+        signals: {
+            '1H': [
+                { shift: 1.4, atoms: [0], hydrogens: 3 },
+                { shift: 4.0, atoms: [1], hydrogens: 2 },
+                { shift: 7.27, atoms: [5, 7], hydrogens: 2 },
+            ],
+            '13C': [{ shift: 14.8, atoms: [0] }],
+        },
+    };
+    const of = (nucleus) => predictedSignals(found, nucleus).map(({ nbAtoms, js }) => [nbAtoms, ...js.map((j) => `${j.multiplicity}${j.coupling ?? ''}`)]);
+    expect(of('1H')).toEqual([[3, 't7'], [2, 'q7'], [2, 'd8', 'd8']]);
+    expect(of('13C')).toEqual([[1]]);
+    const { state, owners } = predictedState(found, 400);
+    expect(state.data.spectra.map(({ info, ranges, data }) => [info.nucleus, ranges.values.length, data.x.length])).toEqual([['1H', 3, 131072], ['13C', 1, 131072]]);
+    expect([state, predictedState(found, 400, '13C').state].map((s) => s.view.spectra.activeTab)).toEqual(['1H', '13C']);
+    expect([...owners.values()].every((o) => o.sample === 'prediction')).toBe(true);
+});
+
+it('offers a solvent only where CSP5 took part', () => {
+    const signal = { shift: 20.1, atoms: [0] };
+    expect(isJoined({ signals: { '13C': [signal], '1H': [] } })).toBe(false);
+    expect(isJoined({ signals: { '13C': [signal, { ...signal, csp5_shift: 21 }], '1H': [] } })).toBe(true);
+});

@@ -1,0 +1,38 @@
+{
+  "name": "nmrkit-dataset-browser",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "viewer": "node tools/fetch-viewer.mjs",
+    "predev": "npm run viewer",
+    "dev": "vite",
+    "prebuild": "npm run viewer",
+    "build": "vite build",
+    "pretest": "npm run viewer",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@blueprintjs/core": "^6.0.0",
+    "@blueprintjs/icons": "^6.0.0",
+    "@blueprintjs/select": "^6.0.0",
+    "@citation-js/core": "^0.7.21",
+    "@citation-js/plugin-csl": "^0.7.22",
+    "file-collection": "^6.7.0",
+    "hash-wasm": "^4.12.0",
+    "nmr-processing": "^22.31.0",
+    "nmrium": "^3.0.0",
+    "openchemlib": "^9.25.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.1",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "vite": "^6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

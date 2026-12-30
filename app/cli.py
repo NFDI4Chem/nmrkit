@@ -1,13 +1,16 @@
 """NMRKit command line.
 
-Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,list,compounds,quickcheck} --root ROOT ...
+Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,list,compounds,
+                                  quickcheck,browse,challenge} --root ROOT ...
        python -m app.cli hose {build,cumulative,predict} ...
+       python -m app.cli ailsa publish RESULTS ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
 """
 
 import argparse
+import getpass
 import importlib
 import os
 import sys
@@ -19,7 +22,21 @@ from app.modules.dataset.sources import SOURCES
 from app.modules.dataset.common import RULES, UsageError, load_rules
 
 
+def publish_challenge(a, rules) -> int:
+    from app.modules import challenge
+    return challenge.publish(a, rules)
+
+
+def browse_samples(a, rules) -> int:
+    from app.modules import dataset_browser  # the other commands work without FastAPI
+    return dataset_browser.browse(a, rules)
+
+
 QUICKCHECK_HELP = "Compare the peaks of each compound's 1D spectra with predicted shifts, and store reports in quickcheck/."
+
+
+CHALLENGE_HELP = "Store the formulas that papers print for samples without a compound in challenge/formulas.csv, for the challenge page of browse. " \
+                 "Grades A and B whose mass fits are kept."
 
 
 def run_quickcheck(a, rules) -> int:
@@ -142,6 +159,27 @@ def add_dataset_commands(groups) -> None:
     plan.add_argument("--out", required=True, type=Path)
     plan.set_defaults(func=grouping.plan, rules=RULES)
 
+    browse = commands.add_parser("browse", help="open a web app to look at standardised samples and add metadata")
+    where = browse.add_mutually_exclusive_group(required=True)
+    where.add_argument("--root", help="folder laid out like the dataset bucket")
+    where.add_argument("--bucket", help="S3 bucket; needs the AWS_ variables, as sync does")
+    browse.add_argument("--port", type=int, default=8765)
+    browse.add_argument("--author", default=os.environ.get("DATASET_AUTHOR") or getpass.getuser(),
+                        help="name to store with your votes and metadata (or set DATASET_AUTHOR; else your account name)")
+    browse.add_argument("--user-header", default=os.environ.get("DATASET_USER_HEADER", ""), metavar="NAME",
+                        help="request header in which a server with a login passes on who it is, instead of --author; "
+                             "that server must replace what visitors send in it (or set DATASET_USER_HEADER)")
+    browse.add_argument("--statistics-url", default=os.environ.get("DATASET_STATISTICS_URL", ""),
+                        help="page with statistics, to link at the top while the dataset has no statistics/page.html (or set DATASET_STATISTICS_URL)")
+    browse.set_defaults(func=browse_samples, rules=RULES)
+
+    challenge = commands.add_parser("challenge", help="store the formulas of samples without a compound, for the challenge page of browse",
+                                    description=CHALLENGE_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    challenge.add_argument("table", type=Path, help="CSV with sample_id, printed_formula, neutral_formula, grade and mass_fits")
+    challenge.add_argument("--bucket", required=True)
+    challenge.add_argument("--dry-run", action="store_true", help="count, and write nothing")
+    challenge.set_defaults(func=publish_challenge, rules=RULES)
+
     quick = commands.add_parser("quickcheck", help="check for each compound whether its spectra fit its structure, and store reports",
                                 description=QUICKCHECK_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
     quick.add_argument("ids", nargs="*", metavar="COMPOUND_ID")
@@ -215,11 +253,38 @@ def add_hose_commands(groups) -> None:
     predict.set_defaults(func=run_hose("predict"), rules=RULES)
 
 
+def publish_ailsa(a, rules) -> int:
+    from app.modules import ailsa_runs  # only this command needs RDKit
+    return ailsa_runs.publish(a, rules)
+
+
+def add_ailsa_commands(groups) -> None:
+    group = groups.add_parser("ailsa", help="blind runs of AILSA, which finds structures from NMR spectra")
+    commands = group.add_subparsers(dest="command", required=True)
+
+    publish = commands.add_parser("publish", help="compare finished runs with the true structures and make their pages for dataset browse, with AILSA's own programs")
+    publish.add_argument("results", type=Path, help="the results folder of AILSA's blind_case_batch.py")
+    publish.add_argument("--ailsa", type=Path, required=True, help="AILSA's repository, installed in its .venv")
+    publish.add_argument("--data", type=Path, required=True, help="folder with the spectra that the runs were given, one folder for each case")
+    publish.add_argument("--cases", type=Path, required=True, help="CSV file: case, id of the sample")
+    publish.add_argument("--compounds", type=Path, help="original/compounds.csv")
+    publish.add_argument("--samples", type=Path, help="original/compound-samples.csv")
+    publish.add_argument("--proposals", action="store_true", help="the samples have no known compound: compare nothing, and ask people to confirm the structures")
+    publish.add_argument("--out", type=Path, required=True, help="folder for the result, laid out like the dataset; it names the compounds")
+    publish.add_argument("--title", default="", help="what was tested")
+    publish.add_argument("--about", default="", help="how it was tested, in one or two sentences")
+    publish.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    publish.add_argument("--bucket")
+    publish.add_argument("--upload", action="store_true", help="store the result in ailsa/ in the bucket")
+    publish.set_defaults(func=publish_ailsa, rules=RULES)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     groups = parser.add_subparsers(dest="group", required=True)
     add_dataset_commands(groups)
     add_hose_commands(groups)
+    add_ailsa_commands(groups)
     a = parser.parse_args(argv)
     if a.command == "add" and len(a.folders) > 1 and (a.name or a.cas or a.source_path or a.clues):
         parser.error("--name, --cas, --clues and --source-path need exactly one folder")
