@@ -29,7 +29,6 @@ services:
       - table:/table:ro  # cumulative.sqlt, about 4 GB
       - ./notice.json:/notice.json:ro
       - samples:/samples  # uploads, deleted after 7 days; keep out of backups
-      - work:/work
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     init: true
@@ -40,4 +39,3 @@ services:
 volumes:
   table:
   samples:
-  work:

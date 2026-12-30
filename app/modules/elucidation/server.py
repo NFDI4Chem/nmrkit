@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 import uvicorn
 from mcp.server import MCPServer
+from mcp.server.apps import Apps, ResourceCsp
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from pydantic import Field
@@ -28,6 +29,7 @@ WAIT = 60  # seconds in the queue
 MOST_WAITING = 10  # calls in the queue
 SECONDS = 60  # for LSD; an assistant gives up after about 4 minutes
 MOST_SMILES = 300  # characters
+BOX = "ui://nmr-elucidation/upload.html"
 
 GUIDE = """How a structure is found with these tools
 
@@ -54,16 +56,34 @@ sure it is."""
 Sample = Annotated[str, Field(pattern=r"^([A-Za-z0-9]{4,40})?$", description="code of the sample; calls without one share a daily limit")]
 
 
+def upload_box(address: str, computes: ToolAnnotations) -> Apps:
+    """The tool that shows a box for the spectra in the chat (MCP Apps). The box sends them to this server itself, past the assistant."""
+    apps = Apps()
+    public = urlsplit(address)
+    apps.add_html_resource(BOX, upload.filled("panel.html", address), title="Upload NMR spectra", csp=ResourceCsp(connect_domains=[f"{public.scheme}://{public.netloc}"]), prefers_border=True)
+    title = "Upload NMR spectra"
+
+    @apps.tool(resource_uri=BOX, name="upload_spectra", title=title, annotations=computes.model_copy(update={"title": title}), structured_output=False)
+    def upload_spectra(formula: Annotated[str, Field(max_length=60, description="molecular formula, if the person has already given it")] = "") -> str:
+        """Shows a box in the chat where the person uploads the NMR spectra of a sample. Use it when there is no sample code yet."""
+        return ("The box for the spectra is shown to the person. Ask them in one sentence to choose the zip file or folder there, and end your answer. Their next message "
+                f"brings the sample code and the formula; then start with guide and read_spectra. If they see no box, they can upload at {address} and paste the code here.")
+
+    return apps
+
+
 def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", proxy: str = "", stated: dict[str, str] | None = None) -> MCPServer:
     """`proxy` is the address of the web server in front, if there is one; `stated` is what the operator says in the privacy notice."""
     samples = upload.Samples(folder)
     samples.keep_clean()
-    server = MCPServer("nmr-elucidation", title="NMR structure elucidation", instructions="Reads NMR spectra, generates all structures that fit "
-                       "the correlations, and ranks them by predicted 13C shifts. The tool `guide` explains the steps.", log_level="WARNING")
+    computes = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
+    about = "Reads NMR spectra, generates all structures that fit the correlations, and ranks them by predicted 13C shifts. The tool `guide` explains the steps."
+    if address:
+        about += " A person who has spectra but no sample code uploads them in the box that `upload_spectra` shows in the chat."
+    server = MCPServer("nmr-elucidation", title="NMR structure elucidation", instructions=about, log_level="WARNING", extensions=[upload_box(address, computes)] if address else [])
     places = threading.BoundedSemaphore(AT_ONCE)
     queue = threading.BoundedSemaphore(AT_ONCE + MOST_WAITING)
     counted = limits.Limits()
-    computes = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
 
     def tool(name: str, title: str):
         return server.tool(name=name, title=title, annotations=computes.model_copy(update={"title": title}), structured_output=False)
@@ -104,7 +124,7 @@ def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", pr
     @tool("guide", "How to find a structure")
     def guide() -> str:
         """The steps from spectra to a structure with these tools, and what the results can and cannot say."""
-        return GUIDE + (f"\n\nSpectra are uploaded at {address}, which gives the code of the sample." if address else "")
+        return GUIDE + (f"\n\nNo code yet: upload_spectra shows a box for the spectra in the chat. The same can be done at {address}." if address else "")
 
     @tool("read_spectra", "Read the spectra of a sample")
     def read_spectra(
@@ -114,7 +134,7 @@ def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", pr
         """Peak picking of the 1D and 2D spectra of a sample: carbons with their type, protons, HMBC and COSY correlations."""
         folder = samples.folder(sample)
         if not folder:
-            return {"problem": f"There is no sample with this code. Uploads are deleted after {upload.DAYS} days." + (f" New ones: {address}" if address else "")}
+            return {"problem": f"There is no sample with this code. Uploads are deleted after {upload.DAYS} days." + (" For a new upload, call upload_spectra." if address else "")}
         try:
             return limited("read", sample, lambda: spectra.read(folder, formula))
         except ValueError as e:

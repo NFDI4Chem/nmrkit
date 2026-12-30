@@ -11,7 +11,7 @@
                     <line v-bind="mark.line" stroke-width="1.5" stroke-opacity="0.7" :stroke-dasharray="['author', 'user'].includes(mark.origin) ? undefined : '5 3'" />
                 </g>
             </svg>
-            <p v-if="hint && !signals.length" class="absolute left-10 top-10 max-w-sm rounded bg-white/95 px-2 py-1 text-xs text-green-900 shadow">{{ hint }}</p>
+            <p v-if="hint && !signals.length" ref="note" class="absolute left-10 top-10 max-w-[min(24rem,calc(100%-7rem))] rounded bg-white/95 px-2 py-1 text-xs text-green-900 shadow">{{ hint }}</p>
             <div v-if="signals.length" class="absolute left-10 top-10 max-w-md rounded-md border border-gray-300 bg-white/95 px-3 py-2 text-xs shadow">
                 <p v-if="!lines.length">No assigned peak here</p>
                 <p v-for="line in lines" :key="line.key">
@@ -39,6 +39,22 @@ const props = defineProps({
     bands: { type: Array, default: () => [] },
 });
 
+const LINE = 13; // pixels between names beside each other
+const LETTER = 6.2; // pixels, about
+
+/** The upright names. One too close to the name beside it starts below that one. */
+function apart(found) {
+    const placed = [];
+    for (const area of found.filter((a) => a.anchor === 'end').sort((a, b) => a.text.x - b.text.x)) {
+        const { x } = area.text;
+        const y = placed.filter((p) => x - p.x < LINE).reduce((lowest, p) => Math.max(lowest, p.end), area.text.y);
+        placed.push({ x, end: y + area.name.length * LETTER + 8 });
+        area.text = { transform: `translate(${x} ${y}) rotate(-90)` };
+    }
+
+    return found;
+}
+
 const marks = ref([]);
 const areas = ref([]);
 const hint = computed(() => {
@@ -50,6 +66,7 @@ const shown = computed(() => props.signals.filter((s) => props.view.nuclei.inclu
 const lines = computed(() => describe(shown.value));
 let frame = 0;
 
+const note = ref(null); // the element of the hint
 const LEAST = 6; // pixels, so that a narrow band can be seen
 
 function place() {
@@ -70,7 +87,7 @@ function place() {
                     anchor: across ? 'end' : 'start',
                     box: across ? { x: from, y: box.top, width: size, height: box.bottom - box.top } : { x: box.left, y: from, width: box.right - box.left, height: size },
                     // Along the band, on its left side, so that neighbours do not overlap.
-                    text: across ? { transform: `translate(${from - 4} ${box.top + (hint.value ? 36 : 12)}) rotate(-90)` } : { x: box.left + 45, y: from - 4 },
+                    text: across ? { x: from - 4, y: Math.max(box.top + 12, note.value ? note.value.offsetTop + note.value.offsetHeight + 6 : 0) } : { x: box.left + 45, y: from - 4 },
                 });
             }
         }
@@ -86,7 +103,7 @@ function place() {
             }
         }
     }
-    areas.value = nextAreas;
+    areas.value = apart(nextAreas);
     marks.value = [...next.values()].sort((a, b) => a.origin.localeCompare(b.origin)); // the dashed lines on top
 }
 
