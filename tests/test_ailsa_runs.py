@@ -205,13 +205,49 @@ class PublishTest(unittest.TestCase):
 
     def test_reads_the_record_also_without_an_atom_map(self):
         run = self.work / "results/CASE001/ailsa-runs/run"
-        copy = ailsa_runs.with_atom_map(run, self.work / "copy")
+        copy, known = ailsa_runs.with_atom_map(run, self.work / "copy")
+        self.assertIsNone(known)  # there are no solutions to look at
         self.assertFalse((copy / "transcript").exists())
         chosen = json.loads((copy / "rankings/rk01.json").read_text())["candidates"][0]
         self.assertEqual([(m["lsd_atom"], m["element"]) for m in chosen["atom_map"]], [(1, "C"), (2, "C"), (3, "O")])
         self.assertNotIn("atom_map", (run / "rankings/rk01.json").read_text())
         kept = ailsa_runs.without_atoms(VIEW)
         self.assertEqual((sorted(kept), kept["ledger"][0]["njA"]), (["assumptions", "iterations", "ledger", "story"], None))
+
+    def solved(self, *answers, chosen=None):
+        """2-Methylbutan-1-ol and the solutions of LSD, given as the neighbours of atoms 1 to 5."""
+        run = self.work / "results/CASE001/ailsa-runs/run"
+        self.write("results/CASE001/ailsa-runs/run/iterations/it02/compound.lsd",
+                   "MULT 1 C 3 2 ; 58.3 CH2\nMULT 2 C 3 1 ; 30.0\nMULT 3 C 3 3 ; 18.0\nMULT 4 C 3 2 ; 25.0\nMULT 5 C 3 3 ; 12.0\nMULT 6 O 3 1\n")
+        hydrogens = (2, 1, 3, 2, 3, 1)
+        text = "; MULT 1\n"
+        for number, near in enumerate(answers, 1):
+            text += f"6 {number}\n" + "".join(f" 1  {'CCCCCO'[n]} 4 {hydrogens[n]} 1 1  0   {'   '.join(f'{x} 1' for x in near[n])}   0 0\n" for n in range(6))
+        self.write("results/CASE001/ailsa-runs/run/iterations/it02/compound.sol", text + "0\n")
+        candidate = {"smiles": "CC(CO)CC", "solutions": ["sol:it02:%d" % (chosen or 1)], **({"atoms": [{"lsd_atom": 1}]} if chosen else {})}
+        self.write("results/CASE001/ailsa-runs/run/rankings/rk01.json", json.dumps({"candidates": [candidate]}))
+        copy, known = ailsa_runs.with_atom_map(run, self.work / f"copy{chosen}")
+        return {m["lsd_atom"]: m["depiction_index"] for m in json.loads((copy / "rankings/rk01.json").read_text())["candidates"][0]["atom_map"]}, known
+
+    # C2 carries C1 (with O), C4 and a methyl; the methyls 3 and 5 are at C2 and C4, or the other way round
+    ONE = [(2, 6), (1, 3, 4), (2,), (2, 5), (4,), (1,)]
+    OTHER = [(2, 6), (1, 5, 4), (4,), (2, 3), (2,), (1,)]
+
+    def test_takes_the_atoms_from_the_solution_that_the_ranking_chose(self):
+        for chosen, methyls in ((1, (0, 5)), (2, (5, 0))):
+            atoms, known = self.solved(self.ONE, self.OTHER, chosen=chosen)
+            self.assertEqual((atoms[1], atoms[2], atoms[4], atoms[6], (atoms[3], atoms[5])), (2, 1, 4, 3, methyls))
+            self.assertEqual(known["atoms"], {1, 2, 3, 4, 5, 6})
+            self.assertEqual(known["shifts"][3], 18.0)
+
+    def test_leaves_out_atoms_that_the_solutions_place_differently(self):
+        atoms, known = self.solved(self.ONE, self.OTHER)
+        self.assertEqual(known["atoms"], {1, 2, 4, 6})
+        view = {"atoms": [{"atom": n} for n in range(1, 6)], "ledger": [{"ga": [1], "gb": [2], "njA": 2, "njB": 9}, {"ga": [1], "gb": [3], "njA": 3, "njB": 9, "kind": "HMBC"}]}
+        kept = ailsa_runs.with_solutions(view, known)
+        self.assertEqual([(a["atom"], a["obs"]) for a in kept["atoms"]], [(1, 58.3), (2, 30.0), (4, 25.0)])
+        self.assertEqual([(c["njA"], c.get("open", False)) for c in kept["ledger"]], [(2, False), (None, True)])
+        self.assertEqual(kept["unsettled"], [3, 5])
 
     def test_reads_hydrogen_shifts_from_the_notes_in_the_input(self):
         text = "MULT 1 C 2 0 ; 150.3 Cq\nMULT 2 C 2 1 ; 130.4 CH, H 7.416 t 7.7 Hz\nMULT 3 C 3 2 ; 36.2 CH2, H 2.065 (a) / 1.38 (b)\nMULT 4 C 3 3 ; 20.8 CH3\nMULT 5 O 3 1\n"

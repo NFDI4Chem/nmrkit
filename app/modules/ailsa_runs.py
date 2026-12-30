@@ -25,7 +25,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from app.modules import ailsa_record
+from app.modules import ailsa_record, ailsa_solutions
 from app.modules.challenge import heavy_atoms as atoms_in
 from app.modules.dataset.common import UsageError
 
@@ -126,31 +126,55 @@ def without_credits(page: str, ailsa: Path) -> str:
     return page + (f"\n<!-- This page was made with AILSA's run viewer.\n\n{licence.read_text('utf-8')}-->\n" if licence.exists() else "")
 
 
-def with_atom_map(run: Path, work: Path) -> Path:
-    """A copy of the run whose ranking says which atom is which, by element only. AILSA's viewer needs that to read the rest of the record."""
+def with_atom_map(run: Path, work: Path) -> tuple[Path, dict | None]:
+    """A copy of the run whose ranking says which atom is which. AILSA's viewer needs that to read the rest of the record.
+
+    Second, what the solutions of LSD say about the peaks: the atoms whose peak they tell, and the shifts. None if no solution has it; then the atoms are numbered by element only.
+    """
     from rdkit import Chem
 
     copy = work / "run"
-    shutil.copytree(run, copy, ignore=shutil.ignore_patterns("transcript"))
+    shutil.copytree(run, copy, ignore=shutil.ignore_patterns("transcript", "compound.sol"))
     declared = ailsa_record.newest(run / "final", "declaration.*.json")
     ranking = copy / "rankings" / f"{declared.get('ranking_id')}.json"
     content = json.loads(ranking.read_text("utf-8"))
     chosen = content["candidates"][(declared.get("candidate") or 1) - 1]
-    text = (run / "iterations" / declared["iterations"][0] / "compound.lsd").read_text("utf-8", "replace")
-    free = [(int(n), element) for n, element in re.findall(r"^MULT\s+(\d+)\s+([A-Z][a-z]?)", text, re.M)]
-    chosen["atom_map"] = []
-    for atom in Chem.MolFromSmiles(chosen["smiles"]).GetAtoms():
-        match = next(f for f in free if f[1] == atom.GetSymbol())
-        free.remove(match)
-        chosen["atom_map"].append({"lsd_atom": match[0], "depiction_index": atom.GetIdx(), "element": match[1]})
+    named = ailsa_record.solution_of(declared, chosen)
+    source = run / "iterations" / named[0]
+    text = (source / "compound.lsd").read_text("utf-8", "replace")
+    atoms = [a.GetSymbol() for a in Chem.MolFromSmiles(chosen["smiles"]).GetAtoms()]
+    found, alike = [], []
+    if (source / "compound.sol").exists():
+        # only a ranking atom by atom, which lists them, has chosen between solutions with the same structure
+        found, alike = ailsa_solutions.placements(source / "compound.sol", chosen["smiles"], named[1] if chosen.get("atoms") else None)
+    if found:
+        places = list(enumerate(found[0], 1))
+    else:
+        free = [(int(n), element) for n, element in re.findall(r"^MULT\s+(\d+)\s+([A-Z][a-z]?)", text, re.M)]
+        places = []
+        for index, element in enumerate(atoms):
+            match = next(f for f in free if f[1] == element)
+            free.remove(match)
+            places.append((match[0], index))
+    chosen["atom_map"] = [{"lsd_atom": n, "depiction_index": index, "element": atoms[index]} for n, index in places]
     ranking.write_text(json.dumps(content))
-    return copy
+    events = copy / "events.jsonl"  # the viewer stops at a solver run that was brought in from outside and has no time
+    events.write_text(re.sub(r'"elapsed_s":\s*null', '"elapsed_s":0', events.read_text("utf-8")), "utf-8")
+    return copy, {"atoms": ailsa_solutions.settled(found, alike), "shifts": ailsa_solutions.carbon_shifts(text)} if found else None
 
 
 def without_atoms(view: dict) -> dict:
     """What the viewer says about such a copy, except everything that rests on the atoms."""
     kept = {key: view[key] for key in ("story", "iterations", "assumptions") if key in view}
     return {**kept, "ledger": [{**c, "njA": None, "njB": None} for c in view.get("ledger", [])]}
+
+
+def with_solutions(view: dict, known: dict) -> dict:
+    """What the viewer says, with the shifts from the input of LSD, and without the atoms whose peak the solutions leave open."""
+    atoms = [{**a, "obs": known["shifts"].get(a["atom"])} for a in view.get("atoms", []) if a["atom"] in known["atoms"]]
+    ledger = [c if known["atoms"].issuperset([*c["ga"], *c["gb"]]) else {**c, "njA": None, "open": True} for c in view.get("ledger", [])]
+    unsettled = sorted(set(known["shifts"]) - known["atoms"])
+    return {**view, "atoms": atoms, "ledger": [{**c, "njB": None} for c in ledger], "unsettled": unsettled}
 
 
 def write_run(a, folder: Path) -> tuple[dict, str]:
@@ -169,9 +193,11 @@ def write_run(a, folder: Path) -> tuple[dict, str]:
             write(a.out / page_key(folder.name), without_credits(without_person(made.read_text("utf-8"), run), a.ailsa))
             view = json.loads((made.parent / "data.json").read_text("utf-8"))
         elif "atom map" in problem:
-            again = run_ailsa(a, VIEWER, with_atom_map(run, Path(work)), a.data / folder.name, *said)
+            copy, known = with_atom_map(run, Path(work))
+            again = run_ailsa(a, VIEWER, copy, a.data / folder.name, *said)
             if not again.returncode:
-                view = without_atoms(json.loads((made.parent / "data.json").read_text("utf-8")))
+                view = json.loads((made.parent / "data.json").read_text("utf-8"))
+                view = with_solutions(view, known) if known else without_atoms(view)
     total = json.loads((folder / "meta.json").read_text()).get("runtime_s") or 0
     text = without_person(json.dumps(ailsa_record.details(folder, run, total, view), ensure_ascii=False), run)
     write(a.out / details_key(folder.name), text)
