@@ -370,8 +370,8 @@ class Acs(Source):
                 self.places[sample.path] = (paper, files)
         return samples
 
-    def matches(self, doi: str, found: list[dict], labels: list[str], again: bool = False) -> dict[str, dict]:
-        """What the supporting information says about compound numbers and names of a paper, as labels.py finds it."""
+    def matches(self, doi: str, found: list[dict], labels: list[str], again: bool = False, articles: list[Path] = ()) -> dict[str, dict]:
+        """What the supporting information, and the article if it is at hand, say about a paper's compound numbers, as labels.py finds it."""
         def look() -> dict[str, dict]:
             with tempfile.TemporaryDirectory(dir=self.work.name) as work:
                 folder = Path(work) / "structures"
@@ -385,6 +385,7 @@ class Acs(Source):
                             structures += take_structures(z, folder)
                 pdfs = [download(f, Path(work) / f"{f['id']}.pdf") for i in self.search(f":resource_doi: {doi}")
                         for f in self.item(i)["files"] if f["name"].lower().endswith(".pdf")]
+                pdfs = [*articles, *pdfs]
                 folders: dict[str, list[str]] = {}
                 for place, files in self.groups(zip_of).items():
                     folders.setdefault(place.label or place.key, []).extend(roots_of(files))
@@ -393,7 +394,8 @@ class Acs(Source):
                 answer = self.readers.submit(match_in, folder, doi, pdfs, structures, labels, folders, abstract).result()
             return {label: {k: v or "" for k, v in dataclasses.asdict(m).items()} for label, m in answer.items()}
 
-        key = f"{doi}-{hashlib.md5(chr(10).join(sorted(labels)).encode()).hexdigest()[:8]}"
+        asked = sorted(labels) + sorted(hashlib.md5(p.read_bytes()).hexdigest() for p in articles)
+        key = f"{doi}-{hashlib.md5(chr(10).join(asked).encode()).hexdigest()[:8]}"
         if again:
             (self.notes / "matches" / (re.sub(r"[^\w.-]", "_", key) + ".json")).unlink(missing_ok=True)
         return self.noted("matches", key, look)

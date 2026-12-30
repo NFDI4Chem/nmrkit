@@ -277,6 +277,46 @@ supporting information and structure files and fills in name and structure where
 number is shared with an isomer or a derivative, or whose folder names disagree, stay without a structure. `--again`
 repeats it for all samples, after `labels.py` has improved.
 
+The supporting information of many J. Org. Chem. papers shows spectra and numbers only, and the names are in the
+article. With `--articles`, `match` reads articles too, and looks only at the papers it has one of:
+
+```bash
+python -m app.cli dataset articles acs-joc acs-jnatprod --bucket my-bucket --articles articles
+python -m app.cli dataset match acs-joc --bucket my-bucket --cache cache --articles articles --dry-run found.csv
+python -m app.cli dataset match acs-joc --bucket my-bucket --cache cache --articles articles --leave-out ids.txt
+```
+
+`dataset articles` gets the articles whose text PubMed Central has. Put articles you have yourself into the same folder
+as PDF files, under any name; they are recognised by the DOI on their first two pages. `--dry-run` lists what would be
+found and changes nothing, so that you can check it against the spectra, and `--leave-out` skips the samples that do not
+fit. In a trial on open articles, about half of the numbered samples of J. Org. Chem. got a structure this way. Articles
+of Org. Lett. and JACS rarely print names.
+
+Many pages of the supporting information show a spectrum with the compound's number and its structure drawn beside it.
+`dataset drawings` reads these drawings with [DECIMER](https://github.com/Kohulan/DECIMER-Image_Transformer), on your
+own computer:
+
+```bash
+pip install decimer decimer-segmentation
+python -m app.cli dataset drawings read acs-joc --bucket my-bucket --cache cache
+python -m app.cli dataset drawings accept acs-joc --bucket my-bucket --cache cache --dry-run found.csv
+python -m app.cli dataset drawings accept acs-joc --bucket my-bucket --cache cache
+```
+
+`read` keeps its answers in the cache and goes on where it stopped; `--minutes 60` ends it after an hour. It takes a few seconds for a page. On several cores,
+start one run per core with `--part 1/4` to `--part 4/4` and `TF_NUM_INTRAOP_THREADS=1`; each needs about 3 GB of memory.
+On processors with AMX, `ONEDNN_DEFAULT_FPMATH_MODE=BF16` saves a third of the time.
+DECIMER alone is wrong too often, so `accept` only takes a structure if the page shows one structure and names one
+compound, DECIMER reads the same from it at two sizes, and either the formula printed with the number fits and the
+spectra do not contradict, or the spectra fit and DECIMER is sure. This needs the module `quickcheck`. In a test on 326
+compounds of known structure it accepted 109, and 108 of them were right. Test it yourself with `--known`, which reads
+up to three samples of each paper that have a structure. It also finds wrong structures in the index.
+
+The samples get the review "structure read from a drawing in the supporting information", so that you can find them again.
+`accept --suggested found.csv` applies the rules to structures from elsewhere, such as MestReNova documents; the table has
+the columns `sample_id` and `smiles`, and the review says "structure read from a MestReNova document of the sample".
+`dataset match --again` removes these structures; run `accept` again after it.
+
 Large journals go faster in parts that run at the same time, each with its own `--root`: `--part 1/4` to `--part 4/4`.
 With several imports at once, `--merge-every 1000` keeps them from rewriting the shared tables all the time.
 Journals with much raw data that is not of small molecules in solution go through `sources/selection.py`, which lists the

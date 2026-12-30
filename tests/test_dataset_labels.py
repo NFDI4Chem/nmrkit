@@ -221,3 +221,32 @@ def test_mol_percent_is_not_a_compound_number():
 def test_uncertainties_of_a_crystal_structure_do_not_hide_a_name():
     text = "N1 7175(2) 1962(5)\nN2 7986(2)\nBr1 5135.3(2)\n1-Benzyl-5-(4-bromophenyl)-1H-tetrazole (2). White solid."
     assert labels.mentions(text, {"2"})["2"]
+
+
+@pytest.mark.parametrize("text", [
+    f"{ETHYL}, 3b\nYellow solid. HRMS calcd for C19H16N2O4 337.1183",
+    f"{ETHYL}\nCompound 3b was isolated in 80% yield. HRMS calcd for C19H16N2O4 337.1183",
+])
+def test_numbers_after_a_comma_or_in_the_next_line(paper, text):
+    assert paper(text, ["3b"])["3b"].inchikey
+    assert not paper(text.replace("C19H16N2O4", "C12H11NO2"), ["3b"]).get("3b", Label()).__dict__.get("inchikey")
+
+
+def test_mass_number_in_a_formula():
+    assert labels.fits("C20H22O2", labels.formulas_in("calcd for C20H22O223Na 317.1512"))
+    assert labels.fits("C20H22O", labels.formulas_in("calcd for C20H22ONa 301.1563"))
+    assert labels.formulas_in("C20H23NaO") == ["C20H23NaO", "C20HNaO"]
+
+
+def test_ester_written_with_a_hyphen():
+    assert labels.with_hyphens("1-phenylethyl-2,2,2-triphenylacetate") == "1-phenylethyl 2,2,2-triphenylacetate"
+    assert labels.with_hyphens("dimethyl 2-phenylmalonate") == "dimethyl 2-phenylmalonate"
+
+
+def test_text_of_an_article_in_xml(tmp_path):
+    path = tmp_path / "article.xml"
+    path.write_text("<article><front><p>left out</p></front><body><sec><title>Ethyl <italic>N</italic>-phenyl\n carbamate (<bold>3b</bold>)</title>"
+                    "<p>HRMS calcd for C<sub>9</sub>H<sub>11</sub>NO<sub>2</sub>.<fig><p>A figure.</p></fig> White solid.</p></sec></body>"
+                    "<back><ref-list><ref><p>left out</p></ref></ref-list></back></article>")
+    text = labels.pdf_text(path)
+    assert [line for line in text.split("\n") if line] == ["Ethyl N-phenyl carbamate (3b)", "A figure.", "HRMS calcd for C9H11NO2. White solid."]

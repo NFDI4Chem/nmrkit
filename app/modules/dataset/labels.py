@@ -64,10 +64,13 @@ NOT_A_NAME = re.compile(r"\b(?:compounds?|spectr\w+|nmr|figures?|tables?|schemes
 VAGUE = re.compile(r"(?:equations?|fluorine|migrations?|transposition|reduced|cyclized|products?|diastereo\w*|[a-z]*ate|combined/.*|-.*)", re.I)
 HILL = re.compile(r"(?<![A-Za-z0-9])C(\d{1,3})H(\d{1,3})((?:(?:Br|Cl|Si|Se|Na|Li|Sn|Pd|Fe|Au|Pt|[NOSPFIBKHD])\d{0,3})*)(?![a-z0-9])")
 SPACED = re.compile(r"(?<![A-Za-z0-9])C ?\d{1,3} ?H ?\d{1,3}(?: ?(?:Br|Cl|Si|Se|Na|[NOSPFIBK]) ?\d{0,3})*(?![a-z0-9])")
+ISOTOPE = re.compile(r"(?<=[A-Za-z\d])(?:23(?=Na)|3[57](?=Cl)|79(?=Br)|81(?=Br)|32(?=S(?![a-z]))|28(?=Si)|11(?=B(?![a-z])))")
 ATOM = re.compile(r"([A-Z][a-z]?)(\d*)")
 # What an ion formula in a mass spectrum may have more or less than the compound. Not two H: that would be the reduced compound
 IONS = [{}, {"H": 1}, {"Na": 1}, {"K": 1}, {"Li": 1}, {"N": 1, "H": 4}, {"H": -1}, {"Cl": 1}, {"C": 1, "H": 1, "O": 2},
         {"C": 1, "H": 2, "O": 2}, {"O": -1, "H": -1}, {"H": -1, "Na": 2}, {"Br": -1}, {"Cl": -1}, {"I": -1}]
+BLOCKS = {"p", "list", "disp-quote", "fig", "table-wrap"}  # what an article may have within a paragraph
+MASS_CAPTION = re.compile(r"^[^\n]{0,40}?(?:HR-?(?:ESI-?)?MS|ESI-?MS|mass spectr\w+)\b[^\n]{0,40}$", re.I)  # up to the number
 AFTER_HEADING = 3000  # characters in which the data of a compound are expected
 BEFORE = 500  # characters in front of a number in which its name is expected
 STARTS = 6  # places tried as the start of one name
@@ -316,6 +319,8 @@ def atoms(formula: str) -> collections.Counter:
 def formulas_in(text: str) -> list[str]:
     found = [m[0] for m in HILL.finditer(text)]
     found += [m[0].replace(" ", "") for m in SPACED.finditer(text)]
+    # 'C20H22O2(23)Na' with the mass number raised reads as O223Na, but C20H23Na is meant as it stands: keep both
+    found += [other for f in found if (other := ISOTOPE.sub("", f)) != f]
     # with one carbon and a few hydrogens it is a solvent or a group
     return list(dict.fromkeys(f for f in found if atoms(f)["C"] > 4))
 
@@ -342,7 +347,46 @@ class Mention:
     heading: bool = False  # name and number stand alone in front of the data, and not in a sentence
 
 
+def article_text(path: Path) -> str:
+    """The text of an article in the XML of PubMed Central: a line for each heading and paragraph, without the references."""
+    import xml.etree.ElementTree as ElementTree
+
+    try:
+        root = ElementTree.fromstring(path.read_bytes())
+    except ElementTree.ParseError:
+        return ""
+    lines: list[str] = []
+
+    def words(element) -> str:
+        text = element.text or ""
+        for child in element:
+            inside = words(child)
+            if child.tag in BLOCKS:
+                lines.append(re.sub(r"\s+", " ", inside).strip())
+            else:
+                text += inside
+            text += child.tail or ""
+        return text
+
+    def walk(element) -> None:
+        for child in element:
+            if child.tag in {"ref-list", "front", "journal-meta", "tex-math"}:
+                continue
+            if child.tag in {"title", "p", "label"}:
+                lines.append(re.sub(r"\s+", " ", words(child)).strip())
+                if child.tag == "p":
+                    lines.append("")
+            else:
+                walk(child)
+
+    walk(root)
+    return plain("\n".join(lines))
+
+
 def pdf_text(path: Path) -> str:
+    """The text of a PDF file, or of an article in XML."""
+    if path.suffix.lower() == ".xml":
+        return article_text(path)
     try:
         done = subprocess.run(["pdftotext", "-enc", "UTF-8", str(path), "-"], capture_output=True, timeout=300)
     except FileNotFoundError as e:
@@ -382,7 +426,8 @@ def name_starts(before: str) -> list[tuple[str, bool]]:
 
 
 def with_hyphens(name: str) -> str:
-    """A name with the hyphens that a line break took: '8-tosyl-8azabicyclo[3.2.1]octane'."""
+    """A name with the hyphens that a line break took: '8-tosyl-8azabicyclo[3.2.1]octane'. An ester gets its space back: 'ethyl-2-phenylacetate'."""
+    name = re.sub(r"yl-(?=(?:\d+(?:,\d+)*-)?[\w,'()\[\]-]*ate$)", "yl ", name, count=1) if " " not in name else name
     name = re.sub(r"(?<=\d)(?=[a-z]{3})", "-", re.sub(r"(?<=[a-z]-) (?=\S)", "", name))
     return re.sub(r"(?<=[a-z]{2})(?=\d+'?(?:[,-]|[A-Z]-))", "-", name)
 
@@ -397,6 +442,27 @@ def is_loading(text: str, start: int, end: int) -> bool:
     return len({w.lower() for w in words}) >= LOADINGS
 
 
+def formulas_of(text: str, start: int, end: int, stop: int) -> list[str]:
+    """The formulas printed with the number at text[start:end]; the next number stands at `stop`.
+
+    They follow the number, but 'HRMS of compound 3d' may be a caption below its own mass, and what follows is the mass
+    of the next compound. So a caption only gets a formula from its own page, and none if there are some on both sides.
+    """
+    before = text[text.rfind("\n", 0, start) + 1:start].strip("\f ") + " " + text[start:end]
+    if not MASS_CAPTION.match(before) or formulas_in(text[end:stop].split("\n")[0]):
+        return formulas_in(text[end:stop])
+    above = formulas_in(text[max(0, start - BEFORE, text.rfind("\f", 0, start) + 1):start])
+    below = formulas_in(text[end:stop].split("\f")[0])
+    return [] if above and below else above[-1:] or below
+
+
+def own_formulas(formulas: list[str]) -> list[str]:
+    """The first of the formulas found with a number and its isotopes and ions; the rest may belong to the next compound."""
+    formulas = [f for f in formulas[:3] if f != "C6H5"]  # C6H5 is a group in a list of signals
+    carbons = [re.match(r"C(\d*)(?![a-z])", f) for f in formulas]
+    return [f for f, c in zip(formulas, carbons) if c and carbons[0] and c[1] == carbons[0][1]]
+
+
 def mentions(text: str, numbers: set[str]) -> dict[str, list[Mention]]:
     """Number to the places where the text prints a name with it: 'name (3aa)', and '3aa: name' at the start of a line."""
     places = []
@@ -405,10 +471,12 @@ def mentions(text: str, numbers: set[str]) -> dict[str, list[Mention]]:
             places.append((m.start(), m.end(), number_key(m[1]), "before"))
     for m in re.finditer(rf"^(?:{WORD}\s*)?{FORM}\(?({NUMBER})\)?[.:,]?[ \t]+(?=[^\n]*[a-z]{{4}})", text, re.M | re.I):
         places.append((m.start(), m.end(), number_key(m[1]), "after"))
-    for m in re.finditer(rf"(?<=[a-z\])]) ({NUMBER})(?:[.:]?$|:(?= [A-Z]))", text, re.M):
+    for m in re.finditer(rf"(?<=[a-z\])]),? ({NUMBER})(?:[.:]?$|:(?= [A-Z]))", text, re.M):
         places.append((m.start(), m.end(), number_key(m[1]), "end"))
     for m in re.finditer(rf"^({NUMBER}): ?(?=\d+(?:\.\d+)? ?(?:m?g|%))", text, re.M):  # the name above, then '5j: 69 mg, 88 % yield'
         places.append((m.start(), m.end(), number_key(m[1]), "above"))
+    for m in re.finditer(rf"^(?:Compound|Product) {FORM}\(?({NUMBER})\)?(?= (?:was|is)\b)", text, re.M):  # the name above, then 'Compound 1f was isolated'
+        places.append((m.start(), m.end(), number_key(m[1]), "end"))
     places.sort()
     found: dict[str, list[Mention]] = {}
     for start, end, number, side in places:
@@ -429,7 +497,7 @@ def mentions(text: str, numbers: set[str]) -> dict[str, list[Mention]]:
         others = [p for p, _, other, _ in places if p > end and other != number and other in numbers]
         stop = min([end + AFTER_HEADING, *others[:1]])
         heading = side in {"before", "above"} and (side == "above" or text[end:end + 1] in {".", ":", "\n"})
-        found.setdefault(number, []).append(Mention(names, formulas_in(text[end:stop]), heading))
+        found.setdefault(number, []).append(Mention(names, formulas_of(text, start, end, stop), heading))
     return found
 
 
