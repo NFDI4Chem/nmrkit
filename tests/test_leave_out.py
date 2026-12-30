@@ -3,6 +3,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -11,6 +12,7 @@ pytest.importorskip("duckdb")
 
 from app.modules.hose import leave_out
 from app.modules.hose.cumulative import Sources
+from app.modules.quickcheck import own_prediction
 
 CODE = "C-4;HHHC/{}//////"
 
@@ -40,8 +42,32 @@ class LeavingOut(unittest.TestCase):
                 leave_out.predict(folder / "corpus.sqlt", Sources(None), folder, papers, {})
                 return sqlite3.connect(folder / leave_out.DATABASE).execute("select shift, spheres, compounds, nucleus from expected").fetchall()
 
+            self.assertIsNone(leave_out.made_from(folder / leave_out.DATABASE))
             self.assertEqual(expected([]), [(11.0, 6, 1, "13C")])
             self.assertEqual(expected([{"A", "B"}]), [(30.0, 1, 1, "13C")])
+
+
+class Preparing(unittest.TestCase):
+    def test_the_file_is_made_again_when_a_paper_changes(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            for name in own_prediction.FILES:
+                (folder / name).touch()
+            with sqlite3.connect(folder / own_prediction.CORPUS) as db:
+                db.execute("create table compounds (compound_id text, skeleton text)")
+                db.executemany("insert into compounds values (?, ?)", [("C1", "A"), ("C2", "B")])
+            links = [{"sample_id": "N1", "compound_id": "C1"}, {"sample_id": "N2", "compound_id": "C2"}]
+
+            def made(corpus, sources, folder, papers, limits, mark):
+                with sqlite3.connect(folder / leave_out.DATABASE) as db:
+                    db.executescript("drop table if exists made_from; create table made_from (mark text);")
+                    db.execute("insert into made_from values (?)", (mark,))
+
+            with mock.patch.object(leave_out, "predict", side_effect=made) as predict:
+                for dois, runs in ((("x", "y"), 1), (("x", "y"), 1), (("x", "x"), 2)):
+                    index = [{"id": sid, "source": "acs-joc", "doi": doi} for sid, doi in zip(("N1", "N2"), dois)]
+                    own_prediction.prepare(folder, index, links)
+                    self.assertEqual(predict.call_count, runs)
 
 
 if __name__ == "__main__":

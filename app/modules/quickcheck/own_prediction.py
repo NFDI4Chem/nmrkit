@@ -8,6 +8,7 @@ Everything is read from one folder, FILES: the results of `hose build --csp5` an
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
@@ -31,12 +32,9 @@ FILES = [CORPUS, CUMULATIVE, NETWORK, *CODES]
 
 
 def prepare(folder: Path, index: list[dict], links: list[dict]) -> Path:
-    """The file with what the tables expect for each compound without itself. Worked out in a few minutes if the corpus is newer."""
+    """The file with what the tables expect for each compound without itself. Worked out in a few minutes if the files or the papers changed."""
     if missing := [name for name in FILES if not (folder / name).is_file()]:
         raise UsageError(f"{', '.join(missing)} missing in {folder}: unpack them there from hose/ in the bucket; hose build --csp5 makes {NETWORK}")
-    path = folder / leave_out.DATABASE
-    if path.is_file() and path.stat().st_mtime > max((folder / name).stat().st_mtime for name in FILES):
-        return path
     with sqlite3.connect(f"file:{folder / CORPUS}?mode=ro", uri=True) as db:
         skeletons = dict(db.execute("select compound_id, skeleton from compounds"))
     of_sample = {r["id"]: name for r in index if (name := paper(r))}
@@ -44,9 +42,14 @@ def prepare(folder: Path, index: list[dict], links: list[dict]) -> Path:
     for row in links:
         if row["sample_id"] in of_sample and row["compound_id"] in skeletons:
             papers[of_sample[row["sample_id"]]].add(skeletons[row["compound_id"]])
+    sources = [(name, (s := (folder / name).stat()).st_size, s.st_mtime_ns) for name in FILES if name != NETWORK]
+    mark = hashlib.sha256(json.dumps([sources, sorted(sorted(members) for members in papers.values())]).encode()).hexdigest()
+    path = folder / leave_out.DATABASE
+    if leave_out.made_from(path) == mark:
+        return path
     with sqlite3.connect(f"file:{folder / CUMULATIVE}?mode=ro", uri=True) as db:
         limits = ranges.read(db)
-    leave_out.predict(folder / CORPUS, Sources(*(folder / name for name in CODES)), folder, papers.values(), limits)
+    leave_out.predict(folder / CORPUS, Sources(*(folder / name for name in CODES)), folder, papers.values(), limits, mark)
     return path
 
 

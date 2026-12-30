@@ -14,7 +14,7 @@ python -m app.cli dataset quickcheck --bucket my-bucket --root work --tables hos
 It needs RDKit, DuckDB, nmr-cli (see `NMR_CLI` under [Dataset](./dataset)) and the `AWS_` variables.
 `--tables` names a folder with the files of the [HOSE table](./hose): `corpus.sqlt`, `cumulative.sqlt` and the
 three `*-codes.parquet` from `hose/` in the bucket, unpacked, and `csp5.sqlt`, which `hose build --csp5` keeps.
-The first run works out `left-out.sqlt` there in about 4 minutes, and again whenever one of the files is newer.
+The first run works out `left-out.sqlt` there in about 4 minutes, and again whenever one of the files, or which compounds a paper describes, changed.
 
 ::: tip Nothing leaves your computer
 The shifts are predicted locally, with our own HOSE table and the neural network CSP5.

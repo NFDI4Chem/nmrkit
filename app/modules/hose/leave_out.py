@@ -26,7 +26,8 @@ from app.modules.hose.table import NUCLEI, Prediction
 
 DATABASE = "left-out.sqlt"
 SCHEMA = """create table expected (compound_id text, nucleus text, atom integer, shift real, low real, high real, spheres integer, kind text,
-    compounds integer, q1 real, q3 real, origin text, within real, code text, primary key (compound_id, nucleus, atom)) without rowid;"""
+    compounds integer, q1 real, q3 real, origin text, within real, code text, primary key (compound_id, nucleus, atom)) without rowid;
+create table made_from (mark text);"""
 
 
 def without(values: list[float], own: list[float]) -> Callable[[float], float] | None:
@@ -79,6 +80,15 @@ def longest(db, source: str, tests: str, kind: str, origin: str) -> dict[int, Pr
     return found
 
 
+def made_from(path: Path) -> str | None:
+    """The mark of the file; None if there is no such file or it has none."""
+    if not path.is_file():
+        return None
+    with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as db:
+        known = db.execute("select 1 from sqlite_master where name = 'made_from'").fetchone()
+        return db.execute("select mark from made_from").fetchone()[0] if known else None
+
+
 def related(papers: Iterable[set[str]], constitutions: Iterable[str]) -> Iterator[tuple[str, str]]:
     """Which constitutions may not say anything about each constitution: itself, and those of its papers."""
     together = defaultdict(set)
@@ -89,14 +99,15 @@ def related(papers: Iterable[set[str]], constitutions: Iterable[str]) -> Iterato
         yield from ((one, other) for other in together[one] | {one})
 
 
-def predict(corpus: Path, sources: Sources, folder: Path, papers: Iterable[set[str]], limits: dict) -> None:
+def predict(corpus: Path, sources: Sources, folder: Path, papers: Iterable[set[str]], limits: dict, mark: str = "") -> None:
     """Writes the file with the shifts expected by the tables, for every carbon and every carbon with hydrogens.
 
-    `limits` are the ranges of the cumulative table, learned without the fixed test group."""
+    `limits` are the ranges of the cumulative table, learned without the fixed test group. `mark` says what the file was made from."""
     path = folder / (DATABASE + ".part")
     path.unlink(missing_ok=True)
     result = sqlite3.connect(path)
     result.executescript(SCHEMA)
+    result.execute("insert into made_from values (?)", (mark,))
     with sqlite3.connect(f"file:{corpus}?mode=ro", uri=True) as stored:
         atoms = stored.execute("select compound_id, atom, skeleton, hydrogens, code_3d, code_2d from atoms join compounds using (compound_id)").fetchall()
         shifts = stored.execute("select nucleus, skeleton, code_3d, code_2d, shift from shifts where flag = ''").fetchall()
