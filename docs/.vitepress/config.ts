@@ -55,6 +55,7 @@ export default defineConfigWithTheme<ThemeConfig>({
                 { text: 'Prediction', link: '/modules/prediction' },
                 { text: 'Registration', link: '/modules/registration' },
                 { text: 'Dataset', link: '/modules/dataset' },
+                { text: 'Quick check', link: '/modules/quickcheck' },
                 { text: 'Search (planned)', link: '/modules/search' },
                 { text: 'Training (planned)', link: '/modules/training' },
                 { text: 'Validation (planned)', link: '/modules/validation' },
