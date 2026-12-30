@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import random
 import time
 
+from app.modules import history
 from app.modules.dataset.common import UsageError
 
 ATTEMPTS = 40
@@ -50,26 +52,59 @@ def merge_rows(old: list[dict], new: list[dict], ids: set[str], by_id: bool) -> 
     return sorted(out, key=lambda r: r["id"]) if by_id else out
 
 
+def put_if_unchanged(s3, bucket: str, key: str, body: bytes, etag: str) -> bool:
+    """Write the object, unless somebody else has written it since `etag` was read."""
+    from botocore.exceptions import ClientError
+
+    # this Ceph compares the ETag literally, so it must be sent without quotes
+    condition = {"IfMatch": etag} if etag else {"IfNoneMatch": "*"}
+    try:
+        s3.put_object(Bucket=bucket, Key=key, Body=body, **condition)
+    except ClientError as e:
+        if e.response["ResponseMetadata"]["HTTPStatusCode"] not in {409, 412}:
+            raise
+        return False
+    return True
+
+
+def wait(attempt: int) -> None:
+    time.sleep(random.uniform(0.1, 0.5) * min(attempt + 1, 10))
+
+
+def merge_corrections(s3, bucket: str, source: str, samples: dict[str, dict]) -> None:
+    """Add entries to a source's corrections.json. What the file says already about a sample wins."""
+    key = f"original/_sources/{source}/corrections.json"
+    for attempt in range(ATTEMPTS):
+        try:
+            answer = s3.get_object(Bucket=bucket, Key=key)
+            content, etag = json.loads(answer["Body"].read()), answer["ETag"].strip('"')
+        except s3.exceptions.NoSuchKey:
+            content, etag = {"samples": {}}, ""
+        merged = {k: {**fix, **content["samples"].get(k, {})} for k, fix in samples.items()}
+        if merged.items() <= content["samples"].items():
+            return
+        content["samples"] |= merged
+        if put_if_unchanged(s3, bucket, key, json.dumps(content, indent=1, ensure_ascii=False).encode(), etag):
+            return
+        wait(attempt)
+    raise UsageError(f"{key} is being changed by others all the time; try again later")
+
+
 def merge_table(s3, bucket: str, key: str, rows: list[dict], ids: set[str], columns: list[str]) -> int:
     """Replace the rows of `ids` in a table of the bucket by `rows`, and leave all others as they are.
 
-    An id without a row in `rows` is taken out. Returns the number of rows the table has now.
+    An id without a row in `rows` is taken out. The history of each sample says what changed. Returns the number of rows the table has now.
     """
-    from botocore.exceptions import ClientError
-
     if stray := {r["id"] for r in rows} - ids:
         raise ValueError(f"rows of other samples: {', '.join(sorted(stray)[:5])}")
     for attempt in range(ATTEMPTS):
         old, there, etag = read_table(s3, bucket, key)
         merged = merge_rows(old, rows, ids, key in SORTED_TABLES)
         names = list(dict.fromkeys([*there, *columns]))
-        # this Ceph compares the ETag literally, so it must be sent without quotes
-        condition = {"IfMatch": etag} if etag else {"IfNoneMatch": "*"}
-        try:
-            s3.put_object(Bucket=bucket, Key=key, Body=table_bytes(merged, names), **condition)
-            return len(merged)
-        except ClientError as e:
-            if e.response["ResponseMetadata"]["HTTPStatusCode"] not in {409, 412}:
-                raise
-        time.sleep(random.uniform(0.1, 0.5) * min(attempt + 1, 10))
-    raise UsageError(f"{key} is being changed by others all the time; try again later")
+        if put_if_unchanged(s3, bucket, key, table_bytes(merged, names), etag):
+            break
+        wait(attempt)
+    else:
+        raise UsageError(f"{key} is being changed by others all the time; try again later")
+    history.record_rows(s3, bucket, key, old, [{k: r.get(k) for k in names} for r in merged if r["id"] in ids], ids)
+    return len(merged)

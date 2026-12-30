@@ -41,6 +41,8 @@ Options for 'parse-spectra' command:
   --exclude                Exclude files matching pattern(s) (glob/regex string, repeatable)
   --hints                  JSON file with what is known about the sample:
                            { "hydrogens": 10, "exchangeable": 1,        scale the 1H integrals to them
+                             "limits": { "hmbc": {                      lower limits for 2D peaks
+                               "aboveNoise": 5, "ofStrongest": 0.005 } },
                              "experiments": { "<folder>": {
                                "solvent": "CDCl3",                      if the label of the file is wrong
                                "shift": { "13C": -2.66 } } } }          ppm to add to the scale

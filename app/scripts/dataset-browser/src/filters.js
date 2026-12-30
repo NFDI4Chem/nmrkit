@@ -161,6 +161,7 @@ export const VERDICT_NAMES = { fits: 'Consistent', 'cannot tell': 'Inconclusive'
 export const REVIEW = {
     check: { choices: Object.entries(VERDICT_NAMES).reverse() },
     assigned: { choices: [['none', 'Unassigned'], ['automatic', 'Automatic'], ['authors', 'Published by authors'], ['users', 'Manual, by users']] },
+    calculated: { choices: [['nutmeg', 'In Nutmeg']] },
     vote: { choices: [['down', 'Thumbs down'], ['up', 'Thumbs up'], ['none', 'No vote']] },
 };
 
@@ -169,7 +170,10 @@ export const REVIEW = {
  *
  * @param {{ votes: object, status: object }} review from the server
  */
-export function isReviewed({ votes, status }, id, name, value) {
+export function isReviewed({ votes, status, nutmeg }, id, name, value) {
+    if (name === 'calculated') {
+        return Boolean(nutmeg?.[id]);
+    }
     if (name === 'vote') {
         return value === 'none' ? !Object.keys(votes[id] ?? {}).length : voters(votes, id, value).length > 0;
     }

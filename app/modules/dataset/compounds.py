@@ -31,6 +31,7 @@ import urllib.parse
 import urllib.request
 from collections import Counter
 
+from app.modules import history
 from app.modules.dataset.common import CAS_RE, UsageError, valid_cas
 from app.modules.dataset.registry import ID_ALPHABET
 from app.modules.dataset.storage import connect
@@ -259,8 +260,17 @@ def isomers(samples: dict[str, str], inchi: str) -> tuple[bool, str]:
     return False, ""
 
 
+def without_labels(row: dict) -> dict:
+    """The row of a journal's sample without what is only a number in the paper: '3aa' is no name, and '10-25-3' in a file name no CAS number."""
+    if not row["source"].startswith("acs-"):
+        return row
+    label = row["compound_name"] == row.get("original_name") and not re.search(r"[^\W\d_]{4}", row["compound_name"] or "")
+    return {**row, "cas": "", "compound_name": "" if label else row["compound_name"]}
+
+
 def group(index: list[dict], known: list[dict], looked_up: list[dict] = ()) -> tuple[list[dict], list[dict]]:
     """The rows of both tables. `known` is the compound table so far, which gives compounds their ids."""
+    index = [without_labels(row) for row in index]
     structures = {row["id"]: structures_of(row) for row in index}
     keys_of_cas: dict[str, set[str]] = {}
     for found in structures.values():
@@ -397,8 +407,10 @@ def run(a, rules, s3=None) -> int:
         if e.response["ResponseMetadata"]["HTTPStatusCode"] not in {409, 412}:
             raise
         raise UsageError(f"{COMPOUNDS} was changed by someone else in the meantime; run this again") from e
-    date_identified(links, read_table(s3, a.bucket, LINKS)[0], dt.datetime.now(dt.timezone.utc).date().isoformat())
+    linked = read_table(s3, a.bucket, LINKS)[0]
+    date_identified(links, linked, dt.datetime.now(dt.timezone.utc).date().isoformat())
     s3.put_object(Bucket=a.bucket, Key=LINKS, Body=table_bytes(links, LINK_COLUMNS))
+    history.record_rows(s3, a.bucket, LINKS, linked, read_table(s3, a.bucket, LINKS)[0])
     before, after = {k["compound_id"] for k in known}, {k["compound_id"] for k in table}
     print(f"{len(table)} compounds ({len(after - before)} new, {len(before - after)} gone) in {len(index)} samples")
     print(f"{sum(c['samples'] > 1 for c in table)} compounds have several samples, "

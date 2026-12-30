@@ -3,8 +3,10 @@ import argparse
 import json
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
+import numpy as np
 import pytest
 
 pytest.importorskip("rdkit")
@@ -13,11 +15,12 @@ from app.modules.dataset import compounds, registry
 from app.modules.dataset.common import UsageError
 from app.modules.dataset.storage import remote_files
 from app.modules.dataset.tables import read_table, table_bytes
-from app.modules.quickcheck.bag_peaks import spectrum_of
+from app.modules.quickcheck.bag_peaks import add_downward, spectrum_of
 from app.modules.quickcheck import bucket_peaks, run
 from app.modules.quickcheck.compare import (FITS, LOOK, MISMATCH, UNCLEAR, Measured, Signal, compare, judge_compound, judge_sample,
                                             merge_peaks)
-from app.modules.quickcheck.peaks import solvent_lines, wanted_folders
+from app.modules.quickcheck.downward import downward_lines, without_tiny
+from app.modules.quickcheck.peaks import solvent_lines, wanted_folders, with_downward
 from app.modules.quickcheck.structure import read_structure
 from app.modules.quickcheck.review import DISPUTED, FINDINGS, SCALES, Review
 from tests.test_dataset_import import FakeS3
@@ -218,33 +221,61 @@ class Command(unittest.TestCase):
         self.assertEqual((first["verdict"], first["compound_id"], second["sample_id"]), (UNCLEAR, self.cid, "NBBBBBBBB"))
         self.assertIn("NCCCCCCCC", first["note"])
 
-    def test_wrong_axes_and_nuclei_in_bags_are_put_right(self):
-        def peaks(folder, file, deltas, meta=None, shift=0, **info):
+    def test_bags_are_read_as_they_are(self):
+        def read(folder, delta, shift=0, meta=None, **info):
             spectrum = {"info": {"nucleus": "1H", "dimension": 1, "isFt": True, "solvent": "CDCl3", **info}, "meta": meta or {},
-                        "selector": {"files": [f"x/{folder}/{file}"]}, "ranges": {"values": [{"signals": [{"delta": d, "kind": "signal"} for d in deltas]}]},
+                        "selector": {"files": [f"x/{folder}/procpar"]}, "ranges": {"values": [{"signals": [{"delta": delta, "kind": "signal"}]}]},
                         "filters": [{"name": "shiftX", "value": {"shift": shift}}] if shift else []}
             result = spectrum_of(spectrum, {}, set())
-            return result and (result["nucleus"], [round(p, 1) for p in result["peaks"]], result.get("axis_corrected"), result.get("added"))
+            return result and (result["nucleus"], result["peaks"], result.get("added"))
 
-        self.assertEqual(peaks("1_13c", "pdata/1/1r", [77.2]), ("13C", [77.2], None, 0.0))
-        self.assertIsNone(peaks("1_19f", "pdata/1/1r", [-110.0]))
-        varian = {"pulseSequence": "s2pul", "frequencyOffset": 11000, "baseFrequency": 100}
-        self.assertEqual(peaks("2_13c", "fid", [142.8], **varian), ("13C", [77.2], "mirrored", 0.0))
-        spectrum = {"nucleus": "13C", "spectralWidth": 312.5}
-        meta = {"dataAxisStart": 225.0, "dataAxisStop": -25.0}
-        self.assertEqual(peaks("3_13c", "a.jdf", [102.75], meta, **spectrum), ("13C", [77.2], "stretched", 0.0))
-        self.assertEqual(peaks("3_13c", "a.jdf", [101.5 + 1], meta, shift=1, **spectrum), ("13C", [77.2], "stretched", 1))
-        self.assertEqual(peaks("2_1h", "pdata/1/1r", [77.2], baseFrequency=100.0, frequencyOffset=10000.0), ("13C", [77.2], None, 0.0))
-        self.assertIsNone(peaks("2_1h", "pdata/1/1r", [-60.0], baseFrequency=376.0, frequencyOffset=-37600.0))
-        self.assertIsNone(peaks("2_13c", "a.dx", [-90.0], {"ORIGIN": "SpinWorks 4.2.10"}))
-        meta_1h = {"OFFSET": 218.33, "SF": 500.13, "BF1": 125.7578}
-        self.assertEqual(peaks("8_13c", "pdata/1/1r", [182.8], meta_1h), ("13C", [77.0], "squeezed", 0.0))
-        varian = {"rfl": [9749.6, None], "rfp": [7741.5, None], "sw": [26990.6, None], "reffrq": [100.539, None]}
-        self.assertEqual(peaks("4_13c", "procpar", [-37.1], varian, baseFrequency=100.539, frequencyOffset=0), ("13C", [77.2], "displaced", 0.0))
-        bruker = {"baseFrequency": 125.0, "frequencyOffset": 12500.0, "spectralWidth": 239.4}
-        self.assertEqual(peaks("5_13c", "pdata/1/procs", [-42.5, -90.0], {"OFFSET": 100}, **bruker), ("13C", [77.2, 29.7], "displaced", 0.0))
-        self.assertEqual(peaks("5_13c", "pdata/1/procs", [77.2, 29.7], {"OFFSET": 100}, **bruker), ("13C", [77.2, 29.7], None, 0.0))
-        self.assertEqual(peaks("3_13c", "a.jdf", [77.2], meta, spectralWidthClipped=250.0, **spectrum), ("13C", [77.2], None, 0.0))
+        self.assertEqual(read("1_13c", 77.2), ("13C", [77.2], None))
+        self.assertIsNone(read("1_19f", -110.0))
+        # a very wide 1H spectrum stays 1H, and a displaced axis whose scale was measured is not moved again
+        self.assertEqual(read("1_1h", 7.26, baseFrequency=399.78, frequencyOffset=43975.8), ("1H", [7.26], None))
+        varian = {"rfl": [606.0, None], "rfp": [0, None], "sw": [5997.9, None], "reffrq": [499.826, None]}
+        self.assertEqual(read("2_noesy", 7.26, 2.42, varian, nucleus="1H", baseFrequency=499.826, frequencyOffset=1112.0), ("1H", [7.26], 2.42))
+        self.assertIsNone(read("2_13c", -90.0, meta={"ORIGIN": "SpinWorks 4.2.10"}))
+
+    def test_downward_lines_are_added(self):
+        rng = np.random.default_rng(1)
+        shifts = 220 - np.arange(65536) * 240 / 65536
+
+        def spectrum(lines, wave=0.0):
+            heights = rng.normal(0, 100, len(shifts)) + wave * np.sin(shifts)
+            return sum((h / (1 + ((shifts - p) / 0.01) ** 2) for p, h in lines), heights)
+
+        def found(lines, pulse="zgpg30", wave=0.0):
+            return [round(p) for p, _ in downward_lines(shifts, spectrum(lines, wave), pulse)]
+        apt = [(130, 9000), (60, 9000), (140, -8000), (30, -6000)]
+        self.assertEqual(found(apt), [140, 30])
+        self.assertEqual(found(apt, "dept90"), [])
+        self.assertEqual(found(apt[:3]), [])  # one line alone may be a spur
+        self.assertEqual(found(apt[:3], "jmod"), [140])
+        self.assertEqual(found([(130, 9000), (60, 9000), (130.05, -8000), (60.05, -8000)]), [])  # wrong phase
+        self.assertEqual(found([(130, 9000), (60, 9000)], "jmod", 4000), [])  # wavy baseline
+
+        clean = [(130, 900000), (60, 900000), (140, -8000), (30, -6000)]  # tiny against the picked lines
+        self.assertEqual(len(downward_lines(shifts, spectrum(clean), "jmod", [130.0, 60.0])), 0)
+
+        self.assertEqual(without_tiny([(60, 90.0), (56, 70.0), (54, -1.0), (30, -5.0), (77, -900.0), (20, None)], {77}),
+                         [(60, 90.0), (56, 70.0), (30, -5.0), (77, -900.0), (20, None)])
+
+        heights = spectrum(apt).astype("<i4")
+        files = {"a/1_13c/pdata/1/1r": heights.tobytes(),
+                 "a/1_13c/pdata/1/procs": b"##$BYTORDP= 0\n##$DTYPP= 0\n##$NC_proc= 1\n##$OFFSET= 220\n##$SF= 100\n##$SW_p= 24000\n"}
+        result = {"nucleus": "13C", "pulse_sequence": "jmod", "peaks": [131.0, 61.0], "intensities": [18000.0, 18000.0], "added": 1.0}
+        add_downward(result, ["a/1_13c/pdata/1/1i", *files], files.get)
+        self.assertEqual([round(p) for p in result["peaks"]], [141, 131, 61, 31])
+        self.assertLess(result["intensities"][0], -14000)
+        result.update(peaks=[141.02, 131.0, 61.0, 31.3], intensities=[-9.0, 18000.0, 18000.0, 7.0], marked=[31.3])
+        add_downward(result, list(files), files.get)  # nmr-cli has listed one of them, and marked the other
+        self.assertEqual(result["peaks"], [141.02, 131.0, 61.0, 31.3])
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "pdata/1").mkdir(parents=True)
+            for name, content in files.items():
+                (Path(folder) / "pdata/1" / Path(name).name).write_bytes(content)
+            self.assertEqual([round(p) for p in with_downward([130.0, 60.0], Path(folder), "jmod")], [140, 130, 60, 30])
 
     def test_peaks_come_from_a_new_bag(self):
         objects = self.s3.objects("b")

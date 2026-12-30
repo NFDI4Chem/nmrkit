@@ -60,7 +60,7 @@ class ChallengeTest(unittest.TestCase):
         self.assertTrue(self.app.get("/api/settings").json()["proposals"])
         self.assertEqual(self.reviews("bob"), {})
         self.assertEqual(self.review("bob", "correct", note="fits").json()["review"]["counts"], {"correct": 1})
-        self.assertEqual(sorted(set(self.s3.files) - set(files())), ["ailsa/proposals.json", "reviews/bob.json"])  # nothing else is written
+        self.assertEqual(sorted(set(self.s3.files) - set(files())), ["ailsa/proposals.json", f"history/{ONE}.jsonl", "reviews/bob.json"])  # nothing else is written
         self.assertEqual(self.reviews("eve"), {"CASE301": {"mine": None, "counts": {"correct": 1}, "theirs": {}}})
         found = self.review("eve", "wrong", structure="OCC").json()["review"]
         self.assertEqual((found["mine"]["structure"]["smiles"], found["mine"]["sample"], found["theirs"]["bob"]["note"]), ("CCO", ONE, "fits"))
@@ -90,7 +90,7 @@ class ChallengeTest(unittest.TestCase):
         mine = self.suggest("bob", "OCC", sure="likely", note=" maybe ").json()["sample"]["mine"]
         self.assertEqual({k: mine[k] for k in ("smiles", "formula", "formula_in_paper", "sure", "note", "saw_paper")},
                          {"smiles": "CCO", "formula": "C2H6O", "formula_in_paper": "C3H6O", "sure": "likely", "note": "maybe", "saw_paper": False})
-        self.assertEqual(sorted(set(self.s3.files) - set(files())), ["suggestions/bob.json"])  # nothing else is written
+        self.assertEqual(sorted(set(self.s3.files) - set(files())), [f"history/{ONE}.jsonl", "suggestions/bob.json"])  # nothing else is written
 
     def test_shows_the_suggestions_of_others_only_after_your_own(self):
         self.suggest("bob", "CC(C)=O", note="acetone")

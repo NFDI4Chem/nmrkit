@@ -177,7 +177,7 @@ class PublishTest(unittest.TestCase):
                          [("start", "", 5), ("spectra", "", 15), ("search", "1", 30), ("ranking", "", 20), ("check", "", 15), ("end", "", 5)])
         self.assertEqual(found["team"], [{"name": "Coordinator", "model": 5.0, "commands": None, "output": 15}, {"name": "NMR chemist", "model": 2.0, "commands": 3.0, "output": 15}])
         self.assertEqual(found["searches"], [{"name": "it01", "outcome": "solutions", "count": 4, "seconds": 0.5, "at": 30, "round": 1, "hmbc": 2, "cosy": 0,
-                          "input": ["MULT 1 C 3 2 ; 58.3 CH2", "MULT 2 C 3 3 ; 18.0 CH3", "MULT 3 O 3 1", "HSQC 1 1 ; 58.3 / 3.6 / 3.5"]}])
+                                              "input": ["MULT 1 C 3 2 ; 58.3 CH2", "MULT 2 C 3 3 ; 18.0 CH3", "MULT 3 O 3 1", "HSQC 1 1 ; 58.3 / 3.6 / 3.5"]}])
         self.assertEqual(found["answerFrom"], "it01")
         self.assertEqual(found["phases"][:2], [{"at": 5, "name": "peak-picking"}, {"at": 20, "name": "lsd-iteration-01"}])
         run = json.loads((self.work / "out/ailsa/runs.json").read_text())["runs"][0]

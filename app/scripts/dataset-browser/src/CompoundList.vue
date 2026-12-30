@@ -145,7 +145,7 @@ const limit = ref(PAGE);
 const searching = ref(false);
 const filtering = ref(false);
 const structure = shallowRef(null); // the last structure search: { structure, mode, found }
-const filter = reactive({ text: '', collection: '', nuclei: '', solvent: '', described: '', news: '', several: '', check: '', assigned: '', vote: '' });
+const filter = reactive({ text: '', collection: '', nuclei: '', solvent: '', described: '', news: '', several: '', check: '', assigned: '', calculated: '', vote: '' });
 const typed = ref('');
 let waiting = null;
 watch(typed, (text) => {
@@ -173,6 +173,7 @@ const panel = computed(() => [
         fields: [
             { key: 'check', icon: 'check', label: 'Quick check', choices: reviewed('check') },
             { key: 'assigned', icon: 'assigned', label: 'Assignment', choices: reviewed('assigned') },
+            { key: 'calculated', icon: 'spectrum', label: 'Calculated', choices: reviewed('calculated') },
             { key: 'vote', icon: 'vote', label: 'Votes', choices: reviewed('vote') },
         ],
     },

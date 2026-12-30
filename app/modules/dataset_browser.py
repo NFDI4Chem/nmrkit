@@ -36,7 +36,7 @@ from rdkit import Chem
 from rdkit.Chem.rdMolDescriptors import CalcMolFormula
 
 # These load RDKit. Two requests that load it at the same moment, in two threads, leave it half loaded.
-from app.modules import ailsa_runs, challenge, compound_assignments
+from app.modules import ailsa_runs, challenge, compound_assignments, history, nutmeg_links
 from app.modules.compound_search import CompoundSearch
 from app.modules.dataset import storage
 from app.modules.dataset.common import CAS_RE, UsageError, is_junk, valid_cas
@@ -124,6 +124,12 @@ class FolderStore:
         tmp.write_bytes(data)
         tmp.replace(path)
 
+    def note(self, name: str, line: dict) -> None:
+        path = self._path(history.key_of(name))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "ab") as f:
+            f.write(history.as_lines([line]))
+
 
 class BucketStore:
     def __init__(self, s3, bucket: str):
@@ -151,12 +157,18 @@ class BucketStore:
     def write(self, key: str, data: bytes) -> None:
         self.s3.put_object(Bucket=self.bucket, Key=key, Body=data, ContentType="application/json")
 
+    def note(self, name: str, line: dict) -> None:
+        history.append(self.s3, self.bucket, name, [line])
+
 
 def read(store, key: str) -> Optional[bytes]:
     try:
         return b"".join(store.open(key)[1])
     except KeyError:
         return None
+
+
+SUGGESTED, REVIEWED = "molecule suggested", "AILSA's structure reviewed"  # in the history
 
 
 def votes_key(person: str) -> str:
@@ -398,7 +410,7 @@ class Assignments(BaseModel, extra="forbid"):
     assignments: Annotated[list[Assignment], Field(max_length=1000)]
 
 
-def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", user_header: str = "") -> FastAPI:
+def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", user_header: str = "", nutmeg: str = "") -> FastAPI:
     app = FastAPI(title="NMR dataset browser", docs_url=None, redoc_url=None, openapi_url=None)
     writing = threading.Lock()
     pool = ThreadPoolExecutor(AT_ONCE, "storage")
@@ -434,6 +446,16 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
     def person(request: Request) -> str:
         return request.headers.get(user_header, "").strip() if user_header else author
 
+    def note(name: str, who: str, what: str, where: str, old: dict, new: dict) -> None:
+        """Add a line to the history of a sample or compound. What was saved is saved, so a failure here is only reported."""
+        values = {k: [old.get(k, ""), new.get(k, "")] for k in dict.fromkeys([*old, *new]) if old.get(k, "") != new.get(k, "") and k != "at"}
+        if not values:
+            return
+        try:
+            store.note(name, history.event(what, where, by=who, values=values))
+        except Exception as error:
+            print(f"{name}: not written to its history: {what} by {who}: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
+
     def votes_of(name: str) -> dict:
         data = read(store, votes_key(name))
         return json.loads(data) if data else {"person": name, "votes": {}}
@@ -448,13 +470,15 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             raise HTTPException(404, otherwise)
         return Response(page, media_type="text/html; charset=utf-8", headers={"Content-Security-Policy": REPORT_CSP})
 
+    calculated = nutmeg_links.Finished(nutmeg if nutmeg.startswith("https://") else "")
+
     @app.get("/api/settings")
     def settings():
         """Which pages there are. Those about the whole dataset come with their version, so that an open one can be renewed."""
         found = pool.map(store.version, [LOOKUP, STATISTICS, INTERACTIVE, DIVERSITY, PREDICTION, ailsa_runs.RUNS, ailsa_runs.PROPOSALS])
         lookup, figures, interactive, diversity, prediction, ailsa, proposals = (str(version or "") for version in found)
         link = "" if figures or not statistics.startswith("https://") else statistics
-        return {"lookup": lookup, "statistics": figures, "statisticsLink": link, "diversity": interactive or diversity, "prediction": bool(prediction), "ailsa": bool(ailsa or proposals), "proposals": bool(proposals)}
+        return {"lookup": lookup, "statistics": figures, "statisticsLink": link, "diversity": interactive or diversity, "prediction": bool(prediction), "ailsa": bool(ailsa or proposals), "proposals": bool(proposals), "nutmeg": calculated.url}
 
     def interactive_page(key: str, request: Request, policy: str = INTERACTIVE_CSP) -> Optional[Response]:
         def make() -> Optional[bytes]:
@@ -516,6 +540,13 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             "samples": {row["id"]: {c: row.get(c) or "" for c in LABEL_COLUMNS} for row in read_table(store, tables[0])},
             "compounds": {row["compound_id"]: {c: row.get(c) or "" for c in COMPOUND_COLUMNS} for row in read_table(store, tables[1])},
         }), later=True)[1]
+
+    @app.get("/api/nutmeg")
+    def nutmeg_jobs():
+        """The compounds with calculated spectra in Nutmeg. This tells what they are, so the app does not ask while names are hidden."""
+        version, jobs = calculated.now()
+        table = "original/compounds.csv"
+        return kept.versioned("nutmeg", [table], lambda: nutmeg_links.matching(read_table(store, table), jobs) if jobs else {}, version)[1]
 
     def searchable() -> CompoundSearch:
         table = "original/compounds.csv"
@@ -644,6 +675,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             elif new and old.get("earlier"):
                 new["earlier"] = old["earlier"]
             store.write(key, json.dumps(new, indent=1, ensure_ascii=False).encode() if new else EMPTY)
+            note(sid, name, "assignments saved", key, *({k: d[k] for k in ("compound_id", "inchikey", "assignments") if k in d} for d in (old, new)))
         return {"person": name, "updated": new.get("updated", "")}
 
     @app.get("/api/compounds/{cid}/quickcheck.html")
@@ -728,7 +760,20 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             new = {"id": sid, "revision": edit.revision + 1, "updated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                    "author": person(request), "fields": edit.fields.model_dump(), "history": history}
             store.write(f"metadata/{sid}.json", json.dumps(new, indent=1, ensure_ascii=False).encode())
+            note(sid, new["author"], "metadata saved", f"metadata/{sid}.json", old["fields"], new["fields"])
         return new
+
+    @app.get("/api/samples/{sid}/history")
+    def changes(sid: SampleId, request: Request, compound: Annotated[str, QueryParam(pattern=r"^(C[0-9A-Z]{8})?$")] = ""):
+        """What was changed in a sample, and what people said about its compound, the latest first.
+        Suggestions and reviews of others are left out: their own pages show them once the person has given one."""
+        name, found = person(request), []
+        for data in pool.map(lambda of: read(store, history.key_of(of)), filter(None, [sid, compound])):
+            found += history.lines_of(data or b"")
+        told = [{**{k: line.get(k, "") for k in ("at", "what", "where", "by", "why", "code")}, "details": history.describe(line, 500),
+                 "recovered": bool(line.get("recovered")), "unrecorded": bool(line.get("unrecorded"))}
+                for line in found if line["what"] not in {SUGGESTED, REVIEWED} or line.get("by") == name]
+        return sorted(told, key=lambda line: line["at"], reverse=True)
 
     @app.get("/api/votes")
     def votes(request: Request):
@@ -748,10 +793,11 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             raise HTTPException(403, "The server does not know who you are, so it cannot save your vote")
         with writing:
             mine = votes_of(name)
-            mine["votes"].pop(cid, None)
+            before = mine["votes"].pop(cid, None)
             if vote.vote:
                 mine["votes"][cid] = {"vote": vote.vote, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
             store.write(votes_key(name), json.dumps(mine, indent=1, ensure_ascii=False).encode())
+            note(cid, name, "vote saved", votes_key(name), before or {}, mine["votes"].get(cid) or {})
         return {"me": name, "vote": mine["votes"].get(cid)}
 
     @app.get("/api/checks")
@@ -779,10 +825,11 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
                 raise HTTPException(422, "This is the structure that the compound has already")
         with writing:
             mine = json.loads(read(store, confirmed_key(name)) or "{}") or {"format": 1, "person": name, "checks": {}}
-            mine["checks"].pop(cid, None)
+            before = mine["checks"].pop(cid, None)
             if given.verdict:
                 mine["checks"][cid] = {**check, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
             store.write(confirmed_key(name), json.dumps(mine, indent=1, ensure_ascii=False).encode())
+            note(cid, name, "check saved", confirmed_key(name), before or {}, mine["checks"].get(cid) or {})
         return {"me": name, "check": mine["checks"].get(cid)}
 
     def unsolved() -> dict[str, dict]:
@@ -791,6 +838,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
     app.state.prepare.insert(len(tables), unsolved)
     app.state.renew.append(unsolved)
+    app.state.prepare.insert(0, calculated.now)
 
     @app.get("/api/challenge")
     def challenge_samples(request: Request):
@@ -841,6 +889,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
                 new["saw_paper"] = new["saw_paper"] or bool(before and before["saw_paper"])
                 mine["suggestions"][sid] = {**new, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
             store.write(suggestions_key(name), json.dumps(mine, indent=1, ensure_ascii=False).encode())
+            note(sid, name, SUGGESTED, suggestions_key(name), before or {}, mine["suggestions"].get(sid) or {})
         everyone = suggested()
         return {"me": name, "people": {person: len(theirs) for person, theirs in everyone.items() if theirs}, "sample": seen_by(name, everyone, sid, by_sample())}
 
@@ -891,10 +940,11 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
                 raise HTTPException(422, "This is the structure that AILSA proposed")
         with writing:
             mine = json.loads(read(store, reviews_key(name)) or "{}") or {"format": 1, "person": name, "reviews": {}}
-            mine["reviews"].pop(case, None)
+            before = mine["reviews"].pop(case, None)
             if given.verdict:
                 mine["reviews"][case] = {**new, "sample": run["sample"], "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
             store.write(reviews_key(name), json.dumps(mine, indent=1, ensure_ascii=False).encode())
+            note(run["sample"], name, REVIEWED, reviews_key(name), before or {}, mine["reviews"].get(case) or {})
         return {"me": name, "review": reviewed(name).get(case)}
 
     def of_run(key: str, request: Request, media_type: str) -> Response:
@@ -953,7 +1003,7 @@ def browse(a, rules) -> int:
 
     import uvicorn
     print(f"Open http://localhost:{a.port} in your browser. Press Ctrl+C to stop.")
-    app = create_app(store, a.author, statistics=a.statistics_url, user_header=a.user_header)
+    app = create_app(store, a.author, statistics=a.statistics_url, user_header=a.user_header, nutmeg=a.nutmeg_url)
     threading.Thread(target=keep_ready, args=[app.state.prepare, app.state.renew], daemon=True).start()
     uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning")
     return 0

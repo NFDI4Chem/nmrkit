@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { inSolvent, NOT_RECORDED, solventBands, solventOf, solventsOf } from '../src/solvents.js';
+import { bySolvent, inSolvent, NOT_RECORDED, solventBands, solventOf, solventsOf } from '../src/solvents.js';
 
 it('gives one name to each solvent', () => {
     expect(['DMSO', 'DMSO-d6', '(CD3)2SO', 'MeOD', 'CD3OD_SPE', 'Acetone', 'Pyr', 'H2O+D2O_salt', 'D2O', 'CH3OH+D2O'].map(solventOf)).toEqual([
@@ -31,4 +31,9 @@ it('names water by what it is in the solvent', () => {
     expect(named('D2O')).toEqual(['Residual water (HDO)']);
     expect(named('H2O')).toEqual(['Solvent (H₂O)']);
     expect(named('DMSO-d6')).toEqual(['Solvent (DMSO-d₆)', 'Residual water (H₂O)']);
+});
+
+it('lists calculations in a measured solvent first', () => {
+    const jobs = [['a', 'C6D6', 'B3LYP'], ['b', 'CDCl3', 'B3LYP'], ['c', 'CDCl3', 'PBE0']].map(([job, solvent, method]) => ({ job, solvent, method }));
+    expect(bySolvent(jobs, new Set(['CDCl3'])).map((row) => [row.solvent, row.here, row.jobs.map((j) => j.job).join('')])).toEqual([['CDCl3', true, 'cb'], ['C6D6', false, 'a']]);
 });
