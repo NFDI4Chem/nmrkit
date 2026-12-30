@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.modules import compound_assignments
-from app.modules.uploads import batches, nmrxiv
+from app.modules.uploads import batches, neighbours, nmrxiv
 from app.modules.uploads.files import MOST_BATCH, MOST_SAMPLE, MOST_SAMPLES, Refused, path_of
 from app.modules.uploads.structures import molfile
 
@@ -43,6 +43,10 @@ class Table(BaseModel, extra="forbid"):
     text: Annotated[str, Field(max_length=500_000)]
 
 
+class Article(BaseModel, extra="forbid", str_strip_whitespace=True):
+    doi: Annotated[str, Field(max_length=200, pattern=neighbours.DOI)]  # empty takes it away
+
+
 class Merge(BaseModel, extra="forbid"):
     samples: Annotated[list[Annotated[str, Field(pattern=f"^{batches.SAMPLE}$")]], Field(min_length=1, max_length=MOST_SAMPLES)]
 
@@ -63,7 +67,7 @@ class Submission(BaseModel, extra="forbid", str_strip_whitespace=True):
     licence: Literal[tuple(nmrxiv.LICENCES)]
     authors: Annotated[list[Author], Field(min_length=1, max_length=50)]
     description: Annotated[str, Field(max_length=5000)] = ""
-    doi: Annotated[str, Field(max_length=200, pattern=r"^(10\.\d{4,9}/\S+)?$")] = ""  # of the article
+    doi: Annotated[str, Field(max_length=200, pattern=neighbours.DOI)] = ""  # of the article
     confirmed: Literal[True]  # that these samples become public and cannot be taken back
 
 
@@ -98,7 +102,7 @@ def add_routes(app: FastAPI, uploads: batches.Uploads, person_of: Callable[[Requ
 
     def shown(who: str, batch: str) -> dict:
         found = uploads.get(who, batch)
-        return {**{k: found[k] for k in ("id", "created", "problems", "samples", "details")}, "parts": list(found["parts"].values()), "account": uploads.signed_in(who)}
+        return {**{k: found[k] for k in ("id", "created", "problems", "samples", "details", "doi", "ours")}, "parts": list(found["parts"].values()), "account": uploads.signed_in(who)}
 
     @app.get("/api/uploads")
     def listed(request: Request):
@@ -167,6 +171,11 @@ def add_routes(app: FastAPI, uploads: batches.Uploads, person_of: Callable[[Requ
     def table(batch: BatchId, given: Table, request: Request):
         problems = uploads.table(person(request), batch, given.text)
         return {**shown(person(request), batch), "unread": problems}
+
+    @app.put("/api/uploads/{batch}/doi")
+    def article(batch: BatchId, given: Article, request: Request):
+        uploads.set_paper(person(request), batch, given.doi)
+        return shown(person(request), batch)
 
     @app.put("/api/uploads/{batch}/samples/{sid}")
     def edit(batch: BatchId, sid: SampleId, given: Change, request: Request):

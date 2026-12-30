@@ -23,7 +23,7 @@ import UploadStart from './UploadStart.vue';
 import UploadSubmit from './UploadSubmit.vue';
 import { deleteUpload, loadUpload, loadUploads } from './api.js';
 import { begin, isSending, sending } from './sending.js';
-import { isBusy, isReady } from './uploads.js';
+import { isBusy, isComparing, isReady } from './uploads.js';
 
 const SUBMIT = 'submit';
 const OFTEN = 2000; // milliseconds between questions to the server while it works
@@ -57,7 +57,7 @@ function take(news) {
 let timer = null;
 function plan() {
     clearTimeout(timer);
-    if (batch.value && (isBusy(batch.value) || (isSending.value && sending.batch === id.value))) {
+    if (batch.value && (isBusy(batch.value) || isComparing(batch.value) || (isSending.value && sending.batch === id.value))) {
         timer = setTimeout(refresh, isBusy({ ...batch.value, samples: batch.value.samples.map((s) => ({ ...s, submission: null })) }) ? OFTEN : SELDOM);
     }
 }

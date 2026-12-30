@@ -97,7 +97,7 @@ const token = ref('');
 const authors = ref(before.authors?.map((author) => ({ ...blank(), ...author })) ?? [{ ...blank(), ...nameParts(account.value) }]);
 const licence = ref(before.licence ?? '');
 const description = ref(before.description ?? '');
-const doi = ref(before.doi ?? '');
+const doi = ref(before.doi || props.batch.doi);
 const confirmed = ref(false);
 const connecting = ref(false);
 const saving = ref(false);

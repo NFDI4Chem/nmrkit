@@ -18,6 +18,11 @@
         {{ known.some((k) => k.same) ? 'This measurement is in the dataset already:' : 'The dataset has this compound:' }}
         <template v-for="(k, index) in known.slice(0, 5)" :key="k.sample">{{ index ? ', ' : ' ' }}<a :href="`#${k.sample}`" class="font-semibold text-teal-700 underline">{{ k.sample }}</a></template><template v-if="known.length > 5"> and {{ known.length - 5 }} more</template>
     </p>
+    <p v-for="other in sample.exchanges ?? []" :key="other.with" class="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-950 [overflow-wrap:anywhere]">
+        {{ other.text }}
+        <a v-if="other.ours" :href="`#${other.sample}`" class="font-semibold text-teal-700 underline">Open {{ other.sample }}</a>
+        <button v-else type="button" class="font-semibold text-teal-700 underline" @click="$emit('open', other.with)">Open {{ other.name || other.with }}</button>
+    </p>
 
     <section v-if="sample.verdict && needsReason(sample) && !fixed" class="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
         <label class="label !text-amber-950">
