@@ -19,6 +19,7 @@ import signal
 import tempfile
 from pathlib import Path
 
+from app.modules import history
 from app.modules.dataset import anonymise, registry
 from app.modules.dataset.common import Blocked, UsageError, load_rules
 from app.modules.dataset.sources import Sample, Source, load_source
@@ -60,17 +61,24 @@ def upload(s3, pool, bucket: str, home: Path, sid: str) -> None:
     folder = f"anonymised/{sid}/"
     local = {k: p for k, p in local_files(home, "").items() if k.startswith((f"original/{sid}/", folder))}
 
+    def listed() -> dict[str, tuple[int, str]]:
+        return {**remote_files(s3, bucket, f"original/{sid}/"), **remote_files(s3, bucket, folder)}
+
     def put(key: str) -> None:
         with open(local[key], "rb") as f:
             s3.put_object(Bucket=bucket, Key=key, Body=f)
 
+    before = listed()
     list(pool.map(put, local))
-    there = {**remote_files(s3, bucket, f"original/{sid}/"), **remote_files(s3, bucket, folder)}
+    there = listed()
     for key in [k for k in there if k.startswith(folder) and k not in local]:
         s3.delete_object(Bucket=bucket, Key=key)
     wrong = [k for k, p in local.items() if there.get(k) != (p.stat().st_size, md5(p))]
     if wrong:
         raise OSError(f"{len(wrong)} files did not arrive intact")
+    after = {k: v for k, v in there.items() if not k.startswith(folder) or k in local}
+    for changed in (f"original/{sid}/", folder):
+        history.record_files(s3, bucket, sid, changed, before, after)
 
 
 class Import:

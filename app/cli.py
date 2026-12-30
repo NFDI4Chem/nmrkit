@@ -1,7 +1,7 @@
 """NMRKit command line.
 
 Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,list,compounds,
-                                  quickcheck,browse,challenge} --root ROOT ...
+                                  quickcheck,browse,challenge,history} --root ROOT ...
        python -m app.cli hose {build,cumulative,predict} ...
        python -m app.cli ailsa publish RESULTS ...
 
@@ -16,7 +16,7 @@ import os
 import sys
 from pathlib import Path
 
-from app.modules import dataset
+from app.modules import dataset, history
 from app.modules.dataset import anonymise, bags, bucket_bags, compounds, grouping, importer, reader, registry, storage
 from app.modules.dataset.sources import SOURCES
 from app.modules.dataset.common import RULES, UsageError, load_rules
@@ -200,6 +200,19 @@ def add_dataset_commands(groups) -> None:
                        help="send CAS numbers without a structure to the Cheminformatics Microservice and PubChem")
     table.set_defaults(func=compounds.run, rules=RULES)
 
+    past = commands.add_parser("history", help="show what was changed in a sample, and record changes that were missed",
+                               description=history.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    past.add_argument("ids", nargs="*", metavar="ID", help="samples (N...) or compounds (C...)")
+    past.add_argument("--bucket", required=True)
+    past.add_argument("--json", action="store_true", help="print the lines as they are stored")
+    past.add_argument("--catch-up", action="store_true", help="write down the changes since the last catch-up that no line explains")
+    past.add_argument("--add", type=Path, metavar="FILE", help="add earlier changes from a file with lines as --json prints them, each with an id")
+    past.set_defaults(func=history.run, rules=RULES)
+
+    for command in commands.choices.values():
+        command.add_argument("--by", default="", help="your name, for the history of the samples (or set DATASET_AUTHOR; else your name in git)")
+        command.add_argument("--why", default="", help="the reason for the change, for the history of the samples")
+
 
 def add_hose_commands(groups) -> None:
     group = groups.add_parser("hose", help="HOSE codes of the dataset's compounds, and shifts predicted from them")
@@ -288,6 +301,8 @@ def main(argv=None) -> int:
     a = parser.parse_args(argv)
     if a.command == "add" and len(a.folders) > 1 and (a.name or a.cas or a.source_path or a.clues):
         parser.error("--name, --cas, --clues and --source-path need exactly one folder")
+    if a.group == "dataset":
+        history.begin(f"dataset {a.command}", a.by, a.why)
     try:
         return a.func(a, load_rules(a.rules))
     except UsageError as e:
