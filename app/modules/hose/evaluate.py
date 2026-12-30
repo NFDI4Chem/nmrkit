@@ -1,7 +1,8 @@
 """How good predictions from the lookup table are, and how often automatic matching agrees with people.
 
 Every prediction is made without any value of the same constitution, whatever its origin, so a compound is
-never predicted from its own spectrum, nor from that of a stereoisomer.
+never predicted from its own spectrum, nor from that of a stereoisomer. If the bucket has a test group (testgroup.py),
+its signals are the tests, and the judged tables hold nothing of its compounds and papers.
 """
 
 from __future__ import annotations
@@ -10,8 +11,9 @@ import random
 from collections import defaultdict
 from statistics import mean, median
 
+from app.modules.hose import ranges
 from app.modules.hose.codes import KINDS
-from app.modules.hose.table import NUCLEI, Table
+from app.modules.hose.table import NUCLEI, Prediction, Table
 
 TESTED = 40_000  # signals of nmrshiftdb2 that are predicted
 AGREES = {"13C": 0.5, "1H": 0.05}  # ppm
@@ -54,9 +56,26 @@ def quality(table: Table, tested: list[tuple], nucleus: str, kinds: tuple[str, .
             "mean_error_with_4_spheres": round(mean(good), 3) if good else None}
 
 
-def predictions(tables: dict[str, Table], reference: list[tuple], own: list[tuple]) -> list[dict]:
-    """The errors of each table, on assigned signals of nmrshiftdb2 and on those the dataset's authors assigned."""
-    tests = {"nmrshiftdb2": random.Random(0).sample(reference, min(TESTED, len(reference))), "dataset, assigned by authors": own}
+def known(table: Table, signals: list[tuple]) -> list[tuple[str, Prediction, float]]:
+    """(nucleus, prediction without the own constitution, true shift), as ranges.py wants it."""
+    return [(n, p, ppm) for _, skeleton, codes, n, ppm in signals if (p := table.predict(n, codes, without=skeleton))]
+
+
+def with_ranges(table: Table, teaching: list[tuple], tests: dict[str, list[tuple]]) -> tuple[dict, list[dict]]:
+    """The ranges of predictions, learned from the first signals, and the share of the tested shifts that they hold."""
+    found = ranges.calibrate(known(table, teaching))
+    return found, [{"tested_on": name, "nucleus": nucleus, "inside": ranges.covered(found, known(table, own)),
+                    "median_range": round(median(widths), 3)}
+                   for name, signals in tests.items() for nucleus in NUCLEI if (own := [s for s in signals if s[3] == nucleus])
+                   if (widths := [found[key] for n, p, _ in known(table, own) if (key := ranges.place(n, p)) in found])]
+
+
+def sample(signals: list[tuple]) -> list[tuple]:
+    return random.Random(0).sample(signals, min(TESTED, len(signals)))
+
+
+def predictions(tables: dict[str, Table], tests: dict[str, list[tuple]]) -> list[dict]:
+    """The errors of each table on each set of assigned signals."""
     return [{"tested_on": test, "table": name, "nucleus": nucleus, "codes": label, **quality(table, signals, nucleus, kinds)}
             for test, signals in tests.items() if signals for name, table in tables.items() for nucleus in NUCLEI
             for label, kinds in (("3D and 2D", KINDS), ("2D", ("2D",)))]
@@ -68,6 +87,8 @@ def show(summary: dict) -> None:
     for nucleus, m in summary["matching_against_authors"].items():
         print(f"automatic matching, {nucleus}: {m['agree']:.0%} of {m['compared']} signals within {m['within']} ppm of the author's, "
               f"{m['agree_on_one_scale']:.0%} on the same scale")
+    for r in summary["ranges"]:
+        print(f"{r['tested_on']:30} {r['nucleus']}: {r['inside']:.0%} of the shifts lie in the range of the prediction, half of the ranges are below ± {r['median_range']} ppm")
     for r in summary["prediction"]:
         if r["predicted"]:
             print(f"{r['tested_on']:30} table {r['table']:12} {r['nucleus']:4} {r['codes']:10} mean error {r['mean_error']:.2f}, "

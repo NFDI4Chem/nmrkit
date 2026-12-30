@@ -1,8 +1,10 @@
 <template>
-    <span class="whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold" :class="LOOK[verdict] ?? LOOK['cannot tell']">{{ verdict }}</span>
+    <span class="whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold" :class="LOOK[verdict] ?? LOOK['cannot tell']">{{ VERDICT_NAMES[verdict] ?? `${verdict[0].toUpperCase()}${verdict.slice(1)}` }}</span>
 </template>
 
 <script setup>
+import { VERDICT_NAMES } from './filters.js';
+
 defineProps({ verdict: { type: String, required: true } });
 
 const LOOK = {

@@ -8,21 +8,28 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import json
+import logging
 import os
 import shutil
 import sqlite3
 import threading
+from importlib.util import find_spec
 from pathlib import Path
 
 from rdkit import Chem
 from rdkit.Chem import rdDepictor
 
 from app.modules.dataset.common import UsageError
+from app.modules.hose.codes import SPHERES
+from app.modules.hose.combined import FAR, Weights
+from app.modules.hose.cumulative import CUMULATIVE, WITH_CSP5, CumulativeTable
 from app.modules.hose.predict import spectrum
-from app.modules.hose.table import StoredTable
+from app.modules.hose.table import NUCLEI, StoredTable
 
-DATABASE = "hose/corpus.sqlt.gz"
-SUMMARY = "hose/summary.json"  # written with the database, so it changes when the database does
+DATABASES = ("hose/cumulative.sqlt.gz", "hose/corpus.sqlt.gz")  # the first one that is there
+SUMMARY = "hose/cumulative.json"  # with the errors on the test group
+TESTED_ON = "dataset, assigned by authors"
 CACHE = Path(os.environ.get("NMRKIT_CACHE") or Path.home() / ".cache" / "nmrkit")
 
 
@@ -54,24 +61,60 @@ def with_hydrogens(mol: Chem.Mol) -> dict:
 class ShiftPrediction:
     def __init__(self, store, cache: Path = CACHE):
         self.store, self.cache, self.lock = store, cache, threading.Lock()
+        self.network = threading.Lock()  # CSP5 loads its models at the first use, and must do so once
 
     def database(self) -> Path:
-        """The unpacked table. It is fetched once, and again after `hose build` has made a new one."""
+        """The unpacked table. It is fetched once, and again when there is a new one."""
         with self.lock:
-            version = hashlib.sha256(b"".join(self.store.open(SUMMARY)[1])).hexdigest()[:12]
-            path = self.cache / f"corpus-{version}.sqlt"
+            key, version = next(((k, v) for k in DATABASES if (v := self.store.version(k))), ("", ""))
+            if not key:
+                raise KeyError(DATABASES[0])
+            path = self.cache / f"{Path(key).name.split('.')[0]}-{hashlib.sha256(version.encode()).hexdigest()[:12]}.sqlt"
             if not path.exists():
                 self.cache.mkdir(parents=True, exist_ok=True)
                 unfinished = path.with_suffix(".part")
-                with gzip.open(Chunks(self.store.open(DATABASE)[1])) as source, open(unfinished, "wb") as target:
+                with gzip.open(Chunks(self.store.open(key)[1])) as source, open(unfinished, "wb") as target:
                     shutil.copyfileobj(source, target, 1 << 20)
                 unfinished.replace(path)
-                for old in self.cache.glob("corpus-*.sqlt"):
+                for old in (*self.cache.glob("corpus-*.sqlt"), *self.cache.glob("cumulative-*.sqlt")):
                     if old != path:
                         old.unlink()
             return path
 
-    def predict(self, smiles: str) -> dict:
+    def shifts(self, db: sqlite3.Connection, table: StoredTable | CumulativeTable, smiles: str, solvent: str) -> dict:
+        """Joined with CSP5 if the package is installed and the table says how much it counts. Otherwise from the table alone."""
+        weights = Weights.read(db) if find_spec("csp5") else None
+        if weights:
+            try:
+                with self.network:
+                    return spectrum(smiles, table, weights, solvent)
+            except UsageError:
+                pass  # the table alone tells whether it is the structure or an incomplete installation of CSP5
+            except Exception:  # the network and its libraries raise many kinds
+                logging.getLogger(__name__).exception("CSP5 failed, so the shifts come from the table alone")
+        return spectrum(smiles, table)
+
+    def about(self) -> dict:
+        """How much CSP5 counts by the spheres that the table knows, and the mean errors with and without it. Empty without CSP5."""
+        path = self.database()
+        db = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
+        try:
+            weights = Weights.read(db) if find_spec("csp5") else None
+        finally:
+            db.close()
+        if not weights:
+            return {}
+        try:
+            tests = json.loads(b"".join(self.store.open(SUMMARY)[1]))["prediction"]
+        except KeyError:
+            tests = []
+        errors = {(t["nucleus"], t["table"]): t for t in tests if t["tested_on"] == TESTED_ON}
+        return {"weights": {n: [weights.weights.get((n, spheres), 1.0) for spheres in range(1, SPHERES + 1)] for n in NUCLEI},
+                "far": FAR,
+                "errors": {n: {"table": errors[n, CUMULATIVE]["mean_error"], "joined": errors[n, WITH_CSP5]["mean_error"], "signals": errors[n, WITH_CSP5]["signals"]}
+                           for n in NUCLEI if (n, CUMULATIVE) in errors and (n, WITH_CSP5) in errors}}
+
+    def predict(self, smiles: str, solvent: str = "") -> dict:
         try:
             import jpype
             import pystow  # noqa: F401, fetches the generator of the codes
@@ -81,9 +124,10 @@ class ShiftPrediction:
             raise UsageError(f"Predictions need {e.name}: pip install jpype1 pystow") from e
         except jpype.JVMNotFoundException as e:
             raise UsageError("Predictions need Java on the computer that runs the browser") from e
-        db = sqlite3.connect(f"{self.database().as_uri()}?mode=ro", uri=True)
+        path = self.database()
+        db = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
         try:
-            found = spectrum(smiles, StoredTable(db))
+            found = self.shifts(db, CumulativeTable(db) if path.name.startswith(CUMULATIVE) else StoredTable(db), smiles, solvent)
         finally:
             db.close()
         drawn = Chem.MolFromSmiles(found["smiles"])  # keeps the order of the atoms

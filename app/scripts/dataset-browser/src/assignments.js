@@ -18,6 +18,16 @@ export function viewOf(state, owners) {
     return { nuclei: tab.split(',').filter(Boolean), spectra, samples: new Set(spectra.map((s) => s.sample)) };
 }
 
+/** The ids of the spectra on the screen: the visible 1D ones, but one of the 2D ones. */
+export function shownIn(state) {
+    const { activeTab = '', activeSpectra = {} } = state.view?.spectra ?? {};
+    if (activeTab.includes(',')) {
+        return new Set((activeSpectra[activeTab] ?? []).filter((s) => s.selected).map((s) => s.id));
+    }
+
+    return new Set((state.data?.spectra ?? []).filter((s) => s.info.nucleus === activeTab && s.display?.isVisible !== false).map((s) => s.id));
+}
+
 /**
  * From ppm to pixels, read off the ticks of an axis. That follows every zoom.
  *
@@ -74,6 +84,7 @@ export function axesOf(host) {
  * 13C first, and from high to low shift.
  */
 export function peakRows(signals) {
+    const place = (row) => row.predicted ?? row.author.shift ?? row.user.shift ?? row.ailsa.shift;
     const rows = new Map();
     for (const signal of signals) {
         const key = `${signal.nucleus} ${signal.atoms.join(' ')}`;
@@ -95,10 +106,11 @@ export function peakRows(signals) {
             const author = of(row, 'author');
             const check = of(row, 'quick check');
             const user = of(row, 'user');
+            const ailsa = of(row, 'ailsa');
 
-            return { ...row, author, check, user, off: row.predicted === null ? null : (user.off ?? check.off ?? author.off) };
+            return { ...row, author, check, user, ailsa, off: row.predicted === null ? null : (user.off ?? check.off ?? ailsa.off ?? author.off) };
         })
-        .sort((a, b) => a.nucleus.localeCompare(b.nucleus) || (b.predicted ?? b.author.shift ?? b.user.shift) - (a.predicted ?? a.author.shift ?? a.user.shift));
+        .sort((a, b) => a.nucleus.localeCompare(b.nucleus) || place(b) - place(a));
 }
 
 const LISTED = 3;

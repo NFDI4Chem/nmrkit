@@ -16,11 +16,13 @@ import gzip
 import io
 import json
 from collections import defaultdict
+from statistics import median
 
 from rdkit import Chem, RDLogger
 
 RDLogger.DisableLog("rdApp.*")
 NUCLEI = ("13C", "1H")
+ONE_DIMENSIONAL = {"1H": {"1h"}, "13C": {"13c", "dept"}}  # how the bags name these experiments
 
 
 def read_author_shifts(data: bytes) -> dict[str, list[dict]]:
@@ -52,14 +54,30 @@ def table_numbering(report: dict) -> tuple[list[int], list[int]] | None:
     return order, list(Chem.CanonicalRankAtoms(flat, breakTies=False))
 
 
-def assignments(report: dict, author_rows: list[dict]) -> dict:
+def scale_corrections(moved_scale: dict[str, str], scales: list[dict]) -> dict[str, dict[str, float]]:
+    """How far the bags of these samples show their 1D spectra from where the files have them, by sample
+    and nucleus, in ppm.
+
+    `moved_scale` is the column of standardised/index.csv: the experiments whose scale was corrected.
+    `scales` are the rows of review/scales.csv, the only place that has the amount.
+    """
+    found = defaultdict(lambda: defaultdict(list))
+    for row in scales:
+        kinds = {name.rsplit("_", 1)[-1] for name in moved_scale.get(row["id"], "").split(";")}
+        if row["certain"] == "yes" and kinds & ONE_DIMENSIONAL.get(row["nucleus"], set()):
+            found[row["id"]][row["nucleus"]].append(float(row["add_ppm"]))
+    return {sid: {nucleus: median(added) for nucleus, added in by_nucleus.items()} for sid, by_nucleus in found.items()}
+
+
+def assignments(report: dict, author_rows: list[dict], corrections: dict[str, dict[str, float]]) -> dict:
     signals = []
     for sample in report["samples"]:
         for nucleus in NUCLEI:
             result = sample.get(nucleus)
+            off = still_off(result, corrections, sample["sample_id"], nucleus) if result else 0
             for s in result["signals"] if result else []:
-                # The check may have moved the scale; the spectrum on the screen still has the old one.
-                shift = None if s["observed"] is None else round(s["observed"] - result["moved"], 3)
+                # The check may have moved the scale further than the bag, which is on the screen.
+                shift = None if s["observed"] is None else round(s["observed"] - off, 3)
                 signals.append({"sample": sample["sample_id"], "nucleus": nucleus, "atoms": [a - 1 for a in s["atoms"]],
                                 "shift": shift, "origin": "quick check", "status": s["status"], "predicted": s["predicted"],
                                 "off": None if shift is None else round(abs(s["observed"] - s["predicted"]), 2)})
@@ -71,6 +89,11 @@ def assignments(report: dict, author_rows: list[dict]) -> dict:
             signals.append({"sample": row["sample_id"], "nucleus": row["nucleus"], "shift": float(row["shift"]),
                             "atoms": [n for n, g in enumerate(groups) if g == group], "origin": "author", "status": "good"})
     return {"molfile": report["molfile"], "signals": signals}
+
+
+def still_off(result: dict, corrections: dict[str, dict[str, float]], sid: str, nucleus: str) -> float:
+    """What is left of the scale error that the quick check found, when the bag has corrected its part."""
+    return round(result["moved"] - corrections.get(sid, {}).get(nucleus, 0), 3)
 
 
 def symmetry(molfile: str) -> list[int]:
@@ -109,7 +132,14 @@ def to_current(stored: dict, molfile: str) -> dict[int, int] | None:
     return {n + 1: at + 1 for n, at in enumerate(match)} if match else None
 
 
-def of_users(files: list[dict], molfile: str) -> list[dict]:
+def as_shown(assignment: dict, corrections: dict[str, float]) -> dict:
+    """An assignment at the place where the spectrum shows the peak today. The scale may have been corrected since."""
+    added = assignment.get("added", 0)
+    shift = round(assignment["shift"] + corrections.get(assignment["nucleus"], 0) - added, 4)
+    return {**{k: v for k, v in assignment.items() if k != "added"}, "shift": shift}
+
+
+def of_users(files: list[dict], molfile: str, corrections: dict[str, dict[str, float]]) -> list[dict]:
     """What people assigned, with the atoms counted from 0 in today's molfile. `lost` counts those
     whose structure has changed since."""
     found = []
@@ -117,25 +147,27 @@ def of_users(files: list[dict], molfile: str) -> list[dict]:
         numbers = to_current(stored, molfile)
         found.append({"sample": stored["sample_id"], "person": stored["person"], "updated": stored["updated"],
                       "lost": 0 if numbers else len(stored["assignments"]),
-                      "assignments": [{**a, "atoms": sorted(numbers[n] - 1 for n in a["atoms"])} for a in stored["assignments"]] if numbers else []})
+                      "assignments": [{**as_shown(a, corrections.get(stored["sample_id"], {})), "atoms": sorted(numbers[n] - 1 for n in a["atoms"])}
+                                      for a in stored["assignments"]] if numbers else []})
     return found
 
 
-def assessment(report: dict) -> dict | None:
+def assessment(report: dict, corrections: dict[str, dict[str, float]]) -> dict | None:
     """What the quick check concluded, for each sample and nucleus. Shifts as the spectrum shows them."""
     if not report:
         return None
 
     def results(sample: dict) -> list[dict]:
-        found = [(nucleus, sample[nucleus]) for nucleus in NUCLEI if sample.get(nucleus)]
-        return [{"nucleus": nucleus, **{k: r[k] for k in ("solvent", "verdict", "reason", "mean_deviation", "moved")},
-                 "unexplained": [round(p - r["moved"], 3) for p in r["unexplained"]]} for nucleus, r in found]
+        found = [(nucleus, sample[nucleus], still_off(sample[nucleus], corrections, sample["sample_id"], nucleus)) for nucleus in NUCLEI if sample.get(nucleus)]
+        return [{"nucleus": nucleus, **{k: r[k] for k in ("solvent", "verdict", "reason", "mean_deviation")},
+                 "moved": off if r["moved"] else 0,  # the bag may have corrected what the check did not notice
+                 "unexplained": [round(p - off, 3) for p in r["unexplained"]]} for nucleus, r, off in found]
 
     return {"verdict": report["verdict"], "samples": [
         {"sample": s["sample_id"], "verdict": s["verdict"], "notes": s["notes"], "results": results(s)} for s in report["samples"]]}
 
 
-def of_compound(report: bytes | None, author_rows: list[dict], user_files: list[dict] = ()) -> dict:
+def of_compound(report: bytes | None, author_rows: list[dict], user_files: list[dict] = (), corrections: dict[str, dict[str, float]] = {}) -> dict:
     parsed = json.loads(report) if report else {}
-    found = assignments(parsed, author_rows) if parsed.get("molfile") else {"molfile": "", "signals": []}
-    return {**found, "check": assessment(parsed), "groups": symmetry(found["molfile"]), "users": of_users(user_files, found["molfile"])}
+    found = assignments(parsed, author_rows, corrections) if parsed.get("molfile") else {"molfile": "", "signals": []}
+    return {**found, "check": assessment(parsed, corrections), "groups": symmetry(found["molfile"]), "users": of_users(user_files, found["molfile"], corrections)}

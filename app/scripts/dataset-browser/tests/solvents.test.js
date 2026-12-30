@@ -8,13 +8,13 @@ it('gives one name to each solvent', () => {
     expect(['', undefined, 'None', 'EtOD', 'Dioxane'].map(solventOf)).toEqual([NOT_RECORDED, NOT_RECORDED, NOT_RECORDED, 'EtOD', 'Dioxane']);
 });
 
-it('counts samples and keeps those in the chosen solvent, one without a solvent included', () => {
+it('counts spectra and keeps those in the chosen solvent, one without a solvent included', () => {
     const samples = [
         { id: 'N1', spectra: [{ solvent: 'CDCl3' }, { solvent: 'CDCl3' }, { solvent: 'D2O' }] },
         { id: 'N2', spectra: [{ solvent: 'CDCl3' }] },
         { id: 'N3', spectra: [{ solvent: NOT_RECORDED }] },
     ];
-    expect(solventsOf(samples)).toEqual([{ name: 'CDCl3', samples: 2 }, { name: 'D2O', samples: 1 }, { name: NOT_RECORDED, samples: 1 }]);
+    expect(solventsOf(samples)).toEqual([{ name: 'CDCl3', spectra: 3 }, { name: 'D2O', spectra: 1 }, { name: NOT_RECORDED, spectra: 1 }]);
     expect(inSolvent(samples, 'D2O')).toEqual([{ id: 'N1', spectra: [{ solvent: 'D2O' }] }]);
     expect(inSolvent(samples, NOT_RECORDED).map((s) => s.id)).toEqual(['N3']);
     expect(inSolvent(samples, null)).toBe(samples);
@@ -23,5 +23,12 @@ it('counts samples and keeps those in the chosen solvent, one without a solvent 
 it('moves the solvent along with a scale that is off', () => {
     const spectra = [{ sample: 'N1', solvent: 'CDCl3' }, { sample: 'N2', solvent: 'CDCl3' }, { sample: 'N3', solvent: 'EtOD' }];
     const bands = solventBands(spectra, ['1H', '13C'], (sample, nucleus) => (sample === 'N2' && nucleus === '13C' ? 2 : 0));
-    expect(bands.map((b) => [b.nucleus, b.name, b.from])).toEqual([['1H', 'CDCl3', 7.2], ['1H', 'water in CDCl3', 1.5], ['13C', 'CDCl3', 76.3], ['13C', 'CDCl3', 74.3]]);
+    expect(bands.map((b) => [b.nucleus, b.name, b.from])).toEqual([['1H', 'Solvent (CDCl₃)', 7.2], ['1H', 'Residual water (H₂O)', 1.5], ['13C', 'Solvent (CDCl₃)', 76.3], ['13C', 'Solvent (CDCl₃)', 74.3]]);
+});
+
+it('names water by what it is in the solvent', () => {
+    const named = (solvent) => solventBands([{ sample: 'N1', solvent }], ['1H'], () => 0).map((b) => b.name);
+    expect(named('D2O')).toEqual(['Residual water (HDO)']);
+    expect(named('H2O')).toEqual(['Solvent (H₂O)']);
+    expect(named('DMSO-d6')).toEqual(['Solvent (DMSO-d₆)', 'Residual water (H₂O)']);
 });

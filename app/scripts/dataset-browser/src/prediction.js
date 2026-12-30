@@ -2,6 +2,12 @@
 
 export const PREDICTION = 'prediction'; // where a measured signal names its sample
 
+/** The solvents that CSP5 knows. Without a name it predicts for an unknown one. */
+export const SOLVENTS = ['CDCl3', 'DMSO-d6', 'CD3OD', 'D2O', 'Acetone-d6', 'CD3CN', 'CD2Cl2', 'C6D6', 'THF-d8', 'Toluene-d8', 'DMF-d7'];
+
+/** Whether the shifts join those of the table with those of CSP5. The server may lack the network. */
+export const isJoined = (found) => Object.values(found.signals).some((signals) => signals.some((s) => s.csp5_shift != null));
+
 /**
  * The rows of the table. A row has the atoms as they are numbered, and `lit`, those to light up in the
  * drawing: for a hydrogen signal the hydrogens themselves.
@@ -19,9 +25,22 @@ export function predictedRows(found) {
     );
 }
 
+/** A known molecule, to show how a shift is predicted. */
+export const EXAMPLE = { name: 'ibuprofen', smiles: 'CC(C)Cc1ccc(cc1)C(C)C(=O)O', solvent: 'CDCl3' };
+
+/** The carbon signal that shows the joining best: the table and CSP5 are farthest apart. Undefined without CSP5. */
+export const tellingSignal = (found) =>
+    found.signals['13C'].filter((s) => s.csp5_shift != null).sort((a, b) => Math.abs(b.table_shift - b.csp5_shift) - Math.abs(a.table_shift - a.csp5_shift))[0];
+
 /** What a prediction rests on, such as "26 compounds: 2 of ours, 25 in nmrshiftdb2". */
-export function supportOf({ compounds, origins }) {
-    const known = [origins.dataset && `${origins.dataset} of ours`, origins.nmrshiftdb2 && `${origins.nmrshiftdb2} in nmrshiftdb2`].filter(Boolean);
+export function supportOf({ compounds, origins, origin }) {
+    if (origin === 'coconut') {
+        return `${compounds} ${compounds === 1 ? 'natural product' : 'natural products'} in COCONUT, whose shifts are predicted`;
+    }
+    if (origin === 'dft8k') {
+        return `${compounds} ${compounds === 1 ? 'compound' : 'compounds'} in DFT8K, whose shifts are calculated`;
+    }
+    const known = [origins.dataset && `${origins.dataset} of ours`, origins.nmrshiftdb2 && `${origins.nmrshiftdb2} in nmrshiftdb2`, origins.nmrexp && `${origins.nmrexp} in NMRexp`].filter(Boolean);
 
     return `${compounds} ${compounds === 1 ? 'compound' : 'compounds'}${known.length ? `: ${known.join(', ')}` : ''}`;
 }

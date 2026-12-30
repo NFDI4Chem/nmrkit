@@ -94,7 +94,7 @@ def nucleus_html(result: dict, nucleus: str) -> str:
         f"<td>{s['spheres']}</td><td class=\"{TONE[s['status']]}\">{s['status']}</td></tr>" for s in result["signals"])
     notes = []
     if result["moved"]:
-        notes.append(f"The solvent was {-result['moved']:+.2f} ppm away from where it belongs. The comparison corrects for this; the data is unchanged.")
+        notes.append(f"{result['moved']:+.2f} ppm added to the measured shifts ({result['moved_because']}). The data is unchanged.")
     if result["unexplained"]:
         notes.append(f"Peaks the structure does not explain: {numbers(result['unexplained'], nucleus)} ppm.")
     if result["impurities"]:
@@ -115,10 +115,11 @@ def page(report: dict, mol) -> str:
         + "".join(nucleus_html(s[n], n) for n in ("13C", "1H") if s.get(n)) for s in report["samples"])
     name = report["name"] or report["compound_id"]
     review = f"<p class=\"warn\">Structure in doubt: {escape(report['structure_review'])}</p>" if report["structure_review"] else ""
+    stereo = f" · stereoisomer: {escape(report['stereo'])}" if report["stereo"] else ""
     return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
             f"<title>Quick check {escape(report['compound_id'])}</title><style>{STYLE}</style></head><body>"
             f"<h1>{escape(name)}: {verdict_text(report['verdict'])}</h1>"
-            f'<p class="soft">{escape(report["compound_id"])} · {escape(report["formula"])} · {escape(report["inchikey"])}</p>{review}'
+            f'<p class="soft">{escape(report["compound_id"])} · {escape(report["formula"])} · {escape(report["inchikey"])}{stereo}</p>{review}'
             + (f'<div class="structure">{structure_svg(mol)}</div>' if mol is not None else "")
             + f"<p>Predicted shifts come from nmrshiftdb2 and serve only as a reference. They are not measured data. More spheres "
               f"mean a more reliable prediction. A quick check finds problems to look at; it does not prove a structure.</p>{samples}"

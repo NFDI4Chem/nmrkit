@@ -1,8 +1,9 @@
 """NMRKit command line.
 
 Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,list,compounds,
-                                  quickcheck,browse} --root ROOT ...
-       python -m app.cli hose {build,predict} ...
+                                  quickcheck,browse,challenge,history} --root ROOT ...
+       python -m app.cli hose {build,cumulative,predict} ...
+       python -m app.cli ailsa publish RESULTS ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
@@ -15,10 +16,15 @@ import os
 import sys
 from pathlib import Path
 
-from app.modules import dataset
+from app.modules import dataset, history
 from app.modules.dataset import anonymise, bags, bucket_bags, compounds, grouping, importer, reader, registry, storage
 from app.modules.dataset.sources import SOURCES
 from app.modules.dataset.common import RULES, UsageError, load_rules
+
+
+def publish_challenge(a, rules) -> int:
+    from app.modules import challenge
+    return challenge.publish(a, rules)
 
 
 def browse_samples(a, rules) -> int:
@@ -27,6 +33,10 @@ def browse_samples(a, rules) -> int:
 
 
 QUICKCHECK_HELP = "Compare the peaks of each compound's 1D spectra with predicted shifts, and store reports in quickcheck/."
+
+
+CHALLENGE_HELP = "Store the formulas that papers print for samples without a compound in challenge/formulas.csv, for the challenge page of browse. " \
+                 "Grades A and B whose mass fits are kept."
 
 
 def run_quickcheck(a, rules) -> int:
@@ -160,8 +170,15 @@ def add_dataset_commands(groups) -> None:
                         help="request header in which a server with a login passes on who it is, instead of --author; "
                              "that server must replace what visitors send in it (or set DATASET_USER_HEADER)")
     browse.add_argument("--statistics-url", default=os.environ.get("DATASET_STATISTICS_URL", ""),
-                        help="page with statistics of the dataset, to link at the top (or set DATASET_STATISTICS_URL)")
+                        help="page with statistics, to link at the top while the dataset has no statistics/page.html (or set DATASET_STATISTICS_URL)")
     browse.set_defaults(func=browse_samples, rules=RULES)
+
+    challenge = commands.add_parser("challenge", help="store the formulas of samples without a compound, for the challenge page of browse",
+                                    description=CHALLENGE_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    challenge.add_argument("table", type=Path, help="CSV with sample_id, printed_formula, neutral_formula, grade and mass_fits")
+    challenge.add_argument("--bucket", required=True)
+    challenge.add_argument("--dry-run", action="store_true", help="count, and write nothing")
+    challenge.set_defaults(func=publish_challenge, rules=RULES)
 
     quick = commands.add_parser("quickcheck", help="check for each compound whether its spectra fit its structure, and store reports",
                                 description=QUICKCHECK_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -173,6 +190,7 @@ def add_dataset_commands(groups) -> None:
     quick.add_argument("--limit", type=int, help="only the first of the chosen compounds")
     quick.add_argument("--force", action="store_true", help="pick peaks again that were picked before")
     quick.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="samples to read at the same time")
+    quick.add_argument("--peaks-only", action="store_true", help="collect the peaks in quickcheck/peaks/ and stop")
     quick.set_defaults(func=run_quickcheck, rules=RULES)
 
     table = commands.add_parser("compounds", help="list the compounds in an S3 bucket, each with its samples",
@@ -181,6 +199,19 @@ def add_dataset_commands(groups) -> None:
     table.add_argument("--look-up", action="store_true",
                        help="send CAS numbers without a structure to the Cheminformatics Microservice and PubChem")
     table.set_defaults(func=compounds.run, rules=RULES)
+
+    past = commands.add_parser("history", help="show what was changed in a sample, and record changes that were missed",
+                               description=history.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    past.add_argument("ids", nargs="*", metavar="ID", help="samples (N...) or compounds (C...)")
+    past.add_argument("--bucket", required=True)
+    past.add_argument("--json", action="store_true", help="print the lines as they are stored")
+    past.add_argument("--catch-up", action="store_true", help="write down the changes since the last catch-up that no line explains")
+    past.add_argument("--add", type=Path, metavar="FILE", help="add earlier changes from a file with lines as --json prints them, each with an id")
+    past.set_defaults(func=history.run, rules=RULES)
+
+    for command in commands.choices.values():
+        command.add_argument("--by", default="", help="your name, for the history of the samples (or set DATASET_AUTHOR; else your name in git)")
+        command.add_argument("--why", default="", help="the reason for the change, for the history of the samples")
 
 
 def add_hose_commands(groups) -> None:
@@ -195,14 +226,70 @@ def add_hose_commands(groups) -> None:
     build.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     build.add_argument("--nmrshiftdb2", type=Path, metavar="FILE", help="nmrshiftdb2withsignals.sd; downloaded if not given")
     build.add_argument("--without-nmrshiftdb2", action="store_true", help="use the dataset's own spectra only")
+    build.add_argument("--csp5", action="store_true",
+                       help="match peaks with atoms by the shifts that the neural network CSP5 expects; needs the csp5 package")
     build.set_defaults(func=run_hose("build"), rules=RULES)
+
+    group = commands.add_parser("testgroup", help="choose, once, the papers and compounds that every error is measured on")
+    group.add_argument("--bucket", required=True)
+    group.add_argument("--root", required=True, help="the folder that hose build used; its corpus.sqlt is read")
+    group.add_argument("--upload", action="store_true", help="store the list as hose/test-group.csv in the bucket")
+    group.set_defaults(func=run_hose("testgroup"), rules=RULES)
+
+    cumulative = commands.add_parser("cumulative", help="one table of the measured shifts and the predicted ones of the COCONUT natural products")
+    cumulative.add_argument("--root", required=True, help="the folder that hose build used; its corpus.sqlt is read")
+    cumulative.add_argument("--bucket", help="where --upload stores cumulative.sqlt.gz")
+    cumulative.add_argument("--upload", action="store_true", help="store the result in hose/ in the bucket")
+    cumulative.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    cumulative.add_argument("--coconut", type=Path, metavar="FILE", help="the Parquet file with the shifts; downloaded if not given")
+    cumulative.add_argument("--nmrexp", type=Path, nargs="+", metavar="FILE", help="Parquet files with the assigned shifts of NMRexp, see external.py")
+    cumulative.add_argument("--dft8k", type=Path, nargs="+", metavar="FILE", help="the same with the calculated shifts of DFT8K")
+    cumulative.set_defaults(func=run_hose("cumulative"), rules=RULES)
+
+    papers = commands.add_parser("nmrexp", help="match the peak lists of NMRexp, read from papers, with atoms; needs the csp5 package")
+    papers.add_argument("--source", type=Path, required=True, metavar="FILE", help="NMRexp_with_ids.parquet, from doi 10.5281/zenodo.23668018")
+    papers.add_argument("--root", required=True, help="the parts are stored in nmrexp/ in this folder; those that are there are not made again")
+    papers.add_argument("--without", type=Path, metavar="FILE", help="test-group.csv: papers and constitutions to leave out")
+    papers.add_argument("--first", type=int, default=0, help="number of the first part")
+    papers.add_argument("--last", type=int, help="number of the part to stop before")
+    papers.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    papers.set_defaults(func=run_hose("nmrexp"), rules=RULES)
 
     predict = commands.add_parser("predict", help="predict the 13C and 1H shifts of a structure")
     predict.add_argument("smiles")
-    predict.add_argument("--database", required=True, help="corpus.sqlt, written by hose build")
-    predict.add_argument("--table", choices=("all", "dataset", "nmrshiftdb2"), default="all", help="the shifts to predict from")
+    predict.add_argument("--database", required=True, help="cumulative.sqlt, written by hose cumulative, or corpus.sqlt, written by hose build")
+    predict.add_argument("--table", choices=("cumulative", "all", "dataset", "nmrshiftdb2"),
+                         help="the shifts to predict from; if not given, all that the file has")
+    predict.add_argument("--csp5", action="store_true", help="join the shifts of the table with those of the neural network CSP5; needs the csp5 package")
+    predict.add_argument("--solvent", default="", help="for CSP5, such as CDCl3 or DMSO-d6")
     predict.add_argument("--json", action="store_true")
     predict.set_defaults(func=run_hose("predict"), rules=RULES)
+
+
+def publish_ailsa(a, rules) -> int:
+    from app.modules import ailsa_runs  # only this command needs RDKit
+    return ailsa_runs.publish(a, rules)
+
+
+def add_ailsa_commands(groups) -> None:
+    group = groups.add_parser("ailsa", help="blind runs of AILSA, which finds structures from NMR spectra")
+    commands = group.add_subparsers(dest="command", required=True)
+
+    publish = commands.add_parser("publish", help="compare finished runs with the true structures and make their pages for dataset browse, with AILSA's own programs")
+    publish.add_argument("results", type=Path, help="the results folder of AILSA's blind_case_batch.py")
+    publish.add_argument("--ailsa", type=Path, required=True, help="AILSA's repository, installed in its .venv")
+    publish.add_argument("--data", type=Path, required=True, help="folder with the spectra that the runs were given, one folder for each case")
+    publish.add_argument("--cases", type=Path, required=True, help="CSV file: case, id of the sample")
+    publish.add_argument("--compounds", type=Path, help="original/compounds.csv")
+    publish.add_argument("--samples", type=Path, help="original/compound-samples.csv")
+    publish.add_argument("--proposals", action="store_true", help="the samples have no known compound: compare nothing, and ask people to confirm the structures")
+    publish.add_argument("--out", type=Path, required=True, help="folder for the result, laid out like the dataset; it names the compounds")
+    publish.add_argument("--title", default="", help="what was tested")
+    publish.add_argument("--about", default="", help="how it was tested, in one or two sentences")
+    publish.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    publish.add_argument("--bucket")
+    publish.add_argument("--upload", action="store_true", help="store the result in ailsa/ in the bucket")
+    publish.set_defaults(func=publish_ailsa, rules=RULES)
 
 
 def main(argv=None) -> int:
@@ -210,9 +297,12 @@ def main(argv=None) -> int:
     groups = parser.add_subparsers(dest="group", required=True)
     add_dataset_commands(groups)
     add_hose_commands(groups)
+    add_ailsa_commands(groups)
     a = parser.parse_args(argv)
     if a.command == "add" and len(a.folders) > 1 and (a.name or a.cas or a.source_path or a.clues):
         parser.error("--name, --cas, --clues and --source-path need exactly one folder")
+    if a.group == "dataset":
+        history.begin(f"dataset {a.command}", a.by, a.why)
     try:
         return a.func(a, load_rules(a.rules))
     except UsageError as e:

@@ -1,23 +1,21 @@
 <template>
     <div class="flex min-h-screen flex-col lg:h-screen">
-        <header class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 bg-white px-4 py-2.5">
-            <div class="flex items-center gap-3">
+        <header class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-gray-200 bg-white px-4 py-2.5">
+            <a href="#" class="flex items-center gap-3" title="Start page">
                 <AppLogo />
-                <span class="h-6 w-px bg-gray-200" aria-hidden="true"></span>
-                <h1 class="text-lg font-bold">Dataset browser</h1>
-            </div>
-            <nav class="ml-auto flex gap-4 text-sm font-semibold text-gray-700" aria-label="Pages">
-                <template v-if="settings.prediction">
-                    <a :href="`#${group?.id ?? lastGroup ?? ''}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': !predicting }">Compounds</a>
+                <span class="hidden h-6 w-px bg-gray-200 sm:block" aria-hidden="true"></span>
+                <h1 class="sr-only text-lg font-bold sm:not-sr-only">Dataset browser</h1>
+            </a>
+            <nav class="order-last flex w-full flex-wrap gap-x-2.5 gap-y-1 text-xs sm:order-none sm:ml-auto sm:w-auto sm:gap-x-4 sm:text-sm font-semibold text-gray-700" aria-label="Pages">
+                <a :href="`#${group?.id ?? lastGroup ?? ''}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': !elsewhere }">Compounds</a>
+                <HeaderMenu id="contribute" title="Contribute" :pages="CONTRIBUTE" :current="checking ? CHECK : challenge ? CHALLENGE : null" />
+                <template v-if="settings.prediction || asking">
                     <a :href="`#${PREDICTION}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': predicting }">Prediction</a>
                 </template>
-                <a v-if="settings.statistics" :href="settings.statistics" class="hover:text-teal-700" target="_blank" rel="noopener noreferrer">Statistics ↗</a>
-                <a v-if="settings.diversity" href="/api/diversity.html" class="hover:text-teal-700" target="_blank" rel="noopener">Diversity ↗</a>
+                <a v-if="settings.ailsa || asking" :href="`#${AILSA}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': ailsa }">AILSA</a>
+                <a href="https://nutmeg.nmrxiv.org" target="_blank" rel="noopener noreferrer" class="hover:text-teal-700" title="Calculates NMR spectra with density functional theory. Opens in a new tab">Nutmeg<span aria-hidden="true" class="ml-0.5 text-gray-400">↗</span></a>
+                <HeaderMenu v-if="about.length" id="about" title="About the data" :pages="about" :current="framed" at-end />
             </nav>
-            <label class="flex items-center gap-2 text-sm text-gray-700" title="Show what the compounds are">
-                <input type="checkbox" class="h-4 w-4 accent-teal-600" :checked="showNames" @change="toggleNames" />
-                Names
-            </label>
         </header>
 
         <p v-if="error" role="alert" class="border-b border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800">
@@ -25,17 +23,25 @@
             <button type="button" class="ml-2 font-semibold underline" @click="load">Try again</button>
         </p>
 
-        <PredictionPage v-if="visited" v-show="predicting" />
-        <div v-show="!predicting" class="grid min-h-0 flex-1" :class="folded ? 'lg:grid-cols-[2.75rem_minmax(0,1fr)]' : 'lg:grid-cols-[20rem_minmax(0,1fr)]'">
+        <PredictionPage v-if="visited" v-show="predicting" :lookup="settings.lookup ? '#lookup' : ''" />
+        <CheckPage v-if="checking" :id="checking.id" :loading="loading" :groups="groups" :answers="shownAnswers" :status="status" :votes="votes" @select="select($event ? `${CHECK}/${$event}` : CHECK)" @assigned="onAssigned" @show-names="showNames = true" />
+        <ChallengePage v-if="challenge" :id="challenge.id" :loading="loading" :samples="samples" @select="select(`${CHALLENGE}/${$event}`)" />
+        <AilsaPage v-if="ailsa" :case-id="ailsa.id" :loading="loading" :samples="samples" :answers="shownAnswers" :show-names="showNames" @show-names="showNames = true" />
+        <template v-for="{ id, name, version } in frames" :key="id">
+            <FramePage v-if="seen.has(id)" v-show="selected === id" :src="`/api/${id}.html`" :title="name" :version="version" />
+        </template>
+        <p v-if="framed && asking" class="flex-1 bg-white p-10 text-center text-sm text-gray-500" role="status">Loading…</p>
+        <div v-show="!elsewhere" class="grid min-h-0 flex-1" :class="folded ? 'lg:grid-cols-[2.75rem_minmax(0,1fr)]' : 'lg:grid-cols-[20rem_minmax(0,1fr)]'">
             <div v-if="folded" class="border-b border-gray-200 bg-white p-1.5 lg:border-b-0 lg:border-r">
                 <button ref="unfold" type="button" class="fold" aria-label="Show the list of compounds" title="Show the list of compounds" aria-expanded="false" data-collapse @click="fold(false)">»</button>
             </div>
             <CompoundList
                 v-show="!folded"
                 ref="list"
+                v-model:show-names="showNames"
                 :foldable="Boolean(group)"
                 @fold="fold(true)"
-                class="max-h-80 border-b border-gray-200 lg:max-h-none lg:border-b-0 lg:border-r"
+                class="border-b border-gray-200 lg:border-b-0 lg:border-r"
                 :samples="samples"
                 :groups="groups"
                 :answers="shownAnswers"
@@ -54,6 +60,7 @@
                     :first="selected"
                     :answers="shownAnswers"
                     :show-names="showNames"
+                    :naming="naming"
                     :may-leave="mayLeave"
                     :votes="votes"
                     :around="around"
@@ -63,9 +70,11 @@
                     @dirty="dirty = $event"
                     @saved="markDescribed"
                 />
-                <p v-else-if="!loading && !error" class="p-10 text-center text-sm text-gray-500">
-                    {{ emptyText }}
-                </p>
+                <template v-else-if="!loading && !error">
+                    <p v-if="emptyText" class="p-4 text-center text-sm text-gray-600" :class="{ 'border-b border-gray-200 bg-white': samples.length }">{{ emptyText }}</p>
+                    <StartPage v-if="samples.length" :samples="samples" :groups="groups" :status="status" :statistics="settings.statistics ? '#statistics' : settings.statisticsLink" @narrow="(...choice) => list.narrow(...choice)" @search="list.search()" @draw="list.draw()" />
+                </template>
+                <PageOutline v-else-if="loading" :compound="Boolean(selected)" />
             </main>
         </div>
     </div>
@@ -74,24 +83,38 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import AppLogo from '@viewer/components/AppLogo.vue';
+import AilsaPage from './AilsaPage.vue';
+import ChallengePage from './ChallengePage.vue';
+import CheckPage from './CheckPage.vue';
 import CompoundList from './CompoundList.vue';
 import CompoundPage from './CompoundPage.vue';
+import FramePage from './FramePage.vue';
+import HeaderMenu from './HeaderMenu.vue';
+import PageOutline from './PageOutline.vue';
 import PredictionPage from './PredictionPage.vue';
+import StartPage from './StartPage.vue';
 import { loadAnswers, loadGroups, loadSamples, loadSettings, loadStatus, loadVotes } from './api.js';
 import { groupByCompound } from './filters.js';
+import { PROPOSALS } from './reviewing.js';
 
 const PREDICTION = 'prediction'; // its address, beside those of the compounds
+const CHECK = 'check'; // alone, or before the id of a compound: check/C2345678A
+const CHALLENGE = 'challenge'; // alone, or before the id of a sample: challenge/N2345678A
+const AILSA = 'ailsa'; // alone, or before a run: ailsa/CASE001
 
 const samples = ref([]);
 const links = shallowRef([]);
 const answers = shallowRef(null);
 const settings = ref({}); // which pages to link
+const asking = ref(true); // until the server has said which there are; the header shows all until then, so that it does not grow
 const votes = shallowRef({ me: '', votes: {} });
 const status = shallowRef({}); // for each compound, its verdict and who assigned its peaks
 const review = computed(() => ({ votes: votes.value.votes, status: status.value })); // one object, not a new one for each drawing
 const around = shallowRef({}); // the compounds before and after this one in the list
 const showNames = ref(localStorage.getItem('hide-names') !== 'yes');
-const selected = ref(null);
+const naming = ref(showNames.value); // while names and structures are on their way
+const idInAddress = () => decodeURIComponent(window.location.hash.slice(1)) || null;
+const selected = ref(idInAddress()); // from the start, so that a page opens before the lists are there
 const dirty = ref(false);
 const loading = ref(true);
 const error = ref(null);
@@ -103,13 +126,35 @@ const group = computed(
     () => groups.value.find((g) => g.id === selected.value) ?? groups.value.find((g) => g.samples.some((s) => s.id === selected.value)),
 );
 const predicting = computed(() => selected.value === PREDICTION);
-const visited = ref(false); // then the page stays, with the structure drawn on it
+/** What follows the name of a page in the address; null on another page. */
+const pageOf = (name) => (selected.value === name || selected.value?.startsWith(`${name}/`) ? { id: selected.value.slice(name.length + 1) } : null);
+const checking = computed(() => pageOf(CHECK));
+const challenge = computed(() => pageOf(CHALLENGE));
+const ailsa = computed(() => pageOf(AILSA));
+/** Pages about the whole dataset, which it holds itself. */
+const FRAMES = [
+    { id: 'statistics', icon: 'chart', name: 'Statistics', about: 'Compounds, samples and spectra in numbers' },
+    { id: 'diversity', icon: 'several', name: 'Diversity', about: 'Which chemistry the dataset covers' },
+    { id: 'lookup', icon: 'collection', name: 'HOSE code lookup', about: 'How shifts are predicted, sources and errors' },
+];
+const frames = computed(() => FRAMES.map((page) => ({ ...page, version: settings.value[page.id] })).filter(({ version }) => version));
+const about = computed(() => FRAMES.map((page) => (page.id === 'statistics' && settings.value.statisticsLink ? { ...page, link: settings.value.statisticsLink } : page)).filter(({ id, link }) => asking.value || link || settings.value[id]));
+const CONTRIBUTE = computed(() => [
+    { id: CHECK, icon: 'check', name: 'Check', about: 'Confirm structures against their spectra' },
+    { id: CHALLENGE, icon: 'structure', name: 'Solve', about: 'Propose structures for unidentified samples' },
+    ...(settings.value.proposals ? [{ id: `${AILSA}/${PROPOSALS}`, icon: 'several', name: 'Confirm', about: 'Review the structures AILSA proposed' }] : []),
+]);
+const seen = ref(new Set()); // these stay too: they are large
+const framed = computed(() => (FRAMES.some(({ id }) => id === selected.value) && (asking.value || settings.value[selected.value]) ? selected.value : null));
+watch(framed, (id) => id && seen.value.add(id), { immediate: true });
+const elsewhere = computed(() => Boolean(predicting.value || checking.value || ailsa.value || challenge.value || framed.value));
+const visited = ref(predicting.value); // then the page stays, with the structure drawn on it
 const lastGroup = ref(null);
 watch(predicting, (now) => (visited.value ||= now));
 watch(group, (now) => (lastGroup.value = now?.id ?? lastGroup.value));
 /** The list can be folded away beside a compound; without one it is needed to choose. */
 const wantsFolded = ref(localStorage.getItem('fold-list') === 'yes');
-const folded = computed(() => wantsFolded.value && Boolean(group.value));
+const folded = computed(() => wantsFolded.value && Boolean(group.value || (loading.value && selected.value)));
 const unfold = ref(null);
 const list = ref(null);
 async function fold(value) {
@@ -123,10 +168,9 @@ const emptyText = computed(() => {
         return 'There are no standardised samples yet. Build them first, then reload this page.';
     }
 
-    return selected.value ? `There is no compound or sample ${selected.value}.` : 'Choose a compound.';
+    return selected.value ? `There is no compound or sample ${selected.value}.` : '';
 });
 
-const idInAddress = () => decodeURIComponent(window.location.hash.slice(1)) || null;
 const mayLeave = () => !dirty.value || window.confirm('Discard the metadata you have not saved?');
 
 async function load() {
@@ -135,7 +179,6 @@ async function load() {
     void loadNames();
     try {
         [samples.value, links.value, votes.value, status.value] = await Promise.all([loadSamples(), loadGroups(), loadVotes(), loadStatus()]);
-        selected.value = idInAddress();
     } catch (e) {
         error.value = e.message;
     } finally {
@@ -163,20 +206,22 @@ function onAddress() {
     selected.value = id;
 }
 
-function toggleNames(event) {
-    showNames.value = event.target.checked;
-    localStorage.setItem('hide-names', showNames.value ? 'no' : 'yes');
+watch(showNames, (shown) => {
+    localStorage.setItem('hide-names', shown ? 'no' : 'yes');
     void loadNames();
-}
+});
 
 async function loadNames() {
     if (!showNames.value || answers.value) {
         return;
     }
+    naming.value = true;
     try {
         answers.value = await loadAnswers();
     } catch (e) {
         error.value = e.message;
+    } finally {
+        naming.value = false;
     }
 }
 
@@ -199,16 +244,23 @@ function onUnload(event) {
     }
 }
 
+/** Which pages there are, and in which version. */
+const renew = () =>
+    loadSettings().then(
+        (found) => (settings.value = found),
+        () => {}, // the page works without the links
+    ).finally(() => (asking.value = false));
+let timer = null;
+
 onMounted(() => {
     window.addEventListener('hashchange', onAddress);
     window.addEventListener('beforeunload', onUnload);
     void load();
-    loadSettings().then(
-        (found) => (settings.value = found),
-        () => {}, // the page works without the links
-    );
+    void renew();
+    timer = setInterval(() => document.hidden || renew(), 60_000);
 });
 onBeforeUnmount(() => {
+    clearInterval(timer);
     window.removeEventListener('hashchange', onAddress);
     window.removeEventListener('beforeunload', onUnload);
 });

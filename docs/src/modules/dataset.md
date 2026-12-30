@@ -73,6 +73,10 @@ rebuild never loses a correction, and a changed entry rebuilds its sample.
 `original/<id>/` itself is never changed. The file names compounds, so keep it with the
 data and out of the repository.
 
+`solvent` is written into the Bruker, JEOL and JCAMP files of the clean copy. Varian files
+keep their own label. When only some spectra carry a wrong label, name them:
+`"solvents": {"2": "DMSO-d6", "jeol/1.jdf": "CDCl3"}`.
+
 ```json
 {
   "samples": {
@@ -123,10 +127,28 @@ standardised/<id>/
 
 - **nmrXiv samples** keep the bag nmrXiv published, unchanged.
 - **Facts** come from the source. What the source does not say, such as an author or a DOI,
-  is left out, never guessed.
-- **Peaks** are picked by `nmr-cli` the way nmrXiv does it: `ranges` in 1D and `zones` in 2D
-  spectra. They are automatic, not reviewed, and small signals can be missing. `logs` in the
-  `.nmrium` file names each spectrum they were picked for. Integrals come from the original files.
+  is left out, never guessed. A structure that the source does not give is taken from
+  `original/compounds.csv`, where it was found by CAS number.
+- **Peaks** are picked by `nmr-cli` and stored where nmrXiv stores them: `ranges` in 1D and
+  `zones` in 2D spectra. nmrXiv's threshold follows the strongest line, which is often the
+  solvent. Here the noise decides: a 13C line must be 7 standard deviations above it, a zone 15,
+  measured for its row and column too. 13C lines below 3 % of the compound's strongest are left
+  out. 1H signals must reach 5 % of the compound's strongest, not of the solvent's or water's, and
+  0.2 hydrogens. The peaks are automatic and not reviewed. `logs` in the `.nmrium` file names each spectrum
+  they were picked for. If picking takes too long or fails, the bag has no peaks.
+- **Solvent**: its signals are kept, with the kind `nmrSolvent`. In 13C they are recognised by
+  their pattern, also when the label is wrong. In 1H, water is marked too, and TMS as `reference`.
+- **Phase**: where a 13C spectrum processed from the raw signal is skewed or upside down, the angles
+  at the tops of its lines give the correction. A 1H spectrum with much signal below zero is
+  corrected the same way, or by the angles that leave the least there. `logs` names these spectra.
+- **1H integrals** of the ranges add up to the hydrogens of the compound if the sample is one known
+  compound, without the marked signals. In D2O and CD3OD the hydrogens on O, N and S don't count.
+- **Shift scales** listed in `review/scales.csv` with `certain` = yes are corrected in the shift
+  filter of the spectrum (`shiftX`, `shift2DX`, `shift2DY`). The files stay as they were received,
+  and `logs` says what was added, so it can be taken back. 2D spectra of the same magnet move with
+  the 1D ones. After a wrong lock they do so only if both the 1H and the 13C spectrum had it.
+  An axis of a 2D spectrum that was never calibrated is moved to the 1D spectra of the same magnet
+  as well, from 0.04 to 1 ppm for 1H and from 0.3 ppm for other nuclei. An axis with a zero of its own stays.
 - **Corrections** in `corrections.json` are applied. A corrected solvent is mentioned in the
   description.
 - **No bag** is made for samples that are `held` or `withheld`, or without a spectrum that opens.
@@ -150,6 +172,15 @@ open, mainly 2D Varian data. If NMRium does not open a JCAMP file, a simpler cop
 points is put beside it (`-readable-1.jdx`). A processed spectrum is left out when its parameter
 files or its real part are missing, because it keeps NMRium from opening the raw signal.
 
+`doubtful_phase` lists 1H spectra for which only the raw signal exists and the automatic phase
+correction left much signal below zero. Do not rely on their peaks.
+
+`doubtful_axis` lists 2D spectra whose files do not say how the second axis was measured (Bruker
+data from before `FnMODE`, and JEOL data with non-uniform sampling). They have no peaks, and the second axis of their picture is a guess.
+
+`moved_scale` lists the spectra whose shift scale was corrected, and `doubtful_scale` those that
+may need it but were left alone.
+
 The previews need a browser and a page that shows NMRium. `BASE_NMRIUM_URL` is the address of
 that page, and `SNAPSHOT_BROWSER=chromium` uses Chromium instead of Firefox.
 
@@ -160,7 +191,9 @@ python -m app.cli dataset bag-bucket my-bucket --source chemotion --root work
 ```
 
 `--root` is only a working folder. Bags that are up to date are skipped, so a run can be
-stopped and started again. An older bag is replaced only when the new one is valid.
+stopped and started again. Samples with a structure come first. An older bag is replaced only when
+the new one is valid. `--jobs` readers stay open during the run, each with a browser of its own;
+count on 1.5 GB of memory for each.
 
 Do not edit a bag: that breaks its checksums. The dataset browser keeps what people add in
 `metadata/`, which `sync` ignores.
@@ -220,10 +253,14 @@ tables from the index in the bucket. Run it again after every import.
 | File | Content |
 |------|---------|
 | `original/compounds.csv` | One row per compound: a `C` id, name, CAS number, structure, and all its samples |
-| `original/compound-samples.csv` | One row per compound and sample, and how they were matched |
+| `original/compound-samples.csv` | One row per compound and sample, and how they were matched. `identified` is the day on which an older sample got its compound |
 
 - A compound is one full InChIKey, so stereoisomers are separate compounds. `same_skeleton` lists
   the compounds that share the first block of the key.
+- InChI cannot state every kind of stereochemistry, and some sources leave it out. Where the names of
+  samples with one InChIKey state different stereoisomers, such as (Rp), (Sp) and rac, each is a compound
+  of its own. The column `stereo` tells them apart, and samples that do not say stay in a compound
+  without it. So `inchikey` alone is not unique; use `compound_id`.
 - Non-standard InChIKeys are converted to standard ones, which needs RDKit.
 - A sample with several compounds is listed under each of them. `compounds_in_sample` says how many.
 - A sample without a structure joins the compound with its CAS number. If there is none, the CAS
@@ -235,8 +272,47 @@ tables from the index in the bucket. Run it again after every import.
   placeholders. The list is `PLACEHOLDERS` in `compounds.py`.
 - Samples without any of this are in `compound-samples.csv` without a compound id.
 
+`review` says where a source's SMILES, InChI and InChIKey do not describe the same structure, for example
+because one is the mirror image of the other. Both stay as the source gives them. If several samples
+give different SMILES, one that fits the InChIKey is shown. This check needs RDKit.
+It also says where stereochemistry comes only from a sample name, or where names and structure disagree.
+
 Compound ids are random and stay the same between runs, so keep `compounds.csv`. They are not
 written to `anonymised/` or `standardised/`.
+
+## History of each sample
+
+Every change to a sample is written down in `history/<sample id>.jsonl` in the bucket, one line per change:
+
+| Field | Content |
+|-------|---------|
+| `at`, `by`, `why` | When, who, and the reason given with `--why` |
+| `what`, `where` | What happened, and to which table or folder |
+| `values` | The old and the new value of each column that changed |
+| `rows_removed`, `rows_added` | The same for tables with several rows per sample |
+| `files_added`, `files_changed`, `files_removed` | File names, with the old and the new MD5 of changed ones. A new folder has only their number |
+| `command`, `code`, `run` | The command, the commit of nmrkit, and an id that the changes of one run share |
+
+`import`, `rebuild`, `sync --upload`, `bag-bucket` and `compounds` record what they change, and so does the web app
+when somebody saves metadata, assignments, suggestions or reviews. Votes and checks are about compounds, so they are in
+`history/<compound id>.jsonl`. Give your name and the reason with any of the commands:
+
+```bash
+python -m app.cli dataset bag-bucket my-bucket N12345678 --force --root work --by Ada --why "wrong structure in the paper"
+python -m app.cli dataset history N12345678 --bucket my-bucket      # read it; --json for the lines as stored
+python -m app.cli dataset history --bucket my-bucket --catch-up     # find changes that nobody recorded
+```
+
+- `--catch-up` compares the tables with those of its last run, kept in `history/_tables/`, and adds a line for each
+  difference that no line explains. Run it after changing the bucket in any other way. The first run writes down the state of
+  every sample. A file that changes without its row in a table is not noticed.
+- `--add FILE` adds earlier changes from a file with such lines, each with an `id` as well. They are marked as `recovered`.
+- `bag-bucket` reads the old bag before it replaces it, and notes the compound facts and peaks that differ.
+- Lines are only added, never changed. Old files are not kept: the history says what changed, but cannot bring it back.
+- New code that writes a table or files about samples has to call `record_rows` or `record_files` in `app/modules/history.py`;
+  `merge_table` does it by itself.
+- The history names compounds. Never copy it to `anonymised/`.
+- In the web app, it is under **Sample details**. Suggestions and reviews by others are left out there.
 
 ## Browsing and adding metadata
 
@@ -259,9 +335,10 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   **i** in a circle explains what stands next to it. Samples without
   a known compound stand at the end of the list. This needs `original/compounds.csv` and
   `original/compound-samples.csv`.
-- If the spectra are in several **solvents**, choose one to load only the samples measured in it.
+- Above the spectra, a button for each kind shows all spectra of that kind; the small number says how many.
+- If the spectra are in several **solvents**, choose one there to load only the spectra measured in it.
   Different spellings count as one solvent, and "DMSO" or "MeOD" as the deuterated one. Spectra
-  without a solvent are under "Not recorded". **Highlight solvent** marks where the solvent
+  without a solvent are under "Not recorded". **Highlight** marks where the solvent
   and its water are expected. Where the quick check found the 13C scale to be off, the mark moves along.
 - **Hover over an atom** in the structure to mark its peaks, and click it to keep them marked.
   **Peaks** lists them all; pointing at a row marks the atoms. **Enlarge** shows both
@@ -285,32 +362,72 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   calculates its ¹H and ¹³C shifts with density functional theory on a cluster, in the solvent you choose. The results are fetched when
   someone opens the compound after the job has finished. The tab then lists them beside the measured shifts, shows the geometry
   in 3D, and puts the calculated spectra above the measured ones. See [Calculations](#calculations-with-nutmeg).
-- **Prediction** at the top gives the ¹³C and ¹H shifts of a structure you draw, from the table that
-  [`hose build`](./hose.md) stored in `hose/`. For each shift it says how many spheres and compounds it
-  rests on, and the HOSE code that was found in the table. The structure is
-  drawn with all its hydrogens. This needs Java, `jpype1` and `pystow`. The first prediction downloads the table (112 MB) and
-  keeps it unpacked (670 MB) in `~/.cache/nmrkit`, or in the folder named by `NMRKIT_CACHE`. The structure
-  is not sent anywhere, and predictions are never saved. The page also draws ¹H and ¹³C spectra from the
+- **AILSA** at the top shows blind runs of AILSA on samples of the dataset: how many structures it found, and for each
+  run the true structure, AILSA's answer and AILSA's own page of the run. It appears once there are [results](./ailsa).
+- **Check** at the top leads through the compounds that the quick check doubts, one after the other: first the
+  samples in `quickcheck/doubtful.csv` (if there is one), then those that do not fit, then those to look at, the worst first.
+  It opens the spectrum in question with **Assign** beside it, and says why the compound is in the list. Say **Correct**, **Incorrect**
+  or **Uncertain** and the next compound opens. For an incorrect one you can say what is incorrect, in which samples, and draw the
+  right structure. Keys: ← and → to move, C, W and N for the verdicts. What you save goes to
+  `checks/<you>.json` in the dataset and changes nothing else: a right structure is a proposal. If the structure of a
+  compound changes later, it has to be checked again. A daily goal, days in a row and levels count every verdict the same.
+  The page also works on a phone.
+- **Solve** at the top shows the samples whose compound nobody knows, one after the other, the easiest first, for people to
+  suggest the molecule. Where the paper prints a formula, the page shows it and says what a drawing has too much or too little;
+  a suggestion that does not fit is saved all the same, because the formula can be wrong. **Hint** shows the paper and
+  the compound's number in it, which is noted with the suggestion. What others suggested shows once you have given
+  a suggestion yourself. Suggestions go to `suggestions/<you>.json` and change no compound. The formulas come from
+  `challenge/formulas.csv`, which `python -m app.cli dataset challenge TABLE --bucket BUCKET` writes. Like `original/`,
+  it says what the compounds are, so keep it away from training data.
+- **Prediction** at the top gives the ¹³C and ¹H shifts of a structure you draw. It uses the
+  [cumulative table](./hose.md#the-cumulative-table), `hose/cumulative.sqlt.gz`, or `hose/corpus.sqlt.gz` if
+  there is none. For each shift it says how many spheres and compounds it rests on, and the HOSE code that
+  was found in the table. 9 of 10 such predictions are closer to the measured shift than the value under **±**. **COCONUT** marks shifts that rest on natural products whose shifts were predicted
+  themselves. **DFT8K** marks
+  ¹H shifts that were calculated. The structure is drawn with all its hydrogens. This needs Java, `jpype1` and `pystow`. The server
+  downloads the table (over 300 MB) when it starts and keeps it unpacked (over 2 GB) in `~/.cache/nmrkit`, or in the
+  folder named by `NMRKIT_CACHE`. The structure
+  is not sent anywhere, and predictions are never saved. If the package `csp5` is installed and the table holds
+  weights for it, each shift is [joined with that of CSP5](./hose.md), a neural network. The page then shows both values,
+  marks with **differ** where they are more than 2 ppm (¹³C) or 0.2 ppm (¹H) apart, and lets you choose the
+  solvent. CSP5 runs in the server and takes about 800 MB of memory from its first use on. Its PyTorch needs about
+  6 GB on disk with the packages for graphics cards, which are not used: install the CPU build of `torch` first to
+  avoid them. Without `csp5` the shifts come from the table alone. The page also draws ¹H and ¹³C spectra from the
   shifts. Line width (1 Hz) and couplings (7 Hz, 8 Hz in aromatic rings, 12 Hz across a double bond) are assumed.
-- **Statistics** at the top links to the page given with `--statistics-url` or the variable
-  `DATASET_STATISTICS_URL`, and **Diversity** opens `hose/report.html` of the dataset.
-  Without them the links are not shown.
+- While there is no prediction yet, the page explains it with ibuprofen: what the table and CSP5 say, how much each counts
+  by the number of matching spheres, and the mean deviation. The numbers come from the table and `hose/cumulative.json`.
+- Without a compound chosen, the page shows the dataset in numbers. A click on a bar
+  filters the list. The logo leads back there.
+- **About the data** leads to the next three pages. **HOSE code lookup** shows `hose/lookup.html`, which `hose cumulative` writes: how a shift is predicted, the sources and the errors.
+- **Statistics** and **Diversity** show `statistics/page.html` and `hose/diversity.html` of the
+  dataset, or `hose/report.html` if there is no diversity page. They run without access to the server. An open page is
+  loaded again within a minute of a change. While there is no `statistics/page.html`, the link goes to the page given with
+  `--statistics-url` or the variable `DATASET_STATISTICS_URL`. Links to missing pages are not shown.
+- **Contribute** leads to the pages **Check** and **Solve**, and to **Confirm** once there are structures that AILSA proposed
+  for samples without a known compound (see [AILSA runs](./ailsa#samples-without-a-known-compound)).
 - **Structure**, below the search, takes a drawing, a SMILES or a SMARTS and finds compounds that contain
-  it, are similar to it, are exactly it, or are a stereoisomer of it. The index is built in
+  it, are similar to it (Tanimoto similarity of Morgan fingerprints of at least 0.4), are exactly it, or have the same
+  connectivity with any stereochemistry. The index is built in
   memory from `original/compounds.csv` at the first search, so it needs no database. The text
   search covers names, CAS numbers and formulas.
-- **To check** marks compounds with an open question in the column `review`, such as a SMILES
+- **Needs review** marks compounds with an open question in the column `review`, such as a SMILES
   and an InChI that do not agree.
   Structure searches follow the InChI for them.
-- **Download bag** gives the bag as one zip file, which nmrXiv's own viewer opens too.
-- Untick **Names** to look at spectra without knowing the compound. Your browser
+- **Download**, beside the name, gives the bag of the chosen sample as one zip file, which nmrXiv's own viewer opens too.
+  While no sample is chosen it gives the bags of all listed samples, each in a folder with its id.
+- The details of a sample show once you choose it in the tab **Samples**, where samples are grouped by source.
+- Samples added after 28 December 2026 are marked **New** for 30 days, by the date that every import writes to the
+  column `added` of `original/index.csv`. Rebuilding a sample or its bag does not change it. Samples that were there
+  before and whose compound became known since are marked **Newly identified**. The filter **New data** finds both.
+- Untick **Compound names** in the filters to look at spectra without knowing the compound. Your browser
   remembers the choice.
 - Metadata is saved in `metadata/<id>.json`, next to `original/` and `standardised/`, because
   it can name the compound. Training jobs must not read it. Bags are never changed.
 - Assignments are saved in `assignments/<compound id>/<sample id>/<person>.json`, never in the bag. The file
   holds the structure as a molfile, and counts its atoms from 1, so it can still be read when the compound is
   drawn anew. Each entry has the spectrum (its path below `data/` in the bag), the nucleus, the shift as the
-  spectrum shows it, the atoms and the time. `confirms: automatic` marks one that was only confirmed, and an
+  spectrum shows it, the atoms and the time. `added` is what the bag had added to the shift scale by then, so
+  that the browser finds the peak again after a later correction. `confirms: automatic` marks one that was only confirmed, and an
   entry without atoms says that the automatic one is wrong. A file with only `{}` is empty.
 - **Thumbs up or down** on a compound is your vote. A second click takes it back. The thumbs-down button
   above the list shows only the compounds that anybody voted down, and ‹ and › step through them.
@@ -345,8 +462,10 @@ Set these variables for `dataset browse`:
 - `pbe0` optimises the geometry in the solvent, `b3lyp` in the gas phase. One conformer is calculated. Salts, ions, radicals and elements
   beyond krypton are refused. If the structure leaves stereocentres open, one isomer is calculated and the page says so.
 
-The server keeps the large tables in memory and asks the storage each time whether they have changed,
-so a rebuilt table shows after reloading the page. Bags, votes, assignments and metadata are always read anew.
+The server keeps the tables in memory and asks the storage each time whether they have changed. It reads
+a changed list of samples or compounds again in the background, at most once a minute. Until then it
+shows the one before, so nobody waits while an import is running. Bags, votes, assignments and metadata
+are always read anew.
 
 The storage keys stay in the server. It has no login, so it only accepts connections from
 your own computer and is not part of the NMRKit API.

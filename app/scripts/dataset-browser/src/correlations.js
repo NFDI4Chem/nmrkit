@@ -8,6 +8,7 @@
  */
 import { Molecule } from 'openchemlib';
 import { storedSpectra } from './bag.js';
+import { isMisplaced } from './processing.js';
 
 export const TYPES = {
     HMBC: { name: 'HMBC', color: '#7c3aed', nominal: 3, mark: '●' },
@@ -27,7 +28,7 @@ export function peaksOf(samples) {
         spectra
             .filter(({ technique, path }) => TYPE_OF[technique] && path)
             .flatMap(({ technique, nmrium, path }) =>
-                storedSpectra(nmrium, path).flatMap(({ info, zones }) => {
+                storedSpectra(nmrium, path).filter((stored) => !isMisplaced(stored)).flatMap(({ info, zones }) => {
                     const signals = (zones?.values ?? []).flatMap((zone) => zone.signals ?? []);
                     const points = signals.map(({ x, y }) => [x?.delta, y?.delta]).filter((p) => p.every(Number.isFinite));
 
@@ -84,7 +85,7 @@ function pairsAt({ type, at: [x, y] }, protons, carbons) {
 }
 
 /** The bonds between the atoms, counted from the hydrogen, and which of the equivalent atoms are that close. */
-function closest(molecule, type, from, to) {
+export function closest(molecule, type, from, to) {
     const extra = { COSY: 2, HMBC: 1, HSQC: 1 }[type];
     const paths = from.flatMap((a) => to.map((b) => ({ a, b, length: a === b ? 0 : molecule.getPathLength(a, b) }))).filter(({ length }) => length >= 0);
     const length = Math.min(...paths.map((p) => p.length));
@@ -156,7 +157,7 @@ export const focusOf = (correlation) => ({
     key: `link ${correlation.key}`,
     atoms: [...new Set(correlation.pairs.flatMap(({ from, to }) => [...from, ...to]))],
     signals: correlation.peaks.flatMap(({ type, sample, at: [x, y] }) =>
-        [['1H', x], [type === 'COSY' ? '1H' : '13C', y]].map(([nucleus, shift]) => ({ sample, nucleus, shift, atoms: [], origin: 'correlation', status: 'good' })),
+        [['1H', x], [type === 'COSY' ? '1H' : '13C', y]].map(([nucleus, shift]) => ({ sample, nucleus, shift, atoms: [], origin: 'correlation', status: 'good' })).filter((s) => s.shift !== null),
     ),
 });
 
@@ -196,7 +197,7 @@ export function arrowsOf(correlations, focus) {
  * @param {Array<object>} rows from peakRows
  */
 export function matrixOf(correlations, rows) {
-    const shift = (row) => row.user.shift ?? row.check.shift ?? row.author.shift;
+    const shift = (row) => row.user.shift ?? row.check.shift ?? row.ailsa.shift ?? row.author.shift;
     const of = (nucleus) => rows.filter((row) => row.nucleus === nucleus && shift(row) !== null).map((row) => ({ atoms: row.atoms, shift: shift(row) }));
     const cells = new Map();
     const put = (carbon, proton, c) => {

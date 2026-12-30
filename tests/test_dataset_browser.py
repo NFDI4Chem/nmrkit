@@ -3,9 +3,11 @@ import gzip
 import hashlib
 import io
 import json
+import sqlite3
 import tempfile
+import time
 import unittest
-import unittest.mock
+from unittest import mock
 import zipfile
 from pathlib import Path
 
@@ -14,7 +16,10 @@ from rdkit import Chem
 from rdkit.Chem import rdDepictor
 
 from app.modules.compound_search import CompoundSearch
+from app.modules import shift_prediction
+from app.modules.dataset.common import UsageError
 from app.modules.dataset_browser import BucketStore, FolderStore, create_app, make_ready
+from app.modules.hose.combined import Weights
 from app.modules.shift_prediction import ShiftPrediction, with_hydrogens
 
 SID, OTHER = "N2345678A", "N2345678B"
@@ -60,9 +65,9 @@ class FakeS3:
             raise self.exceptions.NoSuchKey
         body = io.BytesIO(self.files[Key])
         body.iter_chunks = lambda size: iter(lambda: body.read(size), b"")
-        return {"ContentLength": len(self.files[Key]), "Body": body}
+        return {"ContentLength": len(self.files[Key]), "Body": body, "ETag": hashlib.md5(self.files[Key]).hexdigest()}
 
-    def put_object(self, Bucket, Key, Body, ContentType):
+    def put_object(self, Bucket, Key, Body, ContentType, IfMatch=None, IfNoneMatch=None):
         self.files[Key] = Body
 
 
@@ -96,6 +101,16 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(answers.json()["samples"][SID]["compound_name"], "menthol")
         self.assertEqual(answers.json()["compounds"]["C2345678A"]["cas"], "89-78-1")
         self.assertNotIn("someone", answers.text)
+
+    def test_new_samples(self):
+        # The date of the import is told only from the start on; what was there before is not news.
+        for day, told in (("2026-12-27", None), ("2026-12-31", "2026-12-31")):
+            (self.root / "original/index.csv").write_text(f"id,source,added\n{SID},lab,{day}\n", encoding="utf-8")
+            (self.root / "original/compound-samples.csv").write_text(
+                f"compound_id,sample_id,source,identified\nC2345678A,{SID},lab,{day}\n", encoding="utf-8")
+            client = self.serve(FolderStore(self.root))
+            self.assertEqual(client.get("/api/samples").json()[0].get("added"), told)
+            self.assertEqual(client.get("/api/groups").json()[0].get("identified"), told)
 
     def test_works_without_a_compound_table(self):
         (self.root / "original" / "compounds.csv").unlink()
@@ -146,15 +161,79 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(page.text, "<p>fits</p>")
         self.assertTrue(page.headers["content-security-policy"].startswith("sandbox;"))
 
+    def test_shows_the_runs_of_ailsa(self):
+        self.assertEqual(self.client.get("/api/ailsa").json(), {"runs": []})
+        self.assertEqual(self.client.get("/api/ailsa/CASE001/page.html").status_code, 404)
+        self.assertEqual(self.client.get("/api/ailsa/CASE001").status_code, 404)
+        self.assertEqual(self.client.get("/api/ailsa/index/page.html").status_code, 422)
+        (self.root / "ailsa/runs").mkdir(parents=True)
+        (self.root / "ailsa/runs.json").write_text('{"runs": [{"case": "CASE001"}]}')
+        (self.root / "ailsa/runs/CASE001.html.gz").write_bytes(gzip.compress(b"<p>run</p>"))
+        (self.root / "ailsa/runs/CASE001.json.gz").write_bytes(gzip.compress(b'{"seconds": 90}'))
+        client = self.serve(FolderStore(self.root))
+        self.assertEqual(client.get("/api/ailsa/CASE001").json(), {"seconds": 90})
+        self.assertTrue(client.get("/api/settings").json()["ailsa"])
+        self.assertEqual(client.get("/api/ailsa").json()["runs"][0]["case"], "CASE001")
+        for encoding in ("gzip", "identity"):
+            page = client.get("/api/ailsa/CASE001/page.html", headers={"Accept-Encoding": encoding})
+            self.assertEqual(page.text, "<p>run</p>")
+            self.assertTrue(page.headers["content-security-policy"].startswith("sandbox allow-scripts; default-src 'none';"))
+            self.assertNotIn("allow-same-origin", page.headers["content-security-policy"])
+
     def test_links_pages_about_the_dataset_that_exist(self):
-        self.assertEqual(self.client.get("/api/settings").json(), {"statistics": "", "diversity": False, "prediction": False})
+        self.assertEqual(self.client.get("/api/settings").json(), {"lookup": "", "statistics": "", "statisticsLink": "", "diversity": "", "prediction": False, "ailsa": False, "proposals": False})
         self.assertEqual(self.client.get("/api/diversity.html").status_code, 404)
         (self.root / "hose").mkdir()
         (self.root / "hose/report.html").write_text("<p>diverse</p>")
         self.assertEqual(self.client.get("/api/diversity.html").text, "<p>diverse</p>")
+        (self.root / "hose/diversity.html").write_text("<script>1</script>")
+        page = self.client.get("/api/diversity.html")
+        self.assertEqual(page.text, "<script>1</script>")
+        self.assertTrue(page.headers["content-security-policy"].startswith("sandbox allow-scripts; default-src 'none';"))
+        self.assertNotIn("allow-same-origin", page.headers["content-security-policy"])
+        self.assertTrue(page.headers["content-type"].startswith("text/html"))
+        (self.root / "hose/diversity.html").unlink()
+        self.assertEqual(self.client.get("/api/diversity.html").text, "<p>diverse</p>")
         for url, shown in (("https://example.org/stats", "https://example.org/stats"), ("javascript:alert(1)", "")):
             client = TestClient(create_app(FolderStore(self.root), "", self.web, url), base_url="http://localhost:8765")
-            self.assertEqual(client.get("/api/settings").json(), {"statistics": shown, "diversity": True, "prediction": False})
+            settings = client.get("/api/settings").json()
+            self.assertEqual((settings["statistics"], settings["statisticsLink"]), ("", shown))
+            self.assertTrue(settings["diversity"])
+
+    def test_shows_the_page_about_the_lookup_table(self):
+        self.assertEqual(self.client.get("/api/lookup.html").status_code, 404)
+        (self.root / "hose").mkdir()
+        (self.root / "hose/lookup.html").write_text("<script>1</script>")
+        page = self.client.get("/api/lookup.html")
+        self.assertEqual(page.text, "<script>1</script>")
+        policy = page.headers["content-security-policy"]
+        self.assertTrue(policy.startswith("sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; default-src 'none';"))
+        self.assertNotIn("allow-same-origin", policy)
+        self.assertTrue(self.client.get("/api/settings").json()["lookup"])
+
+    def test_shows_the_statistics_page_of_the_dataset(self):
+        client = TestClient(create_app(FolderStore(self.root), "", self.web, "https://example.org/stats"), base_url="http://localhost:8765")
+        self.assertEqual(client.get("/api/statistics.html").status_code, 404)
+        (self.root / "statistics").mkdir()
+        (self.root / "statistics/page.html").write_text("<p>one</p>")
+        before = client.get("/api/settings").json()
+        self.assertTrue(before["statistics"])
+        self.assertEqual(before["statisticsLink"], "")
+        page = client.get("/api/statistics.html")
+        self.assertEqual(page.text, "<p>one</p>")
+        self.assertTrue(page.headers["content-security-policy"].startswith("sandbox allow-scripts; default-src 'none';"))
+        (self.root / "statistics/page.html").write_text("<p>newer</p>")
+        self.assertEqual(client.get("/api/statistics.html").text, "<p>newer</p>")
+        self.assertNotEqual(client.get("/api/settings").json()["statistics"], before["statistics"])
+
+    def renewed(self, arrived):
+        """Ask until the table made in the background is there."""
+        with mock.patch("app.modules.dataset_browser.PAUSE", 0):
+            for _ in range(200):
+                if arrived():
+                    return
+                time.sleep(0.01)
+        self.fail("The table was not renewed")
 
     def test_searches_the_current_table(self):
         def ask(structure):
@@ -164,7 +243,7 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(ask("C1CC").status_code, 422)
         (self.root / "original/compounds.csv").write_text(
             "compound_id,name,smiles,inchikey\nC2345678B,anisole,COc1ccccc1,RDOXTESZEPMUJZ-UHFFFAOYSA-N\n")
-        self.assertEqual(ask("COc1ccccc1").json(), [{"compound": "C2345678B"}])
+        self.renewed(lambda: ask("COc1ccccc1").json() == [{"compound": "C2345678B"}])
 
     def test_downloads_a_bag_as_one_zip(self):
         answer = self.client.get(f"/api/samples/{SID}/bag.zip")
@@ -175,6 +254,17 @@ class BrowserTest(unittest.TestCase):
                              {"bagit.txt": b"BagIt-Version: 1.0\n", f"data/{SID}/1/fid": b"signal"})
         self.assertEqual(self.client.get(f"/api/samples/{OTHER}/bag.zip").status_code, 404)
 
+    def test_downloads_several_bags_as_one_zip(self):
+        address = "/api/compounds/C2345678A/bags.zip"
+        answer = self.client.get(address, params={"sample": [SID, OTHER, SID]})
+        self.assertIn('"C2345678A.zip"', answer.headers["content-disposition"])
+        with zipfile.ZipFile(io.BytesIO(answer.content)) as z:
+            self.assertIsNone(z.testzip())
+            self.assertEqual(sorted(z.namelist()), [f"{SID}/bagit.txt", f"{SID}/data/{SID}/1/fid"])
+        self.assertEqual(self.client.get(address, params={"sample": OTHER}).status_code, 404)
+        self.assertEqual(self.client.get(address, params={"sample": "../x"}).status_code, 422)
+        self.assertEqual(self.client.get(address).status_code, 422)
+
     def test_saves_metadata_with_its_history_outside_the_bag(self):
         before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
         self.assertEqual(self.save(notes="first", custom={"pH": "7"}).json()["revision"], 1)
@@ -184,6 +274,24 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual([h["fields"]["notes"] for h in saved["history"]], ["first"])
         self.assertEqual(before, {p: p.read_bytes() for p in before})
         self.assertEqual([s["described"] for s in self.client.get("/api/samples").json()], [True, False])
+
+    def test_tells_the_history_of_a_sample(self):
+        for store in (FolderStore(self.root), BucketStore(FakeS3({k: v.encode() for k, v in DATASET.items()}), "b")):
+            self.client = self.serve(store)
+            address = f"/api/samples/{SID}/history"
+            self.assertEqual(self.client.get(address).json(), [])
+            self.save(notes="first")
+            self.save(1, notes="second")
+            for vote in ("up", "down"):
+                self.assertEqual(self.client.put("/api/compounds/C2345678A/vote", json={"vote": vote}, headers=HERE).status_code, 200)
+            store.note(SID, {"at": "2026-12-28", "what": "molecule suggested", "where": "suggestions/Bo.json", "by": "Bo", "values": {"smiles": ["", "CCO"]}})
+            latest, first = self.client.get(address).json()
+            self.assertEqual((latest["by"], latest["what"], latest["details"]), ("Ada", "metadata saved", ["notes: first -> second"]))
+            self.assertEqual(first["details"], ["notes: (empty) -> first"])
+            both = self.client.get(address, params={"compound": "C2345678A"})
+            self.assertEqual([line["details"] for line in both.json()][:2], [["vote: up -> down"], ["vote: (empty) -> up"]])
+            self.assertNotIn("Bo", both.text)  # nobody should follow the suggestions of others
+            self.assertEqual(self.client.get(address, params={"compound": "../x"}).status_code, 422)
 
     def test_does_not_overwrite_a_newer_version(self):
         self.save(notes="theirs")
@@ -204,9 +312,9 @@ class BrowserTest(unittest.TestCase):
         files["quickcheck/index.csv"] = b"compound_id,verdict,13C_found,1H_found\nC2345678A,fits,0,4\nC2345678B,does not fit,0,\nC2345678C,fits,3,3\n"
         files["hose/shifts.csv.gz"] = gzip.compress(b"compound_id,origin\nC2345678C,author\nC2345678A,automatic\n")
         self.assertEqual(client.get("/api/status").json(), {
-            "C2345678A": {"check": "fits", "assigned": "automatic", "users": False},
-            "C2345678B": {"check": "does not fit", "assigned": "none", "users": False},
-            "C2345678C": {"check": "fits", "assigned": "authors", "users": False}})
+            "C2345678A": {"check": "fits", "worst": 0, "assigned": "automatic", "users": False},
+            "C2345678B": {"check": "does not fit", "worst": 0, "assigned": "none", "users": False},
+            "C2345678C": {"check": "fits", "worst": 0, "assigned": "authors", "users": False}})
 
     def test_saves_what_people_assign(self):
         def drawn(smiles):
@@ -230,7 +338,7 @@ class BrowserTest(unittest.TestCase):
         first = put([one(18.1, [0], confirms="automatic")]).json()
         saved = json.loads(files[key])
         self.assertEqual((saved["person"], saved["assignments"][0]["atoms"], saved["smiles"]), ("Ada", [1], "CCO"))
-        self.assertEqual(client.get("/api/status").json()["C2345678A"], {"check": "", "assigned": "none", "users": True})
+        self.assertEqual(client.get("/api/status").json()["C2345678A"], {"check": "", "worst": 0, "assigned": "none", "users": True})
 
         # Another window, another structure, impossible atoms
         self.assertEqual(put([]).status_code, 409)
@@ -258,9 +366,74 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(client.get("/api/status").json(), {})
         self.assertEqual(client.get("/api/compounds/C2345678A/assignments").json()["users"], [])
 
-    def test_keeps_the_votes_of_each_person(self):
+    def test_follows_the_scale_that_the_bag_corrected(self):
+        molfile = Chem.MolToMolBlock(Chem.MolFromSmiles("CCO"))
+        result = {"solvent": "CDCl3", "verdict": "fits", "reason": "", "mean_deviation": 1, "moved": 1.5, "unexplained": [30.0],
+                  "signals": [{"atoms": [1], "observed": 18.0, "predicted": 18.2, "status": "good"}]}
+        files = {k: v.encode() for k, v in DATASET.items()}
+        files["quickcheck/reports/C2345678A.json"] = json.dumps({"molfile": molfile, "smiles": "CCO", "inchikey": "", "verdict": "fits", "samples": [
+            {"sample_id": SID, "verdict": "fits", "notes": "", "13C": result}]}).encode()
+        files["review/scales.csv"] = f"id,experiment,nucleus,add_ppm,certain\n{SID},2,13C,1.4,yes\n{SID},1,1H,0.3,yes\n{OTHER},2,13C,9,yes\n".encode()
+
+        def shown():
+            answer = self.client.get("/api/compounds/C2345678A/assignments").json()
+            check = answer["check"]["samples"][0]["results"][0]
+            return answer["signals"][0]["shift"], check["moved"], check["unexplained"], [a["shift"] for u in answer["users"] for a in u["assignments"]]
+
+        self.client = self.serve(BucketStore(FakeS3(files), "b"))
+        saved = self.client.put(f"/api/compounds/C2345678A/samples/{SID}/assignments", headers=HERE, json={
+            "updated": "", "molfile": molfile, "assignments": [{"spectrum": f"{SID}/2", "nucleus": "13C", "shift": 56.5, "atoms": [1]}]})
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(shown(), (16.5, 1.5, [28.5], [56.5]))
+        # The bag is built again, with its 13C spectrum on the right scale
+        files["standardised/index.csv"] = f"id,experiments,nuclei,moved_scale\n{SID},2,1H;13C,2_13c\n{OTHER},1,1H,\n".encode()
+        self.client = self.serve(BucketStore(FakeS3(files), "b"))
+        self.assertEqual(shown(), (17.9, 0.1, [29.9], [57.9]))
+        # The check may not have noticed what the bag corrected; the solvent is in its place all the same
+        report = json.loads(files["quickcheck/reports/C2345678A.json"])
+        report["samples"][0]["13C"]["moved"] = 0
+        files["quickcheck/reports/C2345678A.json"] = json.dumps(report).encode()
+        self.assertEqual(shown(), (19.4, 0, [31.4], [57.9]))
+
+    def behind_login(self):
         s3 = FakeS3({k: v.encode() for k, v in DATASET.items()})
-        served = TestClient(create_app(BucketStore(s3, "b"), "Ada", web=self.web, user_header="X-User"), base_url="http://localhost:8765")
+        return TestClient(create_app(BucketStore(s3, "b"), "Ada", web=self.web, user_header="X-User"), base_url="http://localhost:8765"), s3
+
+    def test_keeps_what_people_found_when_they_checked(self):
+        served, s3 = self.behind_login()
+
+        def check(cid="C2345678A", person="bob", **given):
+            return served.put(f"/api/compounds/{cid}/check", json=given, headers={**HERE, "X-User": person})
+
+        ethanol = Chem.MolToInchiKey(Chem.MolFromSmiles("CCO"))
+        self.assertEqual(set(check(verdict="correct", wrong="structure", note=" fine ", inchikey=ethanol).json()["check"]), {"verdict", "note", "inchikey", "at"})
+        found = check(verdict="wrong", wrong="structure", samples=[SID], structure="OCC=C", inchikey=ethanol).json()["check"]
+        self.assertEqual((found["structure"]["smiles"], found["structure"]["formula"], found["samples"]), ("C=CCO", "C3H6O", [SID]))
+        self.assertEqual(check(verdict="wrong", structure="OCC", inchikey=ethanol).status_code, 422)  # the one it has
+        self.assertEqual(check(verdict="wrong", structure="C(", inchikey=ethanol).status_code, 422)
+        check(person="eve", verdict="unsure")
+        everyone = served.get("/api/checks", headers={"X-User": "eve"}).json()
+        self.assertEqual((everyone["me"], {p: c["verdict"] for p, c in everyone["checks"]["C2345678A"].items()}), ("eve", {"bob": "wrong", "eve": "unsure"}))
+        self.assertIsNone(check(verdict="").json()["check"])
+        self.assertEqual(list(served.get("/api/checks").json()["checks"]["C2345678A"]), ["eve"])
+        self.assertEqual(check(person="", verdict="correct").status_code, 403)
+        self.assertEqual(sorted(k for k in s3.files if k.startswith("checks/")), ["checks/bob.json", "checks/eve.json"])
+
+    def test_tells_how_badly_a_compound_fits_and_what_is_doubtful(self):
+        (self.root / "quickcheck").mkdir()
+        (self.root / "quickcheck/index.csv").write_text(
+            "compound_id,verdict,13C_verdict,13C_expected,13C_found,13C_unexplained,13C_mean_deviation,1H_verdict,1H_expected,1H_found\n"
+            "C2345678A,look at it,look at it,8,6,2,3,fits,4,1\nC2345678B,fits,fits,8,8,0,1,,,\n")
+        (self.root / "quickcheck/doubtful.csv").write_text(
+            f"\ufeffgroup,sure,sample_id,compound_id,what_looks_wrong,suggestion\n1 other,sure,{SID},C2345678B,another compound,take it away\n"
+            f"8 our own fault,,{SID},C2345678A,,\n")
+        found = self.client.get("/api/status").json()
+        self.assertEqual([found[c]["worst"] for c in ("C2345678A", "C2345678B")], [1.0, 0])
+        self.assertEqual(found["C2345678B"]["doubts"], [{"rank": 0, "sample": SID, "sure": "sure", "looks": "another compound", "suggestion": "take it away"}])
+        self.assertNotIn("doubts", found["C2345678A"])
+
+    def test_keeps_the_votes_of_each_person(self):
+        served, s3 = self.behind_login()
 
         def vote(person, choice, cid="C2345678A"):
             return served.put(f"/api/compounds/{cid}/vote", json={"vote": choice}, headers={**HERE, "X-User": person})
@@ -293,7 +466,7 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(json.loads(files[f"metadata/{SID}.json"])["fields"]["notes"], "x")
         self.assertEqual([x["described"] for x in self.client.get("/api/samples").json()], [True, False])
 
-    def test_shows_a_rebuilt_table_at_once_but_reads_it_only_once(self):
+    def test_renews_a_rebuilt_table_while_the_old_one_is_shown(self):
         files = {k: v.encode() for k, v in DATASET.items()}
         s3 = FakeS3(files)
         read = []
@@ -307,6 +480,14 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(len(read), 5)  # samples and answers each read original/index.csv
         for name in ("original/index.csv", "original/compounds.csv", "original/compound-samples.csv"):
             files[name] = files[name].replace(b"CC0", b"CC-BY").replace(b"menthol", b"anethol").replace(b",lab,", b",shop,")
+        self.assertEqual(client.get("/api/samples").json()[0]["licence"], "CC0")
+        self.assertEqual(client.get("/api/answers").json()["compounds"]["C2345678A"]["name"], "menthol")
+        self.assertEqual(len(read), 5)  # not again so soon
+        # What people save shows at once all the same.
+        files[f"metadata/{SID}.json"] = b"{}"
+        self.assertTrue(client.get("/api/samples").json()[0]["described"])
+        self.renewed(lambda: b"shop" in client.get("/api/groups").content and b"CC-BY" in client.get("/api/samples").content
+                     and b"anethol" in client.get("/api/answers").content)
         self.assertEqual(client.get("/api/samples").json()[0]["licence"], "CC-BY")
         self.assertEqual(client.get("/api/answers").json()["compounds"]["C2345678A"]["name"], "anethol")
         self.assertEqual(client.get("/api/groups").json()[0]["collection"], "shop")
@@ -314,8 +495,18 @@ class BrowserTest(unittest.TestCase):
         self.assertNotIn("content-encoding", plain.headers)
         self.assertEqual(plain.json(), client.get("/api/groups").json())
 
+    def test_keeps_the_old_table_when_the_new_one_cannot_be_read(self):
+        files = {k: v.encode() for k, v in DATASET.items()}
+        client = self.serve(BucketStore(FakeS3(files), "b"))
+        old = client.get("/api/answers").json()
+        files["original/compounds.csv"] = b"\xff"
+        with mock.patch("app.modules.dataset_browser.PAUSE", 0), mock.patch("sys.stderr", io.StringIO()):
+            for _ in range(5):
+                self.assertEqual(client.get("/api/answers").json(), old)
+                time.sleep(0.02)
+
     def test_prepares_the_tables_and_the_search_before_anyone_asks(self):
-        with unittest.mock.patch("app.modules.dataset_browser.CompoundSearch", side_effect=CompoundSearch) as built:
+        with mock.patch("app.modules.dataset_browser.CompoundSearch", side_effect=CompoundSearch) as built:
             make_ready(self.client.app.state.prepare)
             self.assertEqual(built.call_count, 1)
             self.client.post("/api/search", json={"structure": "C", "mode": "exact"}, headers=HERE)
@@ -330,7 +521,7 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(ask(text).content, b"%016dBagIt-Version: 1.0\n" % 19)
         (self.root / "standardised" / signal).write_text("rebuilt")
         self.assertEqual(ask(signal).content, b"%016drebuilt" % 7)
-        with unittest.mock.patch("app.modules.dataset_browser.SMALL", 3):  # read one after the other
+        with mock.patch("app.modules.dataset_browser.SMALL", 3):  # read one after the other
             self.assertEqual(ask(signal, signal).content, b"%016d%016d" % (7, 7) + b"rebuiltrebuilt")
         for paths in ((signal, f"{SID}/missing"), ("index.csv",), ("../original/index.csv",), (f"{SID}/../../original/{SID}/source.json", text)):
             self.assertEqual(ask(*paths).status_code, 404, paths)
@@ -402,16 +593,58 @@ class Prediction(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             root, cache = Path(work) / "root", Path(work) / "cache"
             (root / "hose").mkdir(parents=True)
-            (root / "hose/corpus.sqlt.gz").write_bytes(gzip.compress(b"first"))
-            (root / "hose/summary.json").write_text("1")
             prediction = ShiftPrediction(FolderStore(root), cache)
+            with self.assertRaises(KeyError):
+                prediction.database()
+            (root / "hose/corpus.sqlt.gz").write_bytes(gzip.compress(b"first"))
             first = prediction.database()
             self.assertEqual(first.read_bytes(), b"first")
-            (root / "hose/corpus.sqlt.gz").write_bytes(gzip.compress(b"second"))
-            self.assertEqual(prediction.database().read_bytes(), b"first")
-            (root / "hose/summary.json").write_text("2")
-            self.assertEqual(prediction.database().read_bytes(), b"second")
-            self.assertFalse(first.exists())
+            self.assertEqual(prediction.database(), first)
+            (root / "hose/corpus.sqlt.gz").write_bytes(gzip.compress(b"the second"))
+            second = prediction.database()
+            self.assertEqual(second.read_bytes(), b"the second")
+            (root / "hose/cumulative.sqlt.gz").write_bytes(gzip.compress(b"better"))
+            self.assertEqual(prediction.database().read_bytes(), b"better")
+            self.assertEqual(len(list(cache.iterdir())), 1)
+
+    def test_joins_the_table_with_csp5_only_where_it_can(self):
+        prediction, db, asked = ShiftPrediction(None), sqlite3.connect(":memory:"), []
+
+        def spectrum(smiles, table, weights=None, solvent=""):
+            asked.append((bool(weights), solvent))
+            if weights and smiles != "CC":
+                raise RuntimeError("no memory") if smiles == "CO" else UsageError("CSP5 needs the package torch")
+            return {"joined": bool(weights)}
+
+        with mock.patch.object(shift_prediction, "spectrum", spectrum), mock.patch.object(shift_prediction, "find_spec", return_value=None) as installed:
+            self.assertFalse(prediction.shifts(db, None, "CC", "CDCl3")["joined"])
+            installed.return_value = "here"
+            self.assertFalse(prediction.shifts(db, None, "CC", "CDCl3")["joined"])  # a table without weights
+            Weights({("13C", 6): 0.3}).write(db)
+            self.assertTrue(prediction.shifts(db, None, "CC", "CDCl3")["joined"])
+            with self.assertLogs(shift_prediction.__name__):
+                self.assertFalse(prediction.shifts(db, None, "CO", "CDCl3")["joined"])
+            self.assertFalse(prediction.shifts(db, None, "CN", "CDCl3")["joined"])
+        self.assertEqual(asked, [(False, ""), (False, ""), (True, "CDCl3"), (True, "CDCl3"), (False, ""), (True, "CDCl3"), (False, "")])
+
+    def test_tells_how_much_csp5_counts(self):
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(shift_prediction, "find_spec", return_value="here") as installed:
+            root = Path(work) / "root"
+            (root / "hose").mkdir(parents=True)
+            db = sqlite3.connect(Path(work) / "table")
+            Weights({("13C", 6): 0.3}).write(db)
+            db.commit()
+            db.close()
+            (root / "hose/cumulative.sqlt.gz").write_bytes(gzip.compress((Path(work) / "table").read_bytes()))
+            prediction = ShiftPrediction(FolderStore(root), Path(work) / "cache")
+            self.assertEqual(prediction.about()["errors"], {})
+            tested = {"tested_on": shift_prediction.TESTED_ON, "nucleus": "13C", "signals": 9}
+            (root / "hose/cumulative.json").write_text(json.dumps({"prediction": [{**tested, "table": "cumulative", "mean_error": 2.1}, {**tested, "table": "cumulative with CSP5", "mean_error": 1.7}]}))
+            about = prediction.about()
+            self.assertEqual(about["weights"], {"13C": [1, 1, 1, 1, 1, 0.3], "1H": [1] * 6})  # without a learned weight CSP5 decides alone
+            self.assertEqual(about["errors"], {"13C": {"table": 2.1, "joined": 1.7, "signals": 9}})
+            installed.return_value = None
+            self.assertEqual(prediction.about(), {})
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 /** Brings what Nutmeg calculated together with what was measured. */
 import { markRaw } from 'vue';
 import { predictedState } from './predictedSpectra.js';
+import { isotopes } from './spectra.js';
 
 export const CALCULATION = 'Nutmeg'; // where a measured signal names its sample
 
@@ -79,15 +80,19 @@ export function besideMeasured(calculation, solvent, prepared) {
     const flat = (prepared?.state.data.spectra ?? []).filter((s) => s.info.dimension === 1);
     const shown = new Set(inThisSolvent(flat.map(({ id }) => ({ id, solvent: prepared.owners.get(id)?.solvent })), solvent).map(({ id }) => id));
     const measured = flat.filter(({ id }) => shown.has(id));
-    const nucleus = measured[0]?.info.nucleus ?? '1H';
     const proton = measured.find((s) => s.info.nucleus === '1H')?.info.originFrequency ?? 400;
-    const own = predictedState(calculation, proton, nucleus === '13C' ? '13C' : '1H', { word: 'Calculated', sample: CALCULATION });
-    if (!own || !measured.length) {
-        return own;
+    const own = predictedState(calculation, proton, '1H', { word: 'Calculated', sample: CALCULATION });
+    if (!own) {
+        return null;
     }
     const spectra = [...measured, ...own.state.data.spectra];
-    const nuclei = [...new Set(spectra.map((s) => s.info.nucleus))];
-    const view = { ...own.state.view, verticalAlign: Object.fromEntries(nuclei.map((each) => [each, 'stack'])) };
+    // the buttons above the spectra, one for each nucleus, 1H first
+    const groups = [...new Set(['1H', '13C', ...spectra.map((s) => s.info.nucleus)])]
+        .map((nucleus) => ({ name: isotopes(nucleus), ids: spectra.filter((s) => s.info.nucleus === nucleus).map(({ id }) => id) }))
+        .filter(({ ids }) => ids.length);
+    if (!measured.length) {
+        return markRaw({ ...own, groups });
+    }
 
-    return markRaw({ ...prepared, owners: new Map([...prepared.owners, ...own.owners]), state: markRaw({ ...prepared.state, data: { ...prepared.state.data, spectra }, view }) });
+    return markRaw({ ...prepared, owners: new Map([...prepared.owners, ...own.owners]), groups, state: markRaw({ ...prepared.state, data: { ...prepared.state.data, spectra } }) });
 }

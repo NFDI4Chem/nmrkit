@@ -52,7 +52,7 @@ const atoms = computed(() => {
 
         return {
             ...atom,
-            color: COLORS[['user', 'author', 'quick check', 'predicted'].find((origin) => origins.has(origin))],
+            color: COLORS[['user', 'author', 'quick check', 'ailsa', 'predicted'].find((origin) => origins.has(origin))],
             miss: missOf(carbon.find((row) => row.atoms.includes(atom.n))?.off ?? null),
         };
     });

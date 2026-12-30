@@ -12,11 +12,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from app.modules.dataset.storage import remote_files
+from app.modules.hose import bmrb
 from app.modules.hose.assignments import Assigned, nmrshiftdb2_entry, read_sdf, records
 
 NMRSHIFTDB2 = "nmrshiftdb2withsignals.sd"
 CANDIDATE = re.compile(r"nmredata|\.sdf?$", re.I)
-ZIPPED = ("nmrxiv",)  # sources whose originals are one archive per sample; the others keep such files as they are
+ZIPPED = ("nmrxiv", "bmrb")  # sources with such files inside the sample's archive
 MAX_BYTES = 20_000_000
 READERS = 32
 
@@ -58,12 +59,15 @@ def candidates(s3, bucket: str, row: dict) -> dict[str, str]:
         name = key[len(prefix):]
         if row["source"] in ZIPPED and name.lower().endswith(".zip"):
             with zipfile.ZipFile(io.BufferedReader(Remote(s3, bucket, key, size), 1 << 18)) as z:
+                if row["source"] == "bmrb":
+                    found |= bmrb.entry_files(z)
+                    continue
                 for member in z.infolist():
                     if CANDIDATE.search(member.filename) and member.file_size < MAX_BYTES and not member.is_dir():
                         found[f"{name}/{member.filename}"] = z.read(member).decode("utf-8", "replace")
         elif CANDIDATE.search(name) and size < MAX_BYTES:
             found[name] = s3.get_object(Bucket=bucket, Key=key)["Body"].read().decode("utf-8", "replace")
-    return {n: t for n, t in found.items() if "NMREDATA_ASSIGNMENT" in t or "CHEMICAL_SHIFTS." in t}
+    return {n: t for n, t in found.items() if "NMREDATA_ASSIGNMENT" in t or "CHEMICAL_SHIFTS." in t or bmrb.SHIFTS in t}
 
 
 def by_people(s3, bucket: str, rows: list[dict], root: Path) -> Iterator[tuple[str, str, Assigned]]:
@@ -87,7 +91,7 @@ def by_people(s3, bucket: str, rows: list[dict], root: Path) -> Iterator[tuple[s
             for name, text in sorted(files.items()):
                 if text not in seen:  # some samples hold the same file twice
                     seen.add(text)
-                    for spectrum in read_sdf(text):
+                    for spectrum in bmrb.read_entry(text) if bmrb.SHIFTS in text else read_sdf(text):
                         yield row["id"], name, spectrum
 
 

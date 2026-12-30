@@ -55,7 +55,7 @@ async function openSample(row, bag) {
             throw new Error('There is no bag for this sample');
         }
         const metadata = await loadBagMetadata(withoutPictures(bag));
-        const spectra = experimentsOf(bag, metadata.datasets, row.not_in_viewer, row.doubtful_phase).map((experiment) => ({
+        const spectra = experimentsOf(bag, metadata.datasets, row.not_in_viewer, row.doubtful_phase, row.doubtful_axis).map((experiment) => ({
             ...experiment,
             sample: id,
             solvent: solventOf(recordedSolvent(experiment) || (row.solvent.includes(';') ? '' : row.solvent)),
@@ -94,7 +94,7 @@ export function withinBudget(spectra, budget = BUDGET) {
     return [now, later];
 }
 
-export async function loadSpectrum({ files, nmrium, path, sample, solvent, title, label }, withRaw = false) {
+export async function loadSpectrum({ files, nmrium, path, sample, solvent, title, label, technique, nuclei }, withRaw = false) {
     const wanted = withoutUnread(withRaw ? files : withoutRaw(files));
     await fetchTogether(wanted.entries, loadSeveral);
     const blobs = await Promise.all(wanted.entries.map(async (entry) => ({ path: entry.path, blob: await entry.getBlob() })));
@@ -108,7 +108,7 @@ export async function loadSpectrum({ files, nmrium, path, sample, solvent, title
         spectrum.originalInfo &&= { ...spectrum.originalInfo, name }; // NMRium starts from this one
     }
 
-    return { ...result, core: getNmriumCore(), aggregator: markRaw(aggregator), sample, solvent };
+    return { ...result, core: getNmriumCore(), aggregator: markRaw(aggregator), sample, solvent, names: [technique || isotopes(nuclei ?? '') || title, `${technique ? `${technique} ` : ''}${isotopes(nuclei ?? '')}`.trim() || title] };
 }
 
 /**
@@ -134,9 +134,49 @@ export function combine(results) {
         return { ...spectrum, display: { ...spectrum.display, color: COLORS[index % COLORS.length] } };
     });
 
+    // Spectra of one kind belong together, so one button shows them all. Those with other axes cannot be shown together.
+    const kinds = new Map();
+    for (const { names: [short = '', long = short] = [], state } of results) {
+        for (const spectrum of state.data.spectra) {
+            const key = `${long} ${axes(spectrum)}`;
+            const kind = kinds.get(key) ?? { short, long, ids: [] };
+            kind.ids.push(spectrum.id);
+            kinds.set(key, kind);
+        }
+    }
+    const groups = [...kinds.values()].map(({ short, long, ids }, _, all) => {
+        const name = all.filter((other) => other.short === short).length > 1 ? long : short;
+
+        return { name, ids };
+    });
+
+    // 2D spectra keep NMRium's colours, except the second and later ones of a kind.
+    const repeated = new Map(groups.flatMap(({ ids }) => ids.slice(1).map((id, index) => [id, COLORS[index % COLORS.length]])));
+    const distinct = coloured.map((spectrum) => {
+        const color = spectrum.info.dimension === 2 && repeated.get(spectrum.id);
+
+        return color ? { ...spectrum, display: { ...spectrum.display, positiveColor: color, negativeColor: `${color}80` } } : spectrum;
+    });
+
     const owners = new Map(results.flatMap((r) => r.state.data.spectra.map(({ id }) => [id, { sample: r.sample, solvent: r.solvent }])));
 
-    return markRaw({ ...first, owners, state: markRaw({ ...first.state, data: { ...first.state.data, spectra: coloured }, view: { spectra: { activeTab: first.state.data.spectra[0].info.nucleus } } }) });
+    return markRaw({ ...first, owners, groups, state: markRaw({ ...first.state, data: { ...first.state.data, spectra: distinct }, view: { spectra: { activeTab: first.state.data.spectra[0].info.nucleus } } }) });
+}
+
+const axes = ({ info }) => [info.nucleus].flat().join(',');
+
+/** What NMRium shows with only the spectra `ids` on their axes. NMRium draws all visible spectra of its axes, and selects the first of the 2D ones. */
+export function showing(state, ids) {
+    const chosen = state.data.spectra.filter((s) => ids.includes(s.id));
+    const others = state.data.spectra.filter((s) => !ids.includes(s.id));
+    const tab = axes(chosen[0]);
+    const seen = (spectrum, visible) => ({ ...spectrum, display: { ...spectrum.display, isVisible: visible, ...(spectrum.info.dimension === 2 && { isPositiveVisible: visible, isNegativeVisible: visible }) } });
+
+    return markRaw({
+        ...state,
+        data: { ...state.data, spectra: [...chosen.map((s) => seen(s, true)), ...others.map((s) => (axes(s) === tab ? seen(s, false) : s))] },
+        view: { spectra: { activeTab: tab } },
+    });
 }
 
 /** Whether NMRium can show the spectrum next to others. */
@@ -169,4 +209,15 @@ export function sampleFacts({ collection, solvent, proton_mhz: mhz }) {
     const list = (value) => String(value || '').split(';').filter(Boolean).join(' and ');
 
     return [collectionName(collection), list(solvent), mhz && `${list(mhz)} MHz`].filter(Boolean).join(', ');
+}
+
+/** The samples by a column of their rows, the largest group first; those without a value come last. */
+export function groupSamples(samples, column) {
+    const groups = new Map();
+    for (const sample of samples) {
+        const key = sample.row?.[column] ?? '';
+        groups.set(key, [...(groups.get(key) ?? []), sample]);
+    }
+
+    return [...groups].map(([key, those]) => ({ key, samples: those })).sort((a, b) => !a.key - !b.key || b.samples.length - a.samples.length);
 }

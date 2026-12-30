@@ -18,8 +18,9 @@ Use a storage key that reaches the dataset's bucket only. The browser reads `sta
 
 After changing `users`, run `docker compose restart login`.
 
-The first prediction is slow: it downloads the table of shifts from the bucket and two programs from SourceForge and
-GitHub. They are kept in the `cache` volume.
+At its first start the browser downloads the table of shifts from the bucket (over 2 GB unpacked). Predictions wait for it.
+The first one also downloads two programs from SourceForge and
+GitHub. All are kept in the `cache` volume.
 
 To let people submit calculations, set `NUTMEG_TOKEN` in `.env`. Everyone with a login can then use the cluster account
 of the token's owner. See [Calculations with Nutmeg](../modules/dataset.md#calculations-with-nutmeg).
@@ -48,7 +49,7 @@ server {
 ## Update
 
 ```bash
-git pull && docker compose up -d --build
+git pull && NMRKIT_COMMIT=$(git rev-parse --short=12 HEAD) docker compose up -d --build
 ```
 
 Votes, assignments and metadata are saved under the login name, so give each person their own.

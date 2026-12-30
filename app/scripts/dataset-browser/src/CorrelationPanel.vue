@@ -5,9 +5,10 @@
                 <span v-if="TYPES[choice.key]" :style="{ color: filter === choice.key ? undefined : TYPES[choice.key].color }" aria-hidden="true">{{ TYPES[choice.key].mark }}</span>
                 {{ choice.name }} ({{ choice.count }})
             </button>
-            <span class="ml-auto text-xs font-semibold" :style="{ color: COLORS['quick check'] }">Automatic</span>
+            <span class="ml-auto text-xs font-semibold" :style="{ color: COLORS[byAilsa ? 'ailsa' : 'quick check'] }">{{ byAilsa ? 'AILSA' : 'Automatic' }}</span>
             <InfoTip about="the correlations">
-                <p>A program picked these 2D peaks and matched them with the assigned shifts. Nobody checked them. Matches over more than 3 bonds are often wrong.</p>
+                <p v-if="byAilsa">These are the correlations that AILSA gave to the structure generator in its final iteration.</p>
+                <p v-else>A program picked these 2D peaks and matched them with the assigned shifts. They are not reviewed. Matches over more than 3 bonds are often wrong.</p>
                 <p>Ambiguous peaks fit several atoms. They are hollow in the matrix.</p>
                 <p v-if="unmatched">Left out, because they fit no assigned shift: {{ unmatched }}.</p>
             </InfoTip>
@@ -102,6 +103,8 @@ const props = defineProps({
     filter: { type: String, required: true },
     as: { type: String, required: true },
     focus: { type: Object, default: null },
+    /** Whether AILSA's agents chose them. */
+    byAilsa: { type: Boolean, default: false },
 });
 defineEmits(['point', 'keep', 'update:filter', 'update:as']);
 
@@ -125,7 +128,8 @@ const touches = ({ atoms }) => atoms.some((n) => lit.value.has(n));
 
 const numbers = (atoms) => atoms.map((n) => n + 1).join(', ');
 const either = ({ pairs }, text) => [...new Set(pairs.map(text))].join(' or ');
-const place = ({ type, peaks: [{ at: [x, y] }] }) => `${x.toFixed(2)}, ${y.toFixed(type === 'COSY' ? 2 : 1)}`;
+const ppm = (value, digits) => value?.toFixed(digits) ?? '–';
+const place = ({ type, peaks: [{ at: [x, y] }] }) => `${ppm(x, 2)}, ${ppm(y, type === 'COSY' ? 2 : 1)}`;
 
 // An atom under the pointer brings its rows into view.
 watch(

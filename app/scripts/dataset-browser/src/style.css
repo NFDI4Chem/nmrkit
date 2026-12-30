@@ -2,6 +2,17 @@
     height: max(420px, calc(100vh - 17rem));
 }
 
+/* In a card, which has the border and the round corners. */
+.spectra-card .nmrium-host {
+    border: 0;
+    border-radius: 0 0 calc(0.5rem - 1px) calc(0.5rem - 1px);
+}
+
+/* Text for screen readers is placed absolutely. Without this it would leave a box that scrolls, and make the page itself as long as the list in the box. */
+:where([class*='overflow-auto'], [class*='overflow-y-auto']) {
+    position: relative;
+}
+
 .field {
     @apply mt-1 block w-full rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-sm font-normal text-gray-900 placeholder:text-gray-400 focus:border-teal-600 focus:outline-none focus:ring-1 focus:ring-teal-600;
 }
@@ -16,6 +27,18 @@
 
 .chip {
     @apply rounded-md border border-gray-300 bg-white px-2 py-1 text-sm text-gray-800 enabled:hover:border-teal-600 disabled:opacity-40;
+}
+
+.bar {
+    @apply flex min-h-[2.75rem] items-center gap-2 border-b border-gray-200 px-2 py-1.5;
+}
+
+.segment {
+    @apply h-7 shrink-0 whitespace-nowrap rounded-md px-2 text-sm font-semibold text-gray-600 hover:text-teal-700;
+}
+
+.segment-on {
+    @apply bg-white text-teal-700 shadow-sm ring-1 ring-gray-200;
 }
 
 .chip-on {
@@ -40,4 +63,38 @@
 
 .act {
     @apply inline-flex h-6 w-6 items-center justify-center rounded text-gray-500 hover:bg-gray-200 hover:text-gray-900;
+}
+
+.big {
+    @apply flex min-h-[2.75rem] items-center justify-center gap-1 rounded-lg border-2 border-gray-300 bg-white px-1 text-sm font-bold enabled:hover:bg-gray-50 disabled:opacity-40 sm:text-base;
+}
+
+.party i {
+    @apply absolute left-1/2 top-1/2 h-2 w-2 rounded-sm;
+    animation: fly 1.2s ease-out forwards;
+}
+
+@keyframes fly {
+    from {
+        transform: rotate(var(--turn)) translateX(0);
+    }
+    to {
+        transform: rotate(var(--turn)) translateX(9rem);
+        opacity: 0;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .party i {
+        display: none;
+    }
+}
+
+/* The browser's own arrow stands too close to the edge. */
+select.field {
+    @apply cursor-pointer appearance-none truncate pr-8;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+    background-position: right 0.625rem center;
+    background-repeat: no-repeat;
+    background-size: 0.875rem;
 }

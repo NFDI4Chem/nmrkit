@@ -59,11 +59,11 @@ export const searchStructure = (structure, mode) =>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ structure, mode }),
     });
-export const predictShifts = (smiles) =>
+export const predictShifts = (smiles, solvent) =>
     json('/predict', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ smiles }),
+        body: JSON.stringify({ smiles, solvent }),
     });
 export const loadCalculations = (compound) => json(`/compounds/${compound}/calculations`);
 export const submitCalculation = (compound, wanted) =>
@@ -72,6 +72,7 @@ export const submitCalculation = (compound, wanted) =>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(wanted),
     });
+export const loadAboutPrediction = () => json('/prediction');
 export const loadStatus = () => json('/status');
 export const saveAssignments = (compound, sample, edit) =>
     json(`/compounds/${compound}/samples/${sample}/assignments`, {
@@ -86,10 +87,36 @@ export const saveVote = (compound, vote) =>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ vote }),
     });
+export const loadAilsa = () => json('/ailsa');
+export const loadAilsaRun = (id) => json(`/ailsa/${id}`);
+export const loadProposals = () => json('/ailsa/proposals');
+export const loadReviews = () => json('/ailsa/reviews');
+export const saveReview = (id, review) =>
+    json(`/ailsa/${id}/review`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(review),
+    });
+export const loadChecks = () => json('/checks');
+export const saveCheck = (compound, check) =>
+    json(`/compounds/${compound}/check`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(check),
+    });
 export const loadMetadata = (id) => json(`/samples/${id}/metadata`);
 export const saveMetadata = (id, revision, fields) =>
     json(`/samples/${id}/metadata`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ revision, fields }),
+    });
+export const loadHistory = (id, compound) => json(`/samples/${id}/history?compound=${compound}`);
+export const loadChallenge = () => json('/challenge');
+export const loadSuggestions = () => json('/suggestions');
+export const saveSuggestion = (sample, suggestion) =>
+    json(`/samples/${sample}/suggestion`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(suggestion),
     });
