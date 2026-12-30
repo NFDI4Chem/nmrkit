@@ -160,6 +160,8 @@ def assessment(report: dict, corrections: dict[str, dict[str, float]]) -> dict |
     def results(sample: dict) -> list[dict]:
         found = [(nucleus, sample[nucleus], still_off(sample[nucleus], corrections, sample["sample_id"], nucleus)) for nucleus in NUCLEI if sample.get(nucleus)]
         return [{"nucleus": nucleus, **{k: r[k] for k in ("solvent", "verdict", "reason", "mean_deviation")},
+                 "expected": sum(s["status"] != "under solvent" for s in r["signals"]), "found": sum(s["observed"] is not None for s in r["signals"]),
+                 "peaks": [round(p - off, 3) for p in r.get("peaks", [])],
                  "moved": off if r["moved"] else 0,  # the bag may have corrected what the check did not notice
                  "unexplained": [round(p - off, 3) for p in r["unexplained"]]} for nucleus, r, off in found]
 

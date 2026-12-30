@@ -71,3 +71,10 @@ describe('groupSamples', () => {
         expect(groupSamples(samples, 'collection').map((g) => [g.key, g.samples.length])).toEqual([['b', 2], ['a', 1], ['', 2]]);
     });
 });
+
+it('sorts the spectra of a file that holds several kinds by what they are', () => {
+    const one = (id, nucleus) => ({ id, info: { nucleus, dimension: 1 }, display: {} });
+    const plain = { names: ['¹H', '¹H'], named: new Map(), state: { data: { spectra: [one('a', '1H')] } } };
+    const bundle = { names: ['¹H', '¹H'], named: new Map([['b', ['¹H', '¹H']], ['c', ['¹³C', '¹³C']]]), state: { data: { spectra: [one('b', '1H'), one('c', '13C')] } } };
+    expect(combine([plain, bundle]).groups).toEqual([{ name: '¹H', ids: ['a', 'b'] }, { name: '¹³C', ids: ['c'] }]);
+});

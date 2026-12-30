@@ -68,20 +68,48 @@ export const inSolvent = (samples, solvent) =>
  *   sample's scale to put its solvent in the right place
  */
 export function solventBands(spectra, nuclei, moved) {
-    const bands = new Map();
+    const several = new Set(spectra.map(({ solvent }) => solvent).filter((name) => SOLVENTS.some(([known]) => known === name))).size > 1;
+    const found = new Map();
     for (const { sample, solvent } of spectra) {
         const ranges = SOLVENTS.find(([name]) => name === solvent)?.[2] ?? {};
         for (const nucleus of new Set(nuclei)) {
             for (const [low, high, what] of ranges[nucleus] ?? []) {
                 const off = moved(sample, nucleus);
-                const band = { nucleus, from: low - off, to: high - off, name: what && solvent !== 'H2O' && solvent !== 'H2O + D2O' ? `Residual water (${EXCHANGING.has(solvent) ? 'HDO' : 'H₂O'})` : `Solvent (${what ? 'H₂O' : written(solvent)})`, off };
-                bands.set(`${nucleus} ${band.name} ${low} ${off}`, band);
+                const band = { nucleus, from: low - off, to: high - off, what, solvent, off };
+                found.set(`${nucleus} ${solvent} ${low} ${off}`, band);
             }
         }
     }
 
-    return [...bands].map(([key, band]) => ({ key, ...band }));
+    // Where the bands of several solvents or samples overlap, one band stands for all of them.
+    const joined = [];
+    for (const band of [...found.values()].sort((a, b) => a.nucleus.localeCompare(b.nucleus) || a.from - b.from)) {
+        const last = joined.at(-1);
+        if (last?.nucleus === band.nucleus && band.from <= last.to) {
+            last.to = Math.max(last.to, band.to);
+            last.of.push(band);
+        } else {
+            joined.push({ nucleus: band.nucleus, from: band.from, to: band.to, of: [band] });
+        }
+    }
+
+    return joined.map(({ nucleus, from, to, of }) => ({
+        key: `${nucleus} ${from}`,
+        nucleus,
+        from,
+        to,
+        name: namesIn(of, several ? shortName : fullName),
+        off: of.map(({ off }) => off).find(Boolean) ?? 0,
+    }));
 }
+
+/** What a band stands for. Only what is nowhere at its usual place counts as shifted. */
+const namesIn = (bands, nameOf) => [...new Set(bands.map(nameOf))].map((name) => (bands.some((b) => nameOf(b) === name && !b.off) ? name : `${name} (shifted)`)).join(' / ').replace(/(?<=(HDO|H₂O) in [^/]*) \/ \1 in /g, ', ');
+const isOwn = ({ what, solvent }) => !what || solvent === 'H2O' || solvent === 'H2O + D2O';
+const waterIn = (solvent) => (EXCHANGING.has(solvent) ? 'HDO' : 'H₂O');
+const fullName = (band) => (isOwn(band) ? `Solvent (${band.what ? 'H₂O' : written(band.solvent)})` : `Residual water (${waterIn(band.solvent)})`);
+/** With spectra in several solvents on the screen, water has to say in which solvent it is. */
+const shortName = (band) => `${isOwn(band) ? (band.what ? 'H₂O' : written(band.solvent)) : `${waterIn(band.solvent)} in ${written(band.solvent)}`}`;
 
 /** Whether to highlight the solvent; stays as chosen from one compound to the next. */
 export const highlighting = ref(false);

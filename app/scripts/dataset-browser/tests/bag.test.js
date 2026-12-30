@@ -3,7 +3,7 @@ import { loadBagMetadata } from '@viewer/bag/metadata.js';
 import { validateBag } from '@viewer/bag/validate.js';
 import { prepareLocalNmriumFiles } from '@viewer/nmrium/loadLocal.js';
 import { loadSeveral } from '../src/api.js';
-import { descriptionOf, experimentPath, experimentsOf, fetchTogether, hasBoth, onlyExperiment, onlyStored, remoteBag, webLink, withoutPictures, withoutRaw, withoutUnread, isNeutral } from '../src/bag.js';
+import { descriptionOf, experimentPath, experimentsOf, fetchTogether, hasBoth, onlyExperiment, onlyStored, remoteBag, webLink, withoutPictures, withoutRaw, withoutUnread, isNeutral, kindOfInfo } from '../src/bag.js';
 
 const id = 'N2345678A';
 const bagWith = (contents, fetched = []) =>
@@ -238,4 +238,14 @@ describe('fetching the files of a bag', () => {
         const all = ['bag-info.txt', 'manifest-md5.txt', `${meta}/bio-schema.json`, `${meta}/${id}.nmrium`, `${meta}/CITATION.cff`, `${meta}/images/1.png`, `data/${id}/1/fid`];
         expect(paths(descriptionOf(remoteBag(id, all.map((path) => ({ path, size: 1 })))))).toEqual([all[0], all[2], all[3], all[4]]);
     });
+});
+
+it('tells the kind of a spectrum from the spectrum itself', () => {
+    const titles = [
+        { nucleus: '1H', dimension: 1, pulseSequence: 'noesypr1d' },
+        { nucleus: '13C', dimension: 1, pulseSequence: 'deptsp135' },
+        { nucleus: ['1H', '13C'], dimension: 2, pulseSequence: 'hsqcedetgpsisp2.3' },
+        {},
+    ].map((info) => kindOfInfo(info).title);
+    expect(titles).toEqual(['1H', '13C DEPT', '1H-13C HSQC', 'Spectrum']);
 });
