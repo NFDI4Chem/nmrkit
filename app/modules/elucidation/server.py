@@ -77,10 +77,10 @@ def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", pr
     samples = upload.Samples(folder)
     samples.keep_clean()
     computes = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
-    server = MCPServer("nmr-elucidation", title="NMR structure elucidation", instructions="Reads NMR spectra, generates all structures that fit "
-                       "the correlations, and ranks them by predicted 13C shifts. The tool `guide` explains the steps." + (" A person who "
-                       "has spectra but no sample code uploads them in the box that `upload_spectra` shows in the chat." if address else ""),
-                       log_level="WARNING", extensions=[upload_box(address, computes)] if address else [])
+    about = "Reads NMR spectra, generates all structures that fit the correlations, and ranks them by predicted 13C shifts. The tool `guide` explains the steps."
+    if address:
+        about += " A person who has spectra but no sample code uploads them in the box that `upload_spectra` shows in the chat."
+    server = MCPServer("nmr-elucidation", title="NMR structure elucidation", instructions=about, log_level="WARNING", extensions=[upload_box(address, computes)] if address else [])
     places = threading.BoundedSemaphore(AT_ONCE)
     queue = threading.BoundedSemaphore(AT_ONCE + MOST_WAITING)
     counted = limits.Limits()
