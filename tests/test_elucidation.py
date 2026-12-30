@@ -328,7 +328,7 @@ class LimitsTest(unittest.TestCase):
 
     def test_addresses_are_not_kept(self):
         name = self.limits.visitor("192.0.2.7")
-        self.assertNotIn("192", name)
+        self.assertNotIn("192.0.2.7", str(vars(self.limits)) + name)
         self.assertEqual(name, self.limits.visitor("::ffff:192.0.2.7"))
         self.assertNotEqual(name, self.limits.visitor("192.0.2.8"))
         self.assertEqual(self.limits.visitor("2001:db8::1"), self.limits.visitor("2001:db8::ffff"))
