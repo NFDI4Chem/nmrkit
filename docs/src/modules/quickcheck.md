@@ -28,6 +28,7 @@ nmrshiftdb2 website, and needs assigned shifts.
 |------|---------|
 | `quickcheck/index.csv` | One row per compound: verdict and the main numbers |
 | `quickcheck/samples.csv` | One row per sample of each compound, with its own verdict |
+| `quickcheck/exchanged.csv` | Pairs of samples of one paper whose spectra were probably exchanged, see [below](#exchanged-spectra). Only a run with `--all` writes it |
 | `quickcheck/reports/<compound>.html` | The report to read: structure, spectra against prediction, all signals |
 | `quickcheck/reports/<compound>.json` | The same as data |
 | `quickcheck/peaks/<sample>.json` | The peaks, with the signed height of each and the peaks of HSQC, HMBC and COSY spectra where they come from a bag. A new run uses them again unless the sample or its bag changed. `--peaks-only` writes just these |
@@ -117,3 +118,19 @@ nmrshiftdb2 nor in NMRexp, so that CSP5 cannot know them from there, it is 91.4%
 So "does not fit" is rarely a false alarm, but a wrong structure is not always caught, and two compounds of one
 series are often too alike to tell. A verdict from ¹H alone is weaker: 8% of the wrong structures fit the ¹H spectrum,
 3% the ¹³C spectrum. The column `based_on` in the index tells which was used.
+
+## Exchanged spectra
+
+Compounds of one paper are often so alike that the check of a single sample passes a spectrum that belongs to its neighbour.
+Two samples together say more. For every two samples of a paper the check adds up how far the ¹³C and ¹H peaks lie from
+the expected shifts, first as stated and then with the two structures exchanged. What the prediction gets wrong for a
+compound, and what a spectrum lacks, is the same both times, so small differences count.
+
+A pair is listed if each spectrum fits the other structure better and both together gain more than 10 points. One point is
+1 ppm in ¹³C or 0.1 ppm in ¹H; a signal costs at most 4. Only nuclei whose shifts are expected for both compounds are used.
+
+Tried on 31,953 samples with a ¹³C spectrum from 1,501 papers: when a sample was exchanged with the compound of its paper that is hardest to
+tell from it, 68% of the exchanges were found. As stated, 0.4% of the samples are listed (66 pairs), and real exchanges are among them.
+
+The list is for people to look at. It changes no structure, name, assignment or verdict. It cannot find a spectrum of a compound
+that is not in the dataset, nor isomers with nearly the same shifts.

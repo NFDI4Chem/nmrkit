@@ -16,7 +16,7 @@ from app.modules.dataset.common import UsageError
 from app.modules.dataset.storage import remote_files
 from app.modules.dataset.tables import read_table, table_bytes
 from app.modules.quickcheck.bag_peaks import add_downward, spectrum_of
-from app.modules.quickcheck import bucket_peaks, run
+from app.modules.quickcheck import bucket_peaks, exchanged, run
 from app.modules.quickcheck.compare import (FITS, LOOK, MISMATCH, OWN, UNCLEAR, Measured, Signal, compare, judge_compound, judge_sample,
                                             merge_peaks, predicted_signals)
 from app.modules.quickcheck.score import check_assignments, offset_of, score
@@ -205,6 +205,38 @@ class Reviewed(unittest.TestCase):
             self.assertEqual((r.verdict, r.reason.startswith("too few peaks to judge")), (verdict, missed))
 
 
+class Exchanged(unittest.TestCase):
+    SHIFTS = {"A": [128.0, 55.0, 21.0], "B": [133.0, 60.0, 14.0], "C": [170.0, 100.0, 40.0]}
+
+    def record(self, letter, spectrum=None, sample=None, **more):
+        peaks = {"13C": self.SHIFTS[spectrum or letter]}
+        return exchanged.Record(sample or f"N{letter}", f"C{letter}", letter, letter.lower(), "", FITS, {**peaks, **more},
+                                {"13C": [(s, 6) for s in self.SHIFTS[letter]]})
+
+    def find(self, *records, papers=None):
+        rows = exchanged.find(records, papers or {r.sample: "10.1/x" for r in records})
+        return [(r["sample_a"], r["sample_b"], r["gain"], r["stated_a"], r["exchanged_a"]) for r in rows]
+
+    def test_only_exchanged_spectra_are_reported(self):
+        swapped = self.record("A", "B"), self.record("B", "A"), self.record("C")
+        self.assertEqual(self.find(*swapped), [("NA", "NB", 36.0, 18.0, 0.0)])
+        self.assertEqual(self.find(*(self.record(x) for x in "ABC")), [])
+        self.assertEqual(self.find(*swapped, papers={"NA": "10.1/x", "NB": "10.1/y"}), [])
+        self.assertEqual(self.find(self.record("A", "B"), self.record("B")), [])  # one wrong spectrum is no exchange
+
+    def test_both_sides_are_compared_on_the_same_nuclei(self):
+        with_1h = self.record("A", **{"1H": [7.0, 3.0]})
+        with_1h.signals["1H"] = [(1.0, 6), (5.0, 6), (9.0, 6)]  # fits badly, but nothing is known about the 1H of B
+        self.assertEqual(self.find(with_1h, self.record("B")), [])
+        # The 1H of B is known from another of its samples, which has no 13C itself.
+        proton = exchanged.Record("NB2", "CB", "B", "b", "", FITS, {"1H": [7.0]}, {"1H": [(7.0, 6)]})
+        kept = exchanged.complete([with_1h, self.record("B"), proton])
+        self.assertEqual([(r.sample, sorted(r.signals)) for r in kept], [("NA", ["13C", "1H"]), ("NB", ["13C", "1H"])])
+
+    def test_far_off_and_little_known_signals_count_less(self):
+        self.assertEqual(exchanged.cost([10.0, 200.0], [(11.0, 6), (50.0, 2)], "13C"), 1.0 + 0.5 * 4 + 0.5 * (1 + 4))
+
+
 class Command(unittest.TestCase):
     def setUp(self):
         self.s3 = FakeS3()
@@ -234,6 +266,7 @@ class Command(unittest.TestCase):
             with self.assertRaises(UsageError):
                 self.quickcheck(all=False)
         row, = read_table(self.s3, "b", run.RESULTS)[0]
+        self.assertEqual(read_table(self.s3, "b", exchanged.FILE)[0], [])
         self.assertEqual((row["verdict"], row["based_on"], row["samples"], row["13C_found"]), (FITS, "13C", "2", "5"))
         report = json.loads(self.s3.objects("b")[f"quickcheck/reports/{self.cid}.json"])
         self.assertEqual([s["verdict"] for s in report["samples"]], [FITS, UNCLEAR])

@@ -8,6 +8,7 @@ Everything runs on this computer. The results go to the bucket:
   quickcheck/samples.csv            one row per sample of each compound, with its own verdict
   quickcheck/reports/<id>.html      the report to read
   quickcheck/reports/<id>.json      the same as data
+  quickcheck/exchanged.csv          pairs of samples of one paper whose spectra were probably exchanged (only with --all)
   quickcheck/peaks/<sample>.json    the peaks that were picked, used again by the next run
 
 The reports name the compounds and hold predicted shifts, so nothing of this belongs in anonymised/.
@@ -30,6 +31,8 @@ from app.modules.dataset.reader import reader_command
 from app.modules.dataset.storage import WORKERS, connect
 from app.modules.dataset.tables import read_table, table_bytes
 from app.modules.quickcheck.bucket_peaks import PEAKS, all_peaks
+from app.modules.hose.testgroup import paper
+from app.modules.quickcheck import exchanged
 from app.modules.quickcheck.compare import (LOOK, MISMATCH, NMRSHIFTDB2, OWN, UNCLEAR, Comparison, Limits, compare, judge_compound, judge_sample,
                                             merge_peaks, predicted_signals)
 from app.modules.quickcheck.own_prediction import CORPUS, OwnPrediction, prepare
@@ -230,7 +233,7 @@ def quickcheck(a, rules, s3=None, predict=None, assigned=None) -> int:
     def put(key: str, body: str, kind: str) -> None:
         s3.put_object(Bucket=a.bucket, Key=key, Body=body.encode(), ContentType=kind)
 
-    rows, checked, uploads = [], [], []
+    rows, checked, uploads, records = [], [], [], []
     with ThreadPoolExecutor(WORKERS) as pool:
         for c in chosen:
             cid = c["compound_id"]
@@ -241,6 +244,7 @@ def quickcheck(a, rules, s3=None, predict=None, assigned=None) -> int:
                 report["samples"][0]["notes"].append(f"The structure cannot be read, or has more than {MAX_HEAVY_ATOMS} atoms besides hydrogen.")
             rows.append(index_row(report))
             checked += sample_rows(report)
+            records += [r for s in samples if len(compounds_in[s["sample_id"]]) == 1 and (r := exchanged.record(report, s))]
             base = f"{REPORTS}{cid}"
             uploads.append(pool.submit(put, base + ".json", json.dumps(report, ensure_ascii=False, indent=1), "application/json"))
             uploads.append(pool.submit(put, base + ".html", page(report, structure.mol if structure else None), "text/html; charset=utf-8"))
@@ -254,6 +258,10 @@ def quickcheck(a, rules, s3=None, predict=None, assigned=None) -> int:
         before = [r for r in read_table(s3, a.bucket, key)[0] if r["compound_id"] not in done and r["compound_id"] in by_id]
         table = sorted(before + new, key=lambda r: (r["compound_id"], r.get("sample_id", "")))
         s3.put_object(Bucket=a.bucket, Key=key, Body=table_bytes(table, columns), ContentType="text/csv; charset=utf-8")
+    if a.all and not a.limit:  # a part of a paper would hide pairs that are known
+        pairs = exchanged.find(records, {sid: paper(r) for sid, r in index.items()})
+        s3.put_object(Bucket=a.bucket, Key=exchanged.FILE, Body=table_bytes(pairs, exchanged.COLUMNS), ContentType="text/csv; charset=utf-8")
+        print(f"{len(pairs)} pairs of samples were probably exchanged. Table: {exchanged.FILE}", flush=True)
     counts = Counter(r["verdict"] for r in rows)
     print(", ".join(f"{n} {v}" for v, n in counts.most_common()) + f". Table: {RESULTS}")
     return 0
