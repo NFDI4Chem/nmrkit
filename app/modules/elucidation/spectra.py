@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import warnings
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from statistics import median
@@ -399,6 +400,12 @@ def without_far_pairs(strength: dict[tuple[int, int], float], methyls: set[int])
     return sorted(kept), sorted(set(strength) - kept)
 
 
+def triangles(pairs: Iterable[Iterable[int]], methyls: set[int]) -> list[list[int]]:
+    """Three carbons that all couple with each other. A pair of two methyl groups is no side, because it is never a bond."""
+    sides = {tuple(sorted(p)) for p in pairs if not methyls.issuperset(p)}
+    return sorted([a, b, c] for a, b in sides for c in {m for p in sides for m in p} if c > b and (a, c) in sides and (b, c) in sides)
+
+
 def cosy_pairs(carbons: list[Carbon], folder: Path, proton: Path | None = None, methyls: set[int] = frozenset()) -> tuple[list[list[int]], list[list[int]], list[list[int]]]:
     """Pairs of carbons whose protons couple, those left out because a proton is a singlet in the 1H spectrum, and those
     left out because the carbons cannot all be bonded. Only peaks that fit one pair, on both sides of the diagonal."""
@@ -496,7 +503,10 @@ def read(root: Path, formula: str) -> dict:
     if doubtful:
         notes.append(f"COSY pairs left out, because a proton of each is a singlet, so the coupling is probably over four or five bonds: {doubtful[:10]}")
     if far:
-        notes.append(f"COSY pairs left out, because they would bond two methyl groups or close a three-membered ring (the weakest of three is left out; in a cyclopropane it is real): {far[:10]}")
+        threes = triangles([*pairs, *far], methyls)
+        notes.append(f"COSY pairs left out, because they would bond two methyl groups or close a three-membered ring: {far[:10]}"
+                     + (f". Of the three pairs among each of these carbons the weakest was left out: {threes[:5]}. The false one can also be another of the three: if the best structure fits badly, "
+                        "put this one back and leave out another. In a cyclopropane all three are real." if threes else ""))
     want = counts.get("C", 0)
     if len(carbons) < want:
         notes.append(f"{want} carbons in the formula, {len(carbons)} lines: look for equivalent carbons (tall lines) or missing ones")

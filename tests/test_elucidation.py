@@ -121,6 +121,15 @@ class ProblemTest(unittest.TestCase):
         self.assertEqual(without_far_pairs({(8, 11): 5, (7, 11): 3}, {8, 11}), ([(7, 11)], [(8, 11)]))
         self.assertEqual(without_far_pairs({(1, 2): 1, (2, 3): 1, (3, 4): 1, (1, 4): 1}, set())[1], [])
 
+    def test_carbons_that_all_couple_are_named(self):
+        from app.modules.elucidation.spectra import triangles, without_far_pairs
+
+        for strength, methyls, named in (
+                ({(1, 2): 5, (1, 3): 5, (2, 3): 1}, {2, 3}, []),  # isopropyl: the pair of the methyl groups must not come back
+                ({(1, 2): 3, (2, 3): 5, (1, 3): 4, (2, 4): 6, (3, 4): 7}, set(), [[1, 2, 3], [2, 3, 4]])):  # two that share a side
+            kept, far = without_far_pairs(strength, methyls)
+            self.assertEqual(triangles([*kept, *far], methyls), named)
+
     def test_rings_are_written_as_bonds(self):
         benzene = {"formula": "C6H6", "carbons": [carbon(128.4, 1, 2)] * 6}
         text = solver.lsd_file(Problem(**benzene, aromatic_rings=[[1, 2, 3, 4, 5, 6]]))
