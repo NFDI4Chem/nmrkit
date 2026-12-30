@@ -57,16 +57,22 @@ export const chosenFiles = (files) => [...files].map((file) => ({ path: file.web
 const folderOf = (path) => path.slice(0, path.lastIndexOf('/') + 1);
 const EXPERIMENT = /^([^/]+\/(fid|ser|acqus|procpar)|[^/]+\.(jdf|jdx|dx|jcamp))$/i; // as seen from the folder of the sample
 
+/** The zip files among the spectra of a sample, which are exports of them. */
+export function exportsIn(files) {
+    const loose = files.filter(({ path }) => !isZip(path));
+
+    return files.filter(({ path }) => isZip(path) && (/\.nmredata\.zip$/i.test(path) || (path.includes('/') && loose.some((other) => other.path.startsWith(folderOf(path)) && EXPERIMENT.test(other.path.slice(folderOf(path).length))))));
+}
+
 /**
  * What to send: each zip file as it is, and then all other files as one bundle, so that a table
- * in it finds the samples of the zip files. A zip file among the spectra of a sample is an export
- * of them, and is left out. The bundle is the
+ * in it finds the samples of the zip files. Exports are left out. The bundle is the
  * length of the list, the list of paths and sizes, and then the files. They are read while they are sent.
  */
 export function partsOf(files) {
     const loose = files.filter(({ path }) => !isZip(path));
-    const isExport = (path) => /\.nmredata\.zip$/i.test(path) || (path.includes('/') && loose.some((other) => other.path.startsWith(folderOf(path)) && EXPERIMENT.test(other.path.slice(folderOf(path).length))));
-    const zips = files.filter(({ path }) => isZip(path) && !isExport(path)).map(({ path, file }) => ({ name: path.split('/').pop(), body: file }));
+    const left = new Set(exportsIn(files));
+    const zips = files.filter((given) => isZip(given.path) && !left.has(given)).map(({ path, file }) => ({ name: path.split('/').pop(), body: file }));
     if (!loose.length) {
         return zips;
     }

@@ -1038,11 +1038,14 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         compounds = {row["compound_id"] for row in read_table(store, "original/compounds.csv") if row.get("inchikey") == sample["structure"]["inchikey"]}
         rows = [row for row in read_table(store, "original/compound-samples.csv") if row["compound_id"] in compounds] if compounds else []
 
+        own = batches.raw_checksums(folder) if rows else set()
+
         def same(row: dict) -> bool:
             stored = json.loads(read(store, f"original/{row['sample_id']}/source.json") or "{}").get("sha256")
-            return batches.same_spectra(folder, set(stored.values())) if isinstance(stored, dict) else False
+            return isinstance(stored, dict) and not own.isdisjoint(stored.values())
 
-        return [{"compound": row["compound_id"], "sample": row["sample_id"], "collection": row["source"], "same": same(row)} for row in rows[:50]]
+        found = [{"compound": row["compound_id"], "sample": row["sample_id"], "collection": row["source"], "same": is_same} for row, is_same in zip(rows, pool.map(same, rows))]
+        return sorted(found, key=lambda k: not k["same"])[:50]
 
     def record(name: str, line: dict) -> None:
         with writing:

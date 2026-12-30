@@ -17,6 +17,8 @@
     <p v-else-if="batch.parts.some((p) => p.state === 'waiting')" class="animate-pulse text-sm text-gray-600" role="status">Unpacking…</p>
     <p v-for="{ key, name, error } in failed" :key="key" class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950"><b>{{ name }}</b> {{ error }}</p>
 
+    <p v-if="sending.batch === batch.id && sending.leftOut.length" class="text-xs text-gray-600 [overflow-wrap:anywhere]">{{ count(sending.leftOut.length, 'export') }} left out: {{ sending.leftOut.join(', ') }}</p>
+
     <form v-if="pasting" class="space-y-2 rounded-lg border border-gray-200 bg-white p-3" @submit.prevent="saveTable">
         <label class="label">
             One line per sample: folder and SMILES or InChI
@@ -120,7 +122,7 @@ function hint(sample) {
         return 'Needs your comment before it can be submitted';
     }
 
-    return sample.unreadable || sample.error;
+    return sample.unreadable || sample.error || (sample.not_compared ? sample.obstacle : '');
 }
 
 function toggle(id) {
