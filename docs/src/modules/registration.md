@@ -6,6 +6,11 @@ RDKit cartridge.
 
 **Base path:** `/latest/registration`
 
+::: tip A registry in a file
+Set the environment variable `REGISTRATION_FILE` to use a SQLite file instead of PostgreSQL, such as the
+`corpus.sqlt` of [`hose build`](./hose). Use a copy: `/init` empties the registry in that file.
+:::
+
 ## Endpoints
 
 ### `POST /init`

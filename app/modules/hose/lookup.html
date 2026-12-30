@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lookup table</title>
+<style>
+:root{color-scheme:light;--ink:#111827;--soft:#4b5563;--faint:#6b7280;--line:#e5e7eb;--page:#f9fafb;--card:#fff;--measured:#0088a0;--tint:#e6f6f9;--deep:#00758a;--other:#7c3aed;--other-tint:#ede9fe;--other-ink:#4c1d95}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:72rem;margin:0 auto;padding:1.5rem 1rem 4rem;display:grid;gap:1rem;grid-template-columns:minmax(0,1fr)}
+h1{font-size:1.35rem;line-height:1.3;margin:0}h2{font-size:1.05rem;margin:0}h3{font-size:.875rem;margin:0}
+p{margin:0}a{color:var(--deep);text-underline-offset:3px}sup{line-height:0}
+.lead{color:var(--soft);max-width:46rem;margin-top:.25rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:.5rem;padding:1rem;min-width:0}
+.head{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .75rem;margin-bottom:.75rem}.head .right{margin-left:auto}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.75rem;margin:0}
+.tiles>div{display:flex;flex-direction:column-reverse;justify-content:flex-end}.tiles dd{margin:0;font-size:1.5rem;font-weight:700;line-height:1.25}.tiles dd small{font-size:1rem;font-weight:600}
+.tiles dt{font-size:.875rem;color:var(--soft)}.tiles dt span{display:block;font-size:.75rem;color:var(--faint)}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.25rem 2rem}
+.how{display:grid;grid-template-columns:19rem minmax(0,1fr);gap:1rem 2rem;align-items:center}
+.seg{display:inline-flex;border:1px solid #d1d5db;border-radius:.375rem;overflow:hidden}
+.seg button{font:inherit;font-size:.875rem;border:0;background:#fff;color:var(--ink);padding:.25rem .7rem;cursor:pointer}.seg button+button{border-left:1px solid #d1d5db}
+.seg button:hover{background:#f9fafb}.seg button[aria-pressed=true]{background:var(--measured);color:#fff;font-weight:600}
+button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--measured);outline-offset:2px}
+.info{width:1.25rem;height:1.25rem;border-radius:50%;border:1px solid #9ca3af;background:#fff;color:var(--soft);font:italic 600 .75rem/1 Georgia,serif;cursor:help;padding:0}.info:hover{border-color:var(--measured);color:var(--deep)}
+#tip{position:fixed;z-index:9;max-width:min(20rem,calc(100vw - 1rem));background:#111827;color:#fff;border-radius:.375rem;padding:.5rem .7rem;font-size:.8125rem;line-height:1.45;pointer-events:none;white-space:pre-line}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.875rem;font-variant-numeric:tabular-nums}
+th{font-size:.75rem;color:var(--soft);font-weight:600;text-align:right;padding:.3rem .5rem;border-bottom:1px solid var(--line);vertical-align:bottom;white-space:nowrap}
+td{text-align:right;padding:.45rem .5rem;border-bottom:1px solid #f3f4f6;vertical-align:top;white-space:nowrap}tr:last-child td,tr:last-child th[scope=row]{border-bottom:0}
+th.l,td.l{text-align:left;white-space:normal}th[scope=row]{font-size:.875rem;color:var(--ink);text-align:left;white-space:normal;vertical-align:top;padding-block:.45rem;border-color:#f3f4f6}
+th[scope=row] small,td small{display:block;font-weight:400;color:var(--faint);font-size:.75rem}
+td.nil{color:#9ca3af}tr.best{background:var(--tint)}
+.badge{display:inline-block;border-radius:.25rem;padding:0 .4rem;font-size:.75rem;font-weight:600;line-height:1.5;background:#d5eff5;color:#00505f;white-space:nowrap}.badge.x{background:var(--other-tint);color:var(--other-ink)}
+svg{display:block;width:100%;height:auto;overflow:visible}svg text{fill:var(--soft);font-size:12px}svg .v{fill:var(--ink);font-weight:600}
+.grid{stroke:var(--line)}.bar{fill:var(--measured)}.bar.x{fill:var(--other)}.hit{fill:transparent}.col:hover .bar{opacity:.8}
+.key{display:flex;flex-wrap:wrap;gap:.2rem 1rem;font-size:.8125rem;color:var(--soft)}.key i{display:inline-block;width:.7rem;height:.7rem;border-radius:2px;background:var(--measured);margin-right:.35rem}.key i.x{background:var(--other)}
+.sub{font-size:.8125rem;color:var(--soft);margin:.1rem 0 .4rem}
+.code{font:.8125rem/1.7 ui-monospace,SFMono-Regular,Menlo,monospace;background:#f9fafb;border:1px solid var(--line);border-radius:.375rem;padding:.35rem .6rem;overflow-wrap:anywhere;margin-bottom:.75rem}.code span{color:#9ca3af}.code b{color:var(--deep)}
+.sphere{cursor:pointer}.sphere:hover .row,.sphere.on .row{fill:var(--tint)}.row{fill:transparent}.sphere.on text{fill:var(--ink)}
+ol,ul{margin:0;padding-left:1.15rem;display:grid;gap:.45rem;font-size:.9rem}li::marker{color:var(--faint)}
+.rules{border-top:1px solid var(--line);margin-top:1rem;padding-top:1rem}.rules ol{grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem 2.5rem}
+@media(max-width:860px){.tiles,.two{grid-template-columns:repeat(2,minmax(0,1fr))}.how,.rules ol,.two{grid-template-columns:minmax(0,1fr)}.how .mol{max-width:19rem;margin:0 auto;width:100%}}
+@media(min-width:641px){.unit{display:none}}
+@media(max-width:640px){.sources thead{display:none}.sources tr{display:flex;flex-wrap:wrap;gap:.15rem .9rem;padding:.6rem 0;border-bottom:1px solid var(--line)}.sources tr:last-child{border:0}.sources th,.sources td{padding:0!important;border:0}
+.sources th{flex:1 1 65%}.sources td.nil{display:none}.sources .licence{flex-basis:100%;color:var(--soft)}.unit{color:var(--faint)}
+.wide{display:none}.steps,.steps th[scope=row]{font-size:.8125rem}.steps th,.steps td{padding-inline:.3rem;white-space:normal}.steps .badge{font-size:.6875rem;padding:0 .25rem}.seg button{padding:.25rem .5rem;font-size:.8125rem}.head .right{margin-left:0}}
+@media(max-width:480px){main{padding:.75rem .75rem 3rem}.card{padding:.75rem}.tiles dd{font-size:1.25rem}}
+</style>
+</head>
+<body>
+<main id="main"></main>
+<div id="tip" role="tooltip" hidden></div>
+<script>
+"use strict";
+const D = /*FIGURES*/null;
+const $ = (s, root = document) => root.querySelector(s), $$ = (s, root = document) => [...root.querySelectorAll(s)];
+const n0 = v => v.toLocaleString('en'), pc = v => `${Math.round(100 * v)}%`;
+const big = v => v >= 1e7 ? `${(v / 1e6).toFixed(1)} million` : v >= 1e6 ? `${(v / 1e6).toFixed(2)} million` : n0(v);
+const short = v => v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${Math.round(v / 1e3)}k` : String(v);
+const NUC = { '13C': '<sup>13</sup>C', '1H': '<sup>1</sup>H' }, DIGITS = { '13C': 2, '1H': 3 };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const info = (about, text) => `<button type="button" class="info" aria-label="About ${esc(about)}: ${esc(text)}" data-tip="${esc(text)}">i</button>`;
+const link = (href, text) => `<a href="${href}" target="_blank" rel="noopener">${text}</a>`;
+const measuredOf = o => !['dft8k', 'coconut'].includes(o);
+
+const AUTHORS = 'dataset, assigned by authors';
+const TESTS = [[AUTHORS, 'Authors’ assignments', 'Signals of this dataset that their authors assigned. The fairest test, but the smallest.'],
+    ['nmrshiftdb2', 'nmrshiftdb2', 'Assigned spectra of nmrshiftdb2.'],
+    ['dataset, matched by program', 'Automatic assignments', 'Signals of this dataset that the program assigned. They look better than they are: the program leaves out signals that do not fit.']]
+    .filter(([id]) => D.prediction.some(r => r.tested_on === id));
+let test = TESTS[0][0];
+const of = (nucleus, table, on = test) => D.prediction.find(r => r.tested_on === on && r.nucleus === nucleus && r.table === table);
+
+const SOURCES = {
+    automatic: ['This dataset, automatic assignments', 'Peaks of our raw spectra, assigned by program', 'Set by each sample'],
+    author: ['This dataset, authors’ assignments', 'NMReData, MestReNova and BMRB files', 'Set by each sample'],
+    nmrshiftdb2: [link('https://nmrshiftdb.nmr.uni-koeln.de/', 'nmrshiftdb2'), 'Assigned spectra', link('https://nmrshiftdb.nmr.uni-koeln.de/nmrshiftdbhtml/nmrshiftdb2datalicense.txt', 'nmrshiftdb2 Database License')],
+    nmrexp: [link('https://doi.org/10.5281/zenodo.23668018', 'NMRexp'), 'Peak lists from papers, assigned by program', 'CC BY 4.0'],
+    dft8k: [link('https://github.com/patonlab/CASCADE', 'DFT8K'), 'DFT shifts, only <sup>1</sup>H used', 'MIT'],
+    coconut: [link('https://doi.org/10.5281/zenodo.24872451', 'COCONUT'), 'Natural products, predicted with the neural network shiftpred', 'CC BY 4.0'],
+};
+const KIND = { dft8k: 'calculated', coconut: 'predicted' };
+const STEPS = [['dataset', 'This dataset alone'], ['measured', '+ nmrshiftdb2'], ['measured with NMRexp', '+ NMRexp'], ['DFT8K added', '+ DFT8K <span class="badge x">calculated</span>', '1H'],
+    ['cumulative', '+ COCONUT <span class="badge x">predicted</span>', '13C'], ['cumulative with CSP5', 'Joined with CSP5']];
+
+function sources() {
+    const rows = Object.keys(SOURCES).map(o => (D.sources || []).find(s => s.origin === o)).filter(Boolean);
+    const cell = (v, unit) => v ? `<td>${n0(v)}<span class="unit"> ${unit}</span></td>` : '<td class="nil">–</td>';
+    return `<table class="sources"><thead><tr><th class="l">Source</th><th class="l">Shifts are</th><th>Constitutions</th><th>${NUC['13C']} shifts</th><th>${NUC['1H']} shifts</th><th class="l">Licence</th></tr></thead><tbody>${rows.map(s => {
+        const [name, what, licence] = SOURCES[s.origin];
+        return `<tr><th scope="row">${name}<small>${what}</small></th><td class="l"><span class="badge ${KIND[s.origin] ? 'x' : ''}">${KIND[s.origin] || 'measured'}</span></td>${cell(s.constitutions, 'constitutions')}${cell(s['13C'], NUC['13C'])}${cell(s['1H'], NUC['1H'])}<td class="l licence">${licence}</td></tr>`;
+    }).join('')}</tbody></table>`;
+}
+
+/* Columns over 1 to 6 spheres. Each: {spheres, parts: [[value, class]], label, tip} */
+function columns(cols, label, top) {
+    const W = 460, H = 190, B = 34, T = 20, wide = W / 6, h = v => v / top * (H - B - T);
+    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}"><line class="grid" x1="0" x2="${W}" y1="${H - B}" y2="${H - B}" stroke-width="1"/>${cols.map(c => {
+        let y = H - B; const mid = (c.spheres - .5) * wide;
+        const drawn = c.parts.filter(p => p[0] > 0), bars = drawn.map(([v, cls], i) => {
+            const tall = Math.max(h(v), 1.5), r = i === drawn.length - 1 ? Math.min(4, tall) : 0, gap = i ? 2 : 0, base = y - gap; y -= tall + gap;
+            return `<path class="bar ${cls}" d="M${mid - 20} ${base}V${base - tall + r}q0 ${-r} ${r} ${-r}H${mid + 20 - r}q${r} 0 ${r} ${r}V${base}z"/>`;
+        }).join('');
+        return `<g class="col" tabindex="0" data-tip="${esc(c.tip)}"><rect class="hit" x="${mid - wide / 2}" y="0" width="${wide}" height="${H}"/>${bars}<text class="v" x="${mid}" y="${y - 6}" text-anchor="middle">${c.label}</text><text x="${mid}" y="${H - B + 15}" text-anchor="middle">${c.spheres}</text></g>`;
+    }).join('')}<text x="${W / 2}" y="${H - 2}" text-anchor="middle">spheres</text></svg>`;
+}
+
+function coverage() {
+    return ['13C', '1H'].map(nucleus => {
+        const rows = (D.coverage || []).filter(r => r.nucleus === nucleus && r.kind === '2D');
+        const other = r => r.calculated_only + r.predicted_only, what = nucleus === '13C' ? 'predicted' : 'calculated';
+        return `<div><h3>${NUC[nucleus]}</h3>${columns(rows.map(r => ({ spheres: r.spheres, parts: [[r.measured, ''], [other(r), 'x']], label: short(r.codes),
+            tip: `${r.spheres} ${r.spheres > 1 ? 'spheres' : 'sphere'}\n${n0(r.measured)} codes with measured shifts\n${n0(other(r))} with ${what} shifts only` })), `HOSE codes by number of spheres, ${nucleus}`, Math.max(...rows.map(r => r.codes)))}</div>`;
+    }).join('');
+}
+
+function deviation() {
+    $('#steps').innerHTML = `<table class="steps"><thead><tr><th class="l" rowspan="2">Sources</th>${['13C', '1H'].map(n => `<th colspan="${innerWidth > 640 ? 3 : 2}" style="text-align:center">${NUC[n]} (ppm), ${n0(of(n, 'cumulative').signals)} signals</th>`).join('')}</tr>
+        <tr>${'<th>Median</th><th>Mean</th><th class="wide">≥ 4 spheres</th>'.repeat(2)}</tr></thead><tbody>${STEPS.filter(([t]) => of('13C', t) || of('1H', t)).map(([t, name, only]) => `<tr ${t === 'cumulative with CSP5' || t === 'cumulative' && !of('13C', 'cumulative with CSP5') ? 'class="best"' : ''}><th scope="row">${name}</th>${['13C', '1H'].map(n => {
+        const r = of(n, t);
+        return !r || only && only !== n ? '<td class="nil">–</td><td class="nil">–</td><td class="nil wide">–</td>' : `<td><b>${r.median_error.toFixed(DIGITS[n])}</b></td><td>${r.mean_error.toFixed(DIGITS[n])}</td><td class="wide">${pc(r.with_4_spheres)}</td>`;
+    }).join('')}</tr>`).join('')}</tbody></table>`;
+    const drawn = ['13C', '1H'].filter(n => of(n, 'cumulative').by_spheres);
+    $('#spheres').hidden = !drawn.length;
+    $('#spheres .two').innerHTML = drawn.map(n => {
+        const r = of(n, 'cumulative'), rows = r.by_spheres;
+        const tip = b => `${b.spheres} ${b.spheres > 1 ? 'spheres' : 'sphere'}: ${n0(b.signals)} of ${n0(r.signals)} signals\nmedian ${b.median_error.toFixed(DIGITS[n])} ppm, mean ${b.mean_error.toFixed(DIGITS[n])} ppm`;
+        const draw = (value, label, title) => columns(rows.map(b => ({ spheres: b.spheres, parts: [[value(b), '']], label: label(b), tip: tip(b) })), title, Math.max(...rows.map(value)));
+        return `<div><h3>${NUC[n]}</h3><p class="sub">Median deviation (ppm)</p>${draw(b => b.median_error, b => b.median_error.toFixed(n === '13C' ? 1 : 2), `Median deviation by number of spheres, ${n}`)}
+            <p class="sub" style="margin-top:.9rem">Share of the signals</p>${draw(b => b.signals / r.signals, b => pc(b.signals / r.signals), `Share of the signals by number of spheres, ${n}`)}</div>`;
+    }).join('');
+    const held = ['13C', '1H'].map(n => `${pc(of(n, 'cumulative').inside_range)} of the ${NUC[n]}`).join(' and ');
+    $('#held').innerHTML = `The ± of a prediction is meant to include 90% of the shifts. Here, the ± of the table includes ${held} shifts.`;
+}
+
+let reach = 3;
+function molecule() {
+    const { atoms, bonds } = D.molecule, S = 40, xs = atoms.map(a => a[2]), ys = atoms.map(a => a[3]), x0 = Math.min(...xs) - .6, y0 = Math.min(...ys) - .6;
+    const at = i => [(atoms[i][2] - x0) * S, (atoms[i][3] - y0) * S], inside = i => atoms[i][4] <= reach;
+    const lines = bonds.map(([a, b, order]) => {
+        let [x1, y1] = at(a), [x2, y2] = at(b); const l = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / l, uy = (y2 - y1) / l;
+        const cut = i => atoms[i][0] === 'O' ? 10 : 0; x1 += ux * cut(a); y1 += uy * cut(a); x2 -= ux * cut(b); y2 -= uy * cut(b);
+        const on = inside(a) && inside(b), style = `stroke="${on ? '#111827' : '#d1d5db'}" stroke-width="2" stroke-linecap="round"`;
+        const ring = atoms[a][0] === 'C' && atoms[b][0] === 'C'; let extra = '';
+        if (order === 2) {
+            const rx = (at(4)[0] + at(7)[0]) / 2, ry = (at(4)[1] + at(7)[1]) / 2, side = ring ? Math.sign((rx - x1) * -uy + (ry - y1) * ux) : 1, o = ring ? 5.5 : 4, t = ring ? 5 : 0;
+            extra = `<line x1="${x1 - uy * o * side + ux * t}" y1="${y1 + ux * o * side + uy * t}" x2="${x2 - uy * o * side - ux * t}" y2="${y2 + ux * o * side - uy * t}" ${style}/>`;
+        }
+        return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" ${style}/>${extra}`;
+    }).join('');
+    const marks = atoms.map((a, i) => inside(i) ? `<circle cx="${at(i)[0]}" cy="${at(i)[1]}" r="${a[4] ? 11 : 13}" fill="${a[4] ? '#a5dfeb' : '#0088a0'}" opacity="${a[4] ? .75 : 1}"/>` : '').join('');
+    const names = atoms.map((a, i) => a[0] === 'O' ? `<text x="${at(i)[0] - 5.5}" y="${at(i)[1] + 5}" style="font-size:14px;font-weight:600;fill:${inside(i) ? '#111827' : '#9ca3af'}">${a[1] ? 'OH' : 'O'}</text>`
+        : a[4] === 0 ? `<text x="${at(i)[0]}" y="${at(i)[1] + 4.5}" text-anchor="middle" style="font-size:12px;font-weight:700;fill:#fff">C</text>` : '').join('');
+    return `<svg viewBox="0 0 ${(Math.max(...xs) - x0 + .9) * S} ${(Math.max(...ys) - y0 + .6) * S}" role="img" aria-label="Ibuprofen: the atoms within ${reach} spheres of the CH next to the acid group">${marks}${lines}${names}</svg>`;
+}
+
+function ranges() {
+    const narrow = innerWidth < 560, rows = D.example, W = narrow ? 350 : 720, L = narrow ? 58 : 84, R = narrow ? 146 : 190, row = 30, max = 120, x = v => L + v / max * (W - L - R), H = rows.length * row + 40;
+    return `<svg viewBox="0 0 ${W} ${H}" role="group" aria-label="Measured 13C shifts for the code with 1 to 6 spheres">
+        <text x="${L - 8}" y="12" text-anchor="end">Spheres</text><text x="${W - 4}" y="12" text-anchor="end">Constitutions</text><text x="${W - R + 12}" y="12">δ (ppm)</text>
+        ${rows.map((r, i) => {
+        const y = 20 + i * row, m = y + row / 2;
+        return `<g class="sphere ${r.spheres === reach ? 'on' : ''}" tabindex="0" role="button" aria-pressed="${r.spheres === reach}" data-reach="${r.spheres}" data-tip="${`Median ${r.shift.toFixed(1)} ppm\nmiddle half ${r.q1.toFixed(1)} to ${r.q3.toFixed(1)} ppm\nall ${r.low.toFixed(1)} to ${r.high.toFixed(1)} ppm`}">
+            <rect class="row" x="0" y="${y}" width="${W}" height="${row}" rx="4"/><text class="v" x="${L - 29}" y="${m + 4}" text-anchor="middle">${r.spheres}</text>
+            <line x1="${x(r.low)}" x2="${x(r.high)}" y1="${m}" y2="${m}" stroke="#7fd0e0" stroke-width="3" stroke-linecap="round"/><rect x="${x(r.q1)}" y="${m - 6}" width="${Math.max(3, x(r.q3) - x(r.q1))}" height="12" rx="2" fill="#0088a0"/>
+            <text class="v" x="${W - R + 12}" y="${m + 4}">${r.shift.toFixed(1)}</text><text x="${W - 4}" y="${m + 4}" text-anchor="end">${n0(r.compounds)}</text></g>`;
+    }).join('')}
+        ${(narrow ? [0, 60, 120] : [0, 40, 80, 120]).map(v => `<line class="grid" x1="${x(v)}" x2="${x(v)}" y1="20" y2="${H - 18}" style="pointer-events:none"/><text x="${x(v)}" y="${H - 4}" text-anchor="middle">${v}</text>`).join('')}</svg>`;
+}
+
+function lookup() {
+    const spheres = D.molecule.code.split(';')[1].split('/'), centre = D.molecule.code.split(';')[0];
+    $('.mol').innerHTML = molecule();
+    $('.code').innerHTML = `<b>${centre};</b>` + spheres.map((s, i) => `<${i < reach ? 'b' : 'span'}>${i ? '/' : ''}${esc(s)}</${i < reach ? 'b' : 'span'}>`).join('');
+    $('#ranges').innerHTML = ranges();
+}
+
+const total = n => D.sources ? D.sources.filter(s => measuredOf(s.origin)).reduce((a, s) => a + s[n], 0) : 0;
+const said = D.matching['13C'] && `Compared with the authors’ assignments of the same samples, ${(100 * D.matching['13C'].agree_on_one_scale).toFixed(0)}% of ${n0(D.matching['13C'].compared)} automatic 13C assignments agree within ${D.matching['13C'].within} ppm and ${(100 * D.matching['1H'].agree_on_one_scale).toFixed(0)}% of ${n0(D.matching['1H'].compared)} 1H within ${D.matching['1H'].within} ppm.`;
+const headline = n => of(n, 'cumulative with CSP5', TESTS[0][0]) || of(n, 'cumulative', TESTS[0][0]);
+$('#main').innerHTML = `
+<header><h1>HOSE code lookup table</h1><p class="lead">Known chemical shifts of carbons and of the hydrogens on them, by the surroundings of the atom. The Prediction page takes its shifts from here.</p></header>
+<dl class="tiles">
+  <div class="card"><dt>HOSE codes<span>1 to 6 spheres</span></dt><dd>${big(D.rows)}</dd></div>
+  <div class="card"><dt>Measured shifts<span>${big(total('13C'))} ${NUC['13C']}, ${big(total('1H'))} ${NUC['1H']}</span></dt><dd>${big(total('13C') + total('1H'))}</dd></div>
+  ${['13C', '1H'].map(n => `<div class="card"><dt>Median deviation, ${NUC[n]}<span>test group, table joined with CSP5</span></dt><dd>${headline(n).median_error.toFixed(2)} <small>ppm</small></dd></div>`).join('')}
+</dl>
+<section class="card"><div class="head"><h2>How a shift is predicted</h2>${info('the HOSE code', 'A HOSE code describes the surroundings of an atom sphere by sphere: first its neighbours, then their neighbours, and so on.\nThe bars show the measured shifts for the marked carbon of ibuprofen: the line is the full range, the box the middle half.')}</div>
+  ${D.example?.length ? '<div class="how"><div class="mol"></div><div><p class="code"></p><div id="ranges"></div></div></div>' : ''}
+  <div class="rules" ${D.example?.length ? '' : 'style="border:0;margin:0;padding:0"'}><ol>
+    <li>The longest code that the table knows is used. At equal length, the 3D code (with stereochemistry) comes before the 2D code.</li>
+    <li>δ is the median of the known shifts. Each constitution counts once.</li>
+    <li>Measured shifts take precedence. If they know fewer than ${D.measured_enough} spheres, a longer code from COCONUT <span class="badge x">predicted</span> is used for ${NUC['13C']}. For ${NUC['1H']}, DFT8K <span class="badge x">calculated</span> is used below 3 spheres.</li>
+    <li>The result is averaged with the shift from the neural network CSP5. For short codes, CSP5 counts most.</li>
+  </ol></div></section>
+<section class="card" id="sources"><div class="head"><h2>Sources</h2>${info('the sources', [said, `${n0(D.contradictions)} shifts that contradict the others are left out.`, 'The training data of CSP5 is in the table. Shifts that CSP5 predicts are not.'].filter(Boolean).join('\n'))}</div><div class="scroll">${sources()}</div></section>
+<section class="card" id="coverage"><div class="head"><h2>HOSE codes in the table</h2>${info('the codes', 'Different 2D codes for each number of spheres. The table also holds 3D codes, from this dataset and nmrshiftdb2 only.')}<div class="key right"><span><i></i>measured</span><span><i class="x"></i>only predicted (${NUC['13C']}) or calculated (${NUC['1H']})</span></div></div><div class="two">${coverage()}</div></section>
+<section class="card"><div class="head"><h2>Deviation from measured shifts</h2>${info('the test group', 'Tested on a fixed group of compounds and papers. All their shifts are left out of the table that is tested.\nDeviation: predicted minus measured shift, without its sign.\n≥ 4 spheres: share of the signals predicted from a code of 4 spheres or more.')}
+  <div class="seg right" role="group" aria-label="Tested on">${TESTS.map(([id, name, why]) => `<button type="button" data-test="${esc(id)}" data-tip="${esc(why)}" aria-pressed="${id === test}">${name}</button>`).join('')}</div></div>
+  <div class="scroll" id="steps"></div><p class="sub" id="held" style="margin-top:.6rem"></p></section>
+<section class="card" id="spheres"><div class="head"><h2>Deviation by number of spheres</h2>${info('this figure', 'The table without CSP5, on the test signals chosen above. The longer the code that was found, the smaller the deviation.')}</div><div class="two"></div></section>
+<section class="card"><div class="head"><h2>Limits</h2></div><ul>
+  <li>With 3 spheres or fewer, a shift is a rough estimate.</li>
+  <li>Hydrogens on O, N and S are not predicted. The two hydrogens of a CH<sub>2</sub> get the same shift.</li>
+  <li>Stereochemistry counts only as drawn, not as a conformation. NMRexp, DFT8K and COCONUT have 2D codes only.</li>
+  <li>The solvent is stored with each shift of this dataset, but only CSP5 uses it.</li>
+  <li>Shifts of NMRexp and most of this dataset were assigned by program, not checked by a person.</li>
+  <li>CSP5 and shiftpred may have learned from compounds of the test group, so results with CSP5 or COCONUT can look better than they are.</li>
+</ul></section>`;
+if (D.example?.length) lookup();
+if (!D.sources) $('#sources').hidden = true;
+if (!D.coverage) $('#coverage').hidden = true;
+deviation();
+
+const tip = $('#tip'); let shown = null;
+function show(el) {
+    shown = el; tip.textContent = el.dataset.tip; tip.hidden = false;
+    const a = el.getBoundingClientRect(), b = tip.getBoundingClientRect(), x = a.left + a.width / 2 - b.width / 2;
+    tip.style.left = `${Math.max(8, Math.min(x, innerWidth - b.width - 8))}px`;
+    tip.style.top = `${a.top - b.height - 6 > 4 ? a.top - b.height - 6 : Math.min(a.bottom + 6, innerHeight - b.height - 4)}px`;
+}
+const hide = () => { shown = null; tip.hidden = true; };
+const tipped = e => e.target.closest?.('[data-tip]');
+document.addEventListener('pointerover', e => { const el = tipped(e); if (el) { if (el !== shown) show(el); } else if (shown) hide(); });
+document.addEventListener('focusin', e => { const el = tipped(e); if (el) show(el); });
+document.addEventListener('focusout', hide);
+document.addEventListener('scroll', () => { if (shown) show(shown); }, true);
+addEventListener('resize', () => { if (D.example?.length) $('#ranges').innerHTML = ranges(); deviation(); });
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') hide();
+    const el = e.target.closest?.('[data-reach]');
+    if (el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(el); $(`[data-reach="${reach}"]`).focus(); }
+});
+function pick(el) { reach = +el.dataset.reach; hide(); lookup(); }
+document.addEventListener('click', e => {
+    const sphere = e.target.closest('[data-reach]'), button = e.target.closest('[data-test]'), i = e.target.closest('.info');
+    if (sphere) pick(sphere);
+    else if (button) { test = button.dataset.test; $$('[data-test]').forEach(b => b.setAttribute('aria-pressed', b === button)); deviation(); }
+    else if (i) show(i);
+});
+</script>
+</body>
+</html>

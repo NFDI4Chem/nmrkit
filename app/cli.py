@@ -1,12 +1,14 @@
 """NMRKit command line.
 
 Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,list,compounds,quickcheck} --root ROOT ...
+       python -m app.cli hose {build,cumulative,predict} ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
 """
 
 import argparse
+import importlib
 import os
 import sys
 from pathlib import Path
@@ -26,6 +28,19 @@ def run_quickcheck(a, rules) -> int:
     except ImportError as e:
         raise UsageError(f"quickcheck needs RDKit, jpype1 and pystow: {e}") from e
     return quickcheck(a, rules)
+
+
+HOSE_HELP = "Results go to hose/ in the bucket: compounds.csv, shifts.csv.gz, corpus.sqlt.gz and summary.json. See docs/src/modules/hose.md."
+
+
+def run_hose(name: str):
+    def run(a, rules) -> int:
+        try:
+            module = importlib.import_module(f"app.modules.hose.{name}")  # only these commands need RDKit, Java and lwreg
+        except ImportError as e:
+            raise UsageError(f"hose {name} needs RDKit, numpy, jpype1 and pystow: {e}") from e
+        return getattr(module, name)(a, rules)
+    return run
 
 
 def add_dataset_commands(groups) -> None:
@@ -148,9 +163,63 @@ def add_dataset_commands(groups) -> None:
     table.set_defaults(func=compounds.run, rules=RULES)
 
 
+def add_hose_commands(groups) -> None:
+    group = groups.add_parser("hose", help="HOSE codes of the dataset's compounds, and shifts predicted from them")
+    commands = group.add_subparsers(dest="command", required=True)
+
+    build = commands.add_parser("build", help="register the compounds, and build the table from HOSE code to measured shifts",
+                                description=HOSE_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    build.add_argument("--bucket", required=True)
+    build.add_argument("--root", required=True, help="folder for the results and for what a second run can use again")
+    build.add_argument("--upload", action="store_true", help="store the results in hose/ in the bucket")
+    build.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    build.add_argument("--nmrshiftdb2", type=Path, metavar="FILE", help="nmrshiftdb2withsignals.sd; downloaded if not given")
+    build.add_argument("--without-nmrshiftdb2", action="store_true", help="use the dataset's own spectra only")
+    build.add_argument("--csp5", action="store_true",
+                       help="match peaks with atoms by the shifts that the neural network CSP5 expects; needs the csp5 package")
+    build.set_defaults(func=run_hose("build"), rules=RULES)
+
+    group = commands.add_parser("testgroup", help="choose, once, the papers and compounds that every error is measured on")
+    group.add_argument("--bucket", required=True)
+    group.add_argument("--root", required=True, help="the folder that hose build used; its corpus.sqlt is read")
+    group.add_argument("--upload", action="store_true", help="store the list as hose/test-group.csv in the bucket")
+    group.set_defaults(func=run_hose("testgroup"), rules=RULES)
+
+    cumulative = commands.add_parser("cumulative", help="one table of the measured shifts and the predicted ones of the COCONUT natural products")
+    cumulative.add_argument("--root", required=True, help="the folder that hose build used; its corpus.sqlt is read")
+    cumulative.add_argument("--bucket", help="where --upload stores cumulative.sqlt.gz")
+    cumulative.add_argument("--upload", action="store_true", help="store the result in hose/ in the bucket")
+    cumulative.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    cumulative.add_argument("--coconut", type=Path, metavar="FILE", help="the Parquet file with the shifts; downloaded if not given")
+    cumulative.add_argument("--nmrexp", type=Path, nargs="+", metavar="FILE", help="Parquet files with the assigned shifts of NMRexp, see external.py")
+    cumulative.add_argument("--dft8k", type=Path, nargs="+", metavar="FILE", help="the same with the calculated shifts of DFT8K")
+    cumulative.set_defaults(func=run_hose("cumulative"), rules=RULES)
+
+    papers = commands.add_parser("nmrexp", help="match the peak lists of NMRexp, read from papers, with atoms; needs the csp5 package")
+    papers.add_argument("--source", type=Path, required=True, metavar="FILE", help="NMRexp_with_ids.parquet, from doi 10.5281/zenodo.23668018")
+    papers.add_argument("--root", required=True, help="the parts are stored in nmrexp/ in this folder; those that are there are not made again")
+    papers.add_argument("--without", type=Path, metavar="FILE", help="test-group.csv: papers and constitutions to leave out")
+    papers.add_argument("--first", type=int, default=0, help="number of the first part")
+    papers.add_argument("--last", type=int, help="number of the part to stop before")
+    papers.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    papers.set_defaults(func=run_hose("nmrexp"), rules=RULES)
+
+    predict = commands.add_parser("predict", help="predict the 13C and 1H shifts of a structure")
+    predict.add_argument("smiles")
+    predict.add_argument("--database", required=True, help="cumulative.sqlt, written by hose cumulative, or corpus.sqlt, written by hose build")
+    predict.add_argument("--table", choices=("cumulative", "all", "dataset", "nmrshiftdb2"),
+                         help="the shifts to predict from; if not given, all that the file has")
+    predict.add_argument("--csp5", action="store_true", help="join the shifts of the table with those of the neural network CSP5; needs the csp5 package")
+    predict.add_argument("--solvent", default="", help="for CSP5, such as CDCl3 or DMSO-d6")
+    predict.add_argument("--json", action="store_true")
+    predict.set_defaults(func=run_hose("predict"), rules=RULES)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
-    add_dataset_commands(parser.add_subparsers(dest="group", required=True))
+    groups = parser.add_subparsers(dest="group", required=True)
+    add_dataset_commands(groups)
+    add_hose_commands(groups)
     a = parser.parse_args(argv)
     if a.command == "add" and len(a.folders) > 1 and (a.name or a.cas or a.source_path or a.clues):
         parser.error("--name, --cas, --clues and --source-path need exactly one folder")
