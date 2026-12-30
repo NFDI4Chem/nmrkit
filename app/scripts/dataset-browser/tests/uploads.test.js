@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { doiOf, isBusy, isReady, isSubmitted, kindsOf, nameParts, orcidOf, partsOf, sendPart, siteName, working } from '../src/uploads.js';
+import { doiOf, exportsIn, isBusy, isReady, isSubmitted, kindsOf, nameParts, orcidOf, partsOf, sendPart, siteName, working } from '../src/uploads.js';
 
 const file = (text) => new Blob([text]);
 const failure = (status, body = {}) => Object.assign(new Error('no'), { status, body });
@@ -25,6 +25,8 @@ describe('partsOf', () => {
         expect(names('all/A/1/fid', 'all/A/x.nmredata.zip', 'all/B.zip')).toEqual(['B.zip', 'all']);
         expect(names('all/A.zip', 'all/B.zip', 'all/structures.csv')).toEqual(['A.zip', 'B.zip', 'all']);
         expect(names('all/A/1.jdx', 'all/B.zip')).toEqual(['B.zip', 'all']);
+        expect(exportsIn(['x.nmredata.zip', 'B.zip'].map((path) => ({ path }))).map((f) => f.path)).toEqual(['x.nmredata.zip']);
+        expect(names('x.nmredata.zip')).toEqual([]);
         expect(names('A.zip', '1.jdx')).toEqual(['A.zip', '1.jdx']);
     });
 });

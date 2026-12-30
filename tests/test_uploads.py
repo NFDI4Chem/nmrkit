@@ -314,6 +314,27 @@ class Site(unittest.TestCase):
         (sample,) = self.samples(batch)
         self.assertEqual(([m["from"] for m in sample["structures"]], sample["verdict"]), (["structure.mol"], FITS))
 
+    def test_holds_back_a_sample_that_could_not_be_compared(self):
+        known = self.uploads.known
+        self.uploads.known = mock.Mock(side_effect=OSError("storage"))
+        batch = self.checked()
+        self.site.put("/api/uploads/account", json={"token": "1|abcdefghijkl"})
+        self.assertIn("compared", self.samples(batch)[0]["obstacle"])
+        self.assertEqual(self.submit(batch).status_code, 409)
+        self.uploads.known = known
+        self.uploads.compare_again()
+        self.assertEqual((self.samples(batch)[0]["obstacle"], len(self.samples(batch)[0]["in_dataset"])), ("", 2))
+
+    def test_finds_the_same_measurement_among_many_samples(self):
+        from app.modules.dataset.common import sha256
+        (self.root / "f").write_text("signal of all/A/1")
+        ids = [f"N{n:08}" for n in range(60)]
+        (self.store / "original/compound-samples.csv").write_text("compound_id,sample_id,source\n" + "".join(f"C2345678A,{i},nmrxiv\n" for i in ids))
+        (self.store / f"original/{ids[-1]}").mkdir()
+        (self.store / f"original/{ids[-1]}/source.json").write_text(json.dumps({"sha256": {"1/fid": sha256(self.root / "f")}}))
+        found = self.samples(self.checked())[0]["in_dataset"]
+        self.assertEqual((len(found), found[0]["sample"], found[0]["same"], found[1]["same"]), (50, ids[-1], True, False))
+
     def test_others_see_nothing(self):
         batch = self.checked()
         for headers, status in (({"x-user": "bob"}, 404), ({"x-user": ""}, 403)):

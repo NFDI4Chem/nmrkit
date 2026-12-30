@@ -1,9 +1,9 @@
 /** What is on its way to the server. It goes on while the person looks at other pages. */
 import { computed, reactive } from 'vue';
 import { cancelPart, createUpload } from './api.js';
-import { megabytes, partsOf, sendPart } from './uploads.js';
+import { exportsIn, megabytes, partsOf, sendPart } from './uploads.js';
 
-export const sending = reactive({ batch: '', parts: [], waiting: false });
+export const sending = reactive({ batch: '', parts: [], waiting: false, leftOut: [] });
 export const isSending = computed(() => sending.parts.some((p) => !p.done && !p.error));
 export const share = computed(() => {
     const all = sending.parts.filter((p) => !p.error);
@@ -28,13 +28,17 @@ export async function begin(files, limits, batch = '') {
         throw new Error('There are no files in it.');
     }
     const parts = partsOf(files);
+    const leftOut = exportsIn(files).map(({ path }) => path.split('/').pop());
+    if (!parts.length) {
+        throw new Error(`${leftOut.join(', ')}: this is an export. Please upload the folder with the original spectra.`);
+    }
     const size = parts.reduce((sum, { body }) => sum + body.size, 0);
     if (size > limits.mostBatch) {
         throw new Error(`These files have ${megabytes(size)}. At most ${megabytes(limits.mostBatch)} can be uploaded at once.`);
     }
     const id = batch || (await createUpload()).id;
     stopper = new AbortController();
-    Object.assign(sending, { batch: id, waiting: false, parts: parts.map(({ name, body }) => ({ name, size: body.size, sent: 0, done: false, error: '' })) });
+    Object.assign(sending, { batch: id, waiting: false, leftOut, parts: parts.map(({ name, body }) => ({ name, size: body.size, sent: 0, done: false, error: '' })) });
     void sendAll(id, parts, limits, stopper.signal);
 
     return id;

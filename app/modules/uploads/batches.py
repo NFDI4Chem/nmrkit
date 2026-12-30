@@ -75,6 +75,8 @@ def obstacle(sample: dict) -> str:
         return "Does not fit its structure"
     if sample["unreadable"]:
         return sample["unreadable"]
+    if sample.get("not_compared"):
+        return "Could not be compared with the dataset yet. This is tried again."
     if sample["verdict"] in WORTH_A_REASON and not sample["reason"]:
         return "Look at it and say why it is right"
     return "" if sample["verdict"] in WORTH_A_REASON | {FITS} else "Not checked yet"
@@ -406,7 +408,7 @@ class Uploads:
 
     @staticmethod
     def _unchecked(folder: Path, s: dict, peaks: bool = False) -> None:
-        s.update(verdict="", scores={}, notes=[], reason="", tries=0, error="", in_dataset=[])
+        s.update(verdict="", scores={}, notes=[], reason="", tries=0, error="", in_dataset=[], not_compared=False)
         (folder / "results" / f"{s['id']}.report.json").unlink(missing_ok=True)
         if peaks:
             s["has_peaks"] = False
@@ -460,6 +462,7 @@ class Uploads:
                 peaks = checking.peaks_of(folder / "samples" / sid, s["experiments"], self.command)
             if s["structure"]:
                 made = checking.check(s, peaks, self.predict)
+                compared = self._known(s, folder)  # reads the storage, so not while others wait for the lock
         except Exception:
             log.exception("cannot check an uploaded sample")
             error = "This sample could not be checked"
@@ -478,15 +481,32 @@ class Uploads:
                 fresh.update(has_peaks=True, unreadable=nmrxiv.problem_with(folder / "samples" / sid, fresh["experiments"]))
                 if made and (fresh["structure"] or {}).get("inchikey") == s["structure"]["inchikey"]:
                     (results / f"{sid}.report.json").write_text(json.dumps(made, ensure_ascii=False), encoding="utf-8")
-                    fresh.update(verdict=made["verdict"], scores=checking.scores(made), notes=made["samples"][0]["notes"], tries=0, in_dataset=self._known(fresh, folder))
+                    fresh.update(verdict=made["verdict"], scores=checking.scores(made), notes=made["samples"][0]["notes"], tries=0, **compared)
             self._save(folder, b)
 
-    def _known(self, sample: dict, folder: Path) -> list[dict]:
+    def _known(self, sample: dict, folder: Path) -> dict:
+        """What the dataset has of this compound. If nobody can tell, the sample is held back."""
         try:
-            return self.known(sample, folder / "samples" / sample["id"])
-        except Exception:  # only a hint
+            return {"in_dataset": self.known(sample, folder / "samples" / sample["id"]), "not_compared": False}
+        except Exception:
             log.exception("cannot compare an upload with the dataset")
-            return []
+            return {"in_dataset": [], "not_compared": True}
+
+    def compare_again(self) -> None:
+        for folder in self._folders():
+            try:
+                waiting = [s for s in self._load(folder)["samples"] if s.get("not_compared")]
+            except Gone:
+                continue
+            for s in waiting:
+                found = self._known(s, folder)
+
+                def change(b: dict, s: dict = s, found: dict = found) -> None:
+                    fresh = next((x for x in b["samples"] if x["id"] == s["id"]), None)
+                    if fresh and fresh.get("not_compared") and fresh["structure"] == s["structure"] and fresh["experiments"] == s["experiments"]:
+                        fresh.update(found)
+
+                self._change(folder, change)
 
     def clean(self) -> None:
         """Deletes uploads of more than DAYS days, except those on their way to nmrXiv, and parts that stopped arriving."""
@@ -643,6 +663,7 @@ class Uploads:
         def tidy() -> bool:
             if self.work():
                 return True
+            self.compare_again()
             self.clean()
             return False
 
@@ -651,7 +672,6 @@ class Uploads:
             threading.Thread(target=forever, args=[self.deliver, self.wake_sender, WAIT / 2], daemon=True, name="nmrxiv").start()
 
 
-def same_spectra(folder: Path, checksums: set[str]) -> bool:
-    """Whether a raw signal of the sample is one of these."""
-    raw = [p for p in folder.rglob("*") if p.is_file() and (p.name in {"fid", "ser"} or p.suffix.lower() in {".jdf", ".jdx", ".dx", ".jcamp"})]
-    return any(sha256(p) in checksums for p in raw)
+def raw_checksums(folder: Path) -> set[str]:
+    """Of the raw signals of a sample, by which the same measurement is recognised."""
+    return {sha256(p) for p in folder.rglob("*") if p.is_file() and (p.name in {"fid", "ser"} or p.suffix.lower() in {".jdf", ".jdx", ".dx", ".jcamp"})}
