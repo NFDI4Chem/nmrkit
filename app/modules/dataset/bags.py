@@ -242,6 +242,8 @@ def tidy_nmrium(output: dict) -> dict:
             spectrum["info"]["name"] = spectrum["info"]["name"].removeprefix("data/")
         elif PurePosixPath(spectrum["selector"]["files"][0]).suffix:  # JCAMP and JEOL files are found by their file name
             spectrum["info"]["name"] = experiment_of(spectrum["selector"]["files"][0])
+        elif spectrum["info"].get("dimension") == 2:  # those of Varian are named after the pulse program
+            spectrum["info"]["name"] = experiment_of(spectrum["selector"]["files"][0])
     data["spectra"].sort(key=lambda s: natural(PurePosixPath(experiment_of(s["selector"]["files"][0]))))
     return output
 
@@ -446,7 +448,9 @@ def build_bag(row: dict, home: Path, bag: Path, readers: Readers, rules: dict, f
     picked = any(log.get("message", "").startswith("Detected peaks") for log in logs)
     return {"no_picture": [PurePosixPath(s["selector"]["files"][0]).parts[1] for s in spectra if s["id"] not in pictured],
             "no_picking": [] if picked or not spectra else ["all"],
-            "not_in_viewer": [name for name, _, _ in experiments if name not in seen], "doubtful_phase": logged("Phase is doubtful"),
+            # nmr-cli reads raw 2D spectra of Varian, NMRium does not and leaves them out
+            "not_in_viewer": [name for name, _, _ in experiments if name not in seen or name in logged("Read by nmr-cli only")],
+            "doubtful_phase": logged("Phase is doubtful"),
             "doubtful_axis": logged("Indirect axis is doubtful"),
             "corrected_axis": logged("Corrected the axis", "Corrected the nucleus"), "moved_scale": sorted(set(known) & set(seen)), "doubtful_scale": doubtful}
 

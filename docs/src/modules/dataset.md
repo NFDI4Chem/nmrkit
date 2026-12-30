@@ -180,7 +180,8 @@ For data that was never published, state author and licence in `standardised/col
 ```
 
 `not_in_viewer` in the index lists experiments that are in the bag but that NMRium does not
-open, mainly 2D Varian data. If NMRium does not open a JCAMP file, a simpler copy with the same
+open, mainly 2D Varian data. nmr-cli reads raw 2D spectra of Varian itself, so their peaks and pictures are in
+the bag and the viewer shows the other spectra. If NMRium does not open a JCAMP file, a simpler copy with the same
 points is put beside it (`-readable-1.jdx`). A processed spectrum is left out when its parameter
 files or its real part are missing, because it keeps NMRium from opening the raw signal.
 
@@ -193,8 +194,13 @@ JEOL spectra whose cut edges the file does not mention (too wide), 13C spectra w
 of 1H, and Varian, SpinWorks and converted Bruker spectra with a displaced zero. The displaced ones carry the
 correction in their shift filter. For the others, a viewer that reads the files again draws the wrong axis.
 
-`doubtful_axis` lists 2D spectra whose files do not say how the second axis was measured (Bruker
-data from before `FnMODE`, and JEOL data with non-uniform sampling). They have no peaks, and the second axis of their picture is a guess.
+`doubtful_axis` lists 2D spectra whose files do not say how the second axis was measured. They have no peaks,
+and the second axis of their picture is a guess. For Bruker data from before `FnMODE`, `MC2` in `proc2s` says it,
+and for JEOL data with non-uniform sampling the list of measured points in the file; only spectra without these
+are listed. Bruker data with non-uniform sampling whose `nuslist` is missing are listed too.
+
+NMRium transforms raw TPPI signals and signals with non-uniform sampling in its own way, which mirrors or scatters
+the peaks of some. The peaks and pictures in the bag come from nmr-cli and are right.
 
 `moved_scale` lists the spectra whose shift scale was corrected, and `doubtful_scale` those that
 may need it but were left alone.
@@ -632,7 +638,8 @@ files within those. In the copy they look like this:
 | JEOL Delta | `jeol/<n>.jdf` | Header texts are blanked, parameters filtered, the text copy of all settings dropped. The signal is unchanged |
 | JCAMP-DX | `jcamp/<n>.jdx` | Everything but the listed fields |
 
-nmr-cli cannot open 2D Varian data yet, so `verify` reports those samples.
+nmr-cli reads raw 2D Varian data, except J-resolved spectra, spectra with non-uniform sampling and those in which
+other parameters than `phase` were varied. `verify` reports these.
 
 Only measured spectra are wanted. Files whose path says simulated, predicted or calculated
 are left out.

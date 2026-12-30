@@ -398,6 +398,14 @@ class Bags(unittest.TestCase):
         with self.assertRaises(UsageError):
             build(ids=[sid])
 
+    def test_raw_varian_2d_is_named_after_its_folder(self):
+        def spectrum(folder, dimension, name):
+            return {"info": {"dimension": dimension, "name": name}, "selector": {"files": [f"data/menthol/{folder}/fid"]}}
+        spectra = [spectrum("4_hsqc", 2, "gc2hsqcse"), spectrum("1_1h", 1, "1_1h")]
+        tidy = bags.tidy_nmrium({"nmriumState": {"data": {"sources": [], "spectra": spectra}}})
+        names = [s["info"]["name"] for s in tidy["nmriumState"]["data"]["spectra"]]
+        self.assertEqual(names, ["1_1h", "menthol/4_hsqc"])
+
     def test_published_bag_is_kept_as_it_is(self):
         files = {"data/m/1_1h/fid": b"1", "data/m/nmrxiv-meta/bio-schema.json": json.dumps({"hasPart": [None, {"description": "1_1h"}]}).encode(),
                  "data/m/nmrxiv-meta/S1.nmrium": json.dumps({"nmriumState": {"data": {"spectra": []}}}).encode()}

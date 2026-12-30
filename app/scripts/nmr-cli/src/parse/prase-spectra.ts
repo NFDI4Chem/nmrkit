@@ -27,12 +27,15 @@ import {
   nameAcquisitionScheme,
   nameJeolScheme,
 } from './data/data2d/nameAcquisitionScheme.js'
+import { readIncrements } from './data/data2d/readIncrements.js'
+import { readVarian2D } from './data/data2d/readVarian2D.js'
+import { transform2D } from './data/data2d/transform2D.js'
 import { detectZones } from './data/data2d/detectZones.js'
 import { isPhaseDoubtful } from './data/data1D/isPhaseDoubtful.js'
 import { correctPhase } from './data/data1D/correctPhase.js'
 import { hintsFor, moveScale, type Hints } from './hints.js'
 import { detectRanges } from './data/data1D/detectRanges.js'
-import { Filters1DManager, Filters2DManager } from 'nmr-processing'
+import { Filters1DManager } from 'nmr-processing'
 import { type ArgumentsCamelCase } from 'yargs'
 import { createWriteStream, readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
@@ -302,7 +305,7 @@ function processSpectra(
         }
         if (isSpectrum2D(spectrum)) {
           const wasRaw = !spectrum.info.isFt
-          Filters2DManager.reapplyFilters(spectrum)
+          transform2D(spectrum)
           if (wasRaw && spectrum.info.isFt) correctAxisEnds(spectrum)
         } else {
           Filters1DManager.reapplyFilters(spectrum)
@@ -519,6 +522,30 @@ async function readExperiments(collection: FileCollection, logger: FifoLogger) {
   return { state, readable }
 }
 
+/**
+ * Add what the readers of nmrium-core-plugins leave out: raw 2D spectra of Varian,
+ * and how the increments of raw 2D spectra were measured. NMRium does not open
+ * the Varian ones either, so the log says which they are.
+ */
+async function complete(
+  data: NmriumData,
+  collection: FileCollection,
+  logger: FifoLogger
+) {
+  const { spectra, failed } = await readVarian2D(collection)
+  for (const { id } of spectra) {
+    logger.info({ id, stage: 'parsing' }, `Read by nmr-cli only: ${id}`)
+  }
+  for (const { name, reason } of failed) {
+    logger.error(
+      { stage: 'parsing', details: reason },
+      `Failed to read experiment: ${name}`
+    )
+  }
+  data.spectra.push(...spectra)
+  await readIncrements(data, collection)
+}
+
 /** The folders that hold a Bruker experiment, with a slash at the end. */
 function brukerFolders({ files }: FileCollection) {
   return files
@@ -535,6 +562,7 @@ async function loadSpectrumFromFilePath(
   const fileCollection = await loadFileCollection(path, include, exclude)
 
   const { state, readable } = await readExperiments(fileCollection, logger)
+  if (state.data) await complete(state.data, readable, logger)
 
   if (state.data && !options.r) {
     linkToFiles(state.data, readable)
@@ -611,4 +639,5 @@ export {
   core,
   buildWebSource,
   loadFileCollection,
+  complete,
 }
