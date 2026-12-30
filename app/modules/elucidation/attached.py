@@ -41,7 +41,7 @@ FILE = {
         "name": {"type": "string"},
         "mimeType": {"type": "string"},
         "size": {"type": "integer", "minimum": 0},
-        "digest": {"type": "object", "properties": {"algorithm": {"const": "sha-256"}, "value": {"type": "string"}}, "required": ["algorithm", "value"]},
+        "digest": {"type": "object", "properties": {"algorithm": {"type": "string", "const": "sha-256"}, "value": {"type": "string"}}, "required": ["algorithm", "value"]},
     },
     "required": ["id", "mimeType", "size"],
 }

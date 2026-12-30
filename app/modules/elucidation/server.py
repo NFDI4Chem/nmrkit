@@ -87,6 +87,13 @@ def upload_box(address: str, computes: ToolAnnotations) -> Apps:
     return apps
 
 
+class InPlace:
+    """Writes the schema of a parameter where it is used. Pydantic only refers to it, and Claude's directory then finds no type."""
+
+    def __get_pydantic_json_schema__(self, core_schema, handler):
+        return dict(handler.resolve_ref_schema(handler(core_schema)))
+
+
 def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", proxy: str = "", stated: dict[str, str] | None = None, files: bool = False) -> MCPServer:
     """`proxy` is the address of the web server in front, if there is one; `stated` is what the operator says in the privacy notice.
     `files` offers the tool for files attached to the chat."""
@@ -169,7 +176,10 @@ def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", pr
             return {"problem": "The spectra of this sample cannot be read. A file may be damaged or missing, such as fid or ser."}
 
     @tool("solve_structure", "Generate and rank structures")
-    def solve_structure(problem: solver.Problem, sample: Sample = "") -> dict:
+    def solve_structure(
+        problem: Annotated[solver.Problem, InPlace(), Field(description="formula, atoms and correlations")],
+        sample: Sample = "",
+    ) -> dict:
         """All structures that fit the atoms and correlations (structure generator LSD), ranked by predicted 13C shifts. Mistakes in the input come back in words."""
         try:
             return limited("solve", known(sample), lambda: solver.solve(problem, predictor, seconds))
@@ -178,7 +188,7 @@ def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", pr
 
     @tool("check_structure", "Predict 13C shifts of a structure")
     def check_structure(
-        smiles: Annotated[str, Field(max_length=MOST_SMILES)],
+        smiles: Annotated[str, Field(max_length=MOST_SMILES, description="structure as SMILES, such as CCOC(C)=O")],
         peaks: Annotated[list[Annotated[float, Field(ge=-20, le=250)]], Field(max_length=100, description="measured 13C shifts to compare with; empty for the prediction alone")] = [],
         sample: Sample = "",
     ) -> dict:
