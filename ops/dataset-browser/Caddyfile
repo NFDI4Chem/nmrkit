@@ -1,6 +1,8 @@
 {
 	admin off
 	auto_https off
+	# At an update, don't wait for requests that wait for the app
+	grace_period 1s
 }
 
 :8080 {
