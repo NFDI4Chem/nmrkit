@@ -150,7 +150,7 @@ const TECHNIQUES = [
 ];
 
 /** What kind of spectrum it is: { nuclei, technique, title }. */
-function kindOf(nuclei, pulse, dimension) {
+export function kindOf(nuclei, pulse, dimension) {
     // A 1D spectrum measured with noesypr1d is no NOESY: that only suppresses the solvent.
     const technique = dimension >= 2 ? TECHNIQUES.find(([pattern]) => pattern.test(pulse))?.[1] ?? '2D' : /dept/i.test(pulse) ? 'DEPT' : '';
 

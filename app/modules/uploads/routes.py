@@ -18,7 +18,7 @@ from app.modules.uploads import batches, nmrxiv
 from app.modules.uploads.files import MOST_BATCH, MOST_SAMPLE, MOST_SAMPLES, Refused, path_of
 from app.modules.uploads.structures import molfile
 
-PIECE = 8 * 2**20  # bytes sent in one request. The page takes smaller ones where a server in between allows less.
+PIECE = 2_000_000  # bytes sent in one request: the server in front of ours refuses 10 MB. The page takes smaller pieces where even this is too much.
 RECEIVING = 6  # requests with pieces at the same time
 
 BatchId = Annotated[str, PathParam(pattern=f"^{batches.ID}$")]

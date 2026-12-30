@@ -433,3 +433,13 @@ class Site(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_a_raw_signal_beside_its_spectrum_is_not_read_again(tmp_path, monkeypatch):
+    for name in ("1h.dx", "1h.fid.dx", "13c.fid.dx"):
+        (tmp_path / name).write_text("x")
+    seen = []
+    monkeypatch.setattr(checking, "pick_peaks", lambda folder, *_, **__: seen.extend(sorted(p.name for p in folder.rglob("*") if p.is_file())) or {})
+    checking.peaks_of(tmp_path, [{"name": n, "nuclei": [k], "dimension": 1, "solvent": "", "form": "jcamp", "kind": k.lower(), "pulse": ""}
+                                 for n, k in (("1h.dx", "1H"), ("1h.fid.dx", "1H"), ("13c.fid.dx", "13C"))], ["nmr-cli"])
+    assert seen == ["13c.fid.dx", "1h.dx"]

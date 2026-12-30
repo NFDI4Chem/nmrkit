@@ -1,0 +1,235 @@
+/** Sends folders with spectra to the server, and says how the samples are doing. */
+import { onlyExperiment, remoteBag, kindOf } from './bag.js';
+import { beginPart, finishPart, loadSeveral, loadUploadedFiles, sendPiece, uploadedFiles } from './api.js';
+import { isotopes } from './spectra.js';
+import { solventOf } from './solvents.js';
+
+const HEAD = 16; // digits, the same as in the server, app/modules/uploads/files.py
+const SMALL = 900_000; // bytes: many servers take 1 MB at most
+const PAUSES = [1, 2, 5, 10, 20, 30, 30, 30, 30, 30, 60, 60]; // seconds. The server is away for a while when it is updated
+const PASSING = new Set([undefined, 408, 429, 500, 502, 503, 504]); // no answer, or one that can be different soon
+const JUNK = /(^|\/)(\.[^/]*|__MACOSX|Thumbs\.db|desktop\.ini)(\/|$)/i;
+
+export const isZip = (name) => /\.zip$/i.test(name);
+export const megabytes = (bytes) => (bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} kB` : `${Math.round(bytes / 1e6).toLocaleString('en-GB')} MB`);
+export const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** What was dropped: every file below the folders, as { path, file }. Must be called before the event ends. */
+export async function droppedFiles(transfer) {
+    const entries = [...transfer.items].map((item) => item.webkitGetAsEntry?.()).filter(Boolean);
+    if (!entries.length) {
+        return chosenFiles(transfer.files);
+    }
+    const found = [];
+    const walk = async (entry) => {
+        const path = entry.fullPath.replace(/^\//, '');
+        if (JUNK.test(path)) {
+            return;
+        }
+        if (entry.isFile) {
+            found.push({ path, file: await new Promise((done, failed) => entry.file(done, failed)) });
+
+            return;
+        }
+        const reader = entry.createReader();
+        for (;;) {
+            const some = await new Promise((done, failed) => reader.readEntries(done, failed)); // at most 100 at a time
+            if (!some.length) {
+                return;
+            }
+            await Promise.all(some.map(walk));
+        }
+    };
+    await Promise.all(entries.map(walk));
+
+    return found.sort((a, b) => (a.path < b.path ? -1 : 1));
+}
+
+export const chosenFiles = (files) => [...files].map((file) => ({ path: file.webkitRelativePath || file.name, file })).filter(({ path }) => !JUNK.test(path));
+
+/**
+ * What to send: each zip file as it is, and all other files as one bundle. The bundle is the
+ * length of the list, the list of paths and sizes, and then the files. They are read while they are sent.
+ */
+export function partsOf(files) {
+    const loose = files.filter(({ path }) => !isZip(path));
+    const zips = files.filter(({ path }) => isZip(path)).map(({ path, file }) => ({ name: path.split('/').pop(), body: file }));
+    if (!loose.length) {
+        return zips;
+    }
+    const list = new TextEncoder().encode(JSON.stringify(loose.map(({ path, file }) => [path, file.size])));
+    const tops = [...new Set(loose.map(({ path }) => path.split('/')[0]))];
+
+    return [{ name: tops.length === 1 ? tops[0] : `${tops[0]} and ${tops.length - 1} more`, body: new Blob([String(list.length).padStart(HEAD, '0'), list, ...loose.map(({ file }) => file)]) }, ...zips];
+}
+
+const API = { beginPart, sendPiece, finishPart };
+const seconds = (n) => new Promise((done) => setTimeout(done, n * 1000));
+
+/** Try again while the server is away. `again` is whether it was tried before, so that the answer may be lost. */
+async function patiently(work, { signal, onWait, wait }) {
+    for (let failed = 0; ; failed += 1) {
+        signal?.throwIfAborted();
+        try {
+            const answer = await work(failed > 0);
+            onWait?.(false);
+
+            return answer;
+        } catch (e) {
+            if (!PASSING.has(e.status) || failed >= PAUSES.length) {
+                throw e;
+            }
+            onWait?.(true);
+            await wait(PAUSES[failed]);
+        }
+    }
+}
+
+/**
+ * Send one part in pieces, and go on where it stopped if the connection breaks.
+ *
+ * @param {string} batch
+ * @param {{ name: string, body: Blob }} part
+ * @param {{ piece: number, onSent?: (bytes: number) => void, onWait?: (waiting: boolean) => void, onBegun?: (part: number) => void, signal?: AbortSignal, api?: object, wait?: (seconds: number) => Promise }} options
+ */
+export async function sendPart(batch, { name, body }, { piece, onSent, onWait, onBegun, signal, api = API, wait = seconds }) {
+    const again = { signal, onWait, wait };
+    const { part } = await patiently(() => api.beginPart(batch, name.slice(-300), body.size), again);
+    onBegun?.(part);
+    let size = piece;
+    let at = 0;
+    while (at < body.size) {
+        try {
+            at = (await patiently(() => api.sendPiece(batch, part, at, body.slice(at, at + size)), again)).have;
+        } catch (e) {
+            if (e.status === 413 && size > SMALL) {
+                size = SMALL;
+            } else if (e.status === 409 && e.body?.have < at) {
+                at = e.body.have;
+            } else {
+                throw e;
+            }
+        }
+        onSent?.(at);
+    }
+    await patiently(async (before) => {
+        try {
+            await api.finishPart(batch, part);
+        } catch (e) {
+            if (!(before && e.status === 404)) { // it was finished already, only the answer was lost
+                throw e;
+            }
+        }
+    }, again);
+}
+
+const waitsForNmrXiv = ({ submission }) => ['queued', 'sent'].includes(submission?.state);
+
+/** What a sample is waiting for on our side: null if nothing. */
+export function working(sample) {
+    if (sample.left_out || sample.error) {
+        return null;
+    }
+    if (!sample.has_peaks) {
+        return 'Reading…';
+    }
+
+    return sample.structure && !sample.verdict ? 'Checking…' : null;
+}
+
+/** Whether something can change without the person. */
+export const isBusy = ({ parts, samples }) => parts.some((p) => p.state === 'waiting') || samples.some((s) => working(s) || waitsForNmrXiv(s));
+
+export const isReady = (sample) => !sample.obstacle;
+export const isSubmitted = (sample) => Boolean(sample.submission) && sample.submission.state !== 'failed';
+export const needsReason = ({ verdict }) => verdict === 'look at it' || verdict === 'cannot tell';
+
+/** The lists of samples: [key, name, which]. */
+export const LISTS = [
+    ['all', 'All', () => true],
+    ['ready', 'Ready', isReady],
+    ['open', 'To do', (s) => Boolean(s.obstacle) && !isSubmitted(s) && !s.left_out && !working(s)],
+    ['submitted', 'Submitted', isSubmitted],
+];
+
+const nucleiOf = ({ nuclei }) => nuclei.join('-');
+/** What an experiment is called, for example HSQC or ¹³C DEPT. */
+export function nameOf(experiment) {
+    const { technique, title } = kindOf(nucleiOf(experiment), `${experiment.pulse} ${experiment.kind}`, experiment.dimension);
+
+    return technique && technique !== 'DEPT' && technique !== '2D' ? technique : title.replace(nucleiOf(experiment), isotopes(nucleiOf(experiment)));
+}
+
+/** Without the raw signals that lie next to their transformed spectrum: x.fid.dx beside x.dx. */
+function eachOnce(experiments) {
+    const names = new Set(experiments.map((e) => e.name.toLowerCase()));
+
+    return experiments.filter(({ name }) => !/\.fid\.j?dx$/i.test(name) || !names.has(name.toLowerCase().replace('.fid.', '.')));
+}
+
+/** The kinds of spectra of a sample, each once, with how many there are of it. */
+export function kindsOf({ experiments }) {
+    const kinds = new Map();
+    for (const experiment of eachOnce(experiments)) {
+        const name = nameOf(experiment);
+        kinds.set(name, (kinds.get(name) ?? 0) + 1);
+    }
+
+    return [...kinds].map(([name, n]) => (n > 1 ? `${name} ×${n}` : name));
+}
+
+/** The spectra of an uploaded sample, in the form that loadSpectrum takes. */
+export async function spectraOf(batch, sample) {
+    const { id, experiments } = sample;
+    const from = uploadedFiles(batch, id);
+    const inUpload = (address) => address.slice(`${id}/data/${id}/`.length);
+    const fetchSeveral = (addresses) => loadSeveral(addresses.map(inUpload), from);
+    const files = await loadUploadedFiles(batch, id);
+    const bag = remoteBag(id, files.map(({ path, size }) => ({ path: `data/${id}/${path}`, size })), async (path) => (await fetchSeveral([`${id}/${path}`]))[0]);
+
+    return eachOnce(experiments).map((experiment) => {
+        const path = `${id}/${experiment.name}`;
+
+        return {
+            ...kindOf(nucleiOf(experiment), `${experiment.pulse} ${experiment.kind}`, experiment.dimension),
+            path,
+            sample: id,
+            label: experiment.name,
+            solvent: solventOf(experiment.solvent),
+            files: onlyExperiment(bag, path),
+            nmrium: null,
+            fetchSeveral,
+        };
+    });
+}
+
+/** "Jane Marie Doe" becomes given name and family name. The person can correct it. */
+export function nameParts(name) {
+    const parts = name.trim().split(/\s+/).filter(Boolean);
+
+    return { given: parts.slice(0, -1).join(' '), family: parts.at(-1) ?? '' };
+}
+
+const ORCID = /^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/;
+/** The digits of an ORCID iD, also from its web address. Null if it cannot be one: its last digit is a checksum. */
+export function orcidOf(text) {
+    const id = text.trim().replace(/^https?:\/\/orcid\.org\//i, '').toUpperCase();
+    if (!id) {
+        return '';
+    }
+    if (!ORCID.test(id)) {
+        return null;
+    }
+    const digits = id.replace(/-/g, '');
+    const sum = [...digits.slice(0, -1)].reduce((total, digit) => (total + Number(digit)) * 2, 0);
+    const last = (12 - (sum % 11)) % 11;
+
+    return digits.at(-1) === (last === 10 ? 'X' : String(last)) ? id : null;
+}
+
+/** A DOI, also from its web address. Null if it is none. */
+export function doiOf(text) {
+    const doi = text.trim().replace(/^(https?:\/\/(dx\.)?doi\.org\/|doi:\s*)/i, '');
+
+    return !doi || /^10\.\d{4,9}\/\S+$/.test(doi) ? doi : null;
+}

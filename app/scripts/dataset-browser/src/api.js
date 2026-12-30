@@ -1,4 +1,4 @@
-async function request(path, options) {
+export async function request(path, options) {
     let response;
     try {
         response = await fetch(`/api${path}`, options);
@@ -6,8 +6,10 @@ async function request(path, options) {
         throw new Error('The server is not running. Start `dataset browse` again.');
     }
     if (!response.ok) {
-        const detail = await response.json().then((body) => body.detail, () => null);
+        const body = await response.json().catch(() => null);
+        const detail = body?.detail;
         const error = new Error(typeof detail === 'string' ? detail : `The request failed (${response.status})`);
+        error.body = body;
         error.status = response.status;
         throw error;
     }
@@ -16,6 +18,7 @@ async function request(path, options) {
 }
 
 const json = async (path, options) => (await request(path, options)).json();
+const send = (method, path, body) => json(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 const encodePath = (path) => path.split('/').map(encodeURIComponent).join('/');
 
 export const loadSettings = () => json('/settings');
@@ -35,9 +38,9 @@ export const loadFile = async (id, path) => (await request(`/samples/${id}/files
 
 const SIZE_DIGITS = 16; // the same as in the server, app/modules/dataset_browser.py
 
-/** Several files in one request, as blobs in the order of the paths, which are <sample id>/<path in the bag>. */
-export async function loadSeveral(paths) {
-    const response = await request('/files', {
+/** Several files in one request, as blobs in the order of the paths, which are <sample id>/<path in the bag>. Those of an upload come from an address of their own. */
+export async function loadSeveral(paths, from = '/files') {
+    const response = await request(from, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ paths }),
@@ -128,3 +131,24 @@ export const saveSuggestion = (sample, suggestion) =>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(suggestion),
     });
+
+const ofUpload = (batch, sample) => `/uploads/${batch}/samples/${sample}`;
+export const loadUploads = () => json('/uploads');
+export const loadUpload = (batch) => json(`/uploads/${batch}`);
+export const createUpload = () => json('/uploads', { method: 'POST' });
+export const deleteUpload = (batch) => json(`/uploads/${batch}`, { method: 'DELETE' });
+export const beginPart = (batch, name, size) => send('POST', `/uploads/${batch}/parts`, { name, size });
+export const sendPiece = (batch, part, at, piece) => json(`/uploads/${batch}/parts/${part}?at=${at}`, { method: 'PUT', body: piece });
+export const finishPart = (batch, part) => json(`/uploads/${batch}/parts/${part}`, { method: 'POST' });
+export const cancelPart = (batch, part) => json(`/uploads/${batch}/parts/${part}`, { method: 'DELETE' });
+export const saveStructureTable = (batch, text) => send('PUT', `/uploads/${batch}/table`, { text });
+export const saveUploaded = (batch, sample, change) => send('PUT', ofUpload(batch, sample), change);
+export const mergeUploaded = (batch, sample, samples) => send('POST', `${ofUpload(batch, sample)}/merge`, { samples });
+export const splitUploaded = (batch, sample) => json(`${ofUpload(batch, sample)}/split`, { method: 'POST' });
+export const loadUploadedCheck = (batch, sample) => json(`${ofUpload(batch, sample)}/check`);
+export const uploadedFiles = (batch, sample) => `${ofUpload(batch, sample)}/files`;
+export const loadUploadedFiles = (batch, sample) => json(uploadedFiles(batch, sample));
+/** The token is for nmrXiv. The server keeps it in its memory only and never sends it back. */
+export const connectNmrXiv = (token) => send('PUT', '/uploads/account', { token });
+export const disconnectNmrXiv = () => json('/uploads/account', { method: 'DELETE' });
+export const submitUploaded = (batch, submission) => send('POST', `/uploads/${batch}/submit`, submission);
