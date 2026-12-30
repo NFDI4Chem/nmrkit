@@ -3,7 +3,8 @@
 The server keeps the storage keys and hands the browser only what the app needs. It reads
 standardised/, metadata/, the tables in original/, the peak assignments in quickcheck/ and
 hose/ and the results in ailsa/, and writes nothing but metadata/<id>.json, votes/<person>.json, checks/<person>.json,
-suggestions/<person>.json, reviews/<person>.json and assignments/<compound id>/<sample id>/<person>.json.
+suggestions/<person>.json, reviews/<person>.json, assignments/<compound id>/<sample id>/<person>.json and
+calculated/nutmeg/<compound id>/<solvent>-<method>.json.
 It has no login, so it only listens on this computer. A server in front of it that has one can
 pass on who is logged in, in the header named by --user-header.
 """
@@ -36,7 +37,7 @@ from rdkit import Chem
 from rdkit.Chem.rdMolDescriptors import CalcMolFormula
 
 # These load RDKit. Two requests that load it at the same moment, in two threads, leave it half loaded.
-from app.modules import ailsa_runs, challenge, compound_assignments, history, nutmeg_links
+from app.modules import ailsa_runs, calculations, challenge, compound_assignments, history, nutmeg_links
 from app.modules.compound_search import CompoundSearch
 from app.modules.dataset import storage
 from app.modules.dataset.common import CAS_RE, UsageError, is_junk, valid_cas
@@ -361,6 +362,11 @@ class Structure(BaseModel, extra="forbid"):
     solvent: Annotated[str, Field(max_length=50)] = ""
 
 
+class Calculation(BaseModel, extra="forbid"):
+    solvent: Literal[tuple(calculations.SOLVENTS)]
+    method: Literal[tuple(calculations.METHODS)]
+
+
 class Vote(BaseModel, extra="forbid"):
     vote: Literal["up", "down", ""]  # empty takes it back
 
@@ -410,9 +416,11 @@ class Assignments(BaseModel, extra="forbid"):
     assignments: Annotated[list[Assignment], Field(max_length=1000)]
 
 
-def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", user_header: str = "", nutmeg: str = "") -> FastAPI:
+def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", user_header: str = "", nutmeg: str = "",
+               calculator: Optional[calculations.Nutmeg] = None) -> FastAPI:
     app = FastAPI(title="NMR dataset browser", docs_url=None, redoc_url=None, openapi_url=None)
     writing = threading.Lock()
+    submitting = threading.Lock()  # held while Nutmeg answers, so not the same
     pool = ThreadPoolExecutor(AT_ONCE, "storage")
     kept = Kept(store, pool)
     prediction = ShiftPrediction(store)
@@ -681,6 +689,78 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
     @app.get("/api/compounds/{cid}/quickcheck.html")
     def report(cid: CompoundId):
         return stored_page(f"quickcheck/reports/{cid}.html", "There is no quick check of this compound")
+
+    def drawing_of(cid: str) -> str:
+        return json.loads(read(store, f"quickcheck/reports/{cid}.json") or "{}").get("molfile") or ""
+
+    def smiles_of(cid: str) -> str:
+        """The compound's structure. Its atoms are in the order of hose/ if that has the same one, so that their numbers fit the assigned shifts."""
+        known, ordered = (next((row["smiles"] for row in read_table(store, key) if row["compound_id"] == cid), "")
+                          for key in ("original/compounds.csv", "hose/compounds.csv"))
+        return ordered if known and ordered and calculations.canonical(ordered) == calculations.canonical(known) else known
+
+    def followed(key: str) -> Optional[tuple[dict, str]]:
+        """A calculation, with its results as soon as Nutmeg has them, and what an unfinished one is doing."""
+        data = read(store, key)
+        if data is None:
+            return None
+        record = json.loads(data)
+        if record["status"] != calculations.UNFINISHED:
+            return record, ""
+        if calculator is None:
+            return record, "Not connected to Nutmeg"
+        new, state = calculations.followed(calculator, record)
+        if new["status"] != record["status"]:
+            with writing:
+                if read(store, key) == data:  # else someone has submitted it anew
+                    store.write(key, json.dumps(new, indent=1, ensure_ascii=False).encode())
+        return new, state
+
+    @app.get("/api/compounds/{cid}/calculations")
+    def calculations_of(cid: CompoundId):
+        """What was calculated for a compound. Results that are ready at Nutmeg are fetched and stored on the way."""
+        drawing, smiles = pool.submit(drawing_of, cid), pool.submit(smiles_of, cid)
+        records = [found for found in map(followed, store.list(f"{calculations.FOLDER}/{cid}/")) if found]
+        problem = calculations.problem_with(smiles.result())
+        now = calculations.canonical(smiles.result())
+        return {"solvents": calculations.SOLVENTS, "methods": calculations.METHODS, "connected": calculator is not None, "problem": problem,
+                "calculations": sorted(({**calculations.shown(record, drawing.result()), "state": state, "outdated": calculations.canonical(record["smiles"]) != now}
+                                        for record, state in records), key=lambda r: r["submitted"], reverse=True)}
+
+    @app.post("/api/compounds/{cid}/calculations")
+    def calculate(cid: CompoundId, wanted: Calculation, request: Request):
+        """Submit a calculation to Nutmeg. One that is running or finished is not submitted again."""
+        name = person(request)
+        if not name:
+            raise HTTPException(403, "The server does not know who you are, so it cannot submit a calculation")
+        if calculator is None:
+            raise HTTPException(503, "This browser is not connected to Nutmeg")
+        smiles = smiles_of(cid)
+        key = calculations.key_of(cid, wanted.solvent, wanted.method)
+        with submitting:
+            old = json.loads(read(store, key) or EMPTY)
+            if old and old["status"] != "failed" and calculations.canonical(old["smiles"]) == calculations.canonical(smiles):
+                raise HTTPException(409, "This calculation was submitted before")
+            try:
+                record = calculations.submitted(calculator, cid, smiles, wanted.solvent, wanted.method, name)
+            except UsageError as error:
+                raise HTTPException(422, str(error))
+            except calculations.NutmegError as error:
+                raise HTTPException(502, str(error))
+            with writing:
+                store.write(key, json.dumps(record, indent=1, ensure_ascii=False).encode())
+            told = ("smiles", "job_id")
+            note(cid, name, "calculation submitted", key, {k: old[k] for k in told if k in old}, {k: record[k] for k in told})
+        return calculations_of(cid)
+
+    @app.get("/api/compounds/{cid}/calculations/{solvent}-{method}.sdf")
+    def geometry(cid: CompoundId, solvent: str, method: str):
+        known = solvent in calculations.SOLVENTS and method in calculations.METHODS
+        record = json.loads((known and read(store, calculations.key_of(cid, solvent, method))) or EMPTY)
+        if record.get("status") != "complete":
+            raise HTTPException(404, "There is no such geometry")
+        return Response(calculations.as_sdf(record), media_type="chemical/x-mdl-sdfile",
+                        headers={"Content-Disposition": f'attachment; filename="{cid}-{solvent}-{method}-calculated.sdf"'})
 
     def files_of(sid: str) -> list[dict]:
         prefix = f"standardised/{sid}/"
@@ -1003,7 +1083,8 @@ def browse(a, rules) -> int:
 
     import uvicorn
     print(f"Open http://localhost:{a.port} in your browser. Press Ctrl+C to stop.")
-    app = create_app(store, a.author, statistics=a.statistics_url, user_header=a.user_header, nutmeg=a.nutmeg_url)
+    app = create_app(store, a.author, statistics=a.statistics_url, user_header=a.user_header, nutmeg=a.nutmeg_url,
+                     calculator=calculations.from_environment(a.nutmeg_url))
     threading.Thread(target=keep_ready, args=[app.state.prepare, app.state.renew], daemon=True).start()
     uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning")
     return 0

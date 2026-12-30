@@ -67,6 +67,13 @@ export const predictShifts = (smiles, solvent) =>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ smiles, solvent }),
     });
+export const loadCalculations = (compound) => json(`/compounds/${compound}/calculations`);
+export const submitCalculation = (compound, wanted) =>
+    json(`/compounds/${compound}/calculations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(wanted),
+    });
 export const loadAboutPrediction = () => json('/prediction');
 export const loadStatus = () => json('/status');
 export const saveAssignments = (compound, sample, edit) =>

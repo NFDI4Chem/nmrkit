@@ -52,6 +52,21 @@
                 <QuickCheck v-else-if="tab === 'check'" :id="group.id" class="h-64" :check="assigned.check" @point="pointed = $event" @keep="keep" />
                 <CorrelationPanel v-else-if="tab === 'correlations'" v-model:filter="filter" v-model:as="as" class="h-80" v-bind="panel" @point="pointed = $event" @keep="keep" />
                 <AssignPanel v-else-if="tab === 'assign'" class="h-64" :work="assigning" @point="pointed = $event" @choose="show([$event])" />
+                <CalculatedPanel
+                    v-else-if="tab === 'calculated'"
+                    class="md:h-96"
+                    :compound="group.id"
+                    :found="calculated"
+                    :current="calculation"
+                    :rows="calculatedList"
+                    :measured="solvent ? [solvent] : solvents.map((s) => s.name)"
+                    :same-solvent="calculatedIn(signals).length > 0"
+                    :focus="focus"
+                    @loaded="calculated = $event"
+                    @choose="openCalculation = $event"
+                    @point="pointed = $event"
+                    @keep="keep"
+                />
                 <SpectrumTable v-else-if="tab === 'spectra'" :samples="listed" :names="names" :shown="shown" :show-names="showNames" @show="show" />
             </div>
         </div>
@@ -72,7 +87,7 @@
                     Show the raw signal too
                 </label>
             </div>
-            <SpectraCard :class="place" :prepared="prepared" :viewer="`${turn} ${complete}`" :message="!samples && !error ? `Opening ${count(available.length, 'sample')}…` : progress || 'No spectra to show.'" :signals="focus?.signals" :moved="moved" @pick="tab === 'assign' && assigning.pick($event)" @touch="touched = true">
+            <SpectraCard :class="place" :prepared="onScreen" :viewer="`${turn} ${complete} ${finished ? openedKey : ''}`" :message="!samples && !error ? `Opening ${count(available.length, 'sample')}…` : progress || 'No spectra to show.'" :signals="focus?.signals" :moved="moved" @pick="tab === 'assign' && assigning.pick($event)" @touch="touched = true">
                 <template #tools><SolventBar :solvents="solvents" choosable :chosen="solvent" @choose="chooseSolvent" /></template>
                 <p v-if="prepared && (more || progress)" role="status" class="absolute bottom-2 right-2 rounded bg-white/90 px-2 py-1 text-sm text-gray-700 shadow">
                     <button v-if="more" type="button" class="font-semibold text-teal-700 underline" @click="showAll(more)">Show the 2D spectra too</button>
@@ -130,6 +145,7 @@ import { buildSpectrumInfoRows } from '@viewer/bag/spectrumInfo.js';
 import AppIcon from './AppIcon.vue';
 import AssignPanel from './AssignPanel.vue';
 import BagCheck from './BagCheck.vue';
+import CalculatedPanel from './CalculatedPanel.vue';
 import CorrelationPanel from './CorrelationPanel.vue';
 import InfoTip from './InfoTip.vue';
 import MetadataForm from './MetadataForm.vue';
@@ -143,6 +159,7 @@ import SpectrumTable from './SpectrumTable.vue';
 import Verdict from './Verdict.vue';
 import VoteButtons from './VoteButtons.vue';
 import { peakRows } from './assignments.js';
+import { besideMeasured, calculatedRows } from './calculations.js';
 import { arrowsOf, chosen as chosenOf, correlate, hasCorrelations, peaksOf } from './correlations.js';
 import { hasBoth } from './bag.js';
 import { newestOf, unknownName } from './filters.js';
@@ -153,6 +170,7 @@ import { withUsers } from './users.js';
 import NewBadge from './NewBadge.vue';
 import NutmegLinks from './NutmegLinks.vue';
 import StructureMap from './StructureMap.vue';
+import { loadCalculations } from './api.js';
 
 const props = defineProps({
     /** A compound with its samples, from groupByCompound. */
@@ -199,6 +217,7 @@ const tabs = computed(() => [
     ...(merged.value.length ? [{ key: 'peaks', name: 'Peaks' }] : []),
     ...(merged.value.length && hasCorrelations(all.value) ? [{ key: 'correlations', name: 'Correlations' }] : []),
     ...(assigned.value?.check ? [{ key: 'check', name: 'Quick check' }] : []),
+    ...(calculated.value && (calculated.value.connected || calculated.value.calculations.length) ? [{ key: 'calculated', name: 'Calculated' }] : []),
     ...(assigning.spectra.value.length ? [{ key: 'assign', name: 'Assign' }] : []),
 ]);
 const chosen = ref(props.checking ? 'assign' : null); // folded at first, so that the spectra are in view
@@ -219,6 +238,32 @@ const moved = (sample, nucleus) => assigned.value?.check?.samples.find((s) => s.
 const pointed = shallowRef(null);
 const kept = shallowRef(null);
 const focus = computed(() => pointed.value ?? (tab.value === 'assign' ? assigning.focus.value : kept.value));
+// What Nutmeg calculated: while its tab is open, its spectra stand beside the measured ones.
+const calculated = shallowRef(null); // null: not loaded
+const openCalculation = ref(null);
+const keyOfCalculation = (c) => `${c.solvent}-${c.method}`;
+const calculation = computed(() => {
+    const all = calculated.value?.calculations ?? [];
+
+    return all.find((c) => keyOfCalculation(c) === openCalculation.value) ?? all[0] ?? null;
+});
+const openedKey = computed(() => (calculation.value ? keyOfCalculation(calculation.value) : ''));
+const finished = computed(() => tab.value === 'calculated' && calculation.value?.status === 'complete');
+const calculatedSolvent = computed(() => calculated.value?.solvents[calculation.value?.solvent]);
+const calculatedIn = (list) => {
+    const ids = new Set(all.value.filter((s) => s.solvent === calculatedSolvent.value).map((s) => s.sample));
+
+    return list.filter((s) => ids.has(s.sample));
+};
+const calculatedList = computed(() => {
+    if (!finished.value) {
+        return [];
+    }
+    const alike = calculatedIn(signals.value);
+
+    return calculatedRows(calculation.value, alike.length ? alike : signals.value);
+});
+const onScreen = computed(() => (finished.value ? besideMeasured(calculation.value, calculatedSolvent.value, prepared.value) : prepared.value));
 const filter = ref('all');
 const as = ref('list');
 const correlations = computed(() => {
@@ -485,6 +530,12 @@ watch(
     () => Boolean(compound.value?.smiles),
     async (known) => {
         kept.value = null;
+        if (known && !calculated.value && !props.checking) {
+            loadCalculations(props.group.id).then(
+                (found) => (calculated.value = found),
+                () => {}, // the page works without them
+            );
+        }
         if (known && !assigned.value) {
             reading = assignmentsOf(props.group.id).catch((e) => ({ molfile: '', signals: [], check: null, error: e.message }));
             assigned.value = await reading;

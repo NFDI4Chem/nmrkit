@@ -358,6 +358,10 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   and 0.8 ppm for ¹³C. A peak that fits several atoms is shown with all of them, a peak that fits none is
   only counted, and nothing is drawn that has no measured peak. Matches over more than 3 bonds are often wrong.
 - **Quick check** shows its verdict for each sample and nucleus, and the peaks it could not explain.
+- The tab **Calculated** submits a compound to [Nutmeg](https://github.com/steinbeck/qm-nmr-calc), which optimises its geometry and
+  calculates its ¹H and ¹³C shifts with density functional theory on a cluster, in the solvent you choose. The results are fetched when
+  someone opens the compound after the job has finished. The tab then lists them beside the measured shifts, shows the geometry
+  in 3D, and puts the calculated spectra above the measured ones. See [Calculations](#calculations-with-nutmeg).
 - **AILSA** at the top shows blind runs of AILSA on samples of the dataset: how many structures it found, and for each
   run the true structure, AILSA's answer and AILSA's own page of the run. It appears once there are [results](./ailsa).
 - **Check** at the top leads through the compounds that the quick check doubts, one after the other: first the
@@ -402,7 +406,7 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
 - **Nutmeg** leads to the server given with `--nutmeg-url` or `DATASET_NUTMEG_URL`, https://nutmeg.nmrxiv.org if neither
   is set; an empty value leaves it out. Compounds with finished calculations there carry **Calculated in Nutmeg** with a link for
   each solvent and method, and the filter **Calculated** finds them. The server reads Nutmeg's public list every hour and compares full
-  InChIKeys itself, so nothing about the dataset is sent to Nutmeg. Calculated spectra are only linked, never stored with the measured ones.
+  InChIKeys itself, so nothing about the dataset is sent to Nutmeg. These spectra are only linked. **Calculated**, below, is for calculations started from here.
 - **Contribute** leads to the pages **Check** and **Solve**, and to **Confirm** once there are structures that AILSA proposed
   for samples without a known compound (see [AILSA runs](./ailsa#samples-without-a-known-compound)).
 - **Structure**, below the search, takes a drawing, a SMILES or a SMARTS and finds compounds that contain
@@ -438,6 +442,28 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
 - Each save keeps the earlier versions in `history`. If someone else saved the sample since
   you opened it, your save is refused instead of replacing theirs.
 - Changes made inside NMRium, such as picked peaks, are not saved.
+
+### Calculations with Nutmeg
+
+Jobs go to the server of `--nutmeg-url`. Set these variables for `dataset browse`:
+
+| Variable | Meaning |
+|---|---|
+| `NUTMEG_TOKEN` | API token of a Nutmeg user. Without it nothing can be submitted, and stored results are still shown. |
+| `NUTMEG_TARGET` | Name of the cluster to use, if the user has several |
+
+- Nutmeg needs API tokens and `execution_target` in its API for this (`API_TOKENS` in its settings).
+- All jobs run on the cluster account of the token's owner, whoever submits them. If no cluster is available the
+  submission is refused; jobs never run on Nutmeg's own server.
+- The structure and the compound id are sent to Nutmeg, not the name. The jobs belong to the token's owner and are not
+  listed publicly there, but anyone who has the link of a job can open it.
+- Results are saved in `calculated/nutmeg/<compound id>/<solvent>-<method>.json`, apart from the measured data. Each
+  file has the shift of every atom, the optimised geometry as a molfile with all hydrogens, the method, and who submitted it.
+  Atoms count from 0: those of its `smiles` as written, then the hydrogens as RDKit's `AddHs` adds them. The `smiles` is that of
+  `hose/compounds.csv` if it has the same structure, so the numbers fit the assigned shifts and HOSE codes.
+  Training jobs must not read this folder.
+- `pbe0` optimises the geometry in the solvent, `b3lyp` in the gas phase. One conformer is calculated. Salts, ions, radicals and elements
+  beyond krypton are refused. If the structure leaves stereocentres open, one isomer is calculated and the page says so.
 
 The server keeps the tables in memory and asks the storage each time whether they have changed. It reads
 a changed list of samples or compounds again in the background, at most once a minute. Until then it
