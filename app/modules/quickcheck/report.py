@@ -99,7 +99,8 @@ def nucleus_html(result: dict, nucleus: str) -> str:
         notes.append(f"Peaks the structure does not explain: {numbers(result['unexplained'], nucleus)} ppm.")
     if result["impurities"]:
         notes.append(f"Probably water or impurities: {numbers(result['impurities'], nucleus)} ppm.")
-    return (f"<h3>{nucleus} in {escape(result['solvent'] or 'an unnamed solvent')}: {verdict_text(result['verdict'])}</h3>"
+    return (f"<h3>{nucleus} in {escape(result['solvent'] or 'an unnamed solvent')}: {verdict_text(result['verdict'])}"
+            f"{'' if result.get('score') is None else ', score ' + str(result['score']) + ' of 10'}</h3>"
             f"<p>{escape(result['reason'][:1].upper() + result['reason'][1:])}.</p>"
             '<p class="soft"><span style="color:var(--measured)">▌</span>up: measured &nbsp; '
             '<span style="color:var(--predicted)">▌</span>down: predicted (dashed: not found)</p>'
@@ -121,7 +122,7 @@ def page(report: dict, mol) -> str:
             f"<h1>{escape(name)}: {verdict_text(report['verdict'])}</h1>"
             f'<p class="soft">{escape(report["compound_id"])} · {escape(report["formula"])} · {escape(report["inchikey"])}{stereo}</p>{review}'
             + (f'<div class="structure">{structure_svg(mol)}</div>' if mol is not None else "")
-            + f"<p>Predicted shifts come from nmrshiftdb2 and serve only as a reference. They are not measured data. More spheres "
+            + f"<p>Predicted shifts come from our HOSE code table and the neural network CSP5, without this compound's own shifts in the table. They serve only as a reference. They are not measured data. More spheres "
               f"mean a more reliable prediction. A quick check finds problems to look at; it does not prove a structure.</p>{samples}"
-              f'<p class="soft">Peaks picked automatically with nmr-cli. {escape("; ".join(report["predictors"].values()))}. '
+              f'<p class="soft">Peaks picked automatically with nmr-cli. {escape("Prediction: {name}, {table}, {csp5}".format(**report["method"]))}. '
               f"Quick check version {escape(report['version'])}.</p></body></html>")

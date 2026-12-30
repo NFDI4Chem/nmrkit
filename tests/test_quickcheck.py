@@ -17,8 +17,9 @@ from app.modules.dataset.storage import remote_files
 from app.modules.dataset.tables import read_table, table_bytes
 from app.modules.quickcheck.bag_peaks import add_downward, spectrum_of
 from app.modules.quickcheck import bucket_peaks, run
-from app.modules.quickcheck.compare import (FITS, LOOK, MISMATCH, UNCLEAR, Measured, Signal, compare, judge_compound, judge_sample,
-                                            merge_peaks)
+from app.modules.quickcheck.compare import (FITS, LOOK, MISMATCH, OWN, UNCLEAR, Measured, Signal, compare, judge_compound, judge_sample,
+                                            merge_peaks, predicted_signals)
+from app.modules.quickcheck.score import check_assignments, offset_of, score
 from app.modules.quickcheck.downward import downward_lines, without_tiny
 from app.modules.quickcheck.peaks import solvent_lines, wanted_folders, with_downward
 from app.modules.quickcheck.structure import read_structure
@@ -126,6 +127,41 @@ class Comparing(unittest.TestCase):
         self.assertEqual(run.drop_doubtful({"spectra": [spectra[0], copy]}, "1_1h", "NAAAAAAAA")["spectra"], [copy])
 
 
+class Scoring(unittest.TestCase):
+    def setUp(self):
+        self.structure = read_structure(*ANISOLE)
+        self.expected = {atom: {"shift": s, "low": s, "high": s, "spheres": 6} for atom, s in CARBONS.items()}
+
+    def score(self, *peaks):
+        r = compare(predicted_signals(self.structure, self.expected, "13C"), [], cdcl3(list(peaks)), "13C", limits=OWN)
+        return score(r, self.structure, "13C")
+
+    def test_atoms_are_counted_and_cost_points(self):
+        self.assertEqual(self.score(159.8, 129.5, 120.7, 114.0, 55.1)["score"], 10)
+        found = self.score(159.8, 132.5, 120.7, 114.0)  # two borderline atoms, one missing, 1 ppm on average
+        self.assertEqual((found["score"], found["counts"]["match"], found["counts"]["borderline"], found["counts"]["missing"]), (6, 4, 2, 1))
+        del self.expected[2]
+        self.assertEqual(self.score(129.5, 120.7, 114.0, 55.1)["counts"]["impossible"], 1)
+
+    def test_no_score_for_a_spectrum_that_says_nothing(self):
+        self.assertIsNone(self.score(77.2)["score"])
+
+    def check(self, **changed):
+        shifts = {**CARBONS, **{int(k[1:]): v for k, v in changed.items()}}
+        return check_assignments([("13C", atom, s) for atom, s in shifts.items() if s], self.structure, {"13C": self.expected, "1H": {}})
+
+    def test_assignments_are_checked_as_the_authors_gave_them(self):
+        self.assertEqual(self.check()["result"], "consistent")
+        found = self.check(c5=114.0, c3=120.7, c7=120.7)  # para and ortho exchanged
+        self.assertEqual((found["result"], found["swaps"]), ("inconsistent", [{"nucleus": "13C", "atoms": [[4, 8], [6]], "gain": 13.4}]))
+        self.assertEqual(self.check(c0=None)["issues"], [{"type": "missing_signal", "nucleus": "13C", "atoms": [1]}])
+        self.assertEqual(self.check(c4=128.0)["issues"], [{"type": "equivalence_violation", "nucleus": "13C", "atoms": [5, 7]}])
+
+    def test_a_wrong_reference_is_told_from_single_wrong_shifts(self):
+        self.assertEqual(self.check(**{f"c{a}": s + 1.5 for a, s in CARBONS.items()})["offset"], {"13C": 1.5, "1H": None})
+        self.assertIsNone(offset_of([-9.0, 0.1, 1.2, 1.4, 8.0], "13C"))
+
+
 class Reviewed(unittest.TestCase):
     """What dataset review found is followed."""
 
@@ -183,13 +219,13 @@ class Command(unittest.TestCase):
         self.picked = {"spectra": [spectrum(peaks=[159.6, 129.4, 120.6, 113.9, 77.2, 55.0])], "problems": []}
 
     def quickcheck(self, **options):
-        def predict(shifts):
-            values = {atom: {"shift": s, "low": s, "high": s, "spheres": 6} for atom, s in shifts.items()}
-            return mock.Mock(side_effect=lambda molblock: values, version="test")
+        def predict(compound, structure, solvent, nucleus):
+            return {atom: {"shift": s, "low": s, "high": s, "spheres": 6} for atom, s in CARBONS.items()} if nucleus == "13C" else {}
+        predict.about = {"name": "test", "table": "", "csp5": ""}
         a = argparse.Namespace(**{"bucket": "b", "ids": [], "source": None, "all": True, "limit": None, "force": False,
                                   "jobs": 1, "root": self.root, **options})
         with mock.patch.object(bucket_peaks, "pick_peaks", return_value=self.picked) as pick:
-            self.assertEqual(run.quickcheck(a, {}, self.s3, {"13C": predict(CARBONS), "1H": predict({})}), 0)
+            self.assertEqual(run.quickcheck(a, {}, self.s3, predict), 0)
         return pick.call_count
 
     def test_reports_are_stored_and_peaks_reused(self):
