@@ -26,7 +26,7 @@ services:
     read_only: true
     tmpfs: ["/tmp:size=256m"]
     volumes:
-      - ${TABLE:?path of cumulative.sqlt}:/table.sqlt:ro
+      - table:/table:ro  # cumulative.sqlt, about 4 GB
       - ./notice.json:/notice.json:ro
       - samples:/samples  # uploads, deleted after 7 days; keep out of backups
       - work:/work
@@ -38,5 +38,6 @@ services:
       options: {max-size: "10m", max-file: "3"}
 
 volumes:
+  table:
   samples:
   work:

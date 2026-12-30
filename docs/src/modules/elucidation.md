@@ -91,12 +91,15 @@ no keys and has read-only access to the table.
 
 ```bash
 cd ops/elucidation
-cp .env.example .env          # address, proxy, path of the table
+cp .env.example .env          # address, proxy
 echo '{}' > notice.json       # what the operator states in the privacy notice
-docker compose up -d --build
+docker compose build && docker compose create
+docker run --rm -v /FOLDER:/from:ro -v nmr-elucidation_table:/table busybox \
+    sh -c 'cp /from/cumulative.sqlt /table/ && chmod a+r /table/cumulative.sqlt'
+docker compose up -d
 ```
 
-`TABLE` is a copy of `cumulative.sqlt`, unpacked from `hose/cumulative.sqlt.gz` in the bucket. After replacing it, restart the container.
+`FOLDER` holds `cumulative.sqlt`, unpacked from `hose/cumulative.sqlt.gz` in the bucket. After replacing the table, restart the container.
 The container may use two processor cores and 4 GB of memory, so it leaves room for others on the same server.
 
 It answers only the web server named in `PROXY`, and its own computer. That web server needs a certificate and these settings (nginx):

@@ -27,4 +27,4 @@ COPY app ./app
 USER nobody
 ENV PATH=/venv/bin:/usr/local/bin:/usr/bin:/bin PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 JAVA_HOME=/opt/java HOME=/tmp TMPDIR=/work NMRKIT_HOSE_JARS=/jars
 VOLUME ["/samples", "/work"]
-ENTRYPOINT ["python", "-W", "ignore", "-m", "app.modules.elucidation.server", "--table", "/table.sqlt", "--samples", "/samples", "--host", "0.0.0.0"]
+ENTRYPOINT ["python", "-W", "ignore", "-m", "app.modules.elucidation.server", "--table", "/table/cumulative.sqlt", "--samples", "/samples", "--host", "0.0.0.0"]
