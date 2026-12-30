@@ -496,7 +496,10 @@ def read(root: Path, formula: str) -> dict:
     if doubtful:
         notes.append(f"COSY pairs left out, because a proton of each is a singlet, so the coupling is probably over four or five bonds: {doubtful[:10]}")
     if far:
-        notes.append(f"COSY pairs left out, because they would bond two methyl groups or close a three-membered ring (the weakest of three is left out; in a cyclopropane it is real): {far[:10]}")
+        threes = [[*pair, n] for pair in far for n in sorted({m for p in pairs for m in p} - set(pair)) if all(sorted((n, m)) in pairs for m in pair)]
+        notes.append(f"COSY pairs left out, because they would bond two methyl groups or close a three-membered ring: {far[:10]}"
+                     + (f". Of the three pairs among each of these carbons the weakest was left out: {threes[:5]}. The false one can also be another of the three: if the best structure fits badly, "
+                        "put this one back and leave out another. In a cyclopropane all three are real." if threes else ""))
     want = counts.get("C", 0)
     if len(carbons) < want:
         notes.append(f"{want} carbons in the formula, {len(carbons)} lines: look for equivalent carbons (tall lines) or missing ones")
