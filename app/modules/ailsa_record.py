@@ -113,11 +113,19 @@ def newest(folder: Path, pattern: str) -> dict:
     return json.loads(found[-1].read_text("utf-8")) if found else {}
 
 
-def candidates(run: Path, declared: dict) -> list[dict]:
+def ranked(run: Path, declared: dict) -> list[dict]:
     path = run / "rankings" / f"{declared.get('ranking_id')}.json"
-    ranking = json.loads(path.read_text("utf-8")) if path.exists() else {}
+    return json.loads(path.read_text("utf-8")).get("candidates", []) if path.exists() else []
+
+
+def chosen_of(run: Path, declared: dict) -> dict:
+    """The candidate that AILSA proposed, or nothing."""
+    return next(iter(ranked(run, declared)[(declared.get("candidate") or 1) - 1:]), {})
+
+
+def candidates(run: Path, declared: dict) -> list[dict]:
     return [{"smiles": c.get("smiles") or "", "mae": c.get("mae"), "probability": c.get("posterior"), "within": c.get("within_tolerance"),
-             "compared": c.get("compared"), "proposed": i == (declared.get("candidate") or 1)} for i, c in enumerate(ranking.get("candidates", []), 1)]
+             "compared": c.get("compared"), "proposed": i == (declared.get("candidate") or 1)} for i, c in enumerate(ranked(run, declared), 1)]
 
 
 def searches(run: Path, events: list[dict], view: dict) -> list[dict]:
@@ -135,6 +143,12 @@ def searches(run: Path, events: list[dict], view: dict) -> list[dict]:
                       "at": round(seconds(e["utc"]) - begun), "round": more.get("round"), "hmbc": more.get("hmbc"), "cosy": more.get("cosy"),
                       "input": path.read_text("utf-8", "replace").splitlines() if path.exists() else []})
     return found
+
+
+def solution_of(declared: dict, chosen: dict) -> tuple[str, int | None]:
+    """The run of the structure generator that the chosen candidate comes from, and which of its solutions it is, from an id like `sol:it05:2`."""
+    named = re.fullmatch(r"sol:(\w+):(\d+)", (chosen.get("solutions") or [""])[0])
+    return (named[1], int(named[2])) if named else ((declared.get("iterations") or [""])[0], None)
 
 
 PPM = r"\d+\.\d+"
@@ -178,7 +192,7 @@ def signals(view: dict, noted: dict[int, list[float]]) -> list[dict]:
 def correlations(view: dict) -> list[dict]:
     """Those in the input that gave the answer. An atom group in brackets means one of its atoms."""
     return [{"type": c["kind"], "from": [n - 1 for n in c["gb"]], "to": [n - 1 for n in c["ga"]], "at": [c.get("h_ppm"), c.get("c_ppm")]}
-            for c in view.get("ledger", []) if c.get("removed") is None]
+            for c in view.get("ledger", []) if c.get("removed") is None and not c.get("open")]
 
 
 def constraints(view: dict) -> list[dict]:
@@ -225,8 +239,9 @@ def details(folder: Path, run: Path, total: float, view: dict) -> dict:
     logs = sessions(run)
     declared = newest(run / "final", "declaration.*.json")
     report = folder / "analysis/final_results.md"
-    inputs = [run / "iterations" / name / "compound.lsd" for name in (declared.get("iterations") or [])[:1]]
-    noted = hydrogen_shifts(inputs[0].read_text("utf-8", "replace")) if inputs and inputs[0].exists() else {}
+    answer_from = solution_of(declared, chosen_of(run, declared))[0]
+    source = run / "iterations" / answer_from / "compound.lsd"
+    noted = hydrogen_shifts(source.read_text("utf-8", "replace")) if source.exists() else {}
     team = defaultdict(lambda: {"model": 0.0, "commands": 0.0, "output": 0})
     for name, log in logs:
         for key, value in work_of(log).items():
@@ -240,7 +255,7 @@ def details(folder: Path, run: Path, total: float, view: dict) -> dict:
         "stages": stages(events, total),
         "team": [{"name": name, **work} for name, work in team.items()],
         "searches": searches(run, events, view),
-        "answerFrom": (declared.get("iterations") or [""])[0],
+        "answerFrom": answer_from,
         "constraints": constraints(view),
         "assumptions": [{"what": a["what"], "basis": a.get("basis") or ""} for a in view.get("assumptions", [])],
         "confidence": declared.get("confidence") or "",
@@ -250,6 +265,7 @@ def details(folder: Path, run: Path, total: float, view: dict) -> dict:
         "next": declared.get("next_steps") or [],
         "molfile": (view.get("structures") or {}).get("A", {}).get("molblock") or "",
         "signals": signals(view, noted),
+        "unsettled": [n - 1 for n in view.get("unsettled", [])],
         "correlations": correlations(view) if view.get("structures") else [],
         "story": told,
         "work": shifts_of_work(told, total),
