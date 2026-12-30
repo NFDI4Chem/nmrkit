@@ -431,6 +431,20 @@ class ServerTest(unittest.TestCase):
         for t in tools:  # both directories ask for all three
             self.assertEqual((t.annotations.read_only_hint, t.annotations.destructive_hint, t.annotations.open_world_hint), (True, False, False))
 
+    def test_icon(self):
+        pytest.importorskip("mcp.server.mcpserver")
+        pytest.importorskip("httpx")
+        from starlette.testclient import TestClient
+
+        from app.modules.elucidation import server
+
+        with tempfile.TemporaryDirectory() as folder:
+            built = server.build(Path(folder), Predictor())
+            self.assertTrue(built.icons[0].src.startswith("data:image/png;base64,"))
+            client = TestClient(built.streamable_http_app())
+            for address in ("/icon.png", "/favicon.ico"):
+                self.assertEqual(client.get(address).content[:4], b"\x89PNG")
+
     def test_a_zip_file_attached_to_the_chat(self):
         pytest.importorskip("mcp.server.extension")
         pytest.importorskip("httpx")

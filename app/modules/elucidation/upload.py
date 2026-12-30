@@ -181,6 +181,9 @@ def filled(name: str, address: str = "") -> str:
     return text.replace("{{days}}", str(DAYS)).replace("{{megabytes}}", str(MOST_ZIP // 2**20)).replace("{{address}}", html.escape(address))
 
 
+ICON = Path(__file__).with_name("icon.png")  # the symbol of the nmrXiv logo, on white because its arrows are black
+
+
 def add_routes(server, samples: Samples, counted: limits.Limits, proxy: str = "", stated: dict[str, str] | None = None) -> None:
     from anyio import CapacityLimiter, fail_after, to_thread
     from starlette.responses import HTMLResponse, JSONResponse, Response
@@ -189,7 +192,7 @@ def add_routes(server, samples: Samples, counted: limits.Limits, proxy: str = ""
     privacy = notice(stated or {})
     several = CapacityLimiter(2)
     arriving: set[int] = set()
-    safe = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    safe = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
             "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
     # The box in the chat runs under an address that each app makes up, so any page may send and delete samples. There are no logins or
     # cookies that such a page could use, and to delete a sample it needs its code.
@@ -202,6 +205,11 @@ def add_routes(server, samples: Samples, counted: limits.Limits, proxy: str = ""
     @server.custom_route("/", methods=["GET"])
     async def show(request):
         return HTMLResponse(page, headers=safe)
+
+    @server.custom_route("/icon.png", methods=["GET"])
+    @server.custom_route("/favicon.ico", methods=["GET"])  # what browsers and apps ask for by themselves; the type counts, not the name
+    async def show_icon(request):
+        return Response(ICON.read_bytes(), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
     @server.custom_route("/privacy", methods=["GET"])
     async def show_privacy(request):

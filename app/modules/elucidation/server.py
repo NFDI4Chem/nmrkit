@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import threading
+from base64 import b64encode
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
@@ -22,7 +23,7 @@ from mcp.server import MCPServer
 from mcp.server.apps import APP_MIME_TYPE, Apps, ResourceCsp
 from mcp.server.request_state import RequestStateSecurity
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import CallToolResult, TextContent, ToolAnnotations
+from mcp.types import CallToolResult, Icon, TextContent, ToolAnnotations
 from pydantic import Field
 
 from app.modules.elucidation import attached, limits, solver, spectra, upload
@@ -102,6 +103,7 @@ def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", pr
     if files:
         extensions.append(attached.Attached(address, samples, counted))
     server = MCPServer("nmr-elucidation", title="NMR structure elucidation", instructions=about, log_level="WARNING", extensions=extensions,
+                       icons=[Icon(src=f"data:image/png;base64,{b64encode(upload.ICON.read_bytes()).decode()}", mime_type="image/png", sizes=["96x96"])],
                        request_state_security=RequestStateSecurity.ephemeral(ttl=attached.KEPT))
     places = threading.BoundedSemaphore(AT_ONCE)
     queue = threading.BoundedSemaphore(AT_ONCE + MOST_WAITING)
