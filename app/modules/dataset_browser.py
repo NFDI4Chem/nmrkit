@@ -46,7 +46,7 @@ from app.modules.dataset.reader import reader_command
 from app.modules.dataset.registry import ID_RE
 from app.modules.shift_prediction import ShiftPrediction
 from app.modules.slow_requests import SlowRequests
-from app.modules.uploads import batches
+from app.modules.uploads import batches, neighbours
 from app.modules.uploads import nmrxiv as submitting
 from app.modules.uploads import routes as upload_routes
 
@@ -1052,6 +1052,9 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         found = [{"compound": row["compound_id"], "sample": row["sample_id"], "collection": row["source"], "same": is_same} for row, is_same in zip(rows, pool.map(same, rows))]
         return sorted(found, key=lambda k: (not k["same"], k["same"] is False))[:50]
 
+    def of_paper(doi: str) -> list:
+        return neighbours.of_dataset(doi, lambda key: read_table(store, key), lambda key: read(store, key), pool)
+
     def record(name: str, line: dict) -> None:
         with writing:
             key = upload_routes.submissions_key(name)
@@ -1062,7 +1065,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         return [{"path": path, "size": size} for path, size in there.list("").items()], lambda paths: together(there, pool, paths)
 
     if uploads:
-        app.state.uploads = batches.Uploads(uploads, prediction.expected, reader_command(), in_dataset, record, to, outbox)
+        app.state.uploads = batches.Uploads(uploads, prediction.expected, reader_command(), in_dataset, record, to, outbox, of_paper)
         upload_routes.add_routes(app, app.state.uploads, person, files_below)
 
     @app.get("/api/{path:path}")

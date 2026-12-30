@@ -10,7 +10,7 @@ The result is a list of pairs for people to look at. Nothing is changed.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from itertools import combinations
 
@@ -74,25 +74,32 @@ def compared(a: Record, b: Record) -> tuple[float, float, float, float]:
     return tuple(sum(cost(spectrum.peaks.get(n, []), structure.signals[n], n) for n in nuclei) for spectrum, structure in ((a, a), (b, b), (a, b), (b, a)))
 
 
+def pairs(members: list[Record], wanted: Callable[[Record, Record], bool] = lambda a, b: True) -> list[tuple[float, Record, Record, tuple]]:
+    """Pairs of one paper where each spectrum fits the other structure better, with the gain and the costs. A compound is only in its best pair."""
+    gains = []
+    for a, b in combinations(members, 2):
+        if a.constitution != b.constitution and wanted(a, b):
+            costs = compared(a, b)
+            if costs[2] < costs[0] and costs[3] < costs[1] and (gain := costs[0] + costs[1] - costs[2] - costs[3]) > ENOUGH:
+                gains.append((gain, a, b, costs))
+    best, taken = [], set()
+    for pair in sorted(gains, key=lambda g: -g[0]):
+        compounds = {pair[1].compound, pair[2].compound}
+        if not compounds & taken:
+            taken |= compounds
+            best.append(pair)
+    return best
+
+
 def find(records: Iterable[Record], papers: dict[str, str]) -> list[dict]:
-    """Pairs where each spectrum fits the other structure better, and no other partner gains more. `papers` are by sample."""
+    """The pairs of all papers as rows of the table, the clearest first. `papers` are by sample."""
     of_paper = defaultdict(list)
     for r in complete(records):
         if papers.get(r.sample):
             of_paper[papers[r.sample]].append(r)
     rows = []
     for paper, members in of_paper.items():
-        gains = {}
-        for a, b in combinations(members, 2):
-            if a.constitution != b.constitution:
-                costs = compared(a, b)
-                if costs[2] < costs[0] and costs[3] < costs[1] and (gain := costs[0] + costs[1] - costs[2] - costs[3]) > ENOUGH:
-                    gains[a.sample, b.sample] = (gain, a, b, costs)
-        taken: set[str] = set()
-        for gain, a, b, costs in sorted(gains.values(), key=lambda g: -g[0]):
-            if {a.compound, b.compound} & taken:
-                continue
-            taken |= {a.compound, b.compound}
+        for gain, a, b, costs in pairs(members):
             row = {"gain": round(gain, 1), "paper": paper}
             for letter, r, stated, exchanged in (("a", a, costs[0], costs[2]), ("b", b, costs[1], costs[3])):
                 row |= {f"sample_{letter}": r.sample, f"compound_{letter}": r.compound, f"name_{letter}": r.name, f"formula_{letter}": r.formula,

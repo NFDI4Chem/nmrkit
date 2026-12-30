@@ -57,6 +57,17 @@ def predict(smiles, solvent=""):
                                           "1H": [signal(3.8, [0]), signal(6.9, [3, 7]), signal(7.3, [4, 6]), signal(6.95, [5])]}}
 
 
+TOLUENE = "Cc1ccccc1"
+TOLUENES = [137.8, 129.0, 128.2, 125.3, 21.4]
+
+
+def predict_both(smiles, solvent=""):
+    if smiles != TOLUENE:
+        return predict(smiles, solvent)
+    atoms = [[1], [2, 6], [3, 5], [4], [0]]
+    return {"smiles": smiles, "signals": {"13C": [{"shift": s, "within": 1.0, "low": s - 1, "high": s + 1, "atoms": a, "spheres": 5, "hose": "C"} for s, a in zip(TOLUENES, atoms)], "1H": []}}
+
+
 def spectra(peaks):
     return {"spectra": [{"nucleus": "13C", "solvent": "CDCl3", "experiment": "1d", "pulse_sequence": "zgpg30", "frequency": 100.0, "name": "1", "peaks": peaks}], "problems": []}
 
@@ -281,6 +292,68 @@ class Site(unittest.TestCase):
         got = self.site.post(f"/api/uploads/{batch}/samples/S001/files", json={"paths": ["1/fid", "1/acqu"]}).content
         self.assertEqual(got[32:], b"signal of all/A/1x")
         self.assertEqual(self.site.post(f"/api/uploads/{batch}/samples/S001/files", json={"paths": ["../../batch.json"]}).status_code, 404)
+
+    def exchanged(self, **structures):
+        """An upload of A with the spectrum of toluene and B with that of anisole."""
+        def pick(place, command):
+            return spectra(TOLUENES if "/A/" in (place / "1/fid").read_text() else CARBONS)
+        for change in (mock.patch.object(checking, "pick_peaks", pick), mock.patch.object(self.uploads, "predict", predict_both)):
+            change.start()
+            self.addCleanup(change.stop)
+        rows = "".join(f"{name},{smiles}\n" for name, smiles in structures.items())
+        return self.send({**{k: v for name in structures for k, v in bruker(f"all/{name}/1").items()}, "all/list.csv": f"folder,smiles\n{rows}"})
+
+    def test_a_hint_at_two_samples_of_an_upload_that_were_exchanged(self):
+        batch = self.exchanged(A=ANISOLE, B=TOLUENE)
+        before = self.samples(batch)
+        self.assertEqual([s["exchanges"] for s in before], [None, None])  # not compared yet
+        self.assertEqual([self.uploads.compare_samples(), self.uploads.compare_samples()], [True, False])
+        after = self.samples(batch)
+        self.assertEqual([[(e["with"], e["name"], e["ours"], e["sample"], e["label"]) for e in s["exchanges"]] for s in after],
+                         [[("S002", "B", False, "", "Fits better exchanged with B")], [("S001", "A", False, "", "Fits better exchanged with A")]])
+        self.assertEqual([{**s, "exchanges": None} for s in after], before)  # the verdict and what stops a sample stay
+        self.site.put(f"/api/uploads/{batch}/samples/S001", json={"structure": TOLUENE})
+        self.assertEqual([s["exchanges"] for s in self.samples(batch)], [None, None])
+        self.assertFalse(self.uploads.compare_samples())  # the check comes first
+        self.work()
+        self.assertTrue(self.uploads.compare_samples())
+        self.assertEqual([s["exchanges"] for s in self.samples(batch)], [[], []])
+
+    def test_nothing_is_said_of_samples_in_their_place(self):
+        batch = self.exchanged(A=TOLUENE, B=ANISOLE)
+        self.uploads.compare_samples()
+        self.assertEqual([s["exchanges"] for s in self.samples(batch)], [[], []])
+
+    def test_a_hint_at_a_sample_of_the_same_paper_in_the_dataset(self):
+        # The dataset has toluene with the spectrum of anisole, from one paper.
+        def signals(shifts):
+            return [{"predicted": s, "spheres": 5} for s in shifts]
+        report = {"compound_id": "C2345678T", "inchikey": "YXFVVABEGXRONW-UHFFFAOYSA-N", "name": "toluene", "formula": "C7H8", "samples": [
+            {"sample_id": "N2345678T", "verdict": MISMATCH, "13C": {"peaks": CARBONS, "impurities": [], "score": 1, "signals": signals(TOLUENES)}}]}
+        for key, text in {"original/index.csv": "id,source,doi\nN2345678T,acs-joc,10.1021/ACS.joc.1\nN2345678A,nmrxiv,10.57992/nmrxiv.p1.s2\n",
+                          "original/compound-samples.csv": "compound_id,sample_id,source\nC2345678T,N2345678T,acs-joc\nC2345678A,N2345678A,nmrxiv\n",
+                          "quickcheck/reports/C2345678T.json": json.dumps(report)}.items():
+            (self.store / key).parent.mkdir(parents=True, exist_ok=True)
+            (self.store / key).write_text(text)
+        batch = self.exchanged(A=ANISOLE)
+        self.uploads.compare_samples()
+        self.assertEqual(self.samples(batch)[0]["exchanges"], [])
+        address = f"/api/uploads/{batch}/doi"
+        self.assertEqual(self.site.put(address, json={"doi": "see paper"}).status_code, 422)
+        given = self.site.put(address, json={"doi": " 10.1021/acs.joc.1 "}).json()
+        self.assertEqual((given["doi"], given["ours"], given["samples"][0]["exchanges"]), ("10.1021/acs.joc.1", None, None))
+        self.assertFalse(self.uploads.work())  # the check itself is not made again
+        with mock.patch.object(self.uploads, "of_paper", side_effect=OSError), self.assertLogs("app.modules.uploads.batches"):
+            self.assertFalse(self.uploads.compare_samples())
+        self.assertIsNone(self.samples(batch)[0]["exchanges"])  # it does not claim that there is nothing
+        self.assertTrue(self.uploads.compare_samples())
+        found = self.site.get(f"/api/uploads/{batch}").json()
+        (hint,) = found["samples"][0]["exchanges"]
+        self.assertEqual((found["ours"], hint["ours"], hint["sample"], hint["compound"], hint["name"]), (1, True, "N2345678T", "C2345678T", "toluene"))
+        self.assertIn("only a hint", hint["text"])
+        self.assertEqual(self.site.put(address, json={"doi": "10.57992/nmrxiv.p1.s9"}).status_code, 200)
+        self.uploads.compare_samples()
+        self.assertEqual(self.samples(batch)[0]["exchanges"], [])
 
     def test_finds_the_same_measurement_in_the_dataset(self):
         from app.modules.dataset.common import sha256

@@ -26,7 +26,7 @@ from urllib.parse import quote, urlsplit
 
 from app.modules.dataset.common import sha256
 from app.modules.quickcheck.compare import FITS, LOOK, MISMATCH, UNCLEAR
-from app.modules.uploads import checking, files, nmrxiv, structures
+from app.modules.uploads import checking, files, neighbours, nmrxiv, structures
 from app.modules.uploads.files import MOST_BATCH, MOST_EXPERIMENTS, MOST_SAMPLES, Refused
 
 DAYS = 14
@@ -83,6 +83,19 @@ def obstacle(sample: dict) -> str:
     return "" if sample["verdict"] in WORTH_A_REASON | {FITS} else "Not checked yet"
 
 
+def is_waiting(sample: dict) -> bool:
+    """Whether it still has to be read or checked."""
+    return not sample["error"] and not sample["left_out"] and (not sample["has_peaks"] or bool(sample["structure"]) and not sample["verdict"])
+
+
+def comparable(batch: dict) -> str:
+    """What the comparison of the samples with each other depends on. Empty while samples wait for their check."""
+    if any(p["state"] == "waiting" for p in batch["parts"].values()) or any(map(is_waiting, batch["samples"])):
+        return ""
+    checked = [[s["id"], s["name"], s["structure"]["inchikey"], [e["name"] for e in s["experiments"]]] for s in batch["samples"] if s["structure"] and s["verdict"]]
+    return hashlib.sha256(json.dumps([batch.get("doi", ""), checked]).encode()).hexdigest()
+
+
 def new_sample(number: int, found: dict) -> dict:
     return {"id": f"S{number:03}", "folder": found["folder"], "name": found["name"], "compound": "", "experiments": found["experiments"], "structures": [], "structure": None,
             "verdict": "", "scores": {}, "notes": [], "error": "", "unreadable": "", "reason": "", "left_out": False, "tries": 0, "has_peaks": False, "in_dataset": [], "submission": None}
@@ -90,13 +103,14 @@ def new_sample(number: int, found: dict) -> dict:
 
 class Uploads:
     """`predict(smiles, solvent)` gives expected shifts, `known(sample, folder)` what the dataset has of the same compound, `record(person, line)` keeps what
-    was submitted. Without `nmrxiv` and `outbox` nothing can be submitted."""
+    was submitted, `of_paper(doi)` the checked samples that the dataset has from a paper. Without `nmrxiv` and `outbox` nothing can be submitted."""
 
     def __init__(self, root: Path, predict: Callable, command: list[str], known: Callable = lambda *_: [], record: Callable = lambda *_: None,
-                 to: nmrxiv.NmrXiv | None = None, outbox: nmrxiv.Outbox | None = None):
+                 to: nmrxiv.NmrXiv | None = None, outbox: nmrxiv.Outbox | None = None, of_paper: Callable = lambda doi: []):
+        self.of_paper = of_paper
         self.root, self.predict, self.command, self.known, self.record, self.to, self.outbox = root, predict, command, known, record, to, outbox
         self.lock = threading.RLock()  # for batch.json
-        self.wake, self.wake_sender = threading.Event(), threading.Event()
+        self.wake, self.wake_sender, self.wake_comparison = threading.Event(), threading.Event(), threading.Event()
         self.tokens: dict[str, tuple[str, str]] = {}  # by person: the token and the name in nmrXiv
         self.asked: dict[str, float] = {}  # when nmrXiv was asked about a submission
         root.mkdir(parents=True, exist_ok=True)
@@ -145,7 +159,11 @@ class Uploads:
 
     def get(self, person: str, batch: str) -> dict:
         found = self._load(self.folder(person, batch))
-        return {**found, "samples": [{**s, "obstacle": self._obstacle(s)} for s in found["samples"]]}
+        compared = found.pop("compared", None)
+        if not compared or compared["of"] != comparable(found):
+            compared = {"ours": None, "exchanges": {}}  # not yet, or not any more
+        return {**found, "doi": found.get("doi", ""), "ours": compared["ours"],
+                "samples": [{**s, "obstacle": self._obstacle(s), "exchanges": compared["exchanges"].get(s["id"])} for s in found["samples"]]}
 
     def all(self, person: str) -> list[dict]:
         found = [self._load(p.parent) for p in self._home(person).glob("*/batch.json")]
@@ -431,7 +449,7 @@ class Uploads:
                     return f, "unpack", part
         for f, b in batches:
             for s in b["samples"]:
-                if not s["error"] and not s["left_out"] and (not s["has_peaks"] or s["structure"] and not s["verdict"]):
+                if is_waiting(s):
                     return f, "check", s["id"]
         return None
 
@@ -444,6 +462,7 @@ class Uploads:
             self._unpack(folder, name)
         else:
             self._check(folder, name)
+        self.wake_comparison.set()
         return True
 
     def _check(self, folder: Path, sid: str) -> None:
@@ -496,6 +515,37 @@ class Uploads:
         except Exception:
             log.exception("cannot compare an upload with the dataset")
             return {"in_dataset": [], "not_compared": True}
+
+    def set_paper(self, person: str, batch: str, doi: str) -> None:
+        """The paper that the samples are from. Only the comparison of the samples with each other is made again."""
+        self._change(self.folder(person, batch), lambda b: b.update(doi=doi))
+        self.wake_comparison.set()
+
+    def compare_samples(self) -> bool:
+        """Looks for exchanged spectra in one upload. False if there was nothing to do. It has a thread of its own, so that no check waits for it."""
+        for folder in self._folders():
+            try:
+                b = self._load(folder)
+                state = comparable(b)
+                if not state or state == b.get("compared", {}).get("of"):
+                    continue
+                reports = {s["id"]: json.loads((folder / "results" / f"{s['id']}.report.json").read_text(encoding="utf-8")) for s in b["samples"] if s["structure"] and s["verdict"]}
+                uploaded = [r for s in b["samples"] if s["id"] in reports and (r := neighbours.of_upload(s, reports[s["id"]]))]
+                ours = self.of_paper(b["doi"]) if b.get("doi") and uploaded else []
+                found = {"of": state, "ours": len(ours), "exchanges": neighbours.exchanges(uploaded, ours)}
+            except (Gone, FileNotFoundError):  # deleted or changed meanwhile
+                continue
+            except Exception:
+                log.exception("cannot compare the samples of an upload")
+                continue
+
+            def change(b: dict, found: dict = found) -> None:
+                if comparable(b) == found["of"]:
+                    b["compared"] = found
+
+            self._change(folder, change)
+            return True
+        return False
 
     def compare_again(self) -> None:
         for folder in self._folders():
@@ -673,6 +723,7 @@ class Uploads:
             return False
 
         threading.Thread(target=forever, args=[tidy, self.wake, 600], daemon=True, name="uploads").start()
+        threading.Thread(target=forever, args=[self.compare_samples, self.wake_comparison, 600], daemon=True, name="comparison").start()
         if self.can_submit:
             threading.Thread(target=forever, args=[self.deliver, self.wake_sender, WAIT / 2], daemon=True, name="nmrxiv").start()
 
