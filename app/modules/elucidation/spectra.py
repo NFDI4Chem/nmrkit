@@ -387,23 +387,39 @@ def singlets(ppms: list[float], ppm: np.ndarray, data: np.ndarray, mhz: float) -
     return found
 
 
-def cosy_pairs(carbons: list[Carbon], folder: Path, proton: Path | None = None) -> tuple[list[list[int]], list[list[int]]]:
-    """Pairs of carbons whose protons couple, and those left out because a proton is a singlet in the 1H spectrum.
-    Only peaks that fit one pair, on both sides of the diagonal."""
+def without_far_pairs(strength: dict[tuple[int, int], float], methyls: set[int]) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """The pairs that can be bonds, and those that cannot: two methyl groups, and the weakest side of each triangle.
+    Three carbons that are all bonded to each other are a cyclopropane; far more often one coupling goes over four bonds."""
+    kept = {pair for pair in strength if not methyls.issuperset(pair)}
+    for pair in sorted(kept, key=lambda x: (strength[x], x)):
+        a, b = pair
+        near = lambda n: {m for x in kept if n in x for m in x} - {a, b}  # noqa: E731
+        if near(a) & near(b):  # the weakest pairs come first, so the other two sides are stronger
+            kept.discard(pair)
+    return sorted(kept), sorted(set(strength) - kept)
+
+
+def cosy_pairs(carbons: list[Carbon], folder: Path, proton: Path | None = None, methyls: set[int] = frozenset()) -> tuple[list[list[int]], list[list[int]], list[list[int]]]:
+    """Pairs of carbons whose protons couple, those left out because a proton is a singlet in the 1H spectrum, and those
+    left out because the carbons cannot all be bonded. Only peaks that fit one pair, on both sides of the diagonal."""
     from app.modules.elucidation.reader import BrukerReader
 
     peaks = peaks_2d(BrukerReader.read_2d(folder), SNR)
     top = max((p.intensity for p in peaks), default=0)
     peaks = [p for p in peaks if p.intensity > 0.005 * top]
     of = lambda ppm: owner_of(carbons, ppm)[0]  # noqa: E731
-    seen = {(a, b) for p in peaks if (a := of(p.f1_position)) and (b := of(p.f2_position)) and a != b}
+    seen: dict[tuple[int, int], float] = {}
+    for p in peaks:
+        if (a := of(p.f1_position)) and (b := of(p.f2_position)) and a != b:
+            seen[a, b] = max(seen.get((a, b), 0), p.intensity)
     alone: set[int] = set()
     if proton:
         lines = BrukerReader.read_1d(proton)
         single = singlets([h for c in carbons for h in c.protons], np.asarray(lines.ppm_scale), np.asarray(lines.data, float), number(proton, "SFO1"))
         alone = {c.n for c in carbons if c.protons and single.issuperset(c.protons)}
     pairs = [list(pair) for pair in sorted(seen) if pair[0] < pair[1] and pair[::-1] in seen]
-    return [p for p in pairs if not alone & set(p)], [p for p in pairs if alone & set(p)]
+    kept, far = without_far_pairs({(a, b): min(seen[a, b], seen[b, a]) for a, b in pairs if not alone & {a, b}}, methyls)
+    return [list(p) for p in kept], [p for p in pairs if alone & set(p)], [list(p) for p in far]
 
 
 def proton_signals(folder: Path, hydrogens: int, solvent: list[tuple]) -> list[dict]:
@@ -475,9 +491,12 @@ def read(root: Path, formula: str) -> dict:
             notes.append(f"the HSQC cannot tell these neighbouring carbons apart, so their protons may be exchanged or shared: {close}")
     signals = proton_signals(found["1h"][0], counts.get("H", 0), solvent) if "1h" in found else []
     links, free, left_out = hmbc_links(carbons, found["hmbc"][0], signals) if "hmbc" in found else ([], [], 0)
-    pairs, doubtful = cosy_pairs(carbons, found["cosy"][0], found.get("1h", [None])[0]) if "cosy" in found else ([], [])
+    methyls = {c.n for c in carbons if c.hydrogens(set(found)) == "CH3"}
+    pairs, doubtful, far = cosy_pairs(carbons, found["cosy"][0], found.get("1h", [None])[0], methyls) if "cosy" in found else ([], [], [])
     if doubtful:
         notes.append(f"COSY pairs left out, because a proton of each is a singlet, so the coupling is probably over four or five bonds: {doubtful[:10]}")
+    if far:
+        notes.append(f"COSY pairs left out, because they would bond two methyl groups or close a three-membered ring (the weakest of three is left out; in a cyclopropane it is real): {far[:10]}")
     want = counts.get("C", 0)
     if len(carbons) < want:
         notes.append(f"{want} carbons in the formula, {len(carbons)} lines: look for equivalent carbons (tall lines) or missing ones")

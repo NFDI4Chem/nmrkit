@@ -161,7 +161,8 @@ def lsd_file(p: Problem) -> str:
         lines.append(f"HMBC {carbons[0] if len(carbons) == 1 else '(' + ' '.join(map(str, carbons)) + ')'} {c.proton_on}")
     pairs = ring_pairs(p)
     lines += [f"COSY {a} {b} 3 3" for a, b in pairs]
-    lines += [f"COSY {a} {b}" for a, b in dict.fromkeys(tuple(sorted(x)) for x in p.cosy) if (a, b) not in {tuple(sorted(x)) for x in pairs}]
+    ring = {n for pair in pairs for n in pair}  # their COSY pair is already there; with other copies it would close a wrong ring
+    lines += [f"COSY {a} {b}" for a, b in dict.fromkeys(tuple(sorted(x)) for x in p.cosy) if not {a, b} <= ring]
     lines += [f"BOND {a} {b}" for a, b in dict.fromkeys(tuple(sorted(x)) for x in [*p.bonds, *(x for ring in p.aromatic_rings for x in zip(ring, ring[1:] + ring[:1]))])]
     if not p.small_rings:
         lines += ['DEFF F1 "ring3"', 'DEFF F2 "ring4"', 'FEXP "NOT F1 AND NOT F2"']

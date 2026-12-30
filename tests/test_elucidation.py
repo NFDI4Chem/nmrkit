@@ -109,6 +109,18 @@ class ProblemTest(unittest.TestCase):
         self.assertEqual(solver.ring_pairs(Problem(**problem)), [(1, 4), (2, 3)])
         self.assertEqual(solver.ring_pairs(Problem(**problem, ring_neighbours=False)), [])
 
+    def test_the_cosy_of_a_ring_does_not_bond_other_copies(self):
+        ring = [carbon(130.7, 1, 2)] * 2 + [carbon(113.7, 1, 2)] * 2 + [carbon(30.0, 2, 3)] * 2
+        text = solver.lsd_file(Problem(formula="C6H8", carbons=ring, cosy=[(1, 3), (5, 6)]))
+        self.assertEqual([x for x in text.splitlines() if x.startswith("COSY")], ["COSY 1 4 3 3", "COSY 2 3 3 3", "COSY 5 6"])
+
+    def test_cosy_pairs_that_cannot_be_bonds(self):
+        from app.modules.elucidation.spectra import without_far_pairs
+
+        self.assertEqual(without_far_pairs({(2, 5): 1, (2, 6): 9, (5, 6): 8}, set()), ([(2, 6), (5, 6)], [(2, 5)]))
+        self.assertEqual(without_far_pairs({(8, 11): 5, (7, 11): 3}, {8, 11}), ([(7, 11)], [(8, 11)]))
+        self.assertEqual(without_far_pairs({(1, 2): 1, (2, 3): 1, (3, 4): 1, (1, 4): 1}, set())[1], [])
+
     def test_rings_are_written_as_bonds(self):
         benzene = {"formula": "C6H6", "carbons": [carbon(128.4, 1, 2)] * 6}
         text = solver.lsd_file(Problem(**benzene, aromatic_rings=[[1, 2, 3, 4, 5, 6]]))
