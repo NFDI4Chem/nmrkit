@@ -287,6 +287,12 @@ class UploadTest(unittest.TestCase):
         with mock.patch.dict(limits.MOST, {"upload": limits.Most(2, 2, 9)}):
             full = client.post("/samples", content=body.getvalue(), headers={"content-type": "application/zip"})
         self.assertEqual((full.status_code, "retry-after" in full.headers), (429, True))
+        for path in ("/samples", f"/samples/{answer.json()['code']}"):  # the box in the chat asks first, from an address we can't know
+            asked = client.options(path, headers={"origin": "https://a.claudemcpcontent.com", "access-control-request-method": "POST"})
+            self.assertEqual((asked.status_code, asked.headers["access-control-allow-origin"]), (204, "*"))
+        for given in (answer, full):  # the box also has to read what went wrong
+            self.assertEqual(given.headers["access-control-allow-origin"], "*")
+        self.assertNotIn("access-control-allow-origin", page.headers)
 
 
 class LimitsTest(unittest.TestCase):
@@ -398,6 +404,23 @@ class ServerTest(unittest.TestCase):
         self.assertEqual({t.name for t in tools}, {"guide", "read_spectra", "solve_structure", "check_structure"})
         for t in tools:  # both directories ask for all three
             self.assertEqual((t.annotations.read_only_hint, t.annotations.destructive_hint, t.annotations.open_world_hint), (True, False, False))
+
+    def test_box_in_the_chat(self):
+        pytest.importorskip("mcp.server.apps")
+        import asyncio
+
+        from app.modules.elucidation import server
+
+        with tempfile.TemporaryDirectory() as folder:
+            built = server.build(Path(folder), Predictor(), address="https://example.org/")
+            tool = {t.name: t for t in asyncio.run(built.list_tools())}["upload_spectra"]
+            box = list(asyncio.run(built.read_resource(tool.meta["ui"]["resourceUri"])))[0]
+        self.assertTrue(tool.annotations.read_only_hint)
+        self.assertEqual(box.mime_type, "text/html;profile=mcp-app")
+        self.assertEqual(box.meta["ui"]["csp"], {"connectDomains": ["https://example.org"]})
+        self.assertIn('"https://example.org/samples"', box.content)
+        self.assertNotIn("{{", box.content)
+        self.assertNotIn("<form", box.content)  # frames of apps may not send forms
 
 
 if __name__ == "__main__":

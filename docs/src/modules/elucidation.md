@@ -11,6 +11,7 @@ It has no login. Started by hand it answers only the computer it runs on (127.0.
 | Tool | What it does |
 |------|--------------|
 | `guide` | The steps from spectra to a structure, and what the results cannot say |
+| `upload_spectra` | Shows a box in the chat where the person uploads the spectra of a sample |
 | `read_spectra` | Peak picking of a sample: carbons with their type, protons, HMBC and COSY correlations |
 | `solve_structure` | Generates all structures that fit atoms and correlations with LSD, and ranks them by predicted <sup>13</sup>C shifts |
 | `check_structure` | Predicts the <sup>13</sup>C shifts of a SMILES, and compares them with measured peaks |
@@ -35,14 +36,20 @@ the first start.
 
 ## Uploading spectra
 
-Assistants cannot pass files to a connector. The server therefore has a page at `http://127.0.0.1:8790/`, where a person chooses the
-folder or a zip file with the processed Bruker spectra of one sample. The page gives a code of twelve characters for the assistant.
+A file attached to a chat does not reach a connector on every plan. `upload_spectra` therefore shows a box in the chat itself
+([MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)), in apps that can show one. The person chooses the folder or a
+zip file with the processed Bruker spectra of one sample and gives the molecular formula. The box sends the spectra straight to this
+server, not through the assistant, and then writes the code of the sample and the formula into the chat.
+
+The page at `http://127.0.0.1:8790/` does the same for apps without such boxes: it gives a code of twelve characters and a request to
+paste. Both use `sending.js`. Because every app runs the box under an address of its own, `/samples` accepts requests from any web
+page (CORS). There are no logins that such a page could misuse, and the limits below hold for it too.
 
 - Only the files that are needed are kept, under new names. Titles, notes, the names of folders and the comments in the parameter files
   are left out.
-- The spectra must be processed (`1r` for 1D, `2rr` for 2D). The page names those that are not. Projections in 2D experiments and the
+- The spectra must be processed (`1r` for 1D, `2rr` for 2D). Those that are not are named. Projections in 2D experiments and the
   pulse profiles that TopSpin writes to `pdata/700` and up are not taken for spectra.
-- Uploads are deleted after 7 days, or at once with the button on the page. Samples that were put into the folder by hand stay.
+- Uploads are deleted after 7 days, or at once with the button. Samples that were put into the folder by hand stay.
 - Anyone who has the code can read the spectra.
 - At most 200 MB are accepted for one sample and 20 GB for all. Names and stated sizes in the zip file are not trusted.
 
