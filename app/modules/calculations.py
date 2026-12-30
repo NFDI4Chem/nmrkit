@@ -22,12 +22,10 @@ from rdkit import Chem
 from rdkit.Chem import rdDepictor
 
 from app.modules.dataset.common import UsageError
+from app.modules.nutmeg_links import SOLVENTS
 from app.modules.shift_prediction import with_hydrogens
 
 FOLDER = "calculated/nutmeg"
-# Nutmeg's names, and those that the app gives to the same solvents
-SOLVENTS = {"chcl3": "CDCl3", "dmso": "DMSO-d6", "methanol": "CD3OD", "water": "D2O", "acetone": "Acetone-d6", "benzene": "C6D6",
-            "pyridine": "Pyridine-d5", "thf": "THF-d8", "toluene": "Toluene-d8", "dcm": "CD2Cl2", "acetonitrile": "CD3CN", "dmf": "DMF-d7"}
 # PBE0 comes first because only it optimises the geometry in the solvent. Nutmeg's B3LYP does that in the gas phase.
 METHODS = {"pbe0": "PBE0, geometry in the solvent", "b3lyp": "B3LYP, geometry in the gas phase"}
 HEAVIEST = 36  # Kr: the basis sets do not go further
@@ -263,12 +261,11 @@ def as_sdf(record: dict) -> str:
     return record["molfile"] + "".join(f">  <{name}>\n{value}\n\n" for name, value in said.items()) + "$$$$\n"
 
 
-def from_environment() -> Optional[Nutmeg]:
-    """Nutmeg as set up with NUTMEG_URL, NUTMEG_TOKEN and NUTMEG_TARGET. None without a token: jobs sent without one would be public."""
+def from_environment(url: str) -> Optional[Nutmeg]:
+    """Nutmeg with NUTMEG_TOKEN and NUTMEG_TARGET. None without a token: jobs sent without one would be public."""
     token = os.environ.get("NUTMEG_TOKEN", "").strip()
-    url = os.environ.get("NUTMEG_URL", "").strip() or "https://nutmeg.nmrxiv.org"
-    if not token:
+    if not token or not url:
         return None
     if not re.match(r"https://|http://(localhost|127\.0\.0\.1)(:|/|$)", url):
-        raise UsageError("NUTMEG_URL must start with https://, because the token is sent there")
+        raise UsageError("The address of Nutmeg must start with https://, because the token is sent there")
     return Nutmeg(url, token, os.environ.get("NUTMEG_TARGET", "").strip())

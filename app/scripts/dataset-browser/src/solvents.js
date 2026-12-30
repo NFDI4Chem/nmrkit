@@ -85,3 +85,15 @@ export function solventBands(spectra, nuclei, moved) {
 
 /** Whether to highlight the solvent; stays as chosen from one compound to the next. */
 export const highlighting = ref(false);
+
+/** Calculations by solvent, those in a solvent of the measured spectra first. */
+export function bySolvent(jobs, measured) {
+    const rows = new Map();
+    for (const job of jobs) {
+        rows.set(job.solvent, [...(rows.get(job.solvent) ?? []), job]);
+    }
+
+    return [...rows]
+        .map(([solvent, found]) => ({ solvent, here: measured.has(solvent), jobs: found.sort((a, b) => b.method.localeCompare(a.method)) }))
+        .sort((a, b) => b.here - a.here || a.solvent.localeCompare(b.solvent));
+}

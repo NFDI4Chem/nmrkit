@@ -24,6 +24,7 @@
                 <div class="flex flex-wrap items-center gap-x-1.5 text-sm text-gray-600">
                     <span>{{ facts }}</span>
                     <NewBadge :sample="newestOf(group)" />
+                    <NutmegLinks v-if="nutmeg" v-bind="nutmeg" :measured="measured" />
                     <InfoTip v-if="compound?.inchikey" about="the compound"><p>InChIKey <span class="font-mono">{{ compound.inchikey }}</span></p></InfoTip>
                 </div>
                 <div v-if="compound?.stereo" class="flex items-center gap-1.5 text-sm">
@@ -163,10 +164,11 @@ import { arrowsOf, chosen as chosenOf, correlate, hasCorrelations, peaksOf } fro
 import { hasBoth } from './bag.js';
 import { newestOf, unknownName } from './filters.js';
 import { canJoin, combine, eachOf, inOrder, isotopes, loadSpectrum, sampleFacts, sizeOf, withinBudget } from './spectra.js';
-import { inSolvent, solventsOf } from './solvents.js';
+import { inSolvent, solventOf, solventsOf } from './solvents.js';
 import { useAssigning } from './assigning.js';
 import { withUsers } from './users.js';
 import NewBadge from './NewBadge.vue';
+import NutmegLinks from './NutmegLinks.vue';
 import StructureMap from './StructureMap.vue';
 import { loadCalculations } from './api.js';
 
@@ -184,6 +186,8 @@ const props = defineProps({
     votes: { type: Object, required: true },
     /** The compounds before and after this one in the list: { previous, next }. */
     around: { type: Object, default: () => ({}) },
+    /** What Nutmeg calculated of this compound: { url, jobs }. */
+    nutmeg: { type: Object, default: null },
     /** While names and structures are on their way. Their places stay free. */
     naming: { type: Boolean, default: false },
     showNames: { type: Boolean, default: true },
@@ -220,6 +224,8 @@ const chosen = ref(props.checking ? 'assign' : null); // folded at first, so tha
 const tab = computed(() => tabs.value.find(({ key }) => key === chosen.value)?.key ?? null);
 const solvent = ref(null); // null: all of them
 const solvents = computed(() => solventsOf(samples.value ?? []));
+/** The solvents of all samples, as the table of samples writes them. */
+const measured = computed(() => new Set(props.group.samples.flatMap((s) => String(s.solvent ?? '').split(';')).filter(Boolean).map(solventOf)));
 const listed = computed(() => inSolvent(samples.value ?? [], solvent.value));
 const signals = computed(() => {
     const ids = new Set(listed.value.map((s) => s.id));
@@ -524,7 +530,7 @@ watch(
     () => Boolean(compound.value?.smiles),
     async (known) => {
         kept.value = null;
-        if (known && !calculated.value) {
+        if (known && !calculated.value && !props.checking) {
             loadCalculations(props.group.id).then(
                 (found) => (calculated.value = found),
                 () => {}, // the page works without them

@@ -37,7 +37,7 @@ from rdkit import Chem
 from rdkit.Chem.rdMolDescriptors import CalcMolFormula
 
 # These load RDKit. Two requests that load it at the same moment, in two threads, leave it half loaded.
-from app.modules import ailsa_runs, calculations, challenge, compound_assignments, history
+from app.modules import ailsa_runs, calculations, challenge, compound_assignments, history, nutmeg_links
 from app.modules.compound_search import CompoundSearch
 from app.modules.dataset import storage
 from app.modules.dataset.common import CAS_RE, UsageError, is_junk, valid_cas
@@ -416,8 +416,8 @@ class Assignments(BaseModel, extra="forbid"):
     assignments: Annotated[list[Assignment], Field(max_length=1000)]
 
 
-def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", user_header: str = "",
-               nutmeg: Optional[calculations.Nutmeg] = None) -> FastAPI:
+def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", user_header: str = "", nutmeg: str = "",
+               calculator: Optional[calculations.Nutmeg] = None) -> FastAPI:
     app = FastAPI(title="NMR dataset browser", docs_url=None, redoc_url=None, openapi_url=None)
     writing = threading.Lock()
     submitting = threading.Lock()  # held while Nutmeg answers, so not the same
@@ -478,13 +478,15 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             raise HTTPException(404, otherwise)
         return Response(page, media_type="text/html; charset=utf-8", headers={"Content-Security-Policy": REPORT_CSP})
 
+    calculated = nutmeg_links.Finished(nutmeg if nutmeg.startswith("https://") else "")
+
     @app.get("/api/settings")
     def settings():
         """Which pages there are. Those about the whole dataset come with their version, so that an open one can be renewed."""
         found = pool.map(store.version, [LOOKUP, STATISTICS, INTERACTIVE, DIVERSITY, PREDICTION, ailsa_runs.RUNS, ailsa_runs.PROPOSALS])
         lookup, figures, interactive, diversity, prediction, ailsa, proposals = (str(version or "") for version in found)
         link = "" if figures or not statistics.startswith("https://") else statistics
-        return {"lookup": lookup, "statistics": figures, "statisticsLink": link, "diversity": interactive or diversity, "prediction": bool(prediction), "ailsa": bool(ailsa or proposals), "proposals": bool(proposals)}
+        return {"lookup": lookup, "statistics": figures, "statisticsLink": link, "diversity": interactive or diversity, "prediction": bool(prediction), "ailsa": bool(ailsa or proposals), "proposals": bool(proposals), "nutmeg": calculated.url}
 
     def interactive_page(key: str, request: Request, policy: str = INTERACTIVE_CSP) -> Optional[Response]:
         def make() -> Optional[bytes]:
@@ -546,6 +548,13 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             "samples": {row["id"]: {c: row.get(c) or "" for c in LABEL_COLUMNS} for row in read_table(store, tables[0])},
             "compounds": {row["compound_id"]: {c: row.get(c) or "" for c in COMPOUND_COLUMNS} for row in read_table(store, tables[1])},
         }), later=True)[1]
+
+    @app.get("/api/nutmeg")
+    def nutmeg_jobs():
+        """The compounds with calculated spectra in Nutmeg. This tells what they are, so the app does not ask while names are hidden."""
+        version, jobs = calculated.now()
+        table = "original/compounds.csv"
+        return kept.versioned("nutmeg", [table], lambda: nutmeg_links.matching(read_table(store, table), jobs) if jobs else {}, version)[1]
 
     def searchable() -> CompoundSearch:
         table = "original/compounds.csv"
@@ -698,9 +707,9 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         record = json.loads(data)
         if record["status"] != calculations.UNFINISHED:
             return record, ""
-        if nutmeg is None:
+        if calculator is None:
             return record, "Not connected to Nutmeg"
-        new, state = calculations.followed(nutmeg, record)
+        new, state = calculations.followed(calculator, record)
         if new["status"] != record["status"]:
             with writing:
                 if read(store, key) == data:  # else someone has submitted it anew
@@ -714,7 +723,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         records = [found for found in map(followed, store.list(f"{calculations.FOLDER}/{cid}/")) if found]
         problem = calculations.problem_with(smiles.result())
         now = calculations.canonical(smiles.result())
-        return {"solvents": calculations.SOLVENTS, "methods": calculations.METHODS, "connected": nutmeg is not None, "problem": problem,
+        return {"solvents": calculations.SOLVENTS, "methods": calculations.METHODS, "connected": calculator is not None, "problem": problem,
                 "calculations": sorted(({**calculations.shown(record, drawing.result()), "state": state, "outdated": calculations.canonical(record["smiles"]) != now}
                                         for record, state in records), key=lambda r: r["submitted"], reverse=True)}
 
@@ -724,7 +733,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         name = person(request)
         if not name:
             raise HTTPException(403, "The server does not know who you are, so it cannot submit a calculation")
-        if nutmeg is None:
+        if calculator is None:
             raise HTTPException(503, "This browser is not connected to Nutmeg")
         smiles = smiles_of(cid)
         key = calculations.key_of(cid, wanted.solvent, wanted.method)
@@ -733,7 +742,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             if old and old["status"] != "failed" and calculations.canonical(old["smiles"]) == calculations.canonical(smiles):
                 raise HTTPException(409, "This calculation was submitted before")
             try:
-                record = calculations.submitted(nutmeg, cid, smiles, wanted.solvent, wanted.method, name)
+                record = calculations.submitted(calculator, cid, smiles, wanted.solvent, wanted.method, name)
             except UsageError as error:
                 raise HTTPException(422, str(error))
             except calculations.NutmegError as error:
@@ -909,6 +918,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
     app.state.prepare.insert(len(tables), unsolved)
     app.state.renew.append(unsolved)
+    app.state.prepare.insert(0, calculated.now)
 
     @app.get("/api/challenge")
     def challenge_samples(request: Request):
@@ -1073,7 +1083,8 @@ def browse(a, rules) -> int:
 
     import uvicorn
     print(f"Open http://localhost:{a.port} in your browser. Press Ctrl+C to stop.")
-    app = create_app(store, a.author, statistics=a.statistics_url, user_header=a.user_header, nutmeg=calculations.from_environment())
+    app = create_app(store, a.author, statistics=a.statistics_url, user_header=a.user_header, nutmeg=a.nutmeg_url,
+                     calculator=calculations.from_environment(a.nutmeg_url))
     threading.Thread(target=keep_ready, args=[app.state.prepare, app.state.renew], daemon=True).start()
     uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning")
     return 0

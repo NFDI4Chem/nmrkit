@@ -77,7 +77,7 @@ class CalculationsTest(unittest.TestCase):
         (self.root / "original" / "compounds.csv").write_text(f"compound_id,name,smiles\n{CID},spirit,{smiles}\n{SALT},salt,[Na+].[Cl-]\n")
 
     def serve(self, nutmeg, author="Ada"):
-        return TestClient(create_app(FolderStore(self.root), author, self.root, nutmeg=nutmeg), base_url="http://localhost:8765", raise_server_exceptions=False)
+        return TestClient(create_app(FolderStore(self.root), author, self.root, calculator=nutmeg), base_url="http://localhost:8765", raise_server_exceptions=False)
 
     def submit(self, client=None, url=URL, headers=HERE, solvent="dmso", method="pbe0"):
         return (client or self.client).post(url, json={"solvent": solvent, "method": method}, headers=headers)
@@ -180,10 +180,15 @@ class CalculationsTest(unittest.TestCase):
         self.assertEqual(sorted(len(g) for g in groups if g[0] >= 5), [1, 1, 1, 1, 3])
 
     def test_settings(self):
-        def made(**variables):
+        def made(url, **variables):
             with unittest.mock.patch.dict(os.environ, variables, clear=True):
-                return calculations.from_environment()
-        self.assertIsNone(made())
-        self.assertEqual(made(NUTMEG_TOKEN="x").url, "https://nutmeg.nmrxiv.org")
+                return calculations.from_environment(url)
+        self.assertIsNone(made("https://nutmeg.example.org"))
+        self.assertIsNone(made("", NUTMEG_TOKEN="x"))
+        self.assertEqual(made("https://nutmeg.example.org/", NUTMEG_TOKEN="x", NUTMEG_TARGET="Draco").target, "Draco")
         with self.assertRaises(UsageError):
-            made(NUTMEG_TOKEN="x", NUTMEG_URL="http://nutmeg.example.org")
+            made("http://nutmeg.example.org", NUTMEG_TOKEN="x")
+
+    def test_notes_who_submitted_in_the_history(self):
+        self.submit()
+        self.assertIn("calculation submitted", (self.root / "history" / f"{CID}.jsonl").read_text())

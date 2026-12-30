@@ -358,7 +358,7 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   and 0.8 ppm for ¹³C. A peak that fits several atoms is shown with all of them, a peak that fits none is
   only counted, and nothing is drawn that has no measured peak. Matches over more than 3 bonds are often wrong.
 - **Quick check** shows its verdict for each sample and nucleus, and the peaks it could not explain.
-- **Calculated** submits a compound to [Nutmeg](https://github.com/steinbeck/qm-nmr-calc), which optimises its geometry and
+- The tab **Calculated** submits a compound to [Nutmeg](https://github.com/steinbeck/qm-nmr-calc), which optimises its geometry and
   calculates its ¹H and ¹³C shifts with density functional theory on a cluster, in the solvent you choose. The results are fetched when
   someone opens the compound after the job has finished. The tab then lists them beside the measured shifts, shows the geometry
   in 3D, and puts the calculated spectra above the measured ones. See [Calculations](#calculations-with-nutmeg).
@@ -403,6 +403,10 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   dataset, or `hose/report.html` if there is no diversity page. They run without access to the server. An open page is
   loaded again within a minute of a change. While there is no `statistics/page.html`, the link goes to the page given with
   `--statistics-url` or the variable `DATASET_STATISTICS_URL`. Links to missing pages are not shown.
+- **Nutmeg** leads to the server given with `--nutmeg-url` or `DATASET_NUTMEG_URL`, https://nutmeg.nmrxiv.org if neither
+  is set; an empty value leaves it out. Compounds with finished calculations there carry **Calculated in Nutmeg** with a link for
+  each solvent and method, and the filter **Calculated** finds them. The server reads Nutmeg's public list every hour and compares full
+  InChIKeys itself, so nothing about the dataset is sent to Nutmeg. These spectra are only linked. **Calculated**, below, is for calculations started from here.
 - **Contribute** leads to the pages **Check** and **Solve**, and to **Confirm** once there are structures that AILSA proposed
   for samples without a known compound (see [AILSA runs](./ailsa#samples-without-a-known-compound)).
 - **Structure**, below the search, takes a drawing, a SMILES or a SMARTS and finds compounds that contain
@@ -441,12 +445,11 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
 
 ### Calculations with Nutmeg
 
-Set these variables for `dataset browse`:
+Jobs go to the server of `--nutmeg-url`. Set these variables for `dataset browse`:
 
 | Variable | Meaning |
 |---|---|
 | `NUTMEG_TOKEN` | API token of a Nutmeg user. Without it nothing can be submitted, and stored results are still shown. |
-| `NUTMEG_URL` | Address of Nutmeg, `https://nutmeg.nmrxiv.org` if not set |
 | `NUTMEG_TARGET` | Name of the cluster to use, if the user has several |
 
 - Nutmeg needs API tokens and `execution_target` in its API for this (`API_TOKENS` in its settings).
