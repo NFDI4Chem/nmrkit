@@ -23,6 +23,8 @@ MOST_KEPT = 600 * 2**20  # bytes unpacked
 MOST_ENTRIES = 20000
 MOST_EXPERIMENTS = 60
 MOST_STORED = 20 * 2**30  # bytes of all samples
+MOST_ARRIVING = 6  # uploads at the same time
+SENDING = 1200  # seconds for one upload
 DAYS = 7
 CODE = r"[a-z0-9]{12}"
 LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"  # without those that look alike
@@ -173,12 +175,13 @@ def notice(stated: dict[str, str]) -> str:
 
 
 def add_routes(server, samples: Samples, counted: limits.Limits, proxy: str = "", stated: dict[str, str] | None = None) -> None:
-    from anyio import CapacityLimiter, to_thread
+    from anyio import CapacityLimiter, fail_after, to_thread
     from starlette.responses import HTMLResponse, JSONResponse
 
     page = Path(__file__).with_name("upload.html").read_text(encoding="utf-8").replace("{{days}}", str(DAYS)).replace("{{megabytes}}", str(MOST_ZIP // 2**20))
     privacy = notice(stated or {})
     several = CapacityLimiter(2)
+    arriving: set[int] = set()
     safe = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
             "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
 
@@ -195,17 +198,25 @@ def add_routes(server, samples: Samples, counted: limits.Limits, proxy: str = ""
         # a page of another site cannot send this type without asking first
         if request.headers.get("content-type") != "application/zip":
             return JSONResponse({"problem": "Please send a zip file."}, 415)
+        if len(arriving) >= MOST_ARRIVING:
+            return JSONResponse({"problem": "Several people are sending spectra right now. Please try again in a few minutes."}, 503)
         try:
             counted.take("upload", counted.visitor(limits.address(request, proxy)))
         except limits.Reached as e:
             return JSONResponse({"problem": str(e)}, 429, headers={"Retry-After": str(counted.wait())})
+        arriving.add(id(request))
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder) / "sample.zip"
             try:
-                await receive(request, file)
+                with fail_after(SENDING):
+                    await receive(request, file)
                 return JSONResponse(await to_thread.run_sync(samples.add, file, limiter=several), 201)
             except Refused as e:
                 return JSONResponse({"problem": str(e)}, 422)
+            except TimeoutError:
+                return JSONResponse({"problem": f"Sending took longer than {SENDING // 60} minutes. Please try a faster connection."}, 408)
+            finally:
+                arriving.discard(id(request))
 
     @server.custom_route("/samples/{code}", methods=["DELETE"])
     async def remove(request):

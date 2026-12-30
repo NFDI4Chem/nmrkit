@@ -5,7 +5,7 @@ spectra, generates the structures and ranks them. The assistant only decides wha
 the answers it has to read stay small: about 1 to 3 kB for a small compound.
 
 ::: warning
-It answers only the computer it runs on (127.0.0.1). It has no login.
+It has no login. Started by hand it answers only the computer it runs on (127.0.0.1).
 :::
 
 | Tool | What it does |
@@ -84,23 +84,44 @@ with `operator`, `contact`, `officer` (data protection officer), `logs` (what th
 and `authority` (where to complain). Until all six are there, the page says that it is a draft. Have the data protection officer check
 the whole text before you fill them in. The folder with the samples must not go into backups, or the 7 days in the notice are wrong.
 
-## Table for a public server
+## On a server
 
-Some compounds in the lookup table are unpublished. This makes a table without our own shifts of the compounds in a list:
+`ops/elucidation/` runs the connector in a container of its own, with AILSA, LSD, Java and the programs for HOSE codes inside. It holds
+no keys and has read-only access to the table.
 
 ```bash
-python -m app.modules.elucidation.public_table WORK --without compounds.txt --out public.sqlt
+cd ops/elucidation
+cp .env.example .env          # address, proxy, path of the table
+echo '{}' > notice.json       # what the operator states in the privacy notice
+docker compose up -d --build
 ```
 
-`WORK` is the folder of `hose cumulative` with `corpus.sqlt`, `cumulative.sqlt` and the files `*-codes.parquet`; the list has one
-compound id per line. The numbers of all codes are computed anew from what is left. Then a separate count checks every code of the
-shifts that were left out, and no table is written if one of them still counts. Shifts of the same compounds from nmrshiftdb2, NMRexp
-or COCONUT stay. It holds only <sup>13</sup>C, which is all that the connector predicts, and not the CSP5 columns.
+`TABLE` is a copy of `cumulative.sqlt`, unpacked from `hose/cumulative.sqlt.gz` in the bucket. After replacing it, restart the container.
+The container may use two processor cores and 4 GB of memory, so it leaves room for others on the same server.
 
-## Before it goes online
+It answers only the web server named in `PROXY`, and its own computer. That web server needs a certificate and these settings (nginx):
 
-- A web server with HTTPS in front. Start the connector with `--address https://…/`, which is then shown to the assistant and accepted
-  as host name, and with `--proxy` and the address from which that web server sends its requests. Without `--proxy` all uploads may count
-  as one visitor.
+```nginx
+server {
+    listen 443 ssl;
+    server_name elucidate.example.org;    # the same as in ADDRESS
+    # ssl_certificate ...
+    access_log off;                       # or state in notice.json what is logged and for how long
+    client_max_body_size 201m;
+
+    location / {
+        proxy_pass http://SERVER:8790;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;    # not $proxy_add_x_forwarded_for
+        proxy_request_buffering off;
+        proxy_read_timeout 300s;          # a calculation can take two minutes
+        proxy_send_timeout 300s;
+    }
+}
+```
+
+## Before it is open to everybody
+
 - The privacy notice, checked and complete.
-- Free users of Claude can add it by its address. For ChatGPT's free plan it probably has to be listed in OpenAI's directory.
+- Free users of Claude can add it by its address, `https://…/mcp`. For ChatGPT's free plan it probably has to be listed in OpenAI's
+  directory.

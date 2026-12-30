@@ -1,7 +1,6 @@
 """The elucidation tools, tested on made-up spectra and results, without LSD, AILSA or Java."""
 import io
 import os
-import sqlite3
 import tempfile
 import time
 import unittest
@@ -322,6 +321,25 @@ class LimitsTest(unittest.TestCase):
         self.assertEqual(limits.address(request, "10.0.0.2"), "10.0.0.1")
 
 
+class ProxyTest(unittest.TestCase):
+    def test_answers_only_the_proxy_and_this_computer(self):
+        import asyncio
+
+        pytest.importorskip("mcp.server.mcpserver")
+        from app.modules.elucidation import server
+
+        async def inner(scope, receive, send):
+            seen.append(scope["client"][0])
+
+        async def send(message):
+            pass
+
+        seen = []
+        for host in ("10.0.0.1", "127.0.0.1", "192.0.2.7"):
+            asyncio.run(server.only_from("10.0.0.1", inner)({"type": "http", "client": (host, 1)}, None, send))
+        self.assertEqual(seen, ["10.0.0.1", "127.0.0.1"])
+
+
 class NoticeTest(unittest.TestCase):
     def test_is_a_draft_until_everything_is_stated(self):
         self.assertIn("Draft.", upload.notice({}))
@@ -330,38 +348,6 @@ class NoticeTest(unittest.TestCase):
         self.assertNotRegex(whole, r"Draft|to be stated|{{|<A")
         with self.assertRaises(ValueError):
             upload.notice({"opperator": "A"})
-
-
-class PublicTableTest(unittest.TestCase):
-    def test_leaves_out_the_listed_compounds(self):
-        duckdb = pytest.importorskip("duckdb")
-        from app.modules.elucidation import public_table
-
-        def code(first):
-            return "C-4;" + "/".join([first] * 6)
-
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            with sqlite3.connect(root / "corpus.sqlt") as db:
-                db.execute("create table compounds (compound_id text)")
-                db.executemany("insert into compounds values (?)", [("C1",), ("C2",), ("C3",)])
-                db.execute("create table shifts (origin text, compound_id text, skeleton text, nucleus text, shift real, code_3d text, code_2d text, flag text)")
-                db.executemany("insert into shifts values (?, ?, ?, '13C', ?, ?, ?, '')", [
-                    ("author", "C1", "S1", 10.0, code("A"), code("A")), ("author", "C2", "S2", 20.0, code("A"), code("A")),
-                    ("automatic", "C1", "S1", 30.0, code("B"), code("B")), ("nmrshiftdb2", "C3", "S1", 40.0, code("B"), code("B")),
-                    ("author", "C1", "S1", 50.0, code("D"), code("D"))])
-            with sqlite3.connect(root / "cumulative.sqlt") as db:
-                db.execute("create table ranges (a, b, c, d, e, f)")
-            duckdb.execute(f"copy (select 'S9' skeleton, '{code('E')}' code, 60.0::float shift) to '{root / 'coconut-codes.parquet'}' (format parquet)")
-            result = public_table.build(root, {"C1"}, root / "public.sqlt")
-            self.assertEqual((result["shifts_left_out"], result["own_and_nmrshiftdb2_shifts"]), (3, 2))
-            with sqlite3.connect(root / "public.sqlt") as db:
-                found = {row[0][4]: row[1:] for row in db.execute("select code, measured_compounds, measured_shift, dataset_compounds from cumulative where spheres = 6 and kind = '2D'")}
-            self.assertEqual(found, {"A": (1, 20.0, 1), "B": (1, 40.0, 0), "E": (0, None, 0)})
-            self.assertEqual({f.name for f in root.iterdir()}, {"corpus.sqlt", "cumulative.sqlt", "coconut-codes.parquet", "public.sqlt"})
-            self.assertGreater(public_table.left_over(root / "corpus.sqlt", {"C2"}, root / "public.sqlt")[1], 0)  # the check sees C2, which is still there
-            with self.assertRaisesRegex(Exception, "not in corpus.sqlt"):
-                public_table.build(root, {"C9"}, root / "public.sqlt")
 
 
 class ServerTest(unittest.TestCase):

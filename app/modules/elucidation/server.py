@@ -2,7 +2,7 @@
 
     python -m app.modules.elucidation.server --table cumulative.sqlt --samples folder
 
-It only answers this computer. What is missing before it can go online is in docs/src/modules/elucidation.md.
+It only answers this computer, or with --host and --proxy also the web server in front of it, see docs/src/modules/elucidation.md.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
 
+import uvicorn
 from mcp.server import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
@@ -147,15 +148,30 @@ def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", pr
     return server
 
 
+def only_from(proxy: str, app):
+    """Docker opens ports past the firewall, so everybody but the web server in front and this computer is turned away here."""
+    async def checked(scope, receive, send):
+        if scope["type"] == "http" and scope["client"][0] not in (proxy, "127.0.0.1", "::1"):
+            await send({"type": "http.response.start", "status": 403, "headers": []})
+            await send({"type": "http.response.body", "body": b""})
+            return
+        await app(scope, receive, send)
+
+    return checked
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--table", type=Path, required=True, help="the file cumulative.sqlt that `hose cumulative` writes")
     parser.add_argument("--samples", type=Path, required=True, help="folder with one folder of Bruker experiments for each sample code")
     parser.add_argument("--port", type=int, default=8790)
-    parser.add_argument("--address", help="public address of the upload page, such as https://example.org/; the server itself stays on 127.0.0.1")
-    parser.add_argument("--proxy", default="", help="address from which the web server in front sends requests; only it may say who the visitor is")
+    parser.add_argument("--address", help="public address of the upload page, such as https://example.org/")
+    parser.add_argument("--host", default="127.0.0.1", help="where to listen; anything but 127.0.0.1 needs --proxy")
+    parser.add_argument("--proxy", default="", help="IP address from which the web server in front sends requests; only it is answered and may say who the visitor is")
     parser.add_argument("--notice", type=Path, help=f"JSON file for the privacy notice with {', '.join(upload.TO_STATE)}; a draft without it")
     args = parser.parse_args()
+    if args.host != "127.0.0.1" and not args.proxy:
+        parser.error("--host needs --proxy")
     args.samples.mkdir(parents=True, exist_ok=True)
     address = args.address or f"http://127.0.0.1:{args.port}/"
     public = urlsplit(address)
@@ -164,8 +180,10 @@ def main() -> None:
     hosts = [public.netloc, f"127.0.0.1:{args.port}", f"localhost:{args.port}"]
     security = TransportSecuritySettings(allowed_hosts=hosts, allowed_origins=[f"{public.scheme}://{public.netloc}", *(f"http://{h}" for h in hosts[1:])])
     stated = json.loads(args.notice.read_text(encoding="utf-8")) if args.notice else {}
-    build(args.samples, solver.TablePredictor(args.table), address=address, proxy=args.proxy, stated=stated).run(
-        "streamable-http", host="127.0.0.1", port=args.port, stateless_http=True, json_response=True, transport_security=security)
+    app = build(args.samples, solver.TablePredictor(args.table), address=address, proxy=args.proxy, stated=stated).streamable_http_app(
+        stateless_http=True, json_response=True, transport_security=security, host=args.host)
+    # without access log: it would hold addresses. proxy_headers would replace the address that only_from needs.
+    uvicorn.run(only_from(args.proxy, app), host=args.host, port=args.port, access_log=False, proxy_headers=False, log_level="warning")
 
 
 if __name__ == "__main__":
