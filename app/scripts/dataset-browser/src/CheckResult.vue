@@ -4,7 +4,7 @@
             <svg v-if="result.score" viewBox="0 0 36 36" class="h-14 w-14 shrink-0" role="img" :aria-label="`Score ${result.score} of 10`">
                 <title>Score {{ result.score }} of 10</title>
                 <circle cx="18" cy="18" r="15.9155" fill="none" stroke="#e5e7eb" stroke-width="3.5" />
-                <circle cx="18" cy="18" r="15.9155" fill="none" stroke-width="3.5" stroke-linecap="round" transform="rotate(-90 18 18)" :stroke="RINGS[result.verdict]" :stroke-dasharray="`${result.score * 10} 100`" />
+                <circle cx="18" cy="18" r="15.9155" fill="none" stroke-width="3.5" stroke-linecap="round" transform="rotate(-90 18 18)" :stroke="ringOf(result.score)" :stroke-dasharray="`${result.score * 10} 100`" />
                 <text x="18" y="19" text-anchor="middle" dominant-baseline="middle" class="fill-gray-900 text-[11px] font-bold">{{ result.score }}<tspan class="fill-gray-500 text-[5px] font-normal">/10</tspan></text>
             </svg>
             <div class="min-w-0 flex-1">
@@ -16,6 +16,7 @@
                 <template v-if="shares">
                     <div class="mt-1.5 flex h-1.5 gap-px overflow-hidden rounded-full bg-gray-100" aria-hidden="true"><span v-for="{ key, color, width } in shares.parts" :key="key" :style="{ width, background: color }"></span></div>
                     <p class="mt-1 text-xs text-gray-600">{{ shares.text }}<template v-if="result.mean_deviation !== null">. Mean deviation {{ result.mean_deviation }} ppm</template></p>
+                    <p v-if="result.unexplained.length" class="text-xs" :class="isGood ? 'text-gray-600' : 'font-semibold text-amber-800'">{{ result.unexplained.length }} of {{ result.peaks.length }} peaks unexplained</p>
                 </template>
             </div>
         </div>
@@ -78,7 +79,7 @@ const props = defineProps({
 defineEmits(['point', 'keep']);
 
 const isGood = computed(() => props.result.verdict === 'fits');
-const RINGS = { fits: '#16a34a', 'look at it': '#f59e0b', 'does not fit': '#dc2626', 'cannot tell': '#9ca3af' };
+const ringOf = (score) => (score >= 8 ? '#16a34a' : score >= 5 ? '#f59e0b' : '#dc2626');
 /** Older results have no score. */
 const shares = computed(() => (props.result.counts ? sharesOf(props.result.counts) : null));
 const remark = computed(() => remarkOf(props.result.reason));

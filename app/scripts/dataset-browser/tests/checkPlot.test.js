@@ -23,7 +23,8 @@ it('puts observed and predicted shifts on one axis, high shifts on the left', ()
 });
 
 it('starts with the sample that agrees least', () => {
-    expect(worstFirst(['fits', 'does not fit', 'cannot tell'].map((verdict) => ({ verdict }))).map((s) => s.verdict)).toEqual(['does not fit', 'cannot tell', 'fits']);
+    expect(worstFirst(['fits', 'does not fit', 'cannot tell'].map((verdict) => ({ verdict }))).map((s) => s.verdict)).toEqual(['does not fit', 'fits', 'cannot tell']);
+    expect(worstFirst([{ verdict: 'fits' }, { verdict: 'fits', authors: { result: 'inconsistent' } }])[0].authors).toBeDefined();
 });
 
 it('counts the atoms that match', () => {

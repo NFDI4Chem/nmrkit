@@ -3,9 +3,10 @@
 const LEAST = { '13C': 25, '1H': 1.5 }; // ppm on the axis
 const STEPS = { '13C': [5, 10, 20, 50], '1H': [0.5, 1, 2, 5] };
 
-/** The worst first. */
-const ORDER = ['does not fit', 'look at it', 'cannot tell', 'fits'];
-export const worstFirst = (samples) => [...samples].sort((a, b) => ORDER.indexOf(a.verdict) - ORDER.indexOf(b.verdict));
+/** The worst first, then those whose authors' assignments are doubtful. */
+const ORDER = ['does not fit', 'look at it', 'fits', 'cannot tell'];
+export const isDoubtful = ({ authors }) => ['review', 'inconsistent'].includes(authors?.result);
+export const worstFirst = (samples) => [...samples].sort((a, b) => ORDER.indexOf(a.verdict) - ORDER.indexOf(b.verdict) || isDoubtful(b) - isDoubtful(a));
 
 /** How well a signal agrees with its prediction, as the check says it. */
 export const MATCHES = {
