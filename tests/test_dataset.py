@@ -88,6 +88,13 @@ for line in sys.stdin:
 """
 
 
+def enter_context(case, context):
+    """unittest's enterContext, which only Python 3.11 has."""
+    value = context.__enter__()
+    case.addCleanup(context.__exit__, None, None, None)
+    return value
+
+
 class FakeS3:
     """The S3 calls that sync uses."""
 

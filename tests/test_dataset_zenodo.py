@@ -14,6 +14,7 @@ from unittest import mock
 from app.modules.dataset.common import Blocked
 from app.modules.dataset.sources import zenodo
 from app.modules.dataset.sources.zenodo_groups import group, label_of, readable
+from tests.test_dataset import enter_context
 
 ACQUS = "##TITLE= x\n##END=\n"
 
@@ -70,8 +71,8 @@ class Records(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.cache = Path(tmp.name)
         self.files: dict[str, bytes] = {}
-        self.enterContext(mock.patch.object(zenodo, "request", self.request))
-        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        enter_context(self, mock.patch.object(zenodo, "request", self.request))
+        enter_context(self, contextlib.redirect_stdout(io.StringIO()))
 
     def request(self, url, start=0, end=None):
         answer = io.BytesIO(self.files[url][start:end])
@@ -90,8 +91,8 @@ class Records(unittest.TestCase):
         self.files[zenodo.API + "5"] = json.dumps(record).encode()
         source = zenodo.Zenodo(self.cache)
         source.records = {"5": options or {}}
-        self.enterContext(mock.patch.object(zenodo.labels, "look_up_name", None))
-        self.enterContext(mock.patch.object(zenodo.labels, "read_names", lambda names: {}))
+        enter_context(self, mock.patch.object(zenodo.labels, "look_up_name", None))
+        enter_context(self, mock.patch.object(zenodo.labels, "read_names", lambda names: {}))
         return source
 
     def fetch(self, source, sample) -> list[str]:

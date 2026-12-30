@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from app.modules.dataset.sources import angewandte, zenodo
+from tests.test_dataset import enter_context
 
 
 def packed(members: dict[str, bytes]) -> bytes:
@@ -30,10 +31,10 @@ class Angewandte(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.answers: dict[str, bytes] = {}
-        self.enterContext(mock.patch.object(zenodo, "request", self.request))
-        self.enterContext(mock.patch.object(zenodo.labels, "look_up_name", None))
-        self.enterContext(mock.patch.object(zenodo.labels, "read_names", lambda names: {}))
-        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        enter_context(self, mock.patch.object(zenodo, "request", self.request))
+        enter_context(self, mock.patch.object(zenodo.labels, "look_up_name", None))
+        enter_context(self, mock.patch.object(zenodo.labels, "read_names", lambda names: {}))
+        enter_context(self, contextlib.redirect_stdout(io.StringIO()))
         self.source = angewandte.Angewandte(Path(tmp.name))
 
     def request(self, url, start=0, end=None):

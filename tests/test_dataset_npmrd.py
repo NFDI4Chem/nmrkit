@@ -12,6 +12,7 @@ from unittest import mock
 from app.modules.dataset.anonymise import VENDOR_PULSE
 from app.modules.dataset.common import unpack
 from app.modules.dataset.sources import npmrd
+from tests.test_dataset import enter_context
 
 ACQUS = "##TITLE= x\n##$SOLVENT= <{}>\n##END=\n"
 JCAMP = "##TITLE={}\n##JCAMP-DX=5.00 $$ {}\n##.SOLVENT NAME={}\n##END=\n"
@@ -44,9 +45,9 @@ class NpMrd(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.cache = Path(tmp.name)
-        self.enterContext(mock.patch.object(npmrd, "ARCHIVES", [("deposited", "http://x/a.zip"), ("backfilled", "http://x/b.zip")]))
-        self.enterContext(mock.patch.object(npmrd, "METADATA", ["http://x/m.zip"]))
-        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        enter_context(self, mock.patch.object(npmrd, "ARCHIVES", [("deposited", "http://x/a.zip"), ("backfilled", "http://x/b.zip")]))
+        enter_context(self, mock.patch.object(npmrd, "METADATA", ["http://x/m.zip"]))
+        enter_context(self, contextlib.redirect_stdout(io.StringIO()))
         about = [{"accession": f"NP000000{n}", "name": f"compound {n}", "inchikey": f"KEY{n}", "synonyms": {"synonym": ["a;b", "c"]}}
                  for n in (1, 2, 3)]
         self.archive("m.zip", {"m.json": json.dumps({"np_mrd": {"natural_product": about}})})
