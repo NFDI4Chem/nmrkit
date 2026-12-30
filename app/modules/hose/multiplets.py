@@ -11,6 +11,7 @@ import ast
 import json
 import os
 import re
+import statistics
 from pathlib import Path
 from typing import NamedTuple
 
@@ -27,6 +28,7 @@ SAME = 0.0015  # ppm; the matched shift is the rounded middle of the signal
 PATTERNS = 3  # kept for each code
 LEAST_SPHERES = 2  # a code of one sphere does not show the neighbours' hydrogens
 FOUND = 50_000  # lists read at a time
+TESTED = 4000  # constitutions that judge the patterns
 
 
 class Multiplet(NamedTuple):
@@ -124,3 +126,28 @@ def best(compounds: int | None, found: str | None, spheres: int) -> Multiplet | 
         return None
     pattern, count, *couplings = json.loads(found)[0]
     return Multiplet(pattern, round(min(1.0, count / compounds), 2), couplings, compounds, spheres)
+
+
+def judge(db, source: str, cut: str, spheres: int, tested: int = TESTED) -> dict:
+    """How often the commonest pattern is right, and how far off its couplings are, for constitutions left out of the counts.
+
+    `db` is a DuckDB connection, `cut` a template that shortens a code to a number of spheres. Compounds of the same paper stay in.
+    """
+    db.execute(f"create or replace table judged as select distinct skeleton from {source} where multiplet <> '' order by hash(skeleton), skeleton limit {tested}")
+    db.execute(f"create or replace table asked as select row_number() over () id, code, multiplet from {source} where multiplet <> '' and skeleton in (from judged)")
+    signals = dict(db.execute("select id, multiplet from asked").fetchall())
+    given: dict[int, Multiplet] = {}
+    for n in range(LEAST_SPHERES, spheres + 1):  # the longest is written last
+        short = cut.format(n)
+        db.execute(f"create or replace table short as select id, {short} code from asked")
+        known = f"(select skeleton, code, multiplet from {source} where multiplet <> '' and skeleton not in (from judged) and {short} in (select code from short))"
+        for one, count, found in db.execute(f"select id, n, found from short join {by_code(known, short)} using (code)").fetchall():
+            given[one] = best(count, found, n)
+    right, off = 0, []
+    for one, found in given.items():
+        pattern, *couplings = signals[one].split(" ")
+        right += found.pattern == pattern
+        if found.pattern == pattern and couplings and found.couplings:
+            off += [abs(float(a) - b) for a, b in zip(couplings, found.couplings)]
+    return {"signals": len(signals), "predicted": len(given), "right": right, "couplings": len(off),
+            "median_error": round(statistics.median(off), 2) if off else None, "mean_error": round(statistics.mean(off), 2) if off else None}

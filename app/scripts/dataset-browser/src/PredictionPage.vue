@@ -49,6 +49,7 @@
                         <p><b>Table</b>: from known shifts of similar atoms. <b>CSP5</b>: from a neural network, for the chosen solvent.</p>
                         <p><b>differ</b>: the two are more than 2 ppm (¹³C) or 0.2 ppm (¹H) apart, so the shift is doubtful.</p>
                     </template>
+                    <p v-if="split"><b>Multiplicity, J</b>: the pattern that papers report most often for the same surroundings, and its median couplings. The drawn spectrum does not use them.</p>
                     <p><b>Spheres</b>: how many bonds around the atom are the same in the compounds it rests on, 6 at most. With 3 or fewer the shift is only a rough guide.</p>
                     <p><b>COCONUT</b>: the shift rests on natural products whose own shifts were predicted, not measured.</p>
                     <p><b>DFT8K</b>: the shift rests on shifts that were calculated from the structure, not measured.</p>
@@ -69,6 +70,7 @@
                                     <th scope="col" class="px-2 py-1 text-right font-semibold">Table</th>
                                     <th scope="col" class="px-2 py-1 text-right font-semibold">CSP5</th>
                                 </template>
+                                <th v-if="split" scope="col" class="px-2 py-1 font-semibold">Multiplicity, J (Hz)</th>
                                 <th scope="col" class="px-2 py-1 font-semibold">Spheres</th>
                                 <th scope="col" class="px-2 py-1 text-right font-semibold">Compounds</th>
                                 <th scope="col" class="px-3 py-1 font-semibold">HOSE code</th>
@@ -92,6 +94,7 @@
                                         <span v-if="row.far" class="mr-1 rounded bg-red-100 px-1 text-xs text-red-800">differ</span>{{ row.csp5_shift == null ? '–' : ppm(row.csp5_shift, row) }}
                                     </td>
                                 </template>
+                                <td v-if="split" class="whitespace-nowrap px-2 py-1" :title="reportedBy(row.multiplet)">{{ splittingOf(row.multiplet) }}</td>
                                 <td class="whitespace-nowrap px-2 py-1">
                                     {{ row.spheres }}
                                     <span v-if="row.rough" class="ml-1 rounded bg-amber-100 px-1 text-xs text-amber-900">low confidence</span>
@@ -119,7 +122,7 @@ import StructureInput from './StructureInput.vue';
 import SpectrumViewer from './SpectrumViewer.vue';
 import { predictShifts } from './api.js';
 import { COUPLINGS, predictedState } from './predictedSpectra.js';
-import { isJoined, predictedRows, SOLVENTS, supportOf } from './prediction.js';
+import { isJoined, predictedRows, reportedBy, SOLVENTS, splittingOf, supportOf } from './prediction.js';
 import { isotopes } from './spectra.js';
 
 defineProps({
@@ -145,6 +148,7 @@ const kept = shallowRef(null);
 
 const joined = computed(() => Boolean(found.value && isJoined(found.value)));
 const rows = computed(() => (found.value ? predictedRows(found.value) : []));
+const split = computed(() => rows.value.some((row) => row.multiplet)); // older tables have none
 const signals = computed(() => rows.value.flatMap((row) => row.signals));
 const focus = computed(() => pointed.value ?? kept.value);
 /** A row as the drawing takes it. */

@@ -44,3 +44,10 @@ export function supportOf({ compounds, origins, origin }) {
 
     return `${compounds} ${compounds === 1 ? 'compound' : 'compounds'}${known.length ? `: ${known.join(', ')}` : ''}`;
 }
+
+/** How a hydrogen signal is probably split, such as "dd, 8.1, 2.0". Empty where the table does not know. */
+export const splittingOf = (multiplet) => (multiplet ? [multiplet.pattern, ...multiplet.couplings.map((j) => j.toFixed(1))].join(', ') : '');
+
+/** What that rests on, such as "Reported for 91% of 11 compounds, 6 spheres". */
+export const reportedBy = (multiplet) =>
+    multiplet ? `Reported for ${Math.round(100 * multiplet.share)}% of ${multiplet.compounds} ${multiplet.compounds === 1 ? 'compound' : 'compounds'}, ${multiplet.spheres} spheres` : undefined;

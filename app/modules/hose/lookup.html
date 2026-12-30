@@ -31,7 +31,7 @@ th{font-size:.75rem;color:var(--soft);font-weight:600;text-align:right;padding:.
 td{text-align:right;padding:.45rem .5rem;border-bottom:1px solid #f3f4f6;vertical-align:top;white-space:nowrap}tr:last-child td,tr:last-child th[scope=row]{border-bottom:0}
 th.l,td.l{text-align:left;white-space:normal}th[scope=row]{font-size:.875rem;color:var(--ink);text-align:left;white-space:normal;vertical-align:top;padding-block:.45rem;border-color:#f3f4f6}
 th[scope=row] small,td small{display:block;font-weight:400;color:var(--faint);font-size:.75rem}
-td.nil{color:#9ca3af}tr.best{background:var(--tint)}
+#multiplets small{white-space:nowrap}td.nil{color:#9ca3af}tr.best{background:var(--tint)}
 .badge{display:inline-block;border-radius:.25rem;padding:0 .4rem;font-size:.75rem;font-weight:600;line-height:1.5;background:#d5eff5;color:#00505f;white-space:nowrap}.badge.x{background:var(--other-tint);color:var(--other-ink)}
 svg{display:block;width:100%;height:auto;overflow:visible}svg text{fill:var(--soft);font-size:12px}svg .v{fill:var(--ink);font-weight:600}
 .grid{stroke:var(--line)}.bar{fill:var(--measured)}.bar.x{fill:var(--other)}.hit{fill:transparent}.col:hover .bar{opacity:.8}
@@ -177,6 +177,17 @@ function lookup() {
     $('#ranges').innerHTML = ranges();
 }
 
+/* How the hydrogen on the marked carbon is split: one row for each number of spheres */
+function splitting() {
+    const { example, test } = D.multiplets, hz = p => p.length > 2 ? `J = ${p.slice(2).map(j => j.toFixed(1)).join(', ')} Hz` : '';
+    const rows = example.map(r => `<tr><th scope="row">${r.spheres}</th>${[0, 1, 2].map(i => {
+        const p = r.patterns[i];
+        return p ? `<td class="l"><b>${esc(p[0])}</b> ${pc(Math.min(1, p[1] / r.compounds))}<small>${hz(p)}</small></td>` : '<td class="l nil">–</td>';
+    }).join('')}<td>${n0(r.compounds)}</td></tr>`).join('');
+    const judged = test.predicted ? `<p class="sub" style="margin-top:.6rem">For ${pc(test.right / test.signals)} of ${n0(test.signals)} test signals, the most frequent pattern is the reported one.${test.median_error == null ? '' : ` The median deviation of J is then ${test.median_error.toFixed(1)} Hz.`}</p>` : '';
+    return `${example.length ? `<div class="scroll"><table><thead><tr><th class="l">Spheres</th><th class="l">Most frequent</th><th class="l">Second</th><th class="l">Third</th><th>Constitutions</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}${judged}`;
+}
+
 const total = n => D.sources ? D.sources.filter(s => measuredOf(s.origin)).reduce((a, s) => a + s[n], 0) : 0;
 const said = D.matching['13C'] && `Compared with the authors’ assignments of the same samples, ${(100 * D.matching['13C'].agree_on_one_scale).toFixed(0)}% of ${n0(D.matching['13C'].compared)} automatic 13C assignments agree within ${D.matching['13C'].within} ppm and ${(100 * D.matching['1H'].agree_on_one_scale).toFixed(0)}% of ${n0(D.matching['1H'].compared)} 1H within ${D.matching['1H'].within} ppm.`;
 const headline = n => of(n, 'cumulative with CSP5', TESTS[0][0]) || of(n, 'cumulative', TESTS[0][0]);
@@ -197,6 +208,7 @@ $('#main').innerHTML = `
   </ol></div></section>
 <section class="card" id="sources"><div class="head"><h2>Sources</h2>${info('the sources', [said, `${n0(D.contradictions)} shifts that contradict the others are left out.`, 'The training data of CSP5 is in the table. Shifts that CSP5 predicts are not.'].filter(Boolean).join('\n'))}</div><div class="scroll">${sources()}</div></section>
 <section class="card" id="coverage"><div class="head"><h2>HOSE codes in the table</h2>${info('the codes', 'Different 2D codes for each number of spheres. The table also holds 3D codes, from this dataset and nmrshiftdb2 only.')}<div class="key right"><span><i></i>measured</span><span><i class="x"></i>only predicted (${NUC['13C']}) or calculated (${NUC['1H']})</span></div></div><div class="two">${coverage()}</div></section>
+${D.multiplets ? `<section class="card" id="multiplets"><div class="head"><h2>Multiplicity and J couplings, ${NUC['1H']}</h2>${info('multiplicity and J', `The table shows the hydrogen on the marked carbon of ibuprofen: the reported patterns, their share, and the median J.\nPatterns and J come from NMRexp. ${n0(D.multiplets.codes)} codes have them. Signals reported as m are left out.\nTested on compounds that were left out of the counts. Others from the same papers were not.`)}</div>${splitting()}</section>` : ''}
 <section class="card"><div class="head"><h2>Deviation from measured shifts</h2>${info('the test group', 'Tested on a fixed group of compounds and papers. All their shifts are left out of the table that is tested.\nDeviation: predicted minus measured shift, without its sign.\n≥ 4 spheres: share of the signals predicted from a code of 4 spheres or more.')}
   <div class="seg right" role="group" aria-label="Tested on">${TESTS.map(([id, name, why]) => `<button type="button" data-test="${esc(id)}" data-tip="${esc(why)}" aria-pressed="${id === test}">${name}</button>`).join('')}</div></div>
   <div class="scroll" id="steps"></div><p class="sub" id="held" style="margin-top:.6rem"></p></section>
@@ -205,6 +217,7 @@ $('#main').innerHTML = `
   <li>With 3 spheres or fewer, a shift is a rough estimate.</li>
   <li>Hydrogens on O, N and S are not predicted. The two hydrogens of a CH<sub>2</sub> get the same shift.</li>
   <li>Stereochemistry counts only as drawn, not as a conformation. NMRexp, DFT8K and COCONUT have 2D codes only.</li>
+  ${D.multiplets ? '<li>J couplings depend on the conformation, which a HOSE code does not show.</li>' : ''}
   <li>The solvent is stored with each shift of this dataset, but only CSP5 uses it.</li>
   <li>Shifts of NMRexp and most of this dataset were assigned by program, not checked by a person.</li>
   <li>CSP5 and shiftpred may have learned from compounds of the test group, so results with CSP5 or COCONUT can look better than they are.</li>

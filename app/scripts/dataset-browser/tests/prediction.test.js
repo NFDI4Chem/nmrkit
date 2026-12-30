@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { Molecule } from 'openchemlib';
-import { isJoined, predictedRows, supportOf, tellingSignal } from '../src/prediction.js';
+import { isJoined, predictedRows, reportedBy, splittingOf, supportOf, tellingSignal } from '../src/prediction.js';
 import { predictedSignals, predictedState } from '../src/predictedSpectra.js';
 
 it('takes the signal on which the table and CSP5 differ most as the example', () => {
@@ -49,4 +49,10 @@ it('offers a solvent only where CSP5 took part', () => {
     const signal = { shift: 20.1, atoms: [0] };
     expect(isJoined({ signals: { '13C': [signal], '1H': [] } })).toBe(false);
     expect(isJoined({ signals: { '13C': [signal, { ...signal, csp5_shift: 21 }], '1H': [] } })).toBe(true);
+});
+
+it('shows how papers report the splitting of a signal', () => {
+    const multiplet = { pattern: 'dd', share: 0.91, couplings: [8.1, 2], compounds: 11, spheres: 6 };
+    expect([splittingOf(multiplet), splittingOf({ ...multiplet, pattern: 's', couplings: [] }), splittingOf(undefined)]).toEqual(['dd, 8.1, 2.0', 's', '']);
+    expect([reportedBy(multiplet), reportedBy(undefined)]).toEqual(['Reported for 91% of 11 compounds, 6 spheres', undefined]);
 });
