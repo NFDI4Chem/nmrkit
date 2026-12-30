@@ -5,4 +5,7 @@
 !app/modules/history.py
 !app/modules/hose
 !app/modules/quickcheck
+!app/scripts/nmr-cli
+app/scripts/nmr-cli/node_modules
+app/scripts/nmr-cli/build
 **/__pycache__

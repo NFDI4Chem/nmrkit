@@ -26,7 +26,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, Icon, TextContent, ToolAnnotations
 from pydantic import Field
 
-from app.modules.elucidation import attached, limits, solver, spectra, upload
+from app.modules.elucidation import attached, limits, raw, solver, spectra, upload
 
 AT_ONCE = 2  # LSD runs and readings of spectra; the others wait
 WAIT = 60  # seconds in the queue
@@ -167,8 +167,13 @@ def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", pr
         folder = samples.folder(sample)
         if not folder:
             return {"problem": f"There is no sample with this code. Uploads are deleted after {upload.DAYS} days." + (" For a new upload, call upload_spectra." if address else "")}
+
+        def read() -> dict:
+            raw.process(folder)  # for samples that came before this server could do it, or were put here by hand
+            return spectra.read(folder, formula)
+
         try:
-            return limited("read", known(sample), lambda: spectra.read(folder, formula))
+            return limited("read", known(sample), read)
         except ValueError as e:
             return {"problem": str(e)}
         except Exception:  # damaged files; the message could name folders of the server

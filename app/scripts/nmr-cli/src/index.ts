@@ -46,6 +46,7 @@ Options for 'parse-spectra' command:
                              "experiments": { "<folder>": {
                                "solvent": "CDCl3",                      if the label of the file is wrong
                                "shift": { "13C": -2.66 } } } }          ppm to add to the scale
+  --processed              Write the points of the processed spectra to this directory instead (needs -p)
   
 Arguments for 'parse-publication-string' command:
   publicationString   Publication string
@@ -184,6 +185,12 @@ export interface FileOptionsArgs {
    * experiment the solvent and what to add to its shift scale.
    */
   hints?: string
+
+  /**
+   * --processed
+   * Directory for the points of the processed spectra; no NMRium file is written then.
+   */
+  processed?: string
 }
 
 // Define options for parsing a spectra file
@@ -241,6 +248,11 @@ const fileOptions: { [key in keyof FileOptionsArgs]: Options } = {
   hints: {
     type: 'string',
     description: 'JSON file with what is known about the sample',
+  },
+  processed: {
+    type: 'string',
+    description:
+      'Write the points of the processed spectra to this directory instead of an NMRium file (needs -p)',
   },
 } as const
 

@@ -52,7 +52,7 @@ async function take(files) {
   try { send(await zipOf(needed)); } catch { busy(false); say("The folder could not be read.", true); }
 }
 
-const found = answer => "Found: " + answer.spectra.join(", ") + "." + (answer.unprocessed.length ? " Not processed, so they can't be used: " + answer.unprocessed.join(", ") + ". Process them in TopSpin and upload again." : "") + (answer.missing.length ? " Not found: " + answer.missing.join(", ") + ". Without them the structure may stay open." : "");
+const found = answer => "Found: " + answer.spectra.join(", ") + "." + (answer.unprocessed.length ? " Could not be processed, so they are not used: " + answer.unprocessed.join(", ") + ". If you can, process them in TopSpin and upload again." : "") + (answer.missing.length ? " Not found: " + answer.missing.join(", ") + ". Without them the structure may stay open." : "");
 
 async function remove(code) {
   try {

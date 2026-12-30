@@ -13,9 +13,9 @@ import zipfile
 import zlib
 from pathlib import Path, PurePosixPath
 
-from app.modules.elucidation import limits, spectra
+from app.modules.elucidation import limits, raw, spectra
 
-KEPT = {"acqus", "acqu2s", "fid", "ser"}  # what the readers need of an experiment; titles and notes stay out
+KEPT = {"acqus", "acqu2s", "fid", "ser", "nuslist"}  # what the readers need of an experiment; titles and notes stay out
 KEPT_PROCESSED = {"procs", "proc2s", "1r", "1i", "2rr", "2ri", "2ir", "2ii"}
 PARAMETERS = {"acqus", "acqu2s", "procs", "proc2s"}
 MOST_ZIP = 200 * 2**20  # bytes sent
@@ -53,10 +53,11 @@ def wanted(files: dict[str, int]) -> dict[str, str]:
         two = any(p.name == "acqu2s" for p, _ in folders[folder])
         processed = {int(p.parent.name) for p, name in folders[folder] if spectra.is_spectrum(p.name, files[name], two)}
         first = min(processed, default=None)
+        lowest = min((int(p.parent.name) for p, _ in folders[folder] if p.name in KEPT_PROCESSED), default=None)  # old spectrometers note only there how a 2D was measured
         for path, name in folders[folder]:
             if path.name in KEPT:
                 kept[name] = f"{number}/{path.name}"
-            elif int(path.parent.name) == first:
+            elif int(path.parent.name) == (first or lowest) and (first or path.name in PARAMETERS):
                 kept[name] = f"{number}/pdata/1/{path.name}"
     if len(experiments) > MOST_EXPERIMENTS:
         raise Refused(f"There are {len(experiments)} experiments in this file. Please send one sample at a time, at most {MOST_EXPERIMENTS} experiments.")
@@ -125,21 +126,22 @@ class Samples:
             if sum(f.stat().st_size for folder in self.uploads() for f in folder.rglob("*") if f.is_file()) > MOST_STORED:
                 raise Refused("The server is full at the moment. Please try again tomorrow.")
             work = Path(tempfile.mkdtemp(prefix=".upload-", dir=self.root))
-            try:
-                unpack(file, work)
-                found = spectra.experiments(work)
-                raw = [NAMES[k] for k in NAMES if k in spectra.experiments(work, processed=False).keys() - found.keys()]
-                if not found:
-                    raise Refused(f"The spectra in this file are not processed: {', '.join(raw)}. Please process them in TopSpin first." if raw else
-                                  "No processed Bruker spectra were found in this file. Each experiment needs its acqus file and its folder pdata.")
-                (work / "uploaded").touch()
-                code = "".join(secrets.choice(LETTERS) for _ in range(12))
-                work.chmod(0o755)
-                work.rename(self.root / code)
-            finally:
-                shutil.rmtree(work, ignore_errors=True)
+        try:
+            unpack(file, work)
+            raw.process(work)
+            found = spectra.experiments(work)
+            left = [NAMES[k] for k in NAMES if k in spectra.experiments(work, processed=False).keys() - found.keys()]
+            if not found:
+                raise Refused(f"The spectra in this file could not be processed: {', '.join(left)}. Please process them in TopSpin first." if left else
+                              "No Bruker spectra were found in this file. Each experiment needs its acqus file and its fid or ser file.")
+            (work / "uploaded").touch()
+            code = "".join(secrets.choice(LETTERS) for _ in range(12))
+            work.chmod(0o755)
+            work.rename(self.root / code)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
         missing = [NAMES[k] for k in ("13c", "1h", "hsqc", "hmbc") if k not in found]
-        return {"code": code, "days": DAYS, "spectra": [NAMES[k] for k in NAMES if k in found], "unprocessed": raw, "missing": [m for m in missing if m not in raw]}
+        return {"code": code, "days": DAYS, "spectra": [NAMES[k] for k in NAMES if k in found], "unprocessed": left, "missing": [m for m in missing if m not in left]}
 
     def remove(self, code: str) -> bool:
         with self.lock:

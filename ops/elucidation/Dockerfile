@@ -17,13 +17,25 @@ RUN mkdir /jars && cd /jars \
        "e3c3365fb3ffdccd79bb1c39c457c2486e6170f88eeaca5f36c09587950a5090  predictorc.jar" | sha256sum -c \
     && chmod a+r *.jar
 
+# nmr-cli, for raw spectra. Node comes from the same image, so that both fit
+FROM node:24-bookworm-slim AS cli
+WORKDIR /nmr-cli
+COPY app/scripts/nmr-cli/package.json app/scripts/nmr-cli/package-lock.json ./
+RUN PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci
+COPY app/scripts/nmr-cli ./
+RUN npm run build && npm prune --omit=dev && chmod a+rx build/index.js
+
 FROM python:3.12-slim-bookworm
 COPY --from=eclipse-temurin:17-jre /opt/java/openjdk /opt/java
 COPY --from=made /venv /venv
 COPY --from=made /jars /jars
+COPY --from=cli /usr/local/bin/node /usr/local/bin/node
+COPY --from=cli /nmr-cli /nmr-cli
+RUN ln -s /nmr-cli/build/index.js /usr/local/bin/nmr-cli
 RUN mkdir /samples && chown nobody /samples
 WORKDIR /code
-COPY app ./app
+COPY app/__init__.py ./app/
+COPY app/modules ./app/modules
 USER nobody
 ENV PATH=/venv/bin:/usr/local/bin:/usr/bin:/bin PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 JAVA_HOME=/opt/java HOME=/tmp NMRKIT_HOSE_JARS=/jars
 VOLUME /samples

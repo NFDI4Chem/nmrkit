@@ -39,7 +39,7 @@ the first start.
 
 A file attached to a chat does not reach a connector on every plan. `upload_spectra` therefore shows a box in the chat itself
 ([MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)), in apps that can show one. The person chooses the folder or a
-zip file with the processed Bruker spectra of one sample and gives the molecular formula. The box sends the spectra straight to this
+zip file with the Bruker spectra of one sample and gives the molecular formula. The box sends the spectra straight to this
 server, not through the assistant, and then writes the code of the sample and the formula into the chat.
 
 The page at `http://127.0.0.1:8790/` does the same for apps without such boxes: it gives a code of twelve characters and a request to
@@ -54,13 +54,28 @@ experimental and can change. These files all come from Anthropic's servers, so t
 
 - Only the files that are needed are kept, under new names. Titles, notes, the names of folders and the comments in the parameter files
   are left out.
-- The spectra must be processed (`1r` for 1D, `2rr` for 2D). Those that are not are named. Projections in 2D experiments and the
+- Raw spectra are processed at upload (see below), so nobody has to do it in TopSpin first. Spectra that TopSpin has processed are used
+  as they are. Those that cannot be processed are named: 2D spectra with non-uniform sampling, for example. Projections in 2D experiments and the
   pulse profiles that TopSpin writes to `pdata/700` and up are not taken for spectra.
 - Uploads are deleted after 7 days, or at once with the button. Samples that were put into the folder by hand stay.
 - Anyone who has the code can read the spectra.
 - `EXAMPLE1` (C<sub>12</sub>H<sub>22</sub>O<sub>2</sub>) is a sample for trying the connector: [S851 of nmrXiv](https://nmrxiv.org/sample/S851), CC0. To set it up, upload the
   sample's zip file, copy the folder with the new code to `EXAMPLE1` and delete the file `uploaded` in the copy, so that it stays.
 - At most 200 MB are accepted for one sample and 20 GB for all. Names and stated sizes in the zip file are not trusted.
+
+## Raw spectra
+
+`raw.py` hands raw spectra to nmrkit's own `nmr-cli` (`serve-spectra` with `processed`), which does the Fourier transforms and the phase
+of <sup>13</sup>C and <sup>1</sup>H. It then
+
+- corrects the phase of DEPT and edited HSQC, so that CH and CH<sub>3</sub> point up and CH<sub>2</sub> down. An aromatic CH, the
+  <sup>13</sup>C spectrum's phase and the DEPT-135 show which way is up. HMBC and COSY are used as magnitudes;
+- smooths the HSQC, whose side lobes would look like protons on the neighbouring carbons;
+- moves the <sup>13</sup>C scale so that the solvent lies where it belongs;
+- writes `pdata/1` as TopSpin would. The answer of `read_spectra` names the spectra that were processed here.
+
+A sample takes about 5 seconds. Outside the container, `NMR_CLI` can name the program. Without it raw spectra are reported as not processed.
+On 38 samples that TopSpin had processed too, 34 gave the same types for all carbons. A sample with only CH<sub>2</sub> groups can come out upside down.
 
 ## How it works
 
