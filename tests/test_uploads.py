@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -81,6 +82,35 @@ class Sorting(unittest.TestCase):
     def test_reads_varian_folders_and_single_files(self):
         found, _ = files.sort(["x/proton.fid/fid", "x/proton.fid/procpar", "y/a.jdf", "y/b.dx", *bruker("z/1"), "z/1/pdata/1/peaks.dx"])
         self.assertEqual({s.name: sorted(s.experiments) for s in found}, {"x": ["proton.fid"], "y": ["a.jdf", "b.dx"], "z": ["1"]})
+
+    def test_single_files_in_folders_named_like_experiments_are_one_sample(self):
+        found, others = files.sort(["b/N1/1_1h/x.jdf", "b/N1/2_13c/x.jdf", "b/N1/3_hsqc/z.jdx", "b/N1/KEY.sdf", "b/A/a.jdf", "b/B/a.jdf", "b/1_aspirin/a.jdf", "b/1H-indole/a.jdf"])
+        self.assertEqual({s.folder.as_posix(): s.experiments for s in found if s.name == "N1"},
+                         {"b/N1": {"x.jdf": {"b/N1/1_1h/x.jdf": "x.jdf"}, "2_13c_x.jdf": {"b/N1/2_13c/x.jdf": "2_13c_x.jdf"}, "z.jdx": {"b/N1/3_hsqc/z.jdx": "z.jdx"}}})
+        self.assertEqual({s.name for s in found}, {"N1", "A", "B", "1_aspirin", "1H-indole"})
+        self.assertEqual(list(others), ["b/N1/KEY.sdf"])
+        self.assertEqual([len(s.experiments) for s in files.sort(["1_1h/x.jdf", "2_13c/y.jdf"])[0]], [2])  # without a folder around them
+        self.assertEqual([n for n in ("1H", "10_1h_2", "3-HSQC NMR", "dept135", "13C_NMR_spectrum", "1H1", "2_nmr", "1H-indole", "1h!", "aspirin") if files.is_of_one(n)],
+                         ["1H", "10_1h_2", "3-HSQC NMR", "dept135", "13C_NMR_spectrum", "1H1", "2_nmr"])
+
+    def test_long_names_and_many_files_take_no_time(self):
+        start = time.perf_counter()
+        for name in ("1h" + "1" * 57 + "!", "dept" + "1" * 55 + "!", "1h" + "nmr1" * 14 + "!", "a" * 59 + "!", "1h" + "1" * 9_000 + "!"):
+            self.assertFalse(files.is_of_one(name))
+        self.assertEqual(len(files.sort([f"b/1h/{n}.jdx" for n in range(20_000)])[0]), 1)
+        self.assertLess(time.perf_counter() - start, 5)
+        self.assertEqual({s.name for s in files.sort(["b/1H/x.jdf", "b/1H/y.jdf", "b/13C/x.jdf", "b/13C/y.jdf"])[0]}, {"1H", "13C"})  # sorted by nucleus: nobody can tell
+
+    def test_the_structure_beside_folders_with_single_files_is_found(self):
+        jdx = "##TITLE= x\n##.OBSERVE NUCLEUS= ^1H\n"
+        with tempfile.TemporaryDirectory() as work:
+            file = Path(work) / "a.zip"
+            file.write_bytes(zipped({"N1/1_1h/x.jdx": jdx, "N1/2_13c/x.jdx": jdx, "N1/KEY.sdf": structures.molfile(ANISOLE)}))
+            (sample,), notes, _ = files.unpack(file, Path(work) / "out", files.MOST_BATCH, 50)
+            self.assertEqual({p.name for p in (Path(work) / "out" / "1").iterdir()}, {"x.jdx", "2_13c_x.jdx"})
+        sample.update(structures=[], structure=None, compound="")
+        structures.assign([sample], notes)
+        self.assertEqual(sample["structure"]["smiles"], ANISOLE)
 
     def test_an_experiment_alone(self):
         (sample,), _ = files.sort(list(bruker("10")))
@@ -346,9 +376,11 @@ class Site(unittest.TestCase):
         with mock.patch.object(self.uploads, "of_paper", side_effect=OSError), self.assertLogs("app.modules.uploads.batches"):
             self.assertFalse(self.uploads.compare_samples())
         self.assertIsNone(self.samples(batch)[0]["exchanges"])  # it does not claim that there is nothing
+        self.assertTrue(self.site.get(f"/api/uploads/{batch}").json()["not_compared"])
         self.assertTrue(self.uploads.compare_samples())
         found = self.site.get(f"/api/uploads/{batch}").json()
         (hint,) = found["samples"][0]["exchanges"]
+        self.assertFalse(found["not_compared"])
         self.assertEqual((found["ours"], hint["ours"], hint["sample"], hint["compound"], hint["name"]), (1, True, "N2345678T", "C2345678T", "toluene"))
         self.assertIn("only a hint", hint["text"])
         self.assertEqual(self.site.put(address, json={"doi": "10.57992/nmrxiv.p1.s9"}).status_code, 200)
@@ -413,7 +445,7 @@ class Site(unittest.TestCase):
         self.site.put("/api/uploads/account", json={"token": "1|abcdefghijkl"})
         self.nmrxiv.address = "https://nmrxiv.org"
         (self.store / "original/N2345678A/source.json").write_text(json.dumps({"sha256": {"S584.zip": "93"}}))
-        content = {**bruker("S584/1"), "S584/a.nmredata.sdf": structures.molfile(ANISOLE), "S584/structure.mol": structures.molfile(ANISOLE), "S584/S584.nmredata.zip": "PK"}
+        content = {**bruker("S584/1"), "S584/Classics_Estragole_NMReDATA.sdf": structures.molfile(ANISOLE), "S584/structure.mol": structures.molfile(ANISOLE), "S584/S584.nmredata.zip": "PK"}
         batch = self.send(zipped(content))
         (sample,) = self.samples(batch)
         self.assertEqual((sample["in_dataset"][0]["same"], sample["structure"]["from"]), (None, "structure.mol"))

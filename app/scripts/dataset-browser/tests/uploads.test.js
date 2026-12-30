@@ -179,4 +179,6 @@ it('compares the samples once all are checked', () => {
     expect([batch(null), batch(0), batch(0, '10.1/x'), batch(1, '10.1/x')].map(comparisonOf)).toEqual([
         'Comparing the samples…', '', 'The dataset has no checked samples from this article', 'Compared with 1 sample of the dataset',
     ]);
+    const failed = { ...batch(null), not_compared: true };
+    expect([isComparing(failed), comparisonOf(failed)]).toEqual([false, 'The samples could not be compared with each other. This is tried again.']);
 });

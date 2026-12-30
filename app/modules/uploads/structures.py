@@ -109,7 +109,7 @@ def add(sample: dict, made: dict) -> None:
 def assign(samples: list[dict], notes: dict[str, bytes]) -> list[str]:
     """Gives the samples the structures of the tables and files that were sent along. Gives what a person should know."""
     problems = []
-    for place, data in sorted(notes.items(), key=lambda n: ".nmredata." in n[0].lower()):  # exports last, the drawing itself goes first
+    for place, data in sorted(notes.items(), key=lambda n: "nmredata" in PurePosixPath(n[0]).name.lower()):  # exports last, the drawing itself goes first
         path = PurePosixPath(place)
         if path.suffix.lower() in {".csv", ".tsv"}:
             text = data.decode("utf-8-sig", "replace")

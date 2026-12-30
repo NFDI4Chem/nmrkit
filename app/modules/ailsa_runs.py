@@ -192,7 +192,7 @@ def write_run(a, folder: Path) -> tuple[dict, str]:
         if not problem:
             write(a.out / page_key(folder.name), without_credits(without_person(made.read_text("utf-8"), run), a.ailsa))
             view = json.loads((made.parent / "data.json").read_text("utf-8"))
-        elif "atom map" in problem:
+        elif "atom map" in problem and ailsa_record.chosen_of(run, ailsa_record.newest(run / "final", "declaration.*.json")):
             copy, known = with_atom_map(run, Path(work))
             again = run_ailsa(a, VIEWER, copy, a.data / folder.name, *said)
             if not again.returncode:
