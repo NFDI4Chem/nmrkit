@@ -1,33 +1,33 @@
 <template>
-    <section class="overflow-auto px-3 py-2 text-sm" aria-label="Quick check">
-        <div class="float-right flex h-4 items-center gap-2">
-            <InfoTip about="the quick check">A program compares the observed 1D signals with predicted shifts. It flags possible errors. It does not prove a structure.</InfoTip>
-            <a :href="`/api/compounds/${id}/quickcheck.html`" class="text-xs font-semibold text-teal-700 hover:underline" target="_blank" rel="noopener">Full report ↗</a>
+    <section class="overflow-auto p-3 text-sm" aria-label="Quick check">
+        <div class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <p class="text-base font-semibold">{{ SUMMARY[check.verdict] }}</p>
+            <InfoTip about="the quick check">
+                <p>A program compares the observed 1D signals with predicted shifts. It flags possible errors. It does not prove a structure.</p>
+                <p>In each plot, the upper lines are the observed peaks and the lower lines the predicted shifts. A line between them joins a peak to its signal: the more it slants, the larger the deviation.</p>
+            </InfoTip>
+            <ul class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-700" aria-label="Colours">
+                <li v-for="{ name, color, dashed } in KEY" :key="name" class="flex items-center gap-1"><svg class="h-3 w-1" aria-hidden="true"><line x1="2" x2="2" y1="0" y2="12" stroke-width="2.5" :stroke="color" :stroke-dasharray="dashed ? '3 2' : undefined" /></svg>{{ name }}</li>
+            </ul>
+            <a :href="`/api/compounds/${id}/quickcheck.html`" class="ml-auto text-xs font-semibold text-teal-700 hover:underline" target="_blank" rel="noopener">Full report ↗</a>
         </div>
-        <div v-for="sample in check.samples" :key="sample.sample" class="mb-3">
-            <h4 class="font-mono text-xs font-semibold">{{ sample.sample }}</h4>
-            <p v-for="note in sample.notes" :key="note" class="text-xs text-gray-600">{{ note }}</p>
-            <p v-if="!sample.results.length && !sample.notes.length" class="text-xs text-gray-600">No comparable data</p>
-            <div v-for="result in sample.results" :key="result.nucleus" class="mt-1 grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3">
-                <div><b>{{ isotopes(result.nucleus) }}</b> <Verdict :verdict="result.verdict" /><span class="block text-xs text-gray-500">{{ solventOf(result.solvent) }}</span></div>
-                <div class="text-xs text-gray-700">
-                    <p class="first-letter:uppercase">{{ result.reason }}{{ result.mean_deviation === null ? '' : `, mean deviation ${result.mean_deviation} ppm` }}</p>
-                    <p v-if="result.moved" title="The solvent signal was not at its reference shift">Shift reference corrected by {{ result.moved }} ppm</p>
-                    <p v-if="result.unexplained.length">
-                        Unexplained:
-                        <button
-                            v-for="(shift, index) in result.unexplained"
-                            :key="index"
-                            type="button"
-                            class="mr-1 rounded border border-gray-300 px-1 tabular-nums hover:border-teal-600"
-                            title="Mark it in the spectrum"
-                            @pointerenter="$emit('point', markOf(sample.sample, result.nucleus, shift))"
-                            @pointerleave="$emit('point', null)"
-                            @click="$emit('keep', markOf(sample.sample, result.nucleus, shift))"
-                        >
-                            {{ shift.toFixed(result.nucleus === '1H' ? 2 : 1) }}
-                        </button>
-                    </p>
+        <div class="space-y-2">
+            <div v-for="sample in samples" :key="sample.sample" :class="{ 'rounded-lg border border-gray-200': samples.length > 1 }">
+                <button v-if="samples.length > 1" type="button" class="flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-3 py-2 text-left hover:bg-gray-50" :aria-expanded="isOpen(sample)" @click="toggle(sample)">
+                    <AppIcon name="down" class="text-gray-500 transition-transform" :class="{ '-rotate-90': !isOpen(sample) }" />
+                    <span class="font-mono text-xs font-semibold">{{ sample.sample }}</span>
+                    <Verdict :verdict="sample.verdict" />
+                    <span class="flex flex-wrap gap-x-4 text-xs tabular-nums text-gray-600">
+                        <span v-for="r in sample.results.filter((r) => r.expected)" :key="r.nucleus"><b>{{ isotopes(r.nucleus) }}</b> {{ r.found }} of {{ r.expected }} signals<template v-if="r.mean_deviation !== null">, {{ r.mean_deviation }} ppm</template></span>
+                        <span v-if="!sample.results.length">No comparable data</span>
+                    </span>
+                </button>
+                <div v-if="samples.length === 1 || isOpen(sample)" :class="{ 'px-3 pb-3': samples.length > 1 }">
+                    <p v-for="note in sample.notes" :key="note" class="mb-2 text-xs text-gray-600">{{ note }}</p>
+                    <p v-if="!sample.results.length && !sample.notes.length" class="text-xs text-gray-600">No comparable data</p>
+                    <div class="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr))]">
+                        <CheckResult v-for="result in sample.results" :key="result.nucleus" :sample="sample.sample" :result="result" :signals="signalsOf(sample, result)" @point="$emit('point', $event)" @keep="$emit('keep', $event)" />
+                    </div>
                 </div>
             </div>
         </div>
@@ -35,21 +35,40 @@
 </template>
 
 <script setup>
+import { computed, ref } from 'vue';
+import AppIcon from './AppIcon.vue';
+import CheckResult from './CheckResult.vue';
 import InfoTip from './InfoTip.vue';
 import Verdict from './Verdict.vue';
-import { solventOf } from './solvents.js';
+import { worstFirst } from './checkPlot.js';
+import { COLORS } from './origins.js';
 import { isotopes } from './spectra.js';
 
-defineProps({
+const props = defineProps({
     id: { type: String, required: true },
     /** From the server: { verdict, samples }. */
     check: { type: Object, required: true },
+    /** From the server, of all origins. */
+    signals: { type: Array, required: true },
 });
 defineEmits(['point', 'keep']);
 
-const markOf = (sample, nucleus, shift) => ({
-    key: `unexplained ${sample} ${nucleus} ${shift}`,
-    atoms: [],
-    signals: [{ sample, nucleus, shift, atoms: [], origin: 'unexplained', status: 'good' }],
-});
+const SUMMARY = {
+    fits: 'The spectra agree with the structure',
+    'look at it': 'Some signals do not agree with the structure',
+    'does not fit': 'The spectra do not agree with the structure',
+    'cannot tell': 'The data do not allow a conclusion',
+};
+const KEY = [
+    { name: 'Observed', color: COLORS['quick check'] },
+    { name: 'Observed, unexplained', color: COLORS.unexplained },
+    { name: 'Predicted', color: COLORS.predicted },
+    { name: 'Predicted, not found', color: COLORS.predicted, dashed: true },
+];
+
+const samples = computed(() => worstFirst(props.check.samples));
+const open = ref(new Set([samples.value[0]?.sample]));
+const isOpen = ({ sample }) => open.value.has(sample);
+const toggle = ({ sample }) => open.value.delete(sample) || open.value.add(sample);
+const signalsOf = ({ sample }, { nucleus }) => props.signals.filter((s) => s.origin === 'quick check' && s.sample === sample && s.nucleus === nucleus);
 </script>

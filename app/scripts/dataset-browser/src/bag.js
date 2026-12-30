@@ -149,6 +149,19 @@ const TECHNIQUES = [
     [/jres/i, 'J-resolved'],
 ];
 
+/** What kind of spectrum it is: { nuclei, technique, title }. */
+function kindOf(nuclei, pulse, dimension) {
+    // A 1D spectrum measured with noesypr1d is no NOESY: that only suppresses the solvent.
+    const technique = dimension >= 2 ? TECHNIQUES.find(([pattern]) => pattern.test(pulse))?.[1] ?? '2D' : /dept/i.test(pulse) ? 'DEPT' : '';
+
+    return { nuclei, technique, title: [nuclei, technique].filter(Boolean).join(' ') || 'Spectrum' };
+}
+
+/** The same from the `info` of a spectrum in NMRium. */
+export const kindOfInfo = ({ nucleus, pulseSequence, experiment, dimension }) => kindOf([nucleus ?? []].flat().join('-'), `${pulseSequence ?? ''} ${experiment ?? ''}`, dimension);
+
+const storedKind = (nmrium, path) => kindOfInfo((path && storedSpectra(nmrium, path)[0]?.info) || {});
+
 /**
  * The spectra of a bag, as listed in its bio-schema.json.
  *
@@ -158,8 +171,9 @@ const TECHNIQUES = [
  *   NMRium cannot open, for example "2;3"
  * @param {string} [doubtfulPhase] doubtful_phase of the same table, in the same form
  * @param {string} [doubtfulAxis] doubtful_axis: the 2D spectra whose second axis is not known
+ * @param {object} [nmrium] the parsed .nmrium of the bag
  */
-export function experimentsOf(bag, datasets, notInViewer = '', doubtfulPhase = '', doubtfulAxis = '') {
+export function experimentsOf(bag, datasets, notInViewer = '', doubtfulPhase = '', doubtfulAxis = '', nmrium = null) {
     const listed = (value) => new Set(String(value).split(';').filter(Boolean));
     const closed = listed(notInViewer);
     const doubtful = listed(doubtfulPhase);
@@ -175,17 +189,13 @@ export function experimentsOf(bag, datasets, notInViewer = '', doubtfulPhase = '
         const pulse = String(value('nuclear magnetic resonance pulse sequence')[0] ?? '');
         const dimension = Number(value('nmr spectrum by dimensionality')[0]);
         const path = experimentPath(bag, dataset.folder);
-        // A 1D spectrum measured with noesypr1d is no NOESY: that only suppresses the solvent.
-        const technique = dimension >= 2 ? TECHNIQUES.find(([pattern]) => pattern.test(pulse))?.[1] ?? '2D' : /dept/i.test(pulse) ? 'DEPT' : '';
-
         const place = path?.split('/').slice(1).join('/') || dataset.folder || '';
 
         return {
             key: `${index}`,
             path,
-            nuclei,
-            technique,
-            title: [nuclei, technique].filter(Boolean).join(' ') || 'Spectrum',
+            // Some published bags do not say what was measured, but the signal itself does.
+            ...((nuclei || pulse) ? kindOf(nuclei, pulse, dimension) : storedKind(nmrium, path)),
             place,
             label: isNeutral(place) ? place : `no. ${index + 1}`,
             closed: closed.has(place),

@@ -20,6 +20,7 @@ import mimetypes
 import sys
 import threading
 import time
+import uuid
 import zipfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -185,6 +186,10 @@ def suggestions_key(person: str) -> str:
 
 def reviews_key(person: str) -> str:
     return f"reviews/{quote(person, safe='')}.json"
+
+
+def issues_key(person: str) -> str:
+    return f"issues/{quote(person, safe='')}.json"
 
 
 def users_key(cid: str, sid: str, person: str) -> str:
@@ -383,6 +388,19 @@ class Review(BaseModel, extra="forbid", str_strip_whitespace=True):
     proposed: Annotated[str, Field(max_length=5000)] = ""  # SMILES of the structure they saw
     structure: Annotated[str, Field(max_length=5000)] = ""  # SMILES of the one they think is right
     note: Annotated[str, Field(max_length=2000)] = ""
+
+
+class Issue(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """What a person found wrong on a page of the browser."""
+
+    page: Annotated[str, Field(max_length=300)] = ""  # its address after the #; empty for the start page
+    text: Annotated[str, Field(min_length=1, max_length=4000)]
+    window: Annotated[str, Field(max_length=30)] = ""  # its size, for faults in the layout
+
+
+class Settled(BaseModel, extra="forbid"):
+    person: Annotated[str, Field(min_length=1, max_length=200)]  # who reported it
+    done: bool
 
 
 class Suggestion(BaseModel, extra="forbid", str_strip_whitespace=True):
@@ -799,6 +817,44 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             store.write(votes_key(name), json.dumps(mine, indent=1, ensure_ascii=False).encode())
             note(cid, name, "vote saved", votes_key(name), before or {}, mine["votes"].get(cid) or {})
         return {"me": name, "vote": mine["votes"].get(cid)}
+
+    def reported() -> dict:
+        found = (json.loads(data) for data in pool.map(lambda key: read(store, key), store.list("issues/")) if data)
+        return {"people": {theirs["person"]: theirs["issues"] for theirs in found}}
+
+    def now() -> str:
+        return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+    @app.get("/api/issues")
+    def issues():
+        return reported()
+
+    @app.post("/api/issues")
+    def report_issue(issue: Issue, request: Request):
+        """Kept with the data and not on GitHub, because the pages name compounds that are not published."""
+        name = person(request)
+        if not name:
+            raise HTTPException(403, "The server does not know who you are, so it cannot save your report")
+        with writing:
+            mine = json.loads(read(store, issues_key(name)) or "{}") or {"format": 1, "person": name, "issues": {}}
+            mine["issues"][uuid.uuid4().hex[:12]] = {**issue.model_dump(), "at": now()}
+            store.write(issues_key(name), json.dumps(mine, indent=1, ensure_ascii=False).encode())
+        return {"saved": True}
+
+    @app.put("/api/issues/{issue}")
+    def settle(issue: Annotated[str, PathParam(pattern=r"^[0-9a-f]{12}$")], given: Settled, request: Request):
+        name = person(request)
+        if not name:
+            raise HTTPException(403, "The server does not know who you are, so it cannot save this")
+        with writing:
+            theirs = json.loads(read(store, issues_key(given.person)) or "{}")
+            if issue not in theirs.get("issues", {}):
+                raise HTTPException(404, "There is no such report")
+            theirs["issues"][issue].pop("done", None)
+            if given.done:
+                theirs["issues"][issue]["done"] = {"by": name, "at": now()}
+            store.write(issues_key(given.person), json.dumps(theirs, indent=1, ensure_ascii=False).encode())
+        return reported()
 
     @app.get("/api/checks")
     def checks(request: Request):

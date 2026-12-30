@@ -131,7 +131,7 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(self.client.get("/api/compounds/index/assignments").status_code, 422)
         mol = Chem.MolFromSmiles("COc1ccccc1")
         rdDepictor.Compute2DCoords(mol)
-        carbon = {"moved": 1.5, "solvent": "CDCl3", "verdict": "fits", "reason": "", "mean_deviation": 1.1,
+        carbon = {"moved": 1.5, "peaks": [161.1, 31.5], "solvent": "CDCl3", "verdict": "fits", "reason": "", "mean_deviation": 1.1,
                   "unexplained": [31.5], "signals": [
                       {"atoms": [3], "observed": 161.1, "predicted": 160.0, "status": "good"},
                       {"atoms": [1], "observed": None, "predicted": 55.0, "status": "not found"}]}
@@ -148,6 +148,7 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(found["molfile"], report["molfile"])
         self.assertEqual([s.get("off") for s in found["signals"]], [1.1, None, None])
         self.assertEqual(found["check"]["samples"][0]["results"][0]["unexplained"], [30.0])
+        self.assertEqual({k: found["check"]["samples"][0]["results"][0][k] for k in ("expected", "found", "peaks")}, {"expected": 2, "found": 1, "peaks": [159.6, 30.0]})
         self.assertEqual([(s["origin"], s["atoms"], s["shift"], s["status"]) for s in found["signals"]],
                          [("quick check", [2], 159.6, "good"), ("quick check", [0], None, "not found"),
                           ("author", [3, 7], 113.9, "good")])
@@ -431,6 +432,20 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual([found[c]["worst"] for c in ("C2345678A", "C2345678B")], [1.0, 0])
         self.assertEqual(found["C2345678B"]["doubts"], [{"rank": 0, "sample": SID, "sure": "sure", "looks": "another compound", "suggestion": "take it away"}])
         self.assertNotIn("doubts", found["C2345678A"])
+
+    def test_keeps_what_people_report(self):
+        served, s3 = self.behind_login()
+        as_ = lambda person: {**HERE, "X-User": person}  # noqa: E731
+        self.assertEqual(served.post("/api/issues", json={"page": "C2345678A", "text": " Peaks overlap "}, headers=as_("bob")).json(), {"saved": True})
+        self.assertEqual(served.post("/api/issues", json={"text": "x"}, headers=as_("")).status_code, 403)
+        self.assertEqual(served.post("/api/issues", json={"text": "  "}, headers=as_("bob")).status_code, 422)
+        [(number, issue)] = served.get("/api/issues", headers=as_("eve")).json()["people"]["bob"].items()
+        self.assertEqual((issue["page"], issue["text"]), ("C2345678A", "Peaks overlap"))
+        settle = lambda done, name=number: served.put(f"/api/issues/{name}", json={"person": "bob", "done": done}, headers=as_("eve"))  # noqa: E731
+        self.assertEqual(settle(True).json()["people"]["bob"][number]["done"]["by"], "eve")
+        self.assertNotIn("done", settle(False).json()["people"]["bob"][number])
+        self.assertEqual(settle(True, "0" * 12).status_code, 404)
+        self.assertEqual([k for k in s3.files if k.startswith("issues/")], ["issues/bob.json"])
 
     def test_keeps_the_votes_of_each_person(self):
         served, s3 = self.behind_login()

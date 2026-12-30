@@ -508,9 +508,10 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   picked by a program. Each is matched with the shifts assigned in the same sample, within 0.05 ppm for ¹H
   and 0.8 ppm for ¹³C. A peak that fits several atoms is shown with all of them, a peak that fits none is
   only counted, and nothing is drawn that has no measured peak. Matches over more than 3 bonds are often wrong.
-- **Quick check** shows its verdict for each sample and nucleus, and the peaks it could not explain.
-- **AILSA** at the top shows blind runs of AILSA on samples of the dataset: how many structures it found, and for each
-  run the true structure, AILSA's answer and AILSA's own page of the run. It appears once there are [results](./ailsa).
+- **Quick check** says in one sentence whether the spectra agree with the structure. Below, each sample has its verdict,
+  the one that agrees least first. An open sample shows for ¹³C and ¹H how many expected signals were found, how many peaks
+  stay unexplained and the mean deviation, and a plot with the observed peaks above the predicted shifts. A line joins each
+  pair. Signals that were not found and unexplained peaks are listed; pointing at one marks it in the structure or the spectrum.
 - **Check** at the top leads through the compounds that the quick check doubts, one after the other: first the
   samples in `quickcheck/doubtful.csv` (if there is one), then those that do not fit, then those to look at, the worst first.
   It opens the spectrum in question with **Assign** beside it, and says why the compound is in the list. Say **Correct**, **Incorrect**
@@ -586,6 +587,9 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   compounds whose peaks nobody assigned or only the program did, or users did. All filters can be combined. Votes are saved in `votes/<person>.json`,
   one file for each person, with the time. The person is `--author`, or your account name on this computer.
   A server with a login can pass on who it is in a header, named with `--user-header`.
+- **Report issue**, at the bottom right of every page, sends a text with the address of the page, your name, the time and the
+  size of the window. Reports are saved in `issues/<person>.json`, not on GitHub, because the pages name compounds that are not
+  published. **Contribute > Reported issues** lists them for everybody, and there they can be marked as resolved.
 - Each save keeps the earlier versions in `history`. If someone else saved the sample since
   you opened it, your save is refused instead of replacing theirs.
 - Changes made inside NMRium, such as picked peaks, are not saved.

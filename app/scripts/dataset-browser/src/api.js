@@ -107,6 +107,19 @@ export const saveMetadata = (id, revision, fields) =>
         body: JSON.stringify({ revision, fields }),
     });
 export const loadHistory = (id, compound) => json(`/samples/${id}/history?compound=${compound}`);
+export const loadIssues = () => json('/issues');
+export const reportIssue = (issue) =>
+    json('/issues', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(issue),
+    });
+export const settleIssue = (person, id, done) =>
+    json(`/issues/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ person, done }),
+    });
 export const loadChallenge = () => json('/challenge');
 export const loadSuggestions = () => json('/suggestions');
 export const saveSuggestion = (sample, suggestion) =>
