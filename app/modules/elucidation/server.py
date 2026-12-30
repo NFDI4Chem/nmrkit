@@ -110,8 +110,9 @@ def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", pr
         return server.tool(name=name, title=title, annotations=computes.model_copy(update={"title": title}), structured_output=False)
 
     def known(sample: str) -> str:
-        """Who a call counts for: a code that does not exist counts as none."""
-        return sample if sample and samples.folder(sample) else ""
+        """Who a call counts for: a code that does not exist counts as none. Samples that were not uploaded are examples for everybody."""
+        folder = samples.folder(sample) if sample else None
+        return "" if not folder else sample if (folder / "uploaded").exists() else limits.EXAMPLE
 
     def limited(kind: str, who: str, work) -> dict:
         """Counts the call and waits for a place. A call that could not start is not counted."""
@@ -158,7 +159,7 @@ def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", pr
         if not folder:
             return {"problem": f"There is no sample with this code. Uploads are deleted after {upload.DAYS} days." + (" For a new upload, call upload_spectra." if address else "")}
         try:
-            return limited("read", sample, lambda: spectra.read(folder, formula))
+            return limited("read", known(sample), lambda: spectra.read(folder, formula))
         except ValueError as e:
             return {"problem": str(e)}
         except Exception:  # damaged files; the message could name folders of the server

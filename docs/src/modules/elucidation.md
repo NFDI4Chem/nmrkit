@@ -88,6 +88,9 @@ sample stands for the person. The assistant gives it with every call; the counts
 | Predictions | 200 | 2,000 | 10,000 |
 | Uploads | 10 for each internet address | | 200 |
 
+Samples that were put into the folder by hand, such as `EXAMPLE1`, are for everybody: together they may take half of the last column, and
+several people can use them at once.
+
 Each sample has one long calculation at a time, two run at once on the server, and ten more can wait. When a limit is reached, the
 answer says so and when to try again. Calls that did not run are not counted. The numbers are in `limits.py` and are first guesses.
 A restart of the server sets the counts to zero.

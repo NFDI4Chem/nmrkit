@@ -345,6 +345,16 @@ class LimitsTest(unittest.TestCase):
         with self.limits.alone("a") as later:
             self.assertTrue(later)
 
+    def test_many_people_can_use_an_example(self):
+        with self.limits.alone(limits.EXAMPLE) as first, self.limits.alone(limits.EXAMPLE) as second:
+            self.assertTrue(first and second)
+        with mock.patch.dict(limits.MOST, {"solve": limits.Most(1, 1, 6)}):
+            for _ in range(3):
+                self.limits.take("solve", limits.EXAMPLE)
+            with self.assertRaisesRegex(limits.Reached, "limit of 3 calculations"):
+                self.limits.take("solve", limits.EXAMPLE)
+            self.limits.take("solve", "a")
+
     def test_addresses_are_not_kept(self):
         name = self.limits.visitor("192.0.2.7")
         self.assertNotIn("192.0.2.7", str(vars(self.limits)) + name)
@@ -398,13 +408,16 @@ class ServerTest(unittest.TestCase):
         from app.modules.elucidation import server
 
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(limits.MOST, {"check": limits.Most(1, 1, 9)}):
-            (Path(folder) / "ABC123").mkdir()
+            for code in ("ABC123", "EXAMPLE1"):
+                (Path(folder) / code).mkdir()
+            (Path(folder) / "ABC123" / "uploaded").touch()
             built = server.build(Path(folder), Predictor())
 
             def limited(**given):
                 return "limit reached" in str(asyncio.run(built.call_tool("check_structure", {"smiles": "CCO", **given})))
 
             self.assertEqual([limited(), limited(), limited(sample="NOTTHERE"), limited(sample="ABC123"), limited(sample="ABC123")], [False, True, True, False, True])
+            self.assertEqual([limited(sample="EXAMPLE1") for _ in range(3)], [False] * 3)
 
     def test_tools(self):
         pytest.importorskip("mcp.server.mcpserver")
