@@ -31,6 +31,7 @@ import urllib.parse
 import urllib.request
 from collections import Counter
 
+from app.modules import history
 from app.modules.dataset.common import CAS_RE, UsageError, valid_cas
 from app.modules.dataset.registry import ID_ALPHABET
 from app.modules.dataset.storage import connect
@@ -397,8 +398,10 @@ def run(a, rules, s3=None) -> int:
         if e.response["ResponseMetadata"]["HTTPStatusCode"] not in {409, 412}:
             raise
         raise UsageError(f"{COMPOUNDS} was changed by someone else in the meantime; run this again") from e
-    date_identified(links, read_table(s3, a.bucket, LINKS)[0], dt.datetime.now(dt.timezone.utc).date().isoformat())
+    linked = read_table(s3, a.bucket, LINKS)[0]
+    date_identified(links, linked, dt.datetime.now(dt.timezone.utc).date().isoformat())
     s3.put_object(Bucket=a.bucket, Key=LINKS, Body=table_bytes(links, LINK_COLUMNS))
+    history.record_rows(s3, a.bucket, LINKS, linked, read_table(s3, a.bucket, LINKS)[0])
     before, after = {k["compound_id"] for k in known}, {k["compound_id"] for k in table}
     print(f"{len(table)} compounds ({len(after - before)} new, {len(before - after)} gone) in {len(index)} samples")
     print(f"{sum(c['samples'] > 1 for c in table)} compounds have several samples, "

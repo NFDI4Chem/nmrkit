@@ -17,6 +17,7 @@ from unittest import mock
 from botocore.exceptions import ClientError
 
 from app import cli
+from app.modules import history
 from app.modules.dataset import bags, bucket_bags, compounds, importer, jeol, registry, varian
 from app.modules.dataset.common import RULES, Blocked, UsageError, load_rules
 from app.modules.dataset.corrections import correct_solvent
@@ -324,7 +325,9 @@ class Bags(unittest.TestCase):
         code, said = build()
         self.assertEqual(code, 0, said)
         self.assertNotIn(f"standardised/{sid}/left", there)
-        self.assertEqual({k: v for k, v in there.items() if not k.startswith("standardised/")}, before)
+        self.assertEqual({k: v for k, v in there.items() if not k.startswith(("standardised/", "history/"))}, before)
+        self.assertEqual({(e["what"], e["where"]) for e in history.read(s3, "b", sid)},
+                         {("files changed", f"standardised/{sid}/"), ("entry added", "standardised/index.csv")})
         self.assertGreaterEqual(s3.copied, 5)
         row = read_table(s3, "b", "standardised/index.csv")[0][0]
         self.assertEqual((row["not_in_viewer"], row["pulse_programs"] != ""), ("2_hsqc", True))

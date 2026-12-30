@@ -8,12 +8,15 @@ space only for the samples it is working on.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+from app.modules import history
+from app.modules.bag_contents import contents_of, differences
 from app.modules.dataset.anonymise import PUBLIC_COLUMNS
 from app.modules.dataset.bags import (
     BAG_COLUMNS,
@@ -46,6 +49,9 @@ def upload(s3, pool, bucket: str, root: Path, sid: str, original: dict[str, tupl
     want = {key: (path.stat().st_size, md5(path)) for key, path in local.items()}
     there = remote_files(s3, bucket, folder)
     same = {content: key for key, content in original.items()}
+    said = {}  # what the old bag says, which is gone once the new one is there
+    with contextlib.suppress(ValueError, KeyError, TypeError, AttributeError):  # an old bag can be damaged
+        said = contents_of(there, lambda key: s3.get_object(Bucket=bucket, Key=key)["Body"].read())
 
     def put(key: str) -> None:
         if there.get(key) == want[key]:
@@ -62,6 +68,10 @@ def upload(s3, pool, bucket: str, root: Path, sid: str, original: dict[str, tupl
     if wrong:
         raise OSError(f"{len(wrong)} files did not arrive intact")
     list(pool.map(lambda key: s3.delete_object(Bucket=bucket, Key=key), set(result) - set(want)))
+    says = {}
+    with contextlib.suppress(ValueError, KeyError, TypeError, AttributeError):  # the bag is valid; only its history is shorter
+        says = differences(said, contents_of(local, lambda key: local[key].read_bytes())) if there else {}
+    history.record_files(s3, bucket, sid, folder, there, want, values=says)
 
 
 class StorageFull(Exception):
@@ -159,6 +169,10 @@ def bag_bucket(a, rules, s3=None) -> int:
                     except Exception as error:
                         if is_full(error):
                             refused.set()  # each further bag would end as a mix of old and new files
+                        else:
+                            with contextlib.suppress(Exception):  # the error itself matters more
+                                history.append(s3, a.bucket, sid, [history.event(
+                                    "upload broke off, the folder may hold old and new files", f"standardised/{sid}/", error=str(error))])
                         raise
                 return made, problems
 

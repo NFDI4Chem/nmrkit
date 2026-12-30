@@ -11,6 +11,7 @@ import io
 import random
 import time
 
+from app.modules import history
 from app.modules.dataset.common import UsageError
 
 ATTEMPTS = 40
@@ -53,7 +54,7 @@ def merge_rows(old: list[dict], new: list[dict], ids: set[str], by_id: bool) -> 
 def merge_table(s3, bucket: str, key: str, rows: list[dict], ids: set[str], columns: list[str]) -> int:
     """Replace the rows of `ids` in a table of the bucket by `rows`, and leave all others as they are.
 
-    An id without a row in `rows` is taken out. Returns the number of rows the table has now.
+    An id without a row in `rows` is taken out. The history of each sample says what changed. Returns the number of rows the table has now.
     """
     from botocore.exceptions import ClientError
 
@@ -67,9 +68,12 @@ def merge_table(s3, bucket: str, key: str, rows: list[dict], ids: set[str], colu
         condition = {"IfMatch": etag} if etag else {"IfNoneMatch": "*"}
         try:
             s3.put_object(Bucket=bucket, Key=key, Body=table_bytes(merged, names), **condition)
-            return len(merged)
+            break
         except ClientError as e:
             if e.response["ResponseMetadata"]["HTTPStatusCode"] not in {409, 412}:
                 raise
         time.sleep(random.uniform(0.1, 0.5) * min(attempt + 1, 10))
-    raise UsageError(f"{key} is being changed by others all the time; try again later")
+    else:
+        raise UsageError(f"{key} is being changed by others all the time; try again later")
+    history.record_rows(s3, bucket, key, old, [{k: r.get(k) for k in names} for r in merged if r["id"] in ids], ids)
+    return len(merged)

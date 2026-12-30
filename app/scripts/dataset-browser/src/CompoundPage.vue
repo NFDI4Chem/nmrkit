@@ -107,10 +107,13 @@
                         <RecordInfo v-if="current.metadata" :metadata="current.metadata" :known="{ ...label, ...current.row }" :unknown="group.unknown" :show-names="showNames" />
                         <BagCheck v-if="current.bag" :key="current.id" :bag="current.bag" :size="megabytes([current.bag])" />
                     </div>
-                    <details class="min-w-0 p-4">
-                        <summary class="cursor-pointer text-sm font-bold" title="Saved next to the bag, which stays as it is">Your metadata</summary>
-                        <MetadataForm :id="current.id" :key="current.id" class="mt-3" :compound="label" @dirty="setDirty" @saved="$emit('saved', current.id)" />
-                    </details>
+                    <div class="min-w-0 space-y-4 p-4">
+                        <details>
+                            <summary class="cursor-pointer text-sm font-bold" title="Saved next to the bag, which stays as it is">Your metadata</summary>
+                            <MetadataForm :id="current.id" :key="current.id" class="mt-3" :compound="label" @dirty="setDirty" @saved="$emit('saved', current.id)" />
+                        </details>
+                        <SampleHistory :id="current.id" :key="current.id" :compound="group.unknown ? '' : group.id" :show-names="showNames" />
+                    </div>
                 </div>
             </section>
         </div>
@@ -132,6 +135,7 @@ import MetadataForm from './MetadataForm.vue';
 import PeakTable from './PeakTable.vue';
 import QuickCheck from './QuickCheck.vue';
 import RecordInfo from './RecordInfo.vue';
+import SampleHistory from './SampleHistory.vue';
 import SolventBar from './SolventBar.vue';
 import SpectraCard from './SpectraCard.vue';
 import SpectrumTable from './SpectrumTable.vue';
