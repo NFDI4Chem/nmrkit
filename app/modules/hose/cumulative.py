@@ -22,7 +22,7 @@ from pathlib import Path
 
 from app.modules.dataset.common import UsageError
 from app.modules.dataset.storage import connect
-from app.modules.hose import coconut, combined, evaluate, external, page, ranges
+from app.modules.hose import coconut, combined, evaluate, external, multiplets, page, ranges
 from app.modules.hose.codes import KINDS, SPHERES, cut, hybridisation
 from app.modules.hose.table import NUCLEI, Prediction, Table, median_of, quantile
 
@@ -35,13 +35,14 @@ CALCULATED_BELOW = 3  # spheres; DFT shifts count only where next to nothing is 
 RANGE = ("compounds", "shift", "low", "q1", "q3", "high")
 COLUMNS = ("nucleus", "kind", "spheres", "code", "nmrshiftdb2_compounds", "nmrshiftdb2_shift", "dataset_compounds", "dataset_shift",
            "nmrexp_compounds", "nmrexp_shift", *(f"measured_{c}" for c in RANGE), *(f"dft8k_{c}" for c in RANGE), *(f"coconut_{c}" for c in RANGE),
-           "hybridisation")
-SCHEMA = f"""create table {CUMULATIVE} (nucleus text, kind text, spheres integer, code text,
-    {', '.join(f"{c} {'integer' if c.endswith('compounds') else 'real'}" for c in COLUMNS[4:-1])}, hybridisation text,
+           "hybridisation", "multiplet_compounds", "multiplets")
+TEXTS = ("nucleus", "kind", "code", "hybridisation", "multiplets")
+SCHEMA = f"""create table {CUMULATIVE} ({', '.join(f"{c} {'text' if c in TEXTS else 'integer' if c == 'spheres' or c.endswith('compounds') else 'real'}" for c in COLUMNS)},
     primary key ({', '.join(COLUMNS[:4])})) without rowid"""
 CUT = "array_to_string(list_slice(string_split(code, '/'), 1, {}), '/')"  # as codes.cut does with a code of six spheres
 
 
+NO_MULTIPLETS = "(select '' as code, 0 as n, '' as found limit 0)"
 NOTHING = "(select '' as skeleton, '' as code, 0.0::float as shift limit 0)"
 
 
@@ -51,6 +52,7 @@ class Sources:
     coconut: Path
     nmrexp: Path | None = None
     dft8k: Path | None = None
+    split: bool = False  # nmrexp has the splitting of its 1H signals
 
     def signals(self, origin: str, nucleus: str) -> str:
         """SQL for (skeleton, code, shift) of an origin; no rows if there is none."""
@@ -59,6 +61,12 @@ class Sources:
             return NOTHING
         only = "" if origin == "coconut" else f" where nucleus = '{nucleus}'"
         return f"(select skeleton, code, shift from read_parquet('{path}'){only})"
+
+    def multiplets(self, nucleus: str, spheres: int) -> str:
+        """SQL for the splitting of the 1H signals of each code; no rows if NMRexp was read without it."""
+        if nucleus != "1H" or self.nmrexp is None or not self.split:
+            return NO_MULTIPLETS
+        return multiplets.by_code(f"read_parquet('{self.nmrexp}')", CUT.format(spheres))
 
 
 def choose(measured: Prediction | None, calculated: Prediction | None, predicted: Prediction | None) -> Prediction | None:
@@ -79,6 +87,7 @@ class CumulativeTable:
         self.db, self.ranges = db, ranges.read(db)
         columns = {row[1] for row in db.execute(f"pragma table_info({CUMULATIVE})")}
         self.origins = {o for o in ("dft8k", "coconut") if f"{o}_shift" in columns}  # older files have no dft8k
+        self.split = "multiplets" in columns
         self.measured = [o for o in ORIGINS if f"{o}_shift" in columns]
 
     def longest(self, origin: str, nucleus: str, codes: tuple[str, str]) -> Prediction | None:
@@ -90,6 +99,15 @@ class CumulativeTable:
                 if row:
                     known = {o: n for o, n in zip(self.measured, row[6:]) if n} if origin == "measured" else {}
                     return Prediction(*row[:3], spheres, kind, *row[3:6], origin=origin, origins=known)
+        return None
+
+    def multiplet(self, codes: tuple[str, str]) -> multiplets.Multiplet | None:
+        """How the 1H signal is probably split, from the longest code with a known pattern. None in files made without."""
+        for spheres in range(SPHERES, multiplets.LEAST_SPHERES - 1, -1) if self.split else ():
+            row = self.db.execute(f"select multiplet_compounds, multiplets from {CUMULATIVE} where nucleus = '1H' and kind = '2D' and spheres = ? and code = ?",
+                                  (spheres, cut(codes[KINDS.index("2D")], spheres))).fetchone()
+            if row and (found := multiplets.best(*row, spheres)):
+                return found
         return None
 
     def predict(self, nucleus: str, codes: tuple[str, str]) -> Prediction | None:
@@ -148,17 +166,18 @@ def rows(corpus: Path, sources: Sources, folder: Path) -> Iterator[tuple]:
                 if flat and sources.nmrexp:
                     measured = by_code(f"(select skeleton, code, shift from s where nucleus = '{nucleus}' union all from {nmrexp})", spheres)
                 # One after the other: together they need more memory and disk than most computers have.
-                for name, source in (("a", measured), ("x", by_code(nmrexp, spheres)), ("f", by_code(dft8k, spheres)), ("c", by_code(predicted, spheres))):
+                for name, source in (("a", measured), ("x", by_code(nmrexp, spheres)), ("f", by_code(dft8k, spheres)), ("c", by_code(predicted, spheres)),
+                                     ("j", sources.multiplets(nucleus, spheres) if flat else NO_MULTIPLETS)):
                     db.execute(f"create or replace table {name} as from {source}")
                 result = db.execute(f"""
                     with codes as (select code from a union select code from f union select code from c)
                     select '{nucleus}', '{kind}', {spheres}, codes.code,
                         coalesce(n.n, 0), n.shift, coalesce(d.n, 0), d.shift, coalesce(x.n, 0), round(x.shift, 3),
-                        {numbers('a')}, {numbers('f')}, {numbers('c', 2)}
-                    from codes left join a using (code) left join x using (code) left join f using (code) left join c using (code)
+                        {numbers('a')}, {numbers('f')}, {numbers('c', 2)}, coalesce(j.n, 0), j.found
+                    from codes left join a using (code) left join x using (code) left join f using (code) left join c using (code) left join j using (code)
                     left join {known.format('nmrshiftdb2')} n using (code) left join {known.format('dataset')} d using (code) order by 4""")
                 while batch := result.fetchmany(100_000):
-                    yield from ((*row, hybridisation(row[3])) for row in batch)
+                    yield from ((*row[:-2], hybridisation(row[3]), *row[-2:]) for row in batch)
 
 
 def without_own(db, tests: list[tuple], source: str, folder: Path, origin: str, least: int = 1) -> list[Prediction | None]:
@@ -317,9 +336,12 @@ def cumulative(a, rules, s3=None) -> int:
         raise UsageError(f"{corpus} is missing: run hose build first, or unpack hose/corpus.sqlt.gz from the bucket there")
     if a.upload and not a.bucket:
         raise UsageError("--upload needs --bucket")
+    if a.nmrexp_lists and not a.nmrexp:
+        raise UsageError("--nmrexp-lists needs --nmrexp, which says what atoms the signals belong to")
+    split = multiplets.read(a.nmrexp_lists, a.nmrexp, root / "nmrexp-multiplets.parquet") if a.nmrexp_lists else None
     sources = Sources(coconut.read(a.coconut or coconut.coconut_file(), root / "coconut-codes.parquet", a.jobs),
-                      *(external.read(files, root / f"{name}-codes.parquet", a.jobs) if files else None
-                        for name, files in ((external.NMREXP, a.nmrexp), (external.DFT8K, a.dft8k))))
+                      *(external.read(files, root / f"{name}-codes.parquet", a.jobs, split if name == external.NMREXP else None) if files else None
+                        for name, files in ((external.NMREXP, a.nmrexp), (external.DFT8K, a.dft8k))), split=bool(split))
     part = root / (DATABASE + ".part")
     part.unlink(missing_ok=True)
     db = sqlite3.connect(part)
@@ -330,19 +352,20 @@ def cumulative(a, rules, s3=None) -> int:
     db.execute("create table about (key text primary key, value text)")
     counts = db.execute(f"select count(*), sum(measured_compounds > 0), sum(coconut_compounds > 0), "
                         f"sum(measured_compounds > 0 and coconut_compounds > 0) from {CUMULATIVE}").fetchone()
+    with_multiplets = db.execute(f"select count(*) from {CUMULATIVE} where multiplet_compounds > 0").fetchone()[0]
     found = {"coverage": coverage(db), "sources": contents(corpus, sources), "example": page.example(db)}
     errors, within, weights = compare(corpus, sources, root)
     ranges.write(db, within)
     if weights.weights:
         weights.write(db)
-    summary = {"rows": counts[0], "measured": counts[1], "coconut": counts[2], "in_both": counts[3], **found, "prediction": errors,
+    summary = {"rows": counts[0], "measured": counts[1], "coconut": counts[2], "in_both": counts[3], "with_multiplets": with_multiplets, **found, "prediction": errors,
                "coconut_source": coconut.URL, "nmrexp_and_dft8k_source": external.SOURCE if a.nmrexp or a.dft8k else "", "measured_enough": MEASURED_ENOUGH}
     db.executemany("insert into about values (?, ?)", [(k, json.dumps(v)) for k, v in summary.items()])
     db.commit()
     db.close()
     part.replace(root / DATABASE)
     (root / "cumulative.json").write_text(json.dumps(summary, indent=1))
-    print("{} codes: {} with measured shifts, {} with COCONUT shifts, {} with both".format(*counts))
+    print("{} codes: {} with measured shifts, {} with COCONUT shifts, {} with both".format(*counts) + (f", {with_multiplets} with multiplets" if split else ""))
     for r in summary["prediction"]:
         print(f"{r['tested_on']:52}{r['nucleus']:5}{r['table']:22}{r['predicted']:7.1%} predicted, mean error {r['mean_error']:.2f}, median {r['median_error']:.2f} ppm"
               + (f", {r['inside_range']:.0%} inside the range" if r.get("inside_range") is not None else ""))

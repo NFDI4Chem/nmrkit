@@ -213,6 +213,7 @@ The table `cumulative` has one row for each code of 1 to 6 spheres, and the numb
 | `nmrexp_compounds`, `nmrexp_shift` | NMRexp, measured, matched with atoms by a program |
 | `dft8k_…` | DFT8K, calculated, with quartiles and range |
 | `coconut_…` | COCONUT, predicted, with quartiles and range |
+| `multiplet_compounds`, `multiplets` | How the ¹H signal is split, see [Multiplets](#multiplets) |
 
 COCONUT has 2D codes only, because 3D codes of a million compounds take days. Entries written as imidic acids instead of
 amides are left out.
@@ -255,6 +256,33 @@ The last row is the fairest, but NMRexp may still hold some of those compounds. 
 
 The codes and shifts of COCONUT alone are in `coconut-codes.parquet`: skeleton (first block of the InChIKey), 2D code with
 six spheres, shift.
+
+### Multiplets
+
+NMRexp also states the pattern (d, dd, t …) and the J couplings of most ¹H signals. With `--nmrexp-lists` the table keeps them:
+
+```bash
+python -m app.cli hose cumulative --bucket my-bucket --root work --nmrexp work/nmrexp/*.parquet --nmrexp-lists NMRexp_with_ids.parquet
+```
+
+`multiplet_compounds` is the number of constitutions with a known pattern. `multiplets` has the three commonest patterns as JSON, each with
+its number of constitutions and the median couplings in Hz: `[["d",12,8.1],["dd",3,8.0,2.0]]`. The letters stand in the order of
+their couplings, large to small, so `td` and `dt` differ. Signals called `m` tell nothing and are left out. The columns are filled for ¹H and 2D codes only.
+
+The signals were matched with atoms by their shifts alone, so the splitting is independent of the matching. Wide signals are missing, as their
+shift is not exact. This adds about 50 MB of text and 3.6 million filled rows.
+
+`hose predict` shows the pattern of the longest code that has one, with 2 spheres or more. `share` says how many of the constitutions have it.
+On 6,592 signals of compounds that were left out with their papers:
+
+| | Right |
+|---|---|
+| Pattern, order of the letters ignored | 83% |
+| Pattern, where `share` is 80% or more (80% of the signals) | 90% |
+| Couplings, where the pattern is right | median error 0.1 Hz, mean 0.3 Hz |
+
+In a test that ranked 954 compounds against about 24 isomers each, patterns and couplings put the right one first in 70% of cases, instead of 62%
+with ¹H shifts alone. With ¹³C shifts too it was 89% instead of 88%, no better than with the n+1 rule. Couplings depend on the 3D shape, which 2D codes do not show.
 
 ## Joined with CSP5
 
