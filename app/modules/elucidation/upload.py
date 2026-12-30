@@ -159,19 +159,16 @@ async def receive(request, file: Path) -> None:
             out.write(block)
 
 
+UPDATED = "30 December 2026"  # of the privacy notice; change it with the text
 TO_STATE = {"operator": "name and postal address of the operator", "contact": "email address", "officer": "name and email address", "logs": "whether the web server in front "
-            "of this one keeps access logs, with which content and for how long", "basis": "decided with the data protection officer", "authority": "name and address"}
+            "of this one keeps access logs, with which content and for how long", "basis": "articles of the GDPR", "authority": "name and address"}
 
 
 def notice(stated: dict[str, str]) -> str:
-    """The privacy notice. It says that it is a draft until the operator has stated every part, and in `checked` who checked the text and when."""
-    if unknown := stated.keys() - TO_STATE.keys() - {"checked"}:
+    """The privacy notice. Parts that only the operator can state stand in square brackets until they are given."""
+    if unknown := stated.keys() - TO_STATE.keys():
         raise ValueError(f"the privacy notice has no place for {', '.join(sorted(unknown))}")
-    missing = [k for k in TO_STATE if not stated.get(k)]
-    text = {k: html.escape(stated.get(k) or f"[to be stated: {v}]") for k, v in TO_STATE.items()}
-    text["days"] = str(DAYS)
-    text["draft"] = "" if stated.get("checked") and not missing else (
-        '<p class="draft"><strong>Draft.</strong> Not yet checked by a data protection officer.' + (" The parts in square brackets are missing." if missing else "") + "</p>")
+    text = {k: html.escape(stated.get(k) or f"[to be stated: {v}]") for k, v in TO_STATE.items()} | {"days": str(DAYS), "updated": UPDATED}
     return re.sub(r"{{(\w+)}}", lambda m: text[m[1]], Path(__file__).with_name("privacy.html").read_text(encoding="utf-8"))
 
 

@@ -1,0 +1,8 @@
+{
+  "operator": "Friedrich Schiller University Jena (NFDI4Chem), Fürstengraben 1, 07743 Jena, Germany",
+  "contact": "helpdesk@nfdi4chem.de",
+  "officer": "Friedrich Schiller University Jena, Data Protection Officer, datenschutz@uni-jena.de",
+  "logs": "The web server through which the service is reached keeps no access log for this address. If a request fails, its error log can record the IP address and the time of the request for up to 53 days, for finding faults and defending against attacks.",
+  "basis": "The processing is based on Article 6(1)(e) GDPR in conjunction with the Thuringian Higher Education Act (ThürHG), as the service supports the research tasks of the university. Limits of use and error records are also based on Article 6(1)(f) GDPR. The legitimate interest is the secure and reliable operation of the service.",
+  "authority": "Thüringer Landesbeauftragter für den Datenschutz und die Informationsfreiheit (TLfDI), Häßlerstraße 8, 99096 Erfurt, Germany"
+}

@@ -257,7 +257,7 @@ class UploadTest(unittest.TestCase):
         self.assertEqual(client.post("/samples", content=body.getvalue()).status_code, 415)
         answer = client.post("/samples", content=body.getvalue(), headers={"content-type": "application/zip"})
         self.assertEqual(answer.status_code, 201)
-        self.assertIn("Draft.", client.get("/privacy").text)
+        self.assertIn("Privacy Notice", client.get("/privacy").text)
         with mock.patch.object(upload, "MOST_ZIP", 10):
             self.assertEqual(client.post("/samples", content=body.getvalue(), headers={"content-type": "application/zip"}).status_code, 422)
         self.assertEqual([client.delete(f"/samples/{answer.json()['code']}").status_code for _ in range(2)], [200, 404])
@@ -341,13 +341,9 @@ class ProxyTest(unittest.TestCase):
 
 
 class NoticeTest(unittest.TestCase):
-    def test_is_a_draft_until_everything_is_stated(self):
-        self.assertIn("Draft.", upload.notice({}))
+    def test_shows_what_the_operator_states(self):
         self.assertIn("[to be stated", upload.notice({"operator": "A"}))
-        whole = upload.notice({k: "<A & B>" for k in upload.TO_STATE})
-        self.assertNotRegex(whole, r"to be stated|brackets|{{|<A")
-        self.assertIn("Draft.", whole)  # nobody has checked it
-        self.assertNotIn("Draft", upload.notice({**{k: "A" for k in upload.TO_STATE}, "checked": "officer, 2027-01-05"}))
+        self.assertNotRegex(upload.notice({k: "<A & B>" for k in upload.TO_STATE}), r"to be stated|{{|<A")
         with self.assertRaises(ValueError):
             upload.notice({"opperator": "A"})
 

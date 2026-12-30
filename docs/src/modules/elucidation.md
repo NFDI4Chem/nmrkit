@@ -81,8 +81,8 @@ The address of an upload is only held in memory, as a hash with a key that chang
 
 `/privacy` shows the notice, linked from the upload page. The operator states the missing parts in a JSON file (`--notice notice.json`)
 with `operator`, `contact`, `officer` (data protection officer), `logs` (what the web server in front records), `basis` (legal basis)
-and `authority` (where to complain). The page says that it is a draft until all six are there and `checked` names who checked the whole
-text and when, which should be the data protection officer. The folder with the samples must not go into backups, or the 7 days in the notice are wrong.
+and `authority` (where to complain). Parts that are missing stand in square brackets. Change `UPDATED` in `upload.py` with the text.
+The folder with the samples must not go into backups, or the 7 days in the notice are wrong.
 
 ## On a server
 
@@ -92,7 +92,7 @@ no keys and has read-only access to the table.
 ```bash
 cd ops/elucidation
 cp .env.example .env          # address, proxy
-echo '{}' > notice.json       # what the operator states in the privacy notice
+cp notice.example.json notice.json    # what the operator states in the privacy notice; adapt it
 docker compose build && docker compose create
 docker run --rm -v /FOLDER:/from:ro -v nmr-elucidation_table:/table busybox \
     sh -c 'cp /from/cumulative.sqlt /table/ && chmod a+r /table/cumulative.sqlt'
