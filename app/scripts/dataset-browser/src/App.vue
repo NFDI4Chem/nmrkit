@@ -13,7 +13,7 @@
                     <a :href="`#${PREDICTION}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': predicting }">Prediction</a>
                 </template>
                 <a v-if="settings.ailsa || asking" :href="`#${AILSA}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': ailsa }">AILSA</a>
-                <a href="https://nutmeg.nmrxiv.org" target="_blank" rel="noopener noreferrer" class="hover:text-teal-700" title="Calculates NMR spectra with density functional theory. Opens in a new tab">Nutmeg<span aria-hidden="true" class="ml-0.5 text-gray-400">↗</span></a>
+                <a v-if="settings.nutmeg || asking" :href="settings.nutmeg" target="_blank" rel="noopener noreferrer" class="hover:text-teal-700" title="Calculates NMR spectra with density functional theory. Opens in a new tab">Nutmeg<span aria-hidden="true" class="ml-0.5 text-gray-400">↗</span></a>
                 <HeaderMenu v-if="about.length" id="about" title="About the data" :pages="about" :current="framed" at-end />
             </nav>
         </header>
@@ -64,6 +64,7 @@
                     :may-leave="mayLeave"
                     :votes="votes"
                     :around="around"
+                    :nutmeg="calculated[group.id] && showNames ? { url: settings.nutmeg, jobs: calculated[group.id] } : null"
                     @select="select"
                     @voted="onVoted"
                     @assigned="onAssigned"
@@ -93,7 +94,7 @@ import HeaderMenu from './HeaderMenu.vue';
 import PageOutline from './PageOutline.vue';
 import PredictionPage from './PredictionPage.vue';
 import StartPage from './StartPage.vue';
-import { loadAnswers, loadGroups, loadSamples, loadSettings, loadStatus, loadVotes } from './api.js';
+import { loadAnswers, loadGroups, loadNutmeg, loadSamples, loadSettings, loadStatus, loadVotes } from './api.js';
 import { groupByCompound } from './filters.js';
 import { PROPOSALS } from './reviewing.js';
 
@@ -109,7 +110,8 @@ const settings = ref({}); // which pages to link
 const asking = ref(true); // until the server has said which there are; the header shows all until then, so that it does not grow
 const votes = shallowRef({ me: '', votes: {} });
 const status = shallowRef({}); // for each compound, its verdict and who assigned its peaks
-const review = computed(() => ({ votes: votes.value.votes, status: status.value })); // one object, not a new one for each drawing
+const review = computed(() => ({ votes: votes.value.votes, status: status.value, nutmeg: calculated.value })); // one object, not a new one for each drawing
+const calculated = shallowRef({}); // the compounds that Nutmeg has calculated
 const around = shallowRef({}); // the compounds before and after this one in the list
 const showNames = ref(localStorage.getItem('hide-names') !== 'yes');
 const naming = ref(showNames.value); // while names and structures are on their way
@@ -210,6 +212,18 @@ watch(showNames, (shown) => {
     localStorage.setItem('hide-names', shown ? 'no' : 'yes');
     void loadNames();
 });
+
+let nutmegAsked = false;
+// The compounds are told by their structure, so this waits until names are shown, and for the lists, which matter more.
+watch(
+    () => Boolean(settings.value.nutmeg && answers.value && showNames.value && !loading.value),
+    async (ready) => {
+        if (ready && !nutmegAsked) {
+            nutmegAsked = true;
+            calculated.value = await loadNutmeg().catch(() => ({})); // the page works without it
+        }
+    },
+);
 
 async function loadNames() {
     if (!showNames.value || answers.value) {
