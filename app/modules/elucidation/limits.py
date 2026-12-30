@@ -25,8 +25,11 @@ class Most:
     every: int  # for everybody together
 
 
-MOST = {"read": Most(30, 0, 2000), "solve": Most(40, 200, 1500), "check": Most(200, 2000, 10000), "upload": Most(10, 10, 200)}
-WORDS = {"read": "readings of spectra", "solve": "calculations of structures", "check": "predictions", "upload": "uploads"}
+MOST = {"read": Most(30, 0, 2000), "solve": Most(40, 200, 1500), "check": Most(200, 2000, 10000), "upload": Most(10, 10, 200),
+        "attach": Most(0, 200, 200)}  # attached files all come from the assistant's own servers
+WORDS = {"read": "readings of spectra", "solve": "calculations of structures", "check": "predictions", "upload": "uploads", "attach": "attached files"}
+
+EXAMPLE = "example"  # stands for all samples that anyone may try; no code of an upload has seven letters
 
 
 class Reached(ValueError):
@@ -60,9 +63,10 @@ class Limits:
             again = f"Try again in about {hours} hour{'s' if hours > 1 else ''}, after midnight UTC."
             if self.counts[kind, None] >= most.every:
                 raise Reached(f"The server has reached its limit of {WORDS[kind]} for today. {again}")
-            if self.counts[kind, who] >= (most.each if who else most.shared):
+            share = most.every // 2 if who == EXAMPLE else most.each if who else most.shared
+            if self.counts[kind, who] >= share:
                 if who:
-                    raise Reached(f"The limit of {most.each} {WORDS[kind]} a day is reached{'' if kind == 'upload' else ' for this sample'}. {again}")
+                    raise Reached(f"The limit of {share} {WORDS[kind]} a day is reached{'' if kind == 'upload' else ' for this sample'}. {again}")
                 raise Reached(f"The limit of {WORDS[kind]} without a sample code is reached for today. Give the code of the sample in `sample`, or: {again}")
             self.counts[kind, None] += 1
             self.counts[kind, who] += 1
@@ -76,7 +80,10 @@ class Limits:
 
     @contextmanager
     def alone(self, who: str):
-        """One long calculation at a time for each sample, so that one person cannot take all places. Gives False if one is running."""
+        """One long calculation at a time for each sample, so that one person cannot take all places. Gives False if one is running.
+        Many people can use an example at once."""
+        if who == EXAMPLE:
+            who = ""
         with self.lock:
             free = not who or who not in self.running
             if free and who:

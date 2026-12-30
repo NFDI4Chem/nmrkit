@@ -200,6 +200,8 @@ def add_dept(carbons: list[Carbon], folder: Path, kind: str, solvent: list[tuple
     limit, extra = 0.08 * strong_half(peaks), []
     ratios = [abs(p.intensity) / c.height for p in peaks if abs(p.intensity) > limit and (c := nearest(carbons, p.position, NEAR_DEPT)) and c.height]
     leak = 0.2 * median(ratios) if ratios else 0  # a carbon without hydrogens is much weaker here than in the 13C spectrum
+    if kind == "dept90" and ratios:  # only CH belong here; what is left of CH2 and CH3 is several times weaker
+        leak = max(leak, 0.4 * max(ratios))
     for p in sorted(peaks, key=lambda p: abs(p.intensity)):  # the strongest last, so that it decides
         if abs(p.intensity) < limit:
             continue
