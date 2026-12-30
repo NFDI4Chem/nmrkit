@@ -1,22 +1,30 @@
+# Who sent a request stays out of the log, also in warnings and errors
+(without_visitor) {
+	format filter {
+		request>headers delete
+		request>remote_ip delete
+		request>remote_port delete
+		request>client_ip delete
+		resp_headers delete
+		user_id delete
+	}
+}
+
 {
 	admin off
 	auto_https off
 	# At an update, don't wait for requests that wait for the app
 	grace_period 1s
+	log {
+		import without_visitor
+	}
 }
 
 :8080 {
-	# To find out where slow requests wait. Who sent a request is left out.
+	# To find out where slow requests wait
 	log {
 		output stdout
-		format filter {
-			request>headers delete
-			request>remote_ip delete
-			request>remote_port delete
-			request>client_ip delete
-			resp_headers delete
-			user_id delete
-		}
+		import without_visitor
 	}
 
 	route {
