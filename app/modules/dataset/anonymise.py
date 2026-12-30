@@ -300,8 +300,10 @@ def values_only(text: str) -> str:
     """The text without parameter names: those come from rules.json, but may look like a compound (ALPHA, DELTAX).
 
     The rows of a 2D JCAMP file go too: "##PAGE= F1=2162.75" is a frequency, not the sample code F12-16.
+    The probe head is left out too. The spectrometer writes it, and some titles name the probe (CPQCI).
     """
     text = re.sub(r"(?m)^##PAGE= *F\d *= *[-+\d.eE]+ *$", "", text)
+    text = re.sub(r"(?m)^##\$PROBHD=.*$", "", text)
     return re.sub(r"(?m)^##[^=\n]*=", "", text)
 
 

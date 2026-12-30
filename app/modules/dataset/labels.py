@@ -61,6 +61,7 @@ NOT_A_NAME = re.compile(r"\b(?:compounds?|spectr\w+|nmr|figures?|tables?|schemes
                         r"\w*(?:hsqc|hmbc|cosy|noesy|nmr)\w*|\w+(?:ylation|[sz]ation)|mitsunobu|(?:\w+ |\w-)?(?:phenol|aldehyde|ketone|alcohol|lactone|amide|amine|peptide)|"
                         r"carbazole|indole|other|trans|cis|chiral|setup|instrument|synthetic|natural|our|used|paper|mnova|attr|conditions?|update|zip|revised|raw|not|hplc|supporting|quinone|isolation|isolated|hours?|wavelength|charge|mixture|derivatives?|analogu?e?s?|acids?|extracts?|fractions?|esters?|ethers?|atoms?|position|group|"
                         r"bond|carbons?|protons?|methods?|hydrogens?|space|volume|intermediates?|known|respectively|signals?|crystal\w*|observed|obtained|solution|mixture|ratio|isolated|page|same|above|below|in)\b", re.I)
+VAGUE = re.compile(r"(?:equations?|fluorine|migrations?|transposition|reduced|cyclized|products?|diastereo\w*|[a-z]*ate|combined/.*|-.*)", re.I)
 HILL = re.compile(r"(?<![A-Za-z0-9])C(\d{1,3})H(\d{1,3})((?:(?:Br|Cl|Si|Se|Na|Li|Sn|Pd|Fe|Au|Pt|[NOSPFIBKHD])\d{0,3})*)(?![a-z0-9])")
 SPACED = re.compile(r"(?<![A-Za-z0-9])C ?\d{1,3} ?H ?\d{1,3}(?: ?(?:Br|Cl|Si|Se|Na|[NOSPFIBK]) ?\d{0,3})*(?![a-z0-9])")
 ATOM = re.compile(r"([A-Z][a-z]?)(\d*)")
@@ -606,6 +607,18 @@ def drop_repeated(answer: dict[str, Match], labels: dict[str, Label]) -> None:
             match.name = match.smiles = match.inchi = match.inchikey = match.formula = match.evidence = ""
 
 
+def drop_vague_names(answer: dict[str, Match], labels: dict[str, Label]) -> None:
+    """Take back names without a structure that are a word or the end of a name: 'equation (3)', 'cyclohexyl)methanol (4)', 'Diazide 5'."""
+    numbers: dict[str, set[str]] = collections.defaultdict(set)
+    for text, match in answer.items():
+        if match.name and labels[text].number:
+            numbers[norm(match.name)].add(labels[text].number)
+    for match in answer.values():
+        if match.name and not match.inchikey and (
+                match.name.count("(") != match.name.count(")") or VAGUE.fullmatch(match.name) or len(numbers[norm(match.name)]) > 1):
+            match.name = ""
+
+
 def match_paper(doi: str, pdfs: list[Path], structure_files: list[Path], labels: Iterable[str],
                 look_up: Callable | None = look_up_name, folders: dict[str, list[str]] | None = None,
                 abstract: str = "") -> dict[str, Match]:
@@ -680,6 +693,7 @@ def match_paper(doi: str, pdfs: list[Path], structure_files: list[Path], labels:
         if match.name or match.inchikey or match.review:
             answer[text_of_label] = match
     drop_repeated(answer, wanted)
+    drop_vague_names(answer, wanted)
     return answer
 
 

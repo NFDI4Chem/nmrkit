@@ -159,7 +159,7 @@ def add_dataset_commands(groups) -> None:
 
     pair = commands.add_parser("match", help="find the compounds of a journal's samples in the papers' supporting information",
                                description=match.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    pair.add_argument("source", help="acs-jnatprod, acs-joc or acs-orglett")
+    pair.add_argument("source", help="one of: " + ", ".join(sorted(s for s in SOURCES if s.startswith("acs-"))))
     pair.add_argument("--papers", nargs="+", metavar="DOI", help="only these papers")
     pair.add_argument("--again", action="store_true", help="replace the compounds that an earlier run found, too")
     pair.add_argument("--cache", type=Path, help="folder where lists and answers are kept, the same as for import")
