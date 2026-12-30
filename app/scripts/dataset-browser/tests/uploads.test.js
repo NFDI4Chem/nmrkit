@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { doiOf, exportsIn, isBusy, isReady, isSubmitted, kindsOf, nameParts, orcidOf, partsOf, sendPart, siteName, working } from '../src/uploads.js';
+import { comparisonOf, doiOf, exportsIn, isBusy, isComparing, isReady, isSubmitted, kindsOf, nameParts, orcidOf, partsOf, sendPart, siteName, working } from '../src/uploads.js';
 
 const file = (text) => new Blob([text]);
 const failure = (status, body = {}) => Object.assign(new Error('no'), { status, body });
@@ -171,4 +171,12 @@ it('reads names, ORCID iDs and DOIs', () => {
 it('says when samples go to a test site', () => {
     expect(siteName('https://nmrxiv.org')).toBe('nmrXiv');
     expect(siteName('https://dev.nmrxiv.org/')).toBe('the nmrXiv test site dev.nmrxiv.org');
+});
+
+it('compares the samples once all are checked', () => {
+    const batch = (ours, doi = '', sample = { has_peaks: true, structure: {}, verdict: 'fits' }) => ({ ours, doi, parts: [], samples: [sample] });
+    expect([batch(null), batch(null, '', { has_peaks: false }), batch(0), { ...batch(null), samples: [] }].map(isComparing)).toEqual([true, false, false, false]);
+    expect([batch(null), batch(0), batch(0, '10.1/x'), batch(1, '10.1/x')].map(comparisonOf)).toEqual([
+        'Comparing the samples…', '', 'The dataset has no checked samples from this article', 'Compared with 1 sample of the dataset',
+    ]);
 });

@@ -38,6 +38,7 @@
     <p v-if="error" role="alert" class="text-sm text-red-700">{{ error }}</p>
 
     <template v-if="batch.samples.length">
+        <UploadArticle :batch="batch" @changed="$emit('changed', $event)" />
         <div class="flex gap-1 overflow-x-auto rounded-lg bg-gray-100 p-1 sm:w-fit" role="group" aria-label="Show">
             <button v-for="[key, name, which] in LISTS" :key="key" type="button" class="segment" :class="{ 'segment-on': list === key }" :aria-pressed="list === key" @click="list = key">{{ name }} <span class="text-xs font-normal tabular-nums">{{ batch.samples.filter(which).length }}</span></button>
         </div>
@@ -54,6 +55,7 @@
                         <span class="block text-sm font-semibold [overflow-wrap:anywhere]">{{ sample.name }}</span>
                         <span class="block text-xs text-gray-600">{{ [sample.structure && formatFormula(sample.structure.formula), ...kindsOf(sample)].filter(Boolean).join(' · ') }}</span>
                         <span v-if="hint(sample)" class="block text-xs text-amber-800">{{ hint(sample) }}</span>
+                        <span v-for="other in sample.exchanges ?? []" :key="other.with" class="block text-xs text-sky-800 [overflow-wrap:anywhere]">{{ other.label }}</span>
                     </span>
                 </button>
                 <span class="shrink-0 max-sm:max-w-[7rem] max-sm:text-right"><UploadState :sample="sample" /></span>
@@ -76,6 +78,7 @@ import { formatFormula } from '@viewer/bag/chem.js';
 import AppIcon from './AppIcon.vue';
 import DropZone from './DropZone.vue';
 import InfoTip from './InfoTip.vue';
+import UploadArticle from './UploadArticle.vue';
 import UploadState from './UploadState.vue';
 import { saveStructureTable } from './api.js';
 import { isSending, sending, share, stop } from './sending.js';

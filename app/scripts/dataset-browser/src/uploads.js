@@ -159,6 +159,21 @@ export function working(sample) {
 /** Whether something can change without the person. */
 export const isBusy = ({ parts, samples }) => parts.some((p) => p.state === 'waiting') || samples.some((s) => working(s) || waitsForNmrXiv(s));
 
+/** Whether the samples are being compared with each other, which begins when all are checked. */
+export const isComparing = (batch) => batch.ours === null && batch.samples.length > 0 && !batch.parts.some((p) => p.state === 'waiting') && !batch.samples.some(working);
+
+/** What became of the comparison with the samples that the dataset has from the same article. */
+export function comparisonOf(batch) {
+    if (isComparing(batch)) {
+        return 'Comparing the samples…';
+    }
+    if (!batch.doi || batch.ours === null) {
+        return '';
+    }
+
+    return batch.ours ? `Compared with ${count(batch.ours, 'sample')} of the dataset` : 'The dataset has no checked samples from this article';
+}
+
 export const isReady = (sample) => !sample.obstacle;
 export const isSubmitted = (sample) => Boolean(sample.submission) && sample.submission.state !== 'failed';
 export const needsReason = ({ verdict }) => verdict === 'look at it' || verdict === 'cannot tell';
