@@ -5,10 +5,12 @@ import io
 import json
 import sqlite3
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -18,7 +20,7 @@ from rdkit.Chem import rdDepictor
 from app.modules.compound_search import CompoundSearch
 from app.modules import shift_prediction
 from app.modules.dataset.common import UsageError
-from app.modules.dataset_browser import BucketStore, FolderStore, create_app, make_ready
+from app.modules.dataset_browser import AT_ONCE, BucketStore, FolderStore, create_app, make_ready
 from app.modules.hose.combined import Weights
 from app.modules.shift_prediction import ShiftPrediction, with_hydrogens
 
@@ -90,6 +92,31 @@ class BrowserTest(unittest.TestCase):
 
     def save(self, revision=0, sid=SID, headers=HERE, **fields):
         return self.client.put(f"/api/samples/{sid}/metadata", json={"revision": revision, "fields": fields}, headers=headers)
+
+    def test_opens_while_the_storage_is_slow_with_files(self):
+        store, go_on, waiting = FolderStore(self.root), threading.Event(), threading.Semaphore(0)
+        self.addCleanup(go_on.set)
+        opened = store.open
+
+        def slow(key):
+            if key.startswith("standardised/N"):
+                waiting.release()
+                go_on.wait(20)
+            return opened(key)
+
+        store.open = slow
+        served = self.serve(store)
+        paths = [f"{SID}/data/{SID}/1/fid"] * AT_ONCE
+        with ThreadPoolExecutor(2) as people:
+            files = people.submit(served.post, "/api/files", json={"paths": paths}, headers=HERE)
+            for _ in range(AT_ONCE):
+                self.assertTrue(waiting.acquire(timeout=5))
+            settings = people.submit(served.get, "/api/settings")
+            try:
+                self.assertEqual(settings.result(timeout=5).status_code, 200)
+            finally:
+                go_on.set()
+            self.assertEqual(files.result(timeout=20).status_code, 200)
 
     def test_names_compounds_only_when_asked(self):
         samples, groups = self.client.get("/api/samples"), self.client.get("/api/groups")

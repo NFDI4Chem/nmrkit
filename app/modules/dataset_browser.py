@@ -49,6 +49,8 @@ HOSTS = ["localhost", "127.0.0.1"]
 CHUNK = 1 << 20
 AT_ONCE = 32  # requests to the storage: each takes a while to be answered, whatever its size
 SMALL = 4 << 20  # files up to this size are read together
+VERSIONS_AT_ONCE = 16
+PATIENCE = {"connect_timeout": 5, "read_timeout": 15}  # seconds until a request that gets no answer is sent again; usually it takes less than one
 PAUSE = 60  # seconds before a large table is made again
 SIZE_DIGITS = 16  # see together()
 TEXT = (".json", ".nmrium", ".txt", ".cff")
@@ -432,7 +434,8 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
     app = FastAPI(title="NMR dataset browser", docs_url=None, redoc_url=None, openapi_url=None)
     writing = threading.Lock()
     pool = ThreadPoolExecutor(AT_ONCE, "storage")
-    kept = Kept(store, pool)
+    versions = ThreadPoolExecutor(VERSIONS_AT_ONCE, "versions")  # their own, or every page waits while files keep the others busy
+    kept = Kept(store, versions)
     prediction = ShiftPrediction(store)
 
     @app.middleware("http")
@@ -493,7 +496,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
     @app.get("/api/settings")
     def settings():
         """Which pages there are. Those about the whole dataset come with their version, so that an open one can be renewed."""
-        found = pool.map(store.version, [LOOKUP, STATISTICS, INTERACTIVE, DIVERSITY, PREDICTION, ailsa_runs.RUNS, ailsa_runs.PROPOSALS])
+        found = versions.map(store.version, [LOOKUP, STATISTICS, INTERACTIVE, DIVERSITY, PREDICTION, ailsa_runs.RUNS, ailsa_runs.PROPOSALS])
         lookup, figures, interactive, diversity, prediction, ailsa, proposals = (str(version or "") for version in found)
         link = "" if figures or not statistics.startswith("https://") else statistics
         return {"lookup": lookup, "statistics": figures, "statisticsLink": link, "diversity": interactive or diversity, "prediction": bool(prediction), "ailsa": bool(ailsa or proposals), "proposals": bool(proposals), "nutmeg": calculated.url}
@@ -1051,7 +1054,7 @@ def browse(a, rules) -> int:
     if not (WEB / "index.html").exists():
         raise UsageError(f"build the web app first: cd {WEB.parent} && npm ci && npm run build")
     if a.bucket:
-        store = BucketStore(storage.connect(), a.bucket)
+        store = BucketStore(storage.connect(**PATIENCE), a.bucket)
     elif Path(a.root).is_dir():
         store = FolderStore(Path(a.root))
     else:
