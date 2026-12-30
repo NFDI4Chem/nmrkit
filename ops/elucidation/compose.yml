@@ -1,0 +1,43 @@
+# The elucidation connector for everybody. See docs/src/modules/elucidation.md.
+name: nmr-elucidation
+
+services:
+  connector:
+    build:
+      context: ../..
+      dockerfile: ops/elucidation/Dockerfile
+      args: [HTTP_PROXY, HTTPS_PROXY]
+    command: ["--address", "${ADDRESS:?the public address}", "--proxy", "${PROXY:?IP address of the web server in front}", "--notice", "/notice.json"]
+    environment:  # it needs no internet; Docker may set a proxy in every container
+      HTTP_PROXY: ""
+      HTTPS_PROXY: ""
+      http_proxy: ""
+      https_proxy: ""
+    ports:
+      - "${LISTEN:-0.0.0.0:8790}:8790"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8790/privacy', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+    mem_limit: ${MEMORY:-4g}
+    cpus: 2
+    pids_limit: 300
+    read_only: true
+    tmpfs: ["/tmp:size=256m"]
+    volumes:
+      - table:/table:ro  # cumulative.sqlt, about 4 GB
+      - ./notice.json:/notice.json:ro
+      - samples:/samples  # uploads, deleted after 7 days; keep out of backups
+      - work:/work
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    init: true
+    restart: unless-stopped
+    logging:
+      options: {max-size: "10m", max-file: "3"}
+
+volumes:
+  table:
+  samples:
+  work:

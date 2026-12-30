@@ -58,6 +58,7 @@ export default defineConfigWithTheme<ThemeConfig>({
                 { text: 'Quick check', link: '/modules/quickcheck' },
                 { text: 'HOSE codes and shift lookup', link: '/modules/hose' },
                 { text: 'AILSA runs', link: '/modules/ailsa' },
+                { text: 'Elucidation connector', link: '/modules/elucidation' },
                 { text: 'Review', link: '/modules/review' },
                 { text: 'Diversity analysis', link: '/modules/diversity' },
                 { text: 'HMBC peaks', link: '/modules/hmbc' },

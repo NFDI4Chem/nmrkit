@@ -1,0 +1,225 @@
+"""Uploading a sample: a page, and what is kept of its zip file. An assistant can't pass files to a connector, so it gets a code."""
+
+from __future__ import annotations
+
+import html
+import re
+import secrets
+import shutil
+import tempfile
+import threading
+import time
+import zipfile
+import zlib
+from pathlib import Path, PurePosixPath
+
+from app.modules.elucidation import limits, spectra
+
+KEPT = {"acqus", "acqu2s", "fid", "ser"}  # what the readers need of an experiment; titles and notes stay out
+KEPT_PROCESSED = {"procs", "proc2s", "1r", "1i", "2rr", "2ri", "2ir", "2ii"}
+PARAMETERS = {"acqus", "acqu2s", "procs", "proc2s"}
+MOST_ZIP = 200 * 2**20  # bytes sent
+MOST_KEPT = 600 * 2**20  # bytes unpacked
+MOST_ENTRIES = 20000
+MOST_EXPERIMENTS = 60
+MOST_STORED = 20 * 2**30  # bytes of all samples
+MOST_ARRIVING = 6  # uploads at the same time
+SENDING = 1200  # seconds for one upload
+DAYS = 7
+CODE = r"[a-z0-9]{12}"
+LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"  # without those that look alike
+NAMES = {"1h": "1H", "13c": "13C", "dept135": "DEPT135", "dept90": "DEPT90", "apt": "APT", "hsqc": "HSQC", "hmbc": "HMBC", "cosy": "COSY"}
+
+
+class Refused(ValueError):
+    """The upload cannot be used; the text is for the person."""
+
+
+def wanted(files: dict[str, int]) -> dict[str, str]:
+    """Which entries of the zip (name and size) are kept, and the new name of each: experiments are numbered anew, with one processing each."""
+    folders: dict[PurePosixPath, list[tuple[PurePosixPath, str]]] = {}
+    for name in files:
+        path = PurePosixPath(name.replace("\\", "/"))
+        if name.endswith("/") or "__MACOSX" in path.parts:
+            continue
+        if path.name in KEPT:
+            folders.setdefault(path.parent, []).append((path, name))
+        elif path.name in KEPT_PROCESSED and path.parent.parent.name == "pdata" and path.parent.name.isdigit():
+            folders.setdefault(path.parent.parent.parent, []).append((path, name))
+    kept = {}
+    experiments = [f for f, inside in folders.items() if any(p.name == "acqus" for p, _ in inside)]
+    experiments.sort(key=lambda f: [part.zfill(12) for part in f.parts])
+    for number, folder in enumerate(experiments, 1):
+        two = any(p.name == "acqu2s" for p, _ in folders[folder])
+        processed = {int(p.parent.name) for p, name in folders[folder] if spectra.is_spectrum(p.name, files[name], two)}
+        first = min(processed, default=None)
+        for path, name in folders[folder]:
+            if path.name in KEPT:
+                kept[name] = f"{number}/{path.name}"
+            elif int(path.parent.name) == first:
+                kept[name] = f"{number}/pdata/1/{path.name}"
+    if len(experiments) > MOST_EXPERIMENTS:
+        raise Refused(f"There are {len(experiments)} experiments in this file. Please send one sample at a time, at most {MOST_EXPERIMENTS} experiments.")
+    return kept
+
+
+def unpack(file: Path, folder: Path) -> None:
+    """Writes the kept files under names made here, so that no name in the zip can lead out of the folder."""
+    try:
+        with zipfile.ZipFile(file) as archive:
+            files = {entry.filename: entry.file_size for entry in archive.infolist()}
+            if len(files) > MOST_ENTRIES:
+                raise Refused("This file holds too many files. Please send the folder of one sample.")
+            left = MOST_KEPT
+            for name, new in wanted(files).items():
+                target = folder / new
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(name) as source, target.open("xb") as out:
+                    while block := source.read(min(2**20, left + 1)):  # the sizes that the zip states may be false
+                        left -= len(block)
+                        if left < 0:
+                            raise Refused("The spectra are too large.")
+                        out.write(block)
+                if target.name in PARAMETERS:  # their comments name the folder, the spectrometer's user and the time
+                    lines = target.read_bytes().splitlines(keepends=True)
+                    target.write_bytes(b"".join(x for x in lines if not x.startswith((b"$$", b"##OWNER"))))
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, OSError, zlib.error) as e:
+        raise Refused("This zip file cannot be read. It may be damaged or locked with a password.") from e
+
+
+class Samples:
+    """The folder with one folder for each uploaded sample. Uploads disappear after some days; other samples in it stay."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.lock = threading.Lock()
+
+    def folder(self, code: str) -> Path | None:
+        folder = self.root / code
+        return folder if re.fullmatch(r"[A-Za-z0-9]{4,40}", code) and folder.is_dir() else None
+
+    def uploads(self) -> list[Path]:
+        return [f for f in self.root.iterdir() if re.fullmatch(CODE, f.name) and (f / "uploaded").exists()]
+
+    def clean(self) -> None:
+        old = time.time() - DAYS * 86400
+        for folder in self.uploads():
+            if (folder / "uploaded").stat().st_mtime < old:
+                shutil.rmtree(folder, ignore_errors=True)
+        for folder in self.root.glob(".upload-*"):  # left by a stop of the server
+            if folder.stat().st_mtime < old:
+                shutil.rmtree(folder, ignore_errors=True)
+
+    def keep_clean(self) -> None:
+        """Deletes old uploads every hour, also when nobody uploads."""
+        def work():
+            while True:
+                with self.lock:
+                    self.clean()
+                time.sleep(3600)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def add(self, file: Path) -> dict:
+        with self.lock:
+            self.clean()
+            if sum(f.stat().st_size for folder in self.uploads() for f in folder.rglob("*") if f.is_file()) > MOST_STORED:
+                raise Refused("The server is full at the moment. Please try again tomorrow.")
+            work = Path(tempfile.mkdtemp(prefix=".upload-", dir=self.root))
+            try:
+                unpack(file, work)
+                found = spectra.experiments(work)
+                raw = [NAMES[k] for k in NAMES if k in spectra.experiments(work, processed=False).keys() - found.keys()]
+                if not found:
+                    raise Refused(f"The spectra in this file are not processed: {', '.join(raw)}. Please process them in TopSpin first." if raw else
+                                  "No processed Bruker spectra were found in this file. Each experiment needs its acqus file and its folder pdata.")
+                (work / "uploaded").touch()
+                code = "".join(secrets.choice(LETTERS) for _ in range(12))
+                work.chmod(0o755)
+                work.rename(self.root / code)
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
+        missing = [NAMES[k] for k in ("13c", "1h", "hsqc", "hmbc") if k not in found]
+        return {"code": code, "days": DAYS, "spectra": [NAMES[k] for k in NAMES if k in found], "unprocessed": raw, "missing": [m for m in missing if m not in raw]}
+
+    def remove(self, code: str) -> bool:
+        with self.lock:
+            folder = self.root / code
+            if not re.fullmatch(CODE, code) or not (folder / "uploaded").exists():
+                return False
+            shutil.rmtree(folder)
+            return True
+
+
+async def receive(request, file: Path) -> None:
+    """Writes the body of a request to a file, and stops as soon as it is too large."""
+    size = 0
+    with file.open("wb") as out:
+        async for block in request.stream():
+            size += len(block)
+            if size > MOST_ZIP:
+                raise Refused(f"This file is too large. At most {MOST_ZIP // 2**20} MB can be sent.")
+            out.write(block)
+
+
+UPDATED = "30 December 2026"  # of the privacy notice; change it with the text
+TO_STATE = {"operator": "name and postal address of the operator", "contact": "email address", "officer": "name and email address", "logs": "whether the web server in front "
+            "of this one keeps access logs, with which content and for how long", "basis": "articles of the GDPR", "authority": "name and address"}
+
+
+def notice(stated: dict[str, str]) -> str:
+    """The privacy notice. Parts that only the operator can state stand in square brackets until they are given."""
+    if unknown := stated.keys() - TO_STATE.keys():
+        raise ValueError(f"the privacy notice has no place for {', '.join(sorted(unknown))}")
+    text = {k: html.escape(stated.get(k) or f"[to be stated: {v}]") for k, v in TO_STATE.items()} | {"days": str(DAYS), "updated": UPDATED}
+    return re.sub(r"{{(\w+)}}", lambda m: text[m[1]], Path(__file__).with_name("privacy.html").read_text(encoding="utf-8"))
+
+
+def add_routes(server, samples: Samples, counted: limits.Limits, proxy: str = "", stated: dict[str, str] | None = None) -> None:
+    from anyio import CapacityLimiter, fail_after, to_thread
+    from starlette.responses import HTMLResponse, JSONResponse
+
+    page = Path(__file__).with_name("upload.html").read_text(encoding="utf-8").replace("{{days}}", str(DAYS)).replace("{{megabytes}}", str(MOST_ZIP // 2**20))
+    privacy = notice(stated or {})
+    several = CapacityLimiter(2)
+    arriving: set[int] = set()
+    safe = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
+
+    @server.custom_route("/", methods=["GET"])
+    async def show(request):
+        return HTMLResponse(page, headers=safe)
+
+    @server.custom_route("/privacy", methods=["GET"])
+    async def show_privacy(request):
+        return HTMLResponse(privacy, headers=safe)
+
+    @server.custom_route("/samples", methods=["POST"])
+    async def add(request):
+        # a page of another site cannot send this type without asking first
+        if request.headers.get("content-type") != "application/zip":
+            return JSONResponse({"problem": "Please send a zip file."}, 415)
+        if len(arriving) >= MOST_ARRIVING:
+            return JSONResponse({"problem": "Several people are sending spectra right now. Please try again in a few minutes."}, 503)
+        try:
+            counted.take("upload", counted.visitor(limits.address(request, proxy)))
+        except limits.Reached as e:
+            return JSONResponse({"problem": str(e)}, 429, headers={"Retry-After": str(counted.wait())})
+        arriving.add(id(request))
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "sample.zip"
+            try:
+                with fail_after(SENDING):
+                    await receive(request, file)
+                return JSONResponse(await to_thread.run_sync(samples.add, file, limiter=several), 201)
+            except Refused as e:
+                return JSONResponse({"problem": str(e)}, 422)
+            except TimeoutError:
+                return JSONResponse({"problem": f"Sending took longer than {SENDING // 60} minutes. Please try a faster connection."}, 408)
+            finally:
+                arriving.discard(id(request))
+
+    @server.custom_route("/samples/{code}", methods=["DELETE"])
+    async def remove(request):
+        done = await to_thread.run_sync(samples.remove, request.path_params["code"])
+        return JSONResponse({"removed": done}, 200 if done else 404)

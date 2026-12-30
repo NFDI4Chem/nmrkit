@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Notice – NMR Structure Elucidation Service</title>
+<style>
+:root { color-scheme: light dark; --ink: light-dark(#1b2430, #e8ecf1); --quiet: light-dark(#5a6675, #a3aebb); --page: light-dark(#fff, #14181d); --box: light-dark(#f3f5f8, #1e242b); --line: light-dark(#c9d1da, #3a444f); --main: light-dark(#0b5cad, #7db8f5); }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.6 system-ui, sans-serif; }
+main { max-width: 46rem; margin: 0 auto; padding: 2.5rem 1rem 4rem; overflow-wrap: break-word; }
+h1 { font-size: 1.75rem; line-height: 1.25; margin: 0 0 .25rem; }
+h2 { font-size: 1.15rem; line-height: 1.35; margin: 2.25rem 0 .5rem; break-after: avoid; }
+p, dl, ul { margin: 0 0 1rem; }
+li { margin-bottom: .35rem; }
+a { color: var(--main); }
+.quiet { color: var(--quiet); }
+dl { display: grid; grid-template-columns: 11rem 1fr; gap: .5rem 1rem; }
+dt { font-weight: 600; }
+dd { margin: 0; }
+table { width: 100%; border-collapse: collapse; margin: 0 0 1rem; font-size: .95rem; line-height: 1.5; }
+th, td { text-align: left; vertical-align: top; padding: .65rem .75rem; border: 1px solid var(--line); }
+thead th { background: var(--box); }
+tr { break-inside: avoid; }
+@media (max-width: 36rem) {
+  dl { grid-template-columns: 1fr; gap: 0; }
+  dd { margin-bottom: .75rem; }
+  thead { display: none; }
+  tr, th, td { display: block; border: 0; padding: 0; }
+  tr { border-top: 1px solid var(--line); padding: .75rem 0; }
+  td::before { content: attr(data-name) ": "; color: var(--quiet); }
+}
+</style>
+</head>
+<body>
+<main>
+<h1>Privacy Notice</h1>
+<p class="quiet">NMR Structure Elucidation Service. Last updated: {{updated}}</p>
+<p>This notice explains how personal data are processed when you use the NMR Structure Elucidation Service ("the service"), in accordance with Articles 13 and 14 of the General Data Protection Regulation (GDPR). The service analyses NMR spectra and proposes chemical structures. It is used through an AI assistant, such as Claude or ChatGPT, and through a web page for uploading spectra.</p>
+
+<h2>1. Controller and data protection officer</h2>
+<dl>
+<dt>Controller</dt><dd>{{operator}}</dd>
+<dt>Contact</dt><dd>{{contact}}</dd>
+<dt>Data protection officer</dt><dd>{{officer}}</dd>
+</dl>
+
+<h2>2. Data processed, purposes and retention</h2>
+<p>The service requires no user account or name. It sets no cookies and uses no analytics or tracking tools.</p>
+<table>
+<thead><tr><th>Data</th><th>Purpose</th><th>Retention</th></tr></thead>
+<tbody>
+<tr><th>Uploaded spectra: measured data and acquisition and processing parameters, which can include the date of measurement and the type of instrument</th><td data-name="Purpose">Analysis of the spectra at your request</td><td data-name="Retention">{{days}} days after the upload, or until you delete them on the upload page</td></tr>
+<tr><th>Random sample code</th><td data-name="Purpose">Access to the uploaded spectra; applying the limits of use</td><td data-name="Retention">Deleted with the spectra; use counts until midnight UTC</td></tr>
+<tr><th>Requests from the AI assistant: molecular formula, atoms, correlations and structures</th><td data-name="Purpose">Calculating the answer</td><td data-name="Retention">Not stored after the answer</td></tr>
+<tr><th>IP address when you upload spectra, held in memory as a keyed hash</th><td data-name="Purpose">Limiting the number of uploads and preventing misuse</td><td data-name="Retention">Until midnight UTC of the same day</td></tr>
+<tr><th>Error records, which can include the sample code</th><td data-name="Purpose">Finding and correcting faults</td><td data-name="Retention">Until overwritten by newer records</td></tr>
+</tbody>
+</table>
+<p>Titles, notes, file names, and the comment and owner entries of the parameter files are removed during the upload. Anyone who has a sample code can retrieve the results of that sample and delete it. Please keep the code confidential.</p>
+<p><strong>Web server.</strong> {{logs}}</p>
+
+<h2>3. Legal basis</h2>
+<p>{{basis}}</p>
+
+<h2>4. Recipients</h2>
+<p>Uploaded spectra are not published, passed on to third parties, added to datasets, or used to train models.</p>
+<p>The results that you request, such as peak lists and proposed structures, are sent to the AI assistant through which you use the service. The provider of that assistant processes them, together with your conversation, under its own terms and privacy policy. This can involve processing outside the European Union. You choose the assistant and what you ask it to retrieve. Please do not use the service for confidential results.</p>
+
+<h2>5. Voluntary use and automated decisions</h2>
+<p>You are not obliged to provide any data. Without spectra or other input, the service cannot propose a structure. No automated decision-making or profiling within the meaning of Article 22 GDPR takes place.</p>
+
+<h2>6. Your rights</h2>
+<p>Under the conditions set out in the GDPR, you have the right to:</p>
+<ul>
+<li>access your personal data (Article 15)</li>
+<li>have inaccurate data corrected (Article 16)</li>
+<li>have your data erased (Article 17)</li>
+<li>have the processing restricted (Article 18)</li>
+<li>object to the processing on grounds relating to your particular situation (Article 21)</li>
+</ul>
+<p>To exercise these rights, please use the contact details in section 1. As the service does not record who uploaded a sample, the data can only be found with the sample code (Article 11 GDPR).</p>
+<p>You also have the right to lodge a complaint with a supervisory authority (Article 77 GDPR). The authority responsible for the controller is: {{authority}}</p>
+
+<h2>7. Changes to this notice</h2>
+<p>This notice is updated when the service or the legal requirements change. The current version is always available on this page.</p>
+<p class="back"><a href="./">Back to the upload page</a></p>
+</main>
+</body>
+</html>
