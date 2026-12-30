@@ -50,16 +50,25 @@ def program() -> str | None:
 
 def process(root: Path) -> None:
     """Processes what has only raw data. What cannot be processed stays as it is, and counts as not processed."""
+    try:
+        process_all(root)
+    except Exception:  # a full disk, or the sample was deleted meanwhile; what is processed already can still be read
+        logging.getLogger(__name__).exception("cannot process the raw spectra")
+
+
+def process_all(root: Path) -> None:
     if (root / TRIED).exists():
         return
     with one_at_a_time:
-        waiting = [folder for folders in spectra.experiments(root, processed=False).values() for folder in folders]
+        waiting = [folder for folders in spectra.experiments(root, processed=False).values() for folder in folders
+                   if spectra.kind_of(folder) != "apt"]  # nothing says which way is up in an APT, and wrong signs are worse than none
         cli = program()
         if waiting and not cli:
             logging.getLogger(__name__).warning("nmr-cli is missing, so raw spectra stay unread")
         if not waiting or not cli or (root / TRIED).exists():
             return
-        with tempfile.TemporaryDirectory(prefix=".processing-", dir=root) as work:
+        # beside the sample: nmr-cli would make the folder of a sample again that is deleted meanwhile
+        with tempfile.TemporaryDirectory(prefix=".upload-raw-", dir=root.parent) as work:
             transform(cli, waiting, Path(work))
             known = {"zero": known_zero(root)}
             order = ["dept90", "dept135", "13c"]  # these help with the others
@@ -99,7 +108,7 @@ def write(folder: Path, made: Path, known: dict) -> None:
     if two:
         data = phased_2d(parts, ppm, known.get("signs"), edited=kind == "hsqc")
     else:
-        data = phased_1d(parts, ppm, about.get("phase"), known.get("phase")) if kind in ("dept135", "dept90", "apt") else parts["re"]
+        data = phased_1d(parts, ppm, about.get("phase"), known.get("phase")) if kind in ("dept135", "dept90") else parts["re"]
     if not np.isfinite(data).all() or not data.any():
         return
     if kind in ("dept135", "dept90", "hsqc"):

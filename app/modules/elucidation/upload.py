@@ -94,6 +94,7 @@ class Samples:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.lock = threading.Lock()
+        self.unpacking = threading.BoundedSemaphore(2)
         for folder in root.glob(".upload-*"):  # left by a stop of the server; they can hold the whole zip with its titles
             shutil.rmtree(folder, ignore_errors=True)
 
@@ -108,7 +109,13 @@ class Samples:
         old = time.time() - DAYS * 86400
         for folder in self.uploads():
             if (folder / "uploaded").stat().st_mtime < old:
-                shutil.rmtree(folder, ignore_errors=True)
+                self.delete(folder)
+
+    def delete(self, folder: Path) -> None:
+        """Takes the name away first, so that nothing can be written into the sample any more, and what stays is deleted at the next start."""
+        gone = folder.with_name(f".upload-gone-{secrets.token_hex(8)}")
+        folder.rename(gone)
+        shutil.rmtree(gone, ignore_errors=True)
 
     def keep_clean(self) -> None:
         """Deletes old uploads every hour, also when nobody uploads."""
@@ -127,8 +134,9 @@ class Samples:
                 raise Refused("The server is full at the moment. Please try again tomorrow.")
             work = Path(tempfile.mkdtemp(prefix=".upload-", dir=self.root))
         try:
-            unpack(file, work)
-            raw.process(work)
+            with self.unpacking:
+                unpack(file, work)
+                raw.process(work)
             found = spectra.experiments(work)
             left = [NAMES[k] for k in NAMES if k in spectra.experiments(work, processed=False).keys() - found.keys()]
             if not found:
@@ -148,7 +156,7 @@ class Samples:
             folder = self.root / code
             if not re.fullmatch(CODE, code) or not (folder / "uploaded").exists():
                 return False
-            shutil.rmtree(folder)
+            self.delete(folder)
             return True
 
 

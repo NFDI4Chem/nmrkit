@@ -55,7 +55,7 @@ experimental and can change. These files all come from Anthropic's servers, so t
 - Only the files that are needed are kept, under new names. Titles, notes, the names of folders and the comments in the parameter files
   are left out.
 - Raw spectra are processed at upload (see below), so nobody has to do it in TopSpin first. Spectra that TopSpin has processed are used
-  as they are. Those that cannot be processed are named: 2D spectra with non-uniform sampling, for example. Projections in 2D experiments and the
+  as they are. Those that cannot be processed are named: 2D spectra with non-uniform sampling and without its list, and APT, whose signs nothing confirms. Projections in 2D experiments and the
   pulse profiles that TopSpin writes to `pdata/700` and up are not taken for spectra.
 - Uploads are deleted after 7 days, or at once with the button. Samples that were put into the folder by hand stay.
 - Anyone who has the code can read the spectra.

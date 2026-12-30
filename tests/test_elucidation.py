@@ -283,6 +283,30 @@ class RawTest(unittest.TestCase):
         with mock.patch.object(raw, "transform", side_effect=AssertionError):
             raw.process(self.root)
 
+    def test_a_sample_can_be_deleted_while_it_is_processed(self):
+        (self.root / "samples").mkdir()
+        samples = upload.Samples(self.root / "samples")
+        sample = self.root / "samples/abcdefghjkmn"
+        sample.mkdir()
+        (sample / "uploaded").touch()
+        folder, made = self.measured("samples/abcdefghjkmn/1", "zgpg30", self.spectrum([(40.0, 1.0)]))
+
+        def transform(cli, folders, work):
+            made(work / "0")
+            self.assertTrue(samples.remove(sample.name))
+        with mock.patch.object(raw, "program", return_value="nmr-cli"), mock.patch.object(raw, "transform", transform), self.assertLogs(raw.__name__):
+            raw.process(sample)
+        self.assertEqual(list(samples.root.iterdir()), [])
+
+    def test_a_failure_does_not_stop_the_reading(self):
+        self.measured(1, "zgpg30", self.spectrum([(40.0, 1.0)]))
+        with mock.patch.object(raw, "program", return_value="nmr-cli"), mock.patch.object(raw, "transform", side_effect=OSError), self.assertLogs(raw.__name__):
+            raw.process(self.root)
+
+    def test_an_apt_stays_raw(self):
+        self.process(self.measured(1, "jmod", self.spectrum([(40.0, 1.0)])))
+        self.assertEqual(spectra.experiments(self.root), {})
+
     def test_without_nmr_cli_nothing_happens(self):
         self.measured(1, "zgpg30", self.spectrum([(40.0, 1.0)]))
         with mock.patch.object(raw, "program", return_value=None):
