@@ -340,7 +340,7 @@ class Site(unittest.TestCase):
         self.site.put("/api/uploads/account", json={"token": "1|abcdefghijkl"})
         self.nmrxiv.address = "https://nmrxiv.org"
         (self.store / "original/N2345678A/source.json").write_text(json.dumps({"sha256": {"S584.zip": "93"}}))
-        content = {**bruker("S584/1"), "S584/a.nmredata.sdf": structures.molfile(ANISOLE), "S584/structure.mol": structures.molfile(ANISOLE), "S584/S584.nmredata.zip": "PK"}
+        content = {**bruker("S584/1"), "S584/Classics_Estragole_NMReDATA.sdf": structures.molfile(ANISOLE), "S584/structure.mol": structures.molfile(ANISOLE), "S584/S584.nmredata.zip": "PK"}
         batch = self.send(zipped(content))
         (sample,) = self.samples(batch)
         self.assertEqual((sample["in_dataset"][0]["same"], sample["structure"]["from"]), (None, "structure.mol"))
