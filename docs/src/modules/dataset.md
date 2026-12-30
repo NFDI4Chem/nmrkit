@@ -23,6 +23,7 @@ python -m app.cli dataset bag    --all --root nmr-data
 | `check` | Searches published copies for leaks again |
 | `verify` | Opens published copies with **nmr-cli**, the reader behind NMRium, and counts the spectra |
 | `import` | Brings the samples of a repository into an S3 bucket |
+| `match` | Finds the compounds of a journal's samples in the papers' supporting information |
 | `rebuild` | Builds anonymised copies again from the originals in a bucket |
 | `bag` | Packages the originals as BagIt bags in `standardised/`, like nmrXiv's. Bags that are up to date are skipped |
 | `bag-bucket` | Does the same for the samples of an S3 bucket, one at a time |
@@ -241,6 +242,7 @@ word for word, `credit`, `doi` and the record's `version`. Two columns limit its
 | `chemotion` | Published samples with NMR data in the Chemotion Repository, from its public BagIt downloads. Only the NMR analyses and the metadata are stored. Exports of a spectrum that is also there as Bruker data, and edited copies of a JCAMP file, stay out of the anonymised copy |
 | `nmrxiv` | The BagIt archives in nmrXiv's public bucket, stored as they are. Only samples that nmrXiv lists as public, and whose release date is not in the future |
 | `npmrd` | Measured spectra from the bulk downloads of [NP-MRD](https://np-mrd.org/downloads), CC BY-NC 4.0. Simulated and predicted spectra are left out |
+| `acs-jnatprod`, `acs-joc`, `acs-orglett` | Raw data published with papers of J. Nat. Prod., J. Org. Chem. and Org. Lett., from Figshare. See below |
 
 `npmrd` needs about 55 GB for its archives. Give `--cache DIR` to keep them for the next
 run. NP-MRD has no record of physical samples, so all spectra of one compound in one solvent
@@ -254,6 +256,29 @@ the solvent to the collection's `corrections.json` and builds the copy with it.
 Shift scales are left as they are. BMRB's 13C scale is usually set by DSS, which reads about
 2.7 ppm higher than the TMS scale of the other sources; `note` in `original/index.csv` holds the
 reference that the entry states.
+
+### Journals
+
+```bash
+python -m app.cli dataset import acs-joc --bucket my-bucket --root work --cache cache --merge-every 1000
+python -m app.cli dataset match  acs-joc --bucket my-bucket --cache cache
+```
+
+Authors sort raw data into folders in their own ways, mostly by the compound's number in the paper. All spectra with
+the same number in one paper make a sample, whichever zip they are in. Its address is `<paper DOI>#<number>`. Words
+that tell spectra with the same number apart (`cis-3ak`, `6a-Ts`, `3a crude`) make samples of their own. The files of
+a sample are stored in a zip with their original paths; a zip within the published zip becomes a folder. The rules are
+in `sources/sifolders.py`. Changing them changes addresses, and a rerun then imports the samples concerned once more.
+
+After `import`, the samples have no compound, only a number (in `original_name`). `match` reads each paper's
+supporting information and structure files and fills in name and structure where these are certain (see
+[below](#structures-behind-the-compound-numbers-of-a-paper)); `review` says why a sample has none. Samples whose
+number is shared with an isomer or a derivative, or whose folder names disagree, stay without a structure. `--again`
+repeats it for all samples, after `labels.py` has improved.
+
+Large journals go faster in parts that run at the same time, each with its own `--root`: `--part 1/4` to `--part 4/4`.
+With several imports at once, `--merge-every 1000` keeps them from rewriting the shared tables all the time.
+Zip files with only MestReNova documents (`.mnova`) are left out, because nmrkit cannot read them.
 
 To add a source, write a class with `samples()` and `fetch()` in
 `app/modules/dataset/sources/` and name it in `SOURCES`. The base class explains both.
@@ -273,6 +298,22 @@ The three `index.csv` files and `original/evidence.csv` hold rows for every coll
 `sync` changes only the rows of the samples in the local copy of a table, and removes those
 of samples that were blocked or withheld. It cannot see that a row in the bucket is newer,
 so start from the latest tables.
+
+## Structures behind the compound numbers of a paper
+
+Raw data published with papers sits in folders such as `3aa` or `Compound 4 (denigrin G)`. This command says what
+such labels stand for:
+
+```bash
+python -m app.cli dataset labels 3aa 3ab --pdf si.pdf --structures unpacked-zip/
+```
+
+It uses, in this order: structure files and ChemDraw XML drawings that carry the number; the systematic name printed
+with the number, read by OPSIN; and a trivial name, looked up in PubChem through the Cheminformatics Microservice
+(not with `--offline`). A name's structure has to fit the molecular formula that the paper states for the number.
+If sources disagree, or PubChem has several structures under a name, there is no structure and the last column says why.
+
+`dataset match` calls `match_paper()` in `labels.py`. The command needs Java, `py2opsin` and `pdftotext` (poppler-utils).
 
 ## Compounds and their samples
 

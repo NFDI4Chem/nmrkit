@@ -10,6 +10,9 @@ from pathlib import Path
 from app.modules.dataset.common import UsageError
 
 SOURCES = {
+    "acs-jnatprod": "app.modules.dataset.sources.acs:JNatProd",
+    "acs-joc": "app.modules.dataset.sources.acs:Joc",
+    "acs-orglett": "app.modules.dataset.sources.acs:OrgLett",
     "bmrb": "app.modules.dataset.sources.bmrb:Bmrb",
     "chemotion": "app.modules.dataset.sources.chemotion:Chemotion",
     "nmrxiv": "app.modules.dataset.sources.nmrxiv:NmrXiv",
@@ -46,6 +49,7 @@ class Source:
     """Base class. The object lives for the whole import, so it may keep connections and open archives."""
 
     name = ""
+    part: tuple[int, int] | None = None  # (2, 4) for the second of four parts; for sources that can be split
 
     def __init__(self, cache: Path | None = None) -> None:
         self.cache = cache

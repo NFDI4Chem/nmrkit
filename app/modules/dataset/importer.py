@@ -14,6 +14,7 @@ import contextlib
 import io
 import json
 import multiprocessing
+import re
 import shutil
 import signal
 import tempfile
@@ -22,11 +23,12 @@ from pathlib import Path
 from app.modules.dataset import anonymise, registry
 from app.modules.dataset.common import Blocked, UsageError, load_rules
 from app.modules.dataset.sources import Sample, Source, load_source
-from app.modules.dataset.storage import WORKERS, connect, local_files, md5, remote_files
+from app.modules.dataset.storage import connect, local_files, md5, remote_files
 from app.modules.dataset.tables import merge_corrections, merge_table, read_table
 
 ORIGINAL, EVIDENCE, PUBLIC = "original/index.csv", "original/evidence.csv", "anonymised/index.csv"
-MERGE_EVERY = 100  # samples between two updates of the shared tables
+MERGE_EVERY = 100  # samples between two updates of the shared tables, if --merge-every does not say otherwise
+UPLOADS = 48  # files sent at the same time, of all samples together; each takes the storage about 0.2 s
 REDO = ("blocked", "held")
 
 
@@ -96,10 +98,11 @@ def upload(s3, pool, bucket: str, home: Path, sid: str) -> None:
 class Import:
     def __init__(self, a, s3) -> None:
         self.root, self.bucket, self.rules, self.s3 = Path(a.root), a.bucket, str(a.rules), s3
+        self.merge_every = getattr(a, "merge_every", None) or MERGE_EVERY
         self.pending = self.root / "pending"  # rows of uploaded samples that are not in the shared tables yet
         self.pending.mkdir(parents=True, exist_ok=True)
         self.counts: dict[str, int] = {}
-        self.uploads = futures.ThreadPoolExecutor(WORKERS)
+        self.uploads = futures.ThreadPoolExecutor(UPLOADS)
         self.stopped = False
 
     def stop(self, *_) -> None:
@@ -161,7 +164,7 @@ class Import:
                         failed += 1
                         print(f"FAILED  {getattr(task, 'path', None) or task['id']}: {type(error).__name__}: {error}", flush=True)
                     done += 1
-                    if done % MERGE_EVERY == 0:
+                    if done % self.merge_every == 0:
                         self.merge()
         self.merge()
         print(", ".join(f"{n} {state}" for state, n in sorted(self.counts.items())) + f"{', ' if self.counts else ''}{failed} failed")
@@ -172,6 +175,10 @@ def run_import(a, rules, s3=None, source: Source | None = None) -> int:
     """Import what the bucket does not have yet."""
     work = Import(a, s3 or connect())
     source = source or load_source(a.source, a.cache)
+    if part := getattr(a, "part", None):
+        if not (m := re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", part)) or int(m[1]) > int(m[2]) or not hasattr(source, "papers"):
+            raise UsageError("--part takes K/N, such as 1/4, and works for journals only")
+        source.part = int(m[1]), int(m[2])
     work.merge()  # left from an interrupted run
     rows, _, _ = read_table(work.s3, work.bucket, ORIGINAL)
     known = {r["source_path"]: r for r in rows if r["source"] == source.name}

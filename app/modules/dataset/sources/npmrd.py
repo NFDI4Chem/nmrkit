@@ -322,7 +322,7 @@ def describe(accessions: tuple[str, ...], collection: str, solvent: str, entries
     clues = [*accessions, *(w for c in found for f in ("iupac_name", "traditional_iupac", "synonyms") for w in words(c.get(f)))]
     digest = hashlib.sha256("".join(f"{e.name}\0{e.crc}\n" for e in sorted(entries, key=lambda e: e.name)).encode())
     return Sample(
-        path=f"{PAGE}{'+'.join(accessions)}#{collection},{norm(solvent) or "unknown"}",
+        path=f"{PAGE}{'+'.join(accessions)}#{collection},{norm(solvent) or 'unknown'}",
         title=" / ".join(words([c.get("name") for c in found])) or "+".join(accessions),
         name=joined("name"), cas=joined("cas_registry_number"), smiles=joined("smiles"), inchi=joined("inchi"),
         inchikey=joined("inchikey"), formula=joined("chemical_formula"),
