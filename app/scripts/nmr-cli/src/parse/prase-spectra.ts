@@ -33,6 +33,7 @@ import { transform2D } from './data/data2d/transform2D.js'
 import { detectZones } from './data/data2d/detectZones.js'
 import { isPhaseDoubtful } from './data/data1D/isPhaseDoubtful.js'
 import { correctPhase } from './data/data1D/correctPhase.js'
+import { writeProcessed } from './writeProcessed.js'
 import { hintsFor, moveScale, type Hints } from './hints.js'
 import { detectRanges } from './data/data1D/detectRanges.js'
 import { Filters1DManager } from 'nmr-processing'
@@ -386,6 +387,7 @@ async function processAndSerialize(
     o,
     r,
     hints: hintsPath,
+    processed,
   } = options
 
   if (nmriumState.data) {
@@ -397,6 +399,11 @@ async function processAndSerialize(
       { autoDetection, autoProcessing, hints },
       logger
     )
+  }
+
+  if (processed) {
+    writeProcessed(nmriumState.data, processed)
+    return
   }
 
   const images: Snapshot[] = enableSnapshot
@@ -619,7 +626,9 @@ async function serveSpectra() {
     let answer: object = { done: true }
     try {
       const options = JSON.parse(line)
-      if (!options.dir || !options.o) throw new Error('dir and o are required')
+      if (!options.dir || !(options.o || options.processed)) {
+        throw new Error('dir and o are required')
+      }
       await loadSpectrumFromFilePath(options, new FifoLogger())
     } catch (e) {
       answer = { error: toMessage(e) }

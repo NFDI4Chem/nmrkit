@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -20,7 +21,7 @@ pytest.importorskip("scipy")
 import numpy as np
 from rdkit import Chem
 
-from app.modules.elucidation import limits, solver, spectra, upload
+from app.modules.elucidation import limits, raw, solver, spectra, upload
 from app.modules.elucidation.solver import Problem
 
 
@@ -204,8 +205,127 @@ class DeptTest(unittest.TestCase):
         self.assertEqual([c.hydrogens({"dept135", "dept90"}) for c in carbons], ["CH", "CH", "CH3", "CH3"])
 
 
+class RawTest(unittest.TestCase):
+    ENDS = (-10.0, 210.0)
+    MHZ = 100.0
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+
+    def spectrum(self, lines, points=2**15, turn=0.0, slope=0.0):
+        """Lines at (ppm, height) with a phase error in degrees, as nmr-cli gives them: upwards in ppm."""
+        ppm = np.linspace(*self.ENDS, points)
+        signal = sum(h / (1 + 1j * (ppm - at) / 0.01) for at, h in lines)
+        return signal * np.exp(1j * np.radians(turn + slope * np.linspace(0, 1, points))) + np.random.default_rng(1).normal(0, 1e-3, points)
+
+    def measured(self, number, program, signal, solvent="CDCl3", phase=None):
+        """An experiment with raw data only, and what nmr-cli makes of it."""
+        folder = self.root / str(number)
+        folder.mkdir()
+        width = self.ENDS[1] - self.ENDS[0]
+        (folder / "acqus").write_text(f"##$PULPROG= <{program}>\n##$NUC1= <13C>\n##$SOLVENT= <{solvent}>\n##$SFO1= {self.MHZ * (1 + 100e-6)}\n##$SW_h= {width * self.MHZ}\n")
+
+        def made(work):
+            work.mkdir()
+            signal.real.astype("<f8").tofile(work / "1.re")
+            signal.imag.astype("<f8").tofile(work / "1.im")
+            (work / "1.json").write_text(json.dumps({"shape": [len(signal)], "x": self.ENDS, "parts": ["re", "im"], "nucleus": "13C", "phase": phase or {"ph0": 0, "ph1": 0}}))
+        return folder, made
+
+    def process(self, *measured):
+        made = {folder.name: made for folder, made in measured}
+
+        def transform(cli, folders, work):
+            for n, folder in enumerate(folders):
+                made[folder.name](work / str(n))
+        with mock.patch.object(raw, "program", return_value="nmr-cli"), mock.patch.object(raw, "transform", transform):
+            raw.process(self.root)
+
+    def heights(self, folder, *ppm):
+        """Reads what was written as TopSpin's files are read."""
+        text = (folder / "pdata/1/procs").read_text()
+        states = {name: float(value) for name, value in re.findall(r"##\$(\w+)= (\S+)", text)}
+        data = np.fromfile(folder / "pdata/1/1r", "<i4") * 2.0**states["NC_proc"]
+        scale = states["OFFSET"] - np.arange(len(data)) * states["SW_p"] / states["SF"] / len(data)
+        return [data[(near := np.abs(scale - p) < 0.1)][np.abs(data[near]).argmax()] for p in ppm]
+
+    def test_ch2_points_down_in_a_dept(self):
+        lines = [(128.0, 1.0), (60.0, -0.8), (30.0, -1.0), (14.0, 0.7)]
+        dept = self.measured(1, "dept135", self.spectrum(lines, turn=200, slope=70))
+        self.process(dept)
+        for height, (_, right) in zip(self.heights(dept[0], *(p for p, _ in lines)), lines):
+            self.assertGreater(height / right, 0.5)
+
+    def test_the_carbon_spectrum_says_which_way_is_up(self):
+        lines = [(60.0, -0.8), (45.0, -1.0), (30.0, -1.0), (14.0, 0.7)]
+        carbon = self.measured(1, "zgpg30", self.spectrum([(p, abs(h)) for p, h in lines]), phase={"ph0": 40, "ph1": 100})
+        dept = self.measured(2, "dept135", self.spectrum(lines), phase={"ph0": 40, "ph1": 100})
+        self.process(carbon, dept)
+        for height, (_, right) in zip(self.heights(dept[0], *(p for p, _ in lines)), lines):
+            self.assertGreater(height / right, 0.5)
+
+    def test_the_solvent_sets_the_scale(self):
+        off = 0.4
+        lines = [(77.16 + off + k * 0.32, 0.5) for k in (-1, 0, 1)] + [(40.0 + off, 1.0)]
+        carbon = self.measured(1, "zgpg30", self.spectrum(lines))
+        dept = self.measured(2, "dept135", self.spectrum([(40.0 + off, 1.0)]))
+        self.process(carbon, dept)
+        zero = [float(re.search(r"\$SF= (\S+)", (f / "pdata/1/procs").read_text())[1]) for f, _ in (carbon, dept)]
+        self.assertAlmostEqual((zero[0] / self.MHZ - 1) * 1e6, off, delta=0.06)
+        self.assertEqual(*zero)
+
+    def test_what_fails_stays_raw_and_is_tried_once(self):
+        folder, made = self.measured(1, "zgpg30", self.spectrum([(40.0, 1.0)]) * np.nan)
+        self.process((folder, made))
+        self.assertEqual(spectra.experiments(self.root), {})
+        with mock.patch.object(raw, "transform", side_effect=AssertionError):
+            raw.process(self.root)
+
+    def test_a_sample_can_be_deleted_while_it_is_processed(self):
+        (self.root / "samples").mkdir()
+        samples = upload.Samples(self.root / "samples")
+        sample = self.root / "samples/abcdefghjkmn"
+        sample.mkdir()
+        (sample / "uploaded").touch()
+        folder, made = self.measured("samples/abcdefghjkmn/1", "zgpg30", self.spectrum([(40.0, 1.0)]))
+
+        def transform(cli, folders, work):
+            made(work / "0")
+            self.assertTrue(samples.remove(sample.name))
+        with mock.patch.object(raw, "program", return_value="nmr-cli"), mock.patch.object(raw, "transform", transform), self.assertLogs(raw.__name__):
+            raw.process(sample)
+        self.assertEqual(list(samples.root.iterdir()), [])
+
+    def test_a_failure_does_not_stop_the_reading(self):
+        self.measured(1, "zgpg30", self.spectrum([(40.0, 1.0)]))
+        with mock.patch.object(raw, "program", return_value="nmr-cli"), mock.patch.object(raw, "transform", side_effect=OSError), self.assertLogs(raw.__name__):
+            raw.process(self.root)
+
+    def test_an_apt_stays_raw(self):
+        self.process(self.measured(1, "jmod", self.spectrum([(40.0, 1.0)])))
+        self.assertEqual(spectra.experiments(self.root), {})
+
+    def test_without_nmr_cli_nothing_happens(self):
+        self.measured(1, "zgpg30", self.spectrum([(40.0, 1.0)]))
+        with mock.patch.object(raw, "program", return_value=None):
+            raw.process(self.root)
+        self.assertEqual([f.name for f in self.root.iterdir()], ["1"])
+
+    def test_the_answer_without_a_carbon_spectrum(self):
+        self.measured(1, "zgpg30", self.spectrum([(40.0, 1.0)]))
+        with mock.patch.dict("sys.modules", {"ailsa": None}):
+            answer = spectra.read(self.root, "C8H10O2")
+        self.assertIn("13C", answer["problem"])
+        self.assertEqual((answer["processed"], answer["not_processed"]), ([], ["13c"]))
+
+
 class UploadTest(unittest.TestCase):
     def setUp(self):
+        absent = mock.patch.object(raw, "program", return_value=None)  # the made-up files are no spectra
+        absent.start()
+        self.addCleanup(absent.stop)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name) / "samples"
@@ -240,8 +360,12 @@ class UploadTest(unittest.TestCase):
         self.assertTrue((folder / "3/pdata/1/2rr").exists())
         profile = {**experiment("1"), "1/pdata/1/1r": "x" * 2048}
         del profile["1/pdata/2/1r"]
-        with self.assertRaisesRegex(upload.Refused, "not processed: 13C"):
+        with self.assertRaisesRegex(upload.Refused, "could not be processed: 13C"):
             self.samples.add(self.zip(profile))
+
+    def test_a_list_of_sampled_points_is_kept(self):
+        kept = upload.wanted({"1/acqus": 1, "1/acqu2s": 1, "1/ser": 1, "1/nuslist": 1, "1/pdata/3/proc2s": 1, "1/pdata/3/1r": 9, "1/pdata/5/procs": 1})
+        self.assertEqual(set(kept.values()), {"1/acqus", "1/acqu2s", "1/ser", "1/nuslist", "1/pdata/1/proc2s"})
 
     def test_a_stopped_upload_leaves_nothing(self):
         (self.root / ".upload-x").mkdir()
@@ -258,7 +382,7 @@ class UploadTest(unittest.TestCase):
         bad.write_bytes(b"no zip")
         with self.assertRaisesRegex(upload.Refused, "cannot be read"):
             self.samples.add(bad)
-        with self.assertRaisesRegex(upload.Refused, "No processed Bruker spectra"):
+        with self.assertRaisesRegex(upload.Refused, "No Bruker spectra"):
             self.samples.add(self.zip({"a.txt": "x"}))
         with mock.patch.object(upload, "MOST_KEPT", 50), self.assertRaisesRegex(upload.Refused, "too large"):
             self.samples.add(self.zip({**experiment("1"), "1/fid": "0" * 5000}))

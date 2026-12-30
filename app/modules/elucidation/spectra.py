@@ -30,6 +30,7 @@ LEAK = (1.5, 0.3)  # ppm of 13C and 1H around an HSQC peak where an HMBC peak is
 ONE_BOND = (110, 260)  # Hz, coupling of a proton with its own carbon
 MOST_CANDIDATES = 4  # carbons that one HMBC peak may belong to
 STRONGEST = 12  # HMBC peaks given for each proton
+MADE_HERE = "made_here"  # an empty file beside a spectrum that raw.py processed
 
 
 @dataclass
@@ -77,6 +78,14 @@ def unsaturation(counts: dict[str, int]) -> float:
 def parameter(folder: Path, name: str) -> str:
     found = re.search(rf"^##\${name}=\s*<?([^>\n]*)>?", (folder / "acqus").read_text(errors="replace"), re.M)
     return found[1].strip() if found else ""
+
+
+def made_here(folders: list[Path]) -> bool:
+    return any((f / "pdata" / "1" / MADE_HERE).exists() for f in folders)
+
+
+def number(folder: Path, name: str) -> float:
+    return float(parameter(folder, name))
 
 
 def kind_of(folder: Path) -> str:
@@ -280,6 +289,8 @@ def one_bond_doublets(carbons: list[Carbon], peaks: list, signals: list[dict]) -
     strong = sorted((p for p in peaks if p.snr > 50), key=lambda p: -p.snr)
     for signal in signals:
         ppm = signal["ppm"]
+        if signal["H"] < 0.5:  # an impurity, or noise that lies midway between two real signals
+            continue
         if owner_of(carbons, ppm)[0] or owner_of(carbons, ppm)[1]:
             continue
         for p in strong:
@@ -394,13 +405,26 @@ def proton_signals(folder: Path, hydrogens: int, solvent: list[tuple]) -> list[d
     return [{"ppm": round(c, 2), "H": round(a / total * hydrogens, 1)} for c, a in found if a / total * hydrogens >= 0.15]
 
 
+def without_carbons(found: dict[str, list[Path]], raw: list[str], formula: str, counts: dict[str, int]) -> dict:
+    """What can still be said about a sample without a readable 13C spectrum: which spectra it has, and its protons."""
+    why = "The 13C spectrum of this sample could not be processed." if "13c" in raw else "This sample has no 13C spectrum."
+    answer = {
+        "problem": f"{why} The carbons are missing, so solve_structure cannot be used with these spectra.",
+        "next": "The person can upload the sample again with 13C, HSQC and HMBC, processed in TopSpin if they are there already, or give the 13C shifts with their types and the HMBC correlations in the chat.",
+        "formula": formula, "rings_plus_double_bonds": unsaturation(counts), "processed": sorted(found), "not_processed": raw}
+    if "1h" in found:
+        name = parameter(found["1h"][0], "SOLVENT")
+        answer |= {"solvent": name, "proton_signals": proton_signals(found["1h"][0], counts.get("H", 0), solvent_of(name))}
+    return answer
+
+
 def read(root: Path, formula: str) -> dict:
     """Everything a solver needs to know about a sample, in a few kilobytes."""
     counts = formula_of(formula)
     warnings.filterwarnings("ignore", message="Error reading the pulse program")
     found = experiments(root)
     if "13c" not in found:
-        raise ValueError(f"no processed 13C spectrum found; there are {', '.join(sorted(found)) or 'no spectra'}")
+        return without_carbons(found, sorted(set(experiments(root, processed=False)) - set(found)), formula, counts)
     solvent_name = parameter(found["13c"][0], "SOLVENT")
     solvent = solvent_of(solvent_name)
     best = max((lines_of(f) for f in found["13c"]), key=lambda peaks: max((p.snr for p in peaks), default=0))
@@ -409,7 +433,9 @@ def read(root: Path, formula: str) -> dict:
     carbons = [Carbon(n, round(p.position, 2), round(100 * p.intensity / top), round(p.snr)) for n, p in enumerate(lines, 1)]
     notes: list[str] = []
     if raw := sorted(set(experiments(root, processed=False)) - set(found)):
-        notes.append(f"measured, but not processed, so they could not be read: {', '.join(raw)}")
+        notes.append(f"measured, but could not be processed, so they are not used: {', '.join(raw)}")
+    if here := sorted(k for k, folders in found.items() if made_here(folders)):
+        notes.append(f"processed by this server from the raw data: {', '.join(here)}")
     if solvent_name and not solvent:
         notes.append(f"the lines of the solvent {solvent_name} are not known here and may be among the carbons")
     seen = set(found)
