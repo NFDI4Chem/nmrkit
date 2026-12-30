@@ -107,7 +107,10 @@ def result_box(apps: Apps, address: str, computes: ToolAnnotations, shown, frame
         remarks: Annotated[list[Annotated[str, Field(max_length=300)]], Field(max_length=8, description="short sentences for the report: what supports the proposal, what stays open")] = [],
     ) -> CallToolResult:
         """Shows the person an interactive view of the result: structures with shifts, spectra, peaks, correlations, and the calculations made for this sample. Use it once at the end."""
-        text, content = shown(sample, smiles, remarks)
+        try:
+            text, content = shown(sample, smiles, remarks)
+        except FileNotFoundError:
+            text, content = "This sample was deleted meanwhile.", None
         meta = {"ui": {"resourceUri": box}, **linked(box)}
         return CallToolResult(content=[TextContent(type="text", text=text)], is_error=content is None, _meta=meta | ({"result": content} if content else {}))
 

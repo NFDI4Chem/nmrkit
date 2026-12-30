@@ -6,7 +6,6 @@ The calls are kept in the folder of the sample, so they are deleted together wit
 from __future__ import annotations
 
 import gzip
-import io
 import json
 import threading
 import time
@@ -134,7 +133,7 @@ def _bonds(structure: dict, correlations: list[dict]) -> list[int | None]:
     found = []
     for c in correlations:
         ways = [int(away[a, b]) for x in c["from"] for y in c["to"] for a in atoms.get(x, []) for b in atoms.get(y, [])]
-        found.append(min(ways) + (1 if c["type"] == "HMBC" else 2) if ways else None)
+        found.append(min(ways) + (1 if c["type"] == "HMBC" else 2) if ways and min(ways) < mol.GetNumAtoms() else None)  # RDKit gives 1e8 between separate parts
     return found
 
 
@@ -214,9 +213,9 @@ def spectrum(folder: Path, kind: str) -> dict | None:
     return {"kind": kind, "from": round(float(ppm[0]), 3), "to": round(float(ppm[-1]), 3), "high": high, "low": low}
 
 
-def packed(folder: Path, only: str = "") -> bytes:
-    """The processed spectra, all or of one kind, as a zip file for NMRium; raw data only where nothing is processed."""
-    out = io.BytesIO()
+def pack(folder: Path, only: str, out) -> int:
+    """Writes the processed spectra, all or of one kind, as a zip file for NMRium; raw data only where nothing is processed.
+    `out` is an open file, because a sample can be hundreds of megabytes. Returns the size."""
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
         for processed in (True, False):
             for kind, folders in spectra.experiments(folder, processed).items():
@@ -226,7 +225,9 @@ def packed(folder: Path, only: str = "") -> bytes:
                     for file in sorted(experiment.rglob("*")):
                         if file.is_file() and file.name != spectra.MADE_HERE and not (processed and file.name in ("fid", "ser", "nuslist")):
                             archive.write(file, f"{folder.name}/{experiment.name}_{kind}/{file.relative_to(experiment)}")
-    return out.getvalue()
+    size = out.tell()
+    out.seek(0)
+    return size
 
 
 def small(content: dict) -> bytes:

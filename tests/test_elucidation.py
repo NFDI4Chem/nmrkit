@@ -688,6 +688,8 @@ class ServerTest(unittest.TestCase):
                 asyncio.run(built.call_tool("solve_structure", {"sample": sample.name, "problem": ETHYL_ACETATE | {"hmbc": [{"carbons": [1], "proton_on": 2}]}}))
             shown = asyncio.run(built.call_tool("show_result", {"sample": sample.name, "remarks": ["fits"]}))
             other = asyncio.run(built.call_tool("show_result", {"sample": sample.name, "smiles": "CCC(=O)OC"}))
+            with mock.patch.object(result, "view", side_effect=FileNotFoundError):
+                self.assertTrue(asyncio.run(built.call_tool("show_result", {"sample": sample.name})).is_error)
             wrong = asyncio.run(built.call_tool("show_result", {"sample": sample.name, "smiles": "C(("}))
         self.assertIn("https://example.org/view#abcdefghjkmn", shown.content[0].text)
         self.assertEqual((shown.meta["result"]["structures"][0]["smiles"], shown.meta["result"]["remarks"]), ("CCOC(C)=O", ["fits"]))
@@ -747,6 +749,8 @@ class ResultTest(unittest.TestCase):
         placed = result.placed("CC(C)(C)OC=O", carbons, Predictor())
         self.assertEqual(sorted(placed["numbers"][:1] + placed["numbers"][2:4]), [2, 3, 4])
         self.assertIsNone(result.placed("no", carbons, Predictor()))
+        apart = {"smiles": "C.CO", "numbers": [1, 2, 3]}
+        self.assertEqual(result._bonds(apart, [{"type": "HMBC", "from": [1], "to": [2]}, {"type": "HMBC", "from": [3], "to": [2]}]), [None, 2])
 
     def test_routes(self):
         pytest.importorskip("mcp.server.mcpserver")
@@ -770,6 +774,9 @@ class ResultTest(unittest.TestCase):
         self.assertEqual((shown.json()["spectra"], shown.headers["access-control-allow-origin"]), (["13c"], "*"))
         with zipfile.ZipFile(io.BytesIO(client.get("/samples/abcdefghjkmn/13c.zip").content)) as archive:
             self.assertEqual(sorted(archive.namelist()), ["abcdefghjkmn/1_13c/acqus", "abcdefghjkmn/1_13c/pdata/1/1r"])
+        with mock.patch.object(upload, "MOST_LEAVING", 0):
+            self.assertEqual(client.get("/samples/abcdefghjkmn/spectra.zip").status_code, 503)
+        self.assertEqual(client.get("/samples/abcdefghjkmn/hsqc.zip").status_code, 200)  # nothing is left counted
         for wrong in ("/samples/abcdefghjkmn/steps.jsonl", "/samples/abcdefghjkmn/hsqc", "/samples/unknown/result", "/samples/..%2Fabcdefghjkmn/result"):
             self.assertEqual(client.get(wrong).status_code, 404, wrong)
 
