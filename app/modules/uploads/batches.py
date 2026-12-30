@@ -21,7 +21,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from app.modules.dataset.common import sha256
 from app.modules.quickcheck.compare import FITS, LOOK, MISMATCH, UNCLEAR
@@ -30,6 +30,7 @@ from app.modules.uploads.files import MOST_BATCH, MOST_EXPERIMENTS, MOST_SAMPLES
 
 DAYS = 14
 MOST_STORED = 20 * 2**30  # bytes of all uploads
+ABANDONED = 6 * 3600  # a part that got nothing for so many seconds does not come any more
 MOST_BATCHES = 20  # of one person
 MOST_TRIES = 2  # a sample that stopped the server twice is not tried again
 ID = r"[0-9a-f]{16}"
@@ -103,6 +104,13 @@ class Uploads:
     def can_submit(self) -> bool:
         return bool(self.to and self.outbox)
 
+    def _obstacle(self, sample: dict) -> str:
+        """Also what nmrXiv has already: it would get a second DOI there. A test site of nmrXiv may have it."""
+        public = self.to and urlsplit(self.to.address).hostname in {"nmrxiv.org", "www.nmrxiv.org"}
+        if public and not sample["submission"] and any(k["same"] and k["collection"] == "nmrxiv" for k in sample["in_dataset"]):
+            return "This measurement is in nmrXiv already"
+        return obstacle(sample)
+
     # Reading and writing
 
     def _home(self, person: str) -> Path:
@@ -132,7 +140,7 @@ class Uploads:
 
     def get(self, person: str, batch: str) -> dict:
         found = self._load(self.folder(person, batch))
-        return {**found, "samples": [{**s, "obstacle": obstacle(s)} for s in found["samples"]]}
+        return {**found, "samples": [{**s, "obstacle": self._obstacle(s)} for s in found["samples"]]}
 
     def all(self, person: str) -> list[dict]:
         found = [self._load(p.parent) for p in self._home(person).glob("*/batch.json")]
@@ -171,23 +179,27 @@ class Uploads:
 
     def begin(self, person: str, batch: str, name: str, size: int) -> int:
         """Announces a part, which is a zip or a bundle of folders. Gives its number."""
-        folder = self.folder(person, batch)
         with self.lock:
+            self.clean()
+            folder = self.folder(person, batch)
             b = self._load(folder)
-            if size > MOST_BATCH or b["bytes"] + size > MOST_BATCH:
+            if self._reserved(b) + size > MOST_BATCH:
                 raise Refused(f"At most {MOST_BATCH // 2**30} GB can be uploaded at once.")
             if self._stored() + size > MOST_STORED:
                 raise Refused("The server is full at the moment. Please try again tomorrow.")
             number = max(map(int, b["parts"]), default=0) + 1
             b["parts"][str(number)] = {"name": name, "size": size, "state": "sending", "error": ""}
+            (folder / "arriving" / str(number)).touch()
             self._save(folder, b)
-        (folder / "arriving" / str(number)).touch()
         return number
 
+    @staticmethod
+    def _reserved(b: dict) -> int:
+        """The bytes of an upload that are there, and those that were announced."""
+        return b["bytes"] + sum(p["size"] for p in b["parts"].values() if p["state"] in {"sending", "waiting"})
+
     def _stored(self) -> int:
-        """What is there, and what was announced."""
-        batches = [self._load(f) for f in self._folders()]
-        return sum(b["bytes"] + sum(p["size"] for p in b["parts"].values() if p["state"] in {"sending", "waiting"}) for b in batches)
+        return sum(self._reserved(self._load(f)) for f in self._folders())
 
     def arriving(self, person: str, batch: str, part: int) -> tuple[Path, int]:
         """The file for a part, and the size that it will have."""
@@ -477,13 +489,24 @@ class Uploads:
             return []
 
     def clean(self) -> None:
-        """Deletes uploads of more than DAYS days, except those on their way to nmrXiv."""
+        """Deletes uploads of more than DAYS days, except those on their way to nmrXiv, and parts that stopped arriving."""
         oldest = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=DAYS)).isoformat(timespec="seconds")
         with self.lock:
             for folder in self._folders():
                 b = self._load(folder)
                 if b["created"] < oldest and not any((s["submission"] or {}).get("state") in {QUEUED, SENT} for s in b["samples"]):
                     shutil.rmtree(folder, ignore_errors=True)
+                    continue
+                left = [part for part, p in b["parts"].items() if p["state"] == "sending" and self._is_abandoned(folder / "arriving" / part)]
+                for part in left:
+                    del b["parts"][part]
+                    (folder / "arriving" / part).unlink(missing_ok=True)
+                if left:
+                    self._save(folder, b)
+
+    @staticmethod
+    def _is_abandoned(file: Path) -> bool:
+        return not file.exists() or time.time() - file.stat().st_mtime > ABANDONED
 
     # Submitting
 
@@ -511,7 +534,7 @@ class Uploads:
         with self.lock:
             b = self._load(folder)
             chosen = [self._sample(b, sid) for sid in dict.fromkeys(sids)]
-            if wrong := next((f"{s['name']}: {why}" for s in chosen if (why := obstacle(s))), ""):
+            if wrong := next((f"{s['name']}: {why}" for s in chosen if (why := self._obstacle(s))), ""):
                 raise Changed(wrong)
             b["details"] = details
             for s in chosen:

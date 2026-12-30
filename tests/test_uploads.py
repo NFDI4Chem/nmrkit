@@ -285,7 +285,28 @@ class Site(unittest.TestCase):
         from app.modules.dataset.common import sha256
         (self.root / "f").write_text("signal of all/A/1")
         (self.store / "original/N2345678A/source.json").write_text(json.dumps({"sha256": {"1/fid": sha256(self.root / "f")}}))
-        self.assertEqual([d["same"] for d in self.samples(self.checked())[0]["in_dataset"]], [True, False])
+        batch = self.checked()
+        self.assertEqual([d["same"] for d in self.samples(batch)[0]["in_dataset"]], [True, False])
+        self.site.put("/api/uploads/account", json={"token": "1|abcdefghijkl"})
+        self.nmrxiv.address = "https://nmrxiv.org"  # which has it
+        self.assertEqual(self.samples(batch)[0]["obstacle"], "This measurement is in nmrXiv already")
+        self.assertEqual(self.submit(batch).status_code, 409)
+        self.nmrxiv.address = "https://dev.nmrxiv.org"
+        self.assertEqual(self.samples(batch)[0]["obstacle"], "")
+
+    def test_announced_parts_count_until_they_are_abandoned(self):
+        import os
+        batch = self.site.post("/api/uploads").json()["id"]
+
+        def announce(size):
+            return self.site.post(f"/api/uploads/{batch}/parts", json={"name": "x", "size": size}).status_code
+
+        self.assertEqual(announce(files.MOST_BATCH - 10), 200)
+        self.assertEqual(announce(11), 422)
+        (part,) = self.uploads.root.glob(f"*/{batch}/arriving/*")
+        os.utime(part, (0, 0))
+        self.assertEqual(announce(11), 200)
+        self.assertEqual([p["size"] for p in self.site.get(f"/api/uploads/{batch}").json()["parts"]], [11])
 
     def test_others_see_nothing(self):
         batch = self.checked()

@@ -114,7 +114,7 @@ function hint(sample) {
         return sample.submission.error;
     }
     if (sample.in_dataset.some((known) => known.same)) {
-        return 'This measurement is in the dataset already';
+        return sample.obstacle || 'This measurement is in the dataset already';
     }
     if (sample.verdict && needsReason(sample) && !sample.reason) {
         return 'Needs your comment before it can be submitted';

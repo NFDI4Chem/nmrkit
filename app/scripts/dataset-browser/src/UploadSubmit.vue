@@ -3,6 +3,7 @@
         <button type="button" class="chip" @click="$emit('back')">‹ All samples</button>
         <h2 class="text-xl font-bold">Submit to nmrXiv</h2>
     </div>
+    <p v-if="limits.nmrxiv && siteName(limits.nmrxiv) !== 'nmrXiv'" class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">Trial: samples go to {{ siteName(limits.nmrxiv) }}, not to nmrxiv.org. You need an account and a token there.</p>
     <p v-if="!limits.nmrxiv" class="text-sm text-gray-600">Publishing in nmrXiv is not switched on yet.</p>
     <p v-else-if="!samples.length" class="text-sm text-gray-600">No sample is selected.</p>
     <form v-else class="space-y-3" @submit.prevent="submit">
@@ -81,7 +82,7 @@ import AppIcon from './AppIcon.vue';
 import InfoTip from './InfoTip.vue';
 import Verdict from './Verdict.vue';
 import { connectNmrXiv, disconnectNmrXiv, submitUploaded } from './api.js';
-import { count, doiOf, nameParts, orcidOf } from './uploads.js';
+import { count, doiOf, nameParts, orcidOf, siteName } from './uploads.js';
 
 const props = defineProps({
     batch: { type: Object, required: true },
