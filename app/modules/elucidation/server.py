@@ -321,7 +321,7 @@ def main() -> None:
     app = build(args.samples, solver.TablePredictor(args.table), address=address, proxy=args.proxy, stated=stated, files=args.files, frames=args.frames).streamable_http_app(
         stateless_http=True, json_response=True, transport_security=security, host=args.host)
     # without access log: it would hold addresses. proxy_headers would replace the address that only_from needs.
-    uvicorn.run(only_from(args.proxy, app), host=args.host, port=args.port, access_log=False, proxy_headers=False, log_level="warning")
+    uvicorn.run(only_from(args.proxy, app), host=args.host, port=args.port, access_log=False, proxy_headers=False, log_level="warning", timeout_graceful_shutdown=3)  # an open request must not hold up an update
 
 
 if __name__ == "__main__":
