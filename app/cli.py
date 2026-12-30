@@ -1,7 +1,7 @@
 """NMRKit command line.
 
 Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,
-                                  list,compounds,quickcheck,browse,challenge,labels} --root ROOT ...
+                                  list,compounds,quickcheck,browse,challenge,labels,match,zenodo-structures} --root ROOT ...
        python -m app.cli hose {build,cumulative,predict} ...
        python -m app.cli ailsa publish RESULTS ...
 
@@ -18,10 +18,11 @@ from pathlib import Path
 
 from app.modules import dataset
 from app.modules.dataset import (
-    anonymise, articles, bags, bucket_bags, compounds, drawings, grouping, importer, labels, match, reader, registry, storage,
+    anonymise, articles, bags, bucket_bags, compounds, drawings, grouping, importer, labels, match, reader,
+    registry, storage,
 )
 from app.modules.dataset.common import RULES, UsageError, load_rules
-from app.modules.dataset.sources import SOURCES
+from app.modules.dataset.sources import SOURCES, zenodo
 
 
 def publish_challenge(a, rules) -> int:
@@ -242,6 +243,13 @@ def add_dataset_commands(groups) -> None:
     one.add_argument("--structures", nargs="*", type=Path, default=[], help="structure files, or folders with some")
     one.add_argument("--offline", action="store_true", help="do not look trivial names up in PubChem")
     one.set_defaults(func=labels.run, rules=RULES)
+
+    fill = commands.add_parser("zenodo-structures", help="look again for the structures of samples imported from Zenodo",
+                               description=zenodo.fill_in.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    fill.add_argument("--bucket", required=True)
+    fill.add_argument("--cache", required=True, type=Path, help="as for the import; may hold structures.csv and papers/<record>/*.pdf")
+    fill.add_argument("--dry-run", action="store_true", help="only show what would be filled in")
+    fill.set_defaults(func=zenodo.fill_in, rules=RULES)
 
     table = commands.add_parser("compounds", help="list the compounds in an S3 bucket, each with its samples",
                                 description=compounds.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

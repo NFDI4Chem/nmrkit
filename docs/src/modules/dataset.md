@@ -244,6 +244,7 @@ word for word, `credit`, `doi` and the record's `version`. Two columns limit its
 | `npmrd` | Measured spectra from the bulk downloads of [NP-MRD](https://np-mrd.org/downloads), CC BY-NC 4.0. Simulated and predicted spectra are left out |
 | `acs-jnatprod`, `acs-joc`, `acs-orglett` | Raw data published with papers of J. Nat. Prod., J. Org. Chem. and Org. Lett., from Figshare. See below |
 | `acs-acscatal`, `acs-analchem`, `acs-bioconjchem`, `acs-centsci`, `acs-infecdis`, `acs-inorgchem`, `acs-jacs`, `acs-jacsau`, `acs-jafc`, `acs-jmedchem`, `acs-medchemlett`, `acs-omega`, `acs-oprd`, `acs-organomet`, `acs-orginorgau`, `acs-suschemeng` | The same for ACS Catal., Anal. Chem., Bioconjugate Chem., ACS Cent. Sci., ACS Infect. Dis., Inorg. Chem., JACS, JACS Au, J. Agric. Food Chem., J. Med. Chem., ACS Med. Chem. Lett., ACS Omega, Org. Process Res. Dev., Organometallics, ACS Org. Inorg. Au and ACS Sustainable Chem. Eng. Solids, polymers, proteins, mixtures and reactions followed over time are left out |
+| `zenodo` | Measured spectra of small molecules from the records listed in `sources/zenodo.json`. Each record's own licence; without one its samples are held |
 
 `npmrd` needs about 55 GB for its archives. Give `--cache DIR` to keep them for the next
 run. NP-MRD has no record of physical samples, so all spectra of one compound in one solvent
@@ -257,6 +258,23 @@ the solvent to the collection's `corrections.json` and builds the copy with it.
 Shift scales are left as they are. BMRB's 13C scale is usually set by DSS, which reads about
 2.7 ppm higher than the TMS scale of the other sources; `note` in `original/index.csv` holds the
 reference that the entry states.
+
+`zenodo` needs `--cache DIR`. Records on [Zenodo](https://zenodo.org) are organised as their authors liked, so
+somebody has to look at a record before it goes into `sources/zenodo.json`. The sample is read from the folder names;
+where that fails, the entry has regular expressions that say what to take (`include`, `exclude`) and what names the
+sample (`sample`). An archive is deleted from the cache when its last sample is done. Small records come
+first. Of large archives, only the parts needed are downloaded.
+
+What a compound number stands for comes from the record's structure files and documents (see `dataset labels`). Two
+more things can be put into the cache folder: the supporting information of a paper as `papers/<record>/*.pdf`, and
+`structures.csv` with the columns `record,label,name,smiles,basis` for what a person has looked up. Samples
+that were imported before that get their structures with
+
+```bash
+python -m app.cli dataset zenodo-structures --bucket my-bucket --cache DIR --dry-run
+```
+
+It fills in only what is missing. A sample whose structure nobody states clearly stays without one.
 
 ### Journals
 

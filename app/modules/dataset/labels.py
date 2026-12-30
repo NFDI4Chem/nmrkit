@@ -193,20 +193,20 @@ def is_stray(piece) -> bool:
     return heavy in ([], ["C"]) and not any(a.GetFormalCharge() for a in piece.GetAtoms())
 
 
-def facts(mol) -> dict[str, str] | None:
+def facts(mol, smallest: int = SMALLEST) -> dict[str, str] | None:
     """The columns for a molecule, or None if it is a drawing that does not stand for one compound."""
     from rdkit import Chem
     from rdkit.Chem.rdMolDescriptors import CalcMolFormula
 
-    if mol is None or mol.GetNumHeavyAtoms() < SMALLEST or any(a.GetAtomicNum() == 0 for a in mol.GetAtoms()):
+    if mol is None or mol.GetNumHeavyAtoms() < smallest or any(a.GetAtomicNum() == 0 for a in mol.GetAtoms()):
         return None
     pieces = Chem.GetMolFrags(mol, asMols=True)
     stray = [f for f in pieces if is_stray(f)]
     if len(stray) > 1:
         return None  # a damaged file: atoms without their bonds
-    if stray:  # one click too many in the drawing
+    if stray and len(pieces) > 1:  # one click too many in the drawing
         mol = functools.reduce(Chem.CombineMols, [f for f in pieces if f is not stray[0]])
-        if mol.GetNumHeavyAtoms() < SMALLEST:
+        if mol.GetNumHeavyAtoms() < smallest:
             return None
     large = [f for f in Chem.GetMolFrags(mol, asMols=True) if f.GetNumHeavyAtoms() > LARGEST_ION]
     if len(large) > 1:

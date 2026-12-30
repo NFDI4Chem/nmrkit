@@ -33,6 +33,7 @@ SOURCES = {
     "chemotion": "app.modules.dataset.sources.chemotion:Chemotion",
     "nmrxiv": "app.modules.dataset.sources.nmrxiv:NmrXiv",
     "npmrd": "app.modules.dataset.sources.npmrd:NpMrd",
+    "zenodo": "app.modules.dataset.sources.zenodo:Zenodo",
 }
 
 
