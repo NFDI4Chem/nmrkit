@@ -164,13 +164,14 @@ TO_STATE = {"operator": "name and postal address of the operator", "contact": "e
 
 
 def notice(stated: dict[str, str]) -> str:
-    """The privacy notice. It says that it is a draft as long as something is missing that only the operator can state."""
-    if unknown := stated.keys() - TO_STATE.keys():
+    """The privacy notice. It says that it is a draft until the operator has stated every part, and in `checked` who checked the text and when."""
+    if unknown := stated.keys() - TO_STATE.keys() - {"checked"}:
         raise ValueError(f"the privacy notice has no place for {', '.join(sorted(unknown))}")
     missing = [k for k in TO_STATE if not stated.get(k)]
     text = {k: html.escape(stated.get(k) or f"[to be stated: {v}]") for k, v in TO_STATE.items()}
     text["days"] = str(DAYS)
-    text["draft"] = '<p class="draft"><strong>Draft.</strong> Not yet checked by a data protection officer. The parts in square brackets are missing.</p>' if missing else ""
+    text["draft"] = "" if stated.get("checked") and not missing else (
+        '<p class="draft"><strong>Draft.</strong> Not yet checked by a data protection officer.' + (" The parts in square brackets are missing." if missing else "") + "</p>")
     return re.sub(r"{{(\w+)}}", lambda m: text[m[1]], Path(__file__).with_name("privacy.html").read_text(encoding="utf-8"))
 
 

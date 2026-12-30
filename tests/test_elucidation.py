@@ -345,7 +345,9 @@ class NoticeTest(unittest.TestCase):
         self.assertIn("Draft.", upload.notice({}))
         self.assertIn("[to be stated", upload.notice({"operator": "A"}))
         whole = upload.notice({k: "<A & B>" for k in upload.TO_STATE})
-        self.assertNotRegex(whole, r"Draft|to be stated|{{|<A")
+        self.assertNotRegex(whole, r"to be stated|brackets|{{|<A")
+        self.assertIn("Draft.", whole)  # nobody has checked it
+        self.assertNotIn("Draft", upload.notice({**{k: "A" for k in upload.TO_STATE}, "checked": "officer, 2027-01-05"}))
         with self.assertRaises(ValueError):
             upload.notice({"opperator": "A"})
 

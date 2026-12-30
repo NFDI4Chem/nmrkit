@@ -81,8 +81,8 @@ The address of an upload is only held in memory, as a hash with a key that chang
 
 `/privacy` shows the notice, linked from the upload page. The operator states the missing parts in a JSON file (`--notice notice.json`)
 with `operator`, `contact`, `officer` (data protection officer), `logs` (what the web server in front records), `basis` (legal basis)
-and `authority` (where to complain). Until all six are there, the page says that it is a draft. Have the data protection officer check
-the whole text before you fill them in. The folder with the samples must not go into backups, or the 7 days in the notice are wrong.
+and `authority` (where to complain). The page says that it is a draft until all six are there and `checked` names who checked the whole
+text and when, which should be the data protection officer. The folder with the samples must not go into backups, or the 7 days in the notice are wrong.
 
 ## On a server
 
