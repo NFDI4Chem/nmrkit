@@ -18,6 +18,9 @@ WORKDIR /code
 COPY app ./app
 COPY --from=web /web/dist ./app/scripts/dataset-browser/dist
 USER nobody
+# The history of a sample names the version that wrote it, and there is no git in here to ask
+ARG NMRKIT_COMMIT=unknown
+ENV NMRKIT_COMMIT=$NMRKIT_COMMIT
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 JAVA_HOME=/opt/java NMRKIT_CACHE=/cache/nmrkit PYSTOW_HOME=/cache/pystow
 VOLUME /cache
 ENTRYPOINT ["python", "-m", "app.cli", "dataset", "browse"]

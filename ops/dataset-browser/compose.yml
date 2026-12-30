@@ -6,7 +6,7 @@ services:
     build:
       context: ../..
       dockerfile: ops/dataset-browser/Dockerfile
-      args: [HTTP_PROXY, HTTPS_PROXY]
+      args: [HTTP_PROXY, HTTPS_PROXY, NMRKIT_COMMIT]
     command: ["--bucket", "${BUCKET:-nmr-data}"]
     environment:
       AWS_ENDPOINT: ${AWS_ENDPOINT:?}

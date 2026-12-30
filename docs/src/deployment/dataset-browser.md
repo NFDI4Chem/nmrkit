@@ -46,7 +46,7 @@ server {
 ## Update
 
 ```bash
-git pull && docker compose up -d --build
+git pull && NMRKIT_COMMIT=$(git rev-parse --short=12 HEAD) docker compose up -d --build
 ```
 
 Votes, assignments and metadata are saved under the login name, so give each person their own.
