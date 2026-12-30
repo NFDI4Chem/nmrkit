@@ -162,7 +162,7 @@ class Uploads:
         compared = found.pop("compared", None)
         if not compared or compared["of"] != comparable(found):
             compared = {"ours": None, "exchanges": {}}  # not yet, or not any more
-        return {**found, "doi": found.get("doi", ""), "ours": compared["ours"],
+        return {**found, "doi": found.get("doi", ""), "ours": compared["ours"], "not_compared": compared.get("failed", False),
                 "samples": [{**s, "obstacle": self._obstacle(s), "exchanges": compared["exchanges"].get(s["id"])} for s in found["samples"]]}
 
     def all(self, person: str) -> list[dict]:
@@ -527,7 +527,8 @@ class Uploads:
             try:
                 b = self._load(folder)
                 state = comparable(b)
-                if not state or state == b.get("compared", {}).get("of"):
+                before = b.get("compared", {})
+                if not state or state == before.get("of") and not before.get("failed"):
                     continue
                 reports = {s["id"]: json.loads((folder / "results" / f"{s['id']}.report.json").read_text(encoding="utf-8")) for s in b["samples"] if s["structure"] and s["verdict"]}
                 uploaded = [r for s in b["samples"] if s["id"] in reports and (r := neighbours.of_upload(s, reports[s["id"]]))]
@@ -537,14 +538,15 @@ class Uploads:
                 continue
             except Exception:
                 log.exception("cannot compare the samples of an upload")
-                continue
+                found = {"of": state, "ours": None, "exchanges": {}, "failed": True}  # tried again after the next check, or after the pause
 
             def change(b: dict, found: dict = found) -> None:
                 if comparable(b) == found["of"]:
                     b["compared"] = found
 
             self._change(folder, change)
-            return True
+            if not found.get("failed"):
+                return True
         return False
 
     def compare_again(self) -> None:

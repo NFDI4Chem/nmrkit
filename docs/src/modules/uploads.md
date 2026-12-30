@@ -45,7 +45,7 @@ this comparison is made again then.
 The result is a hint. It changes neither the verdict nor whether a sample can be submitted, and nothing in the dataset. A sample needs
 a ¹³C spectrum for it. A single sample without a DOI, or whose paper the dataset does not have, cannot be compared.
 
-`GET /api/uploads/<id>` gives `doi`, `ours` (how many samples of the dataset were compared, `null` while the comparison is not done) and for each
+`GET /api/uploads/<id>` gives `doi`, `ours` (how many samples of the dataset were compared, `null` while the comparison is not done), `not_compared` (whether it failed; it is tried again) and for each
 sample `exchanges` (`null` if it was not compared, an empty list if nothing was found). `PUT /api/uploads/<id>/doi` sets the DOI.
 
 ## Submitting

@@ -160,12 +160,15 @@ export function working(sample) {
 export const isBusy = ({ parts, samples }) => parts.some((p) => p.state === 'waiting') || samples.some((s) => working(s) || waitsForNmrXiv(s));
 
 /** Whether the samples are being compared with each other, which begins when all are checked. */
-export const isComparing = (batch) => batch.ours === null && batch.samples.length > 0 && !batch.parts.some((p) => p.state === 'waiting') && !batch.samples.some(working);
+export const isComparing = (batch) => batch.ours === null && !batch.not_compared && batch.samples.length > 0 && !batch.parts.some((p) => p.state === 'waiting') && !batch.samples.some(working);
 
 /** What became of the comparison with the samples that the dataset has from the same article. */
 export function comparisonOf(batch) {
     if (isComparing(batch)) {
         return 'Comparing the samples…';
+    }
+    if (batch.not_compared) {
+        return 'The samples could not be compared with each other. This is tried again.';
     }
     if (!batch.doi || batch.ours === null) {
         return '';

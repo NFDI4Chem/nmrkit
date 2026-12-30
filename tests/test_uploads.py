@@ -366,9 +366,11 @@ class Site(unittest.TestCase):
         with mock.patch.object(self.uploads, "of_paper", side_effect=OSError), self.assertLogs("app.modules.uploads.batches"):
             self.assertFalse(self.uploads.compare_samples())
         self.assertIsNone(self.samples(batch)[0]["exchanges"])  # it does not claim that there is nothing
+        self.assertTrue(self.site.get(f"/api/uploads/{batch}").json()["not_compared"])
         self.assertTrue(self.uploads.compare_samples())
         found = self.site.get(f"/api/uploads/{batch}").json()
         (hint,) = found["samples"][0]["exchanges"]
+        self.assertFalse(found["not_compared"])
         self.assertEqual((found["ours"], hint["ours"], hint["sample"], hint["compound"], hint["name"]), (1, True, "N2345678T", "C2345678T", "toluene"))
         self.assertIn("only a hint", hint["text"])
         self.assertEqual(self.site.put(address, json={"doi": "10.57992/nmrxiv.p1.s9"}).status_code, 200)

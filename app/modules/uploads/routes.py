@@ -102,7 +102,7 @@ def add_routes(app: FastAPI, uploads: batches.Uploads, person_of: Callable[[Requ
 
     def shown(who: str, batch: str) -> dict:
         found = uploads.get(who, batch)
-        return {**{k: found[k] for k in ("id", "created", "problems", "samples", "details", "doi", "ours")}, "parts": list(found["parts"].values()), "account": uploads.signed_in(who)}
+        return {**{k: found[k] for k in ("id", "created", "problems", "samples", "details", "doi", "ours", "not_compared")}, "parts": list(found["parts"].values()), "account": uploads.signed_in(who)}
 
     @app.get("/api/uploads")
     def listed(request: Request):
