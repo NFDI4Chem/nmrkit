@@ -1,5 +1,4 @@
 *
-!app/__init__.py
 !app/modules/dataset
 !app/modules/elucidation
 !app/modules/history.py

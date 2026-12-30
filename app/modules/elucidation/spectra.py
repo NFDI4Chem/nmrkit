@@ -30,6 +30,7 @@ LEAK = (1.5, 0.3)  # ppm of 13C and 1H around an HSQC peak where an HMBC peak is
 ONE_BOND = (110, 260)  # Hz, coupling of a proton with its own carbon
 MOST_CANDIDATES = 4  # carbons that one HMBC peak may belong to
 STRONGEST = 12  # HMBC peaks given for each proton
+NARROW = 4  # Hz, a singlet a third up its height
 MADE_HERE = "made_here"  # an empty file beside a spectrum that raw.py processed
 
 
@@ -369,8 +370,24 @@ def hmbc_links(carbons: list[Carbon], folder: Path, signals: list[dict]) -> tupl
     return sorted(links, key=lambda x: x["proton_on"]), sorted(free, key=lambda x: -x["snr"])[:4], len(peaks) - used
 
 
-def cosy_pairs(carbons: list[Carbon], folder: Path) -> list[list[int]]:
-    """Pairs of carbons whose protons couple. Only peaks that fit one pair, on both sides of the diagonal."""
+def singlets(ppms: list[float], ppm: np.ndarray, data: np.ndarray, mhz: float) -> set[float]:
+    """Those of the shifts whose signal is one narrow line. Such a proton has no coupled proton on the next carbon: what the COSY shows for
+    it is a coupling over four or five bonds, which can be as strong there."""
+    found = set()
+    for at in ppms:
+        near = np.abs(ppm - at) < 0.02
+        if not near.any() or data[near].max() <= 0:
+            continue
+        centre = ppm[near][data[near].argmax()]
+        around = np.abs(ppm - centre) * mhz < 12
+        high = ppm[around & (data > 0.35 * data[near].max())]
+        if (high.max() - high.min()) * mhz < NARROW:
+            found.add(at)
+    return found
+
+
+def cosy_pairs(carbons: list[Carbon], folder: Path, proton: Path | None = None) -> list[list[int]]:
+    """Pairs of carbons whose protons couple. Only peaks that fit one pair, on both sides of the diagonal, and no singlets of the 1H spectrum."""
     from ailsa.readers.bruker import BrukerReader
 
     peaks = peaks_2d(BrukerReader.read_2d(folder), SNR)
@@ -378,7 +395,12 @@ def cosy_pairs(carbons: list[Carbon], folder: Path) -> list[list[int]]:
     peaks = [p for p in peaks if p.intensity > 0.005 * top]
     of = lambda ppm: owner_of(carbons, ppm)[0]  # noqa: E731
     seen = {(a, b) for p in peaks if (a := of(p.f1_position)) and (b := of(p.f2_position)) and a != b}
-    return [list(pair) for pair in sorted(seen) if pair[0] < pair[1] and pair[::-1] in seen]
+    alone: set[int] = set()
+    if proton:
+        lines = BrukerReader.read_1d(proton)
+        single = singlets([h for c in carbons for h in c.protons], np.asarray(lines.ppm_scale), np.asarray(lines.data, float), number(proton, "SFO1"))
+        alone = {c.n for c in carbons if c.protons and single.issuperset(c.protons)}
+    return [list(pair) for pair in sorted(seen) if pair[0] < pair[1] and pair[::-1] in seen and not alone & set(pair)]
 
 
 def proton_signals(folder: Path, hydrogens: int, solvent: list[tuple]) -> list[dict]:
@@ -464,6 +486,6 @@ def read(root: Path, formula: str) -> dict:
         "removed_13C_lines": removed,
         "proton_signals": signals,
         "hmbc": links, "hmbc_of_other_protons": free, "hmbc_peaks_left_out": left_out,
-        "cosy": cosy_pairs(carbons, found["cosy"][0]) if "cosy" in found else [],
+        "cosy": cosy_pairs(carbons, found["cosy"][0], found.get("1h", [None])[0]) if "cosy" in found else [],
         "notes": notes,
     }

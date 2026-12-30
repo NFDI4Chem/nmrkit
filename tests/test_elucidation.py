@@ -194,6 +194,14 @@ def experiment(folder, program="zgpg30", nucleus="13C"):
             f"{folder}/pdata/1/procs": "x", f"{folder}/pdata/1/title": "secret name", f"{folder}/pdata/2/1r": SPECTRUM}
 
 
+class CosyTest(unittest.TestCase):
+    def test_a_singlet_has_no_coupled_neighbour(self):
+        ppm = np.linspace(10, 0, 2**17)
+        signals = {2.26: (0,), 1.25: (-7, 0, 7), 1.10: (-3.5, 3.5), 6.2: (-1, 0, 1), 4.0: (0, 3, 6, 9)}  # Hz from the centre
+        data = sum(1 / (1 + ((ppm - at) * 500 - away) ** 2 / 0.3) for at, lines in signals.items() for away in lines)
+        self.assertEqual(spectra.singlets([*signals, 8.0], ppm, data, 500.0), {2.26, 6.2})
+
+
 class DeptTest(unittest.TestCase):
     def test_what_is_left_of_ch3_in_a_dept90_is_no_ch(self):
         def peak(ppm, height):
@@ -294,7 +302,7 @@ class RawTest(unittest.TestCase):
         def transform(cli, folders, work):
             made(work / "0")
             self.assertTrue(samples.remove(sample.name))
-        with mock.patch.object(raw, "program", return_value="nmr-cli"), mock.patch.object(raw, "transform", transform), self.assertLogs(raw.__name__):
+        with mock.patch.object(raw, "program", return_value="nmr-cli"), mock.patch.object(raw, "transform", transform), self.assertNoLogs(raw.__name__):
             raw.process(sample)
         self.assertEqual(list(samples.root.iterdir()), [])
 

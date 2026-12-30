@@ -34,7 +34,6 @@ COPY --from=cli /nmr-cli /nmr-cli
 RUN ln -s /nmr-cli/build/index.js /usr/local/bin/nmr-cli
 RUN mkdir /samples && chown nobody /samples
 WORKDIR /code
-COPY app/__init__.py ./app/
 COPY app/modules ./app/modules
 USER nobody
 ENV PATH=/venv/bin:/usr/local/bin:/usr/bin:/bin PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 JAVA_HOME=/opt/java HOME=/tmp NMRKIT_HOSE_JARS=/jars
