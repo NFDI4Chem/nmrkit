@@ -282,6 +282,18 @@ class Importing(unittest.TestCase):
         self.assertNotIn(f"anonymised/{a}/9/fid", there)
         self.assertEqual([r["anonymised"] for r in self.rows()], ["clean", "clean"])
 
+    def test_stated_solvent_replaces_the_one_in_the_files(self):
+        code, said = self.call(importer.run_import, TestSource([Sample("a", title="x", solvent="D2O", note="TMS"), Sample("b", title="y", solvent="CDCl3")],
+                                                               ["x.zip: bag/export.jdf"]))
+        self.assertEqual(code, 0, said)
+        ids = {r["source_path"]: r["id"] for r in self.rows()}
+        self.assertEqual({r["id"]: r["solvent"] for r in self.rows("anonymised/index.csv")}, {ids["a"]: "D2O", ids["b"]: "CDCl3"})
+        self.assertEqual({r["note"] for r in self.rows()}, {"TMS", ""})
+        fixes = json.loads(self.s3.objects("data")["original/_sources/test/corrections.json"])["samples"]
+        self.assertEqual(fixes, {ids["a"]: {"solvent": "D2O"}})
+        self.call(importer.rebuild, ids=[ids["a"]])
+        self.assertIn(b"<D2O>", self.s3.objects("data")[f"anonymised/{ids['a']}/1/acqus"])
+
     def test_changed_sample_is_reported(self):
         self.call(importer.run_import, TestSource([Sample("a", version="1")]))
         self.assertIn("CHANGED at the source", self.call(importer.run_import, TestSource([Sample("a", version="2")]))[1])

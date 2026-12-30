@@ -237,6 +237,7 @@ word for word, `credit`, `doi` and the record's `version`. Two columns limit its
 
 | Source | Samples |
 |--------|---------|
+| `bmrb` | Measured spectra of small molecules (entries `bmse...`), one sample for each sample that the entry describes. Entries without spectra are left out |
 | `nmrxiv` | The BagIt archives in nmrXiv's public bucket, stored as they are. Only samples that nmrXiv lists as public, and whose release date is not in the future |
 | `npmrd` | Measured spectra from the bulk downloads of [NP-MRD](https://np-mrd.org/downloads), CC BY-NC 4.0. Simulated and predicted spectra are left out |
 
@@ -245,6 +246,13 @@ run. NP-MRD has no record of physical samples, so all spectra of one compound in
 make a sample, separately for deposited spectra and those taken over from other databases. A
 spectrum listed under several compounds makes a sample that names all of them, with a note
 in `review`.
+
+If a source states the solvent and the files name another one, the source wins: the import adds
+the solvent to the collection's `corrections.json` and builds the copy with it.
+
+Shift scales are left as they are. BMRB's 13C scale is usually set by DSS, which reads about
+2.7 ppm higher than the TMS scale of the other sources; `note` in `original/index.csv` holds the
+reference that the entry states.
 
 To add a source, write a class with `samples()` and `fetch()` in
 `app/modules/dataset/sources/` and name it in `SOURCES`. The base class explains both.
