@@ -1,8 +1,9 @@
 """The assessment as nmrXiv shows it: a score from 1 to 10 for each nucleus, and a check of the authors' assignments.
 
-The rules are those of nmr-cli's validate-assignments, which nmrXiv uses. Three things differ: the expected shifts are our
-own, the limits are the narrower ones of compare.OWN, and the mean deviation of 1H counts ten times as much as that of
-13C, as all its limits are a tenth.
+The rules are those of nmr-cli's validate-assignments, which nmrXiv uses. Four things differ: the expected shifts are our
+own, the limits are the narrower ones of compare.OWN, the mean deviation of 1H counts ten times as much as that of
+13C, as all its limits are a tenth, and the points for atoms that are off are relative to the number of atoms. With a
+fixed price for each, a large molecule scored 1 although its spectrum fits.
 """
 
 from __future__ import annotations
@@ -40,7 +41,7 @@ def carbons(structure: Structure, nucleus: str) -> list[int]:
 
 
 def score(result: Comparison, structure: Structure, nucleus: str) -> dict:
-    """Atoms are counted, not signals. No score where the spectrum says too little to judge."""
+    """Atoms are counted, not signals, and their share decides. No score where the spectrum says too little to judge."""
     counts, lost, off = dict.fromkeys((MATCH, BORDERLINE, MISMATCH, MISSING, IMPOSSIBLE), 0), 0.0, []
     for s in result.signals:
         word = WORDS[s.status]
@@ -51,7 +52,10 @@ def score(result: Comparison, structure: Structure, nucleus: str) -> dict:
         if s.observed is not None:
             off += [abs(s.observed - s.predicted)] * len(s.atoms)
     counts[IMPOSSIBLE] = len(carbons(structure, nucleus)) - sum(len(s.atoms) for s in result.signals)
-    points = 10 - POINTS_PER_PPM[nucleus] * mean(off) - lost if off else 1
+    points = 1
+    if off:
+        seen = counts[MATCH] + counts[BORDERLINE] + counts[MISSING]
+        points = 10 - POINTS_PER_PPM[nucleus] * mean(off) - 10 * lost / (POINTS[MISSING] * seen)  # nothing is left if all are missing
     return {"score": None if result.verdict == UNCLEAR else max(1, min(10, round(points))), "counts": counts}
 
 
