@@ -1,5 +1,5 @@
 <template>
-    <section class="rounded-lg border border-gray-200 bg-white" :class="$attrs.class" aria-label="Spectra viewer">
+    <section class="spectra-card rounded-lg border border-gray-200 bg-white" :class="$attrs.class" aria-label="Spectra viewer">
         <div class="bar flex-wrap">
             <div class="flex min-w-0 flex-1 items-center max-sm:basis-full">
                 <!-- SpectrumViewer puts its buttons here, so that this bar stays in place while other spectra load. -->

@@ -550,6 +550,10 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   dataset, or `hose/report.html` if there is no diversity page. They run without access to the server. An open page is
   loaded again within a minute of a change. While there is no `statistics/page.html`, the link goes to the page given with
   `--statistics-url` or the variable `DATASET_STATISTICS_URL`. Links to missing pages are not shown.
+- **Nutmeg** leads to the server given with `--nutmeg-url` or `DATASET_NUTMEG_URL`, https://nutmeg.nmrxiv.org if neither
+  is set; an empty value leaves it out. Compounds with finished calculations there carry **Calculated in Nutmeg** with a link for
+  each solvent and method, and the filter **Calculated** finds them. The server reads Nutmeg's public list every hour and compares full
+  InChIKeys itself, so nothing about the dataset is sent to Nutmeg. Calculated spectra are only linked, never stored with the measured ones.
 - **Contribute** leads to the pages **Check** and **Solve**, and to **Confirm** once there are structures that AILSA proposed
   for samples without a known compound (see [AILSA runs](./ailsa#samples-without-a-known-compound)).
 - **Structure**, below the search, takes a drawing, a SMILES or a SMARTS and finds compounds that contain
