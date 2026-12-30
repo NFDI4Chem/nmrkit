@@ -1,4 +1,4 @@
-"""Uploading a sample: a page, and what is kept of its zip file. An assistant can't pass files to a connector, so it gets a code."""
+"""Uploading a sample: a box in the chat, a page, and what is kept of the zip file. An assistant can't pass files to a connector, so it gets a code."""
 
 from __future__ import annotations
 
@@ -174,16 +174,30 @@ def notice(stated: dict[str, str]) -> str:
     return re.sub(r"{{(\w+)}}", lambda m: text[m[1]], Path(__file__).with_name("privacy.html").read_text(encoding="utf-8"))
 
 
+def filled(name: str, address: str = "") -> str:
+    """The page, or the box that an app shows in the chat. Both send the spectra in the same way."""
+    here = Path(__file__)
+    text = here.with_name(name).read_text(encoding="utf-8").replace("{{sending}}", here.with_name("sending.js").read_text(encoding="utf-8"))
+    return text.replace("{{days}}", str(DAYS)).replace("{{megabytes}}", str(MOST_ZIP // 2**20)).replace("{{address}}", html.escape(address))
+
+
 def add_routes(server, samples: Samples, counted: limits.Limits, proxy: str = "", stated: dict[str, str] | None = None) -> None:
     from anyio import CapacityLimiter, fail_after, to_thread
-    from starlette.responses import HTMLResponse, JSONResponse
+    from starlette.responses import HTMLResponse, JSONResponse, Response
 
-    page = Path(__file__).with_name("upload.html").read_text(encoding="utf-8").replace("{{days}}", str(DAYS)).replace("{{megabytes}}", str(MOST_ZIP // 2**20))
+    page = filled("upload.html")
     privacy = notice(stated or {})
     several = CapacityLimiter(2)
     arriving: set[int] = set()
     safe = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
             "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
+    # The box in the chat runs under an address that each app makes up, so any page may send and delete samples. There are no logins or
+    # cookies that such a page could use, and to delete a sample it needs its code.
+    anywhere = {"Access-Control-Allow-Origin": "*"}
+    asked = anywhere | {"Access-Control-Allow-Methods": "POST, DELETE", "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Max-Age": "3600"}
+
+    def reply(content: dict, status: int, headers: dict[str, str] | None = None):
+        return JSONResponse(content, status, headers=anywhere | (headers or {}))
 
     @server.custom_route("/", methods=["GET"])
     async def show(request):
@@ -193,32 +207,36 @@ def add_routes(server, samples: Samples, counted: limits.Limits, proxy: str = ""
     async def show_privacy(request):
         return HTMLResponse(privacy, headers=safe)
 
+    @server.custom_route("/samples", methods=["OPTIONS"])
+    @server.custom_route("/samples/{code}", methods=["OPTIONS"])
+    async def allowed(request):
+        return Response(status_code=204, headers=asked)
+
     @server.custom_route("/samples", methods=["POST"])
     async def add(request):
-        # a page of another site cannot send this type without asking first
         if request.headers.get("content-type") != "application/zip":
-            return JSONResponse({"problem": "Please send a zip file."}, 415)
+            return reply({"problem": "Please send a zip file."}, 415)
         if len(arriving) >= MOST_ARRIVING:
-            return JSONResponse({"problem": "Several people are sending spectra right now. Please try again in a few minutes."}, 503)
+            return reply({"problem": "Several people are sending spectra right now. Please try again in a few minutes."}, 503)
         try:
             counted.take("upload", counted.visitor(limits.address(request, proxy)))
         except limits.Reached as e:
-            return JSONResponse({"problem": str(e)}, 429, headers={"Retry-After": str(counted.wait())})
+            return reply({"problem": str(e)}, 429, {"Retry-After": str(counted.wait())})
         arriving.add(id(request))
         with tempfile.TemporaryDirectory(prefix=".upload-", dir=samples.root) as folder:
             file = Path(folder) / "sample.zip"
             try:
                 with fail_after(SENDING):
                     await receive(request, file)
-                return JSONResponse(await to_thread.run_sync(samples.add, file, limiter=several), 201)
+                return reply(await to_thread.run_sync(samples.add, file, limiter=several), 201)
             except Refused as e:
-                return JSONResponse({"problem": str(e)}, 422)
+                return reply({"problem": str(e)}, 422)
             except TimeoutError:
-                return JSONResponse({"problem": f"Sending took longer than {SENDING // 60} minutes. Please try a faster connection."}, 408)
+                return reply({"problem": f"Sending took longer than {SENDING // 60} minutes. Please try a faster connection."}, 408)
             finally:
                 arriving.discard(id(request))
 
     @server.custom_route("/samples/{code}", methods=["DELETE"])
     async def remove(request):
         done = await to_thread.run_sync(samples.remove, request.path_params["code"])
-        return JSONResponse({"removed": done}, 200 if done else 404)
+        return reply({"removed": done}, 200 if done else 404)

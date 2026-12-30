@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Upload NMR spectra</title>
+<style>
+:root { color-scheme: light dark; --ink: var(--color-text-primary, light-dark(#141413, #faf9f5)); --quiet: var(--color-text-secondary, light-dark(#3d3d3a, #c2c0b6)); --line: var(--color-border-primary, light-dark(#8a8985, #7d7b74)); --main: var(--color-background-inverse, light-dark(#141413, #faf9f5)); --on: var(--color-text-inverse, light-dark(#fff, #141413)); --bad: var(--color-text-danger, light-dark(#7f2c28, #ee8884)); }
+* { box-sizing: border-box; }
+body { margin: 0; background: transparent; color: var(--ink); font: 16px/1.4 var(--font-sans, system-ui, sans-serif); }
+main { padding: 16px; }
+h1 { font-size: 16px; font-weight: 600; margin: 0 0 4px; }
+p { margin: 0 0 12px; }
+a { color: inherit; }
+.quiet { color: var(--quiet); font-size: 14px; }
+main > .quiet:last-child { margin: 12px 0 0; }
+#drop.over { outline: 2px solid var(--main); outline-offset: 8px; border-radius: 4px; }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+button, input[type=text] { font: inherit; min-height: 44px; padding: 8px 16px; border-radius: var(--border-radius-md, 8px); border: 1px solid var(--line); background: transparent; color: var(--ink); }
+button { cursor: pointer; }
+button.main { background: var(--main); border-color: var(--main); color: var(--on); }
+button:disabled { opacity: .5; cursor: default; }
+:is(button, input, a):focus-visible { outline: 2px solid var(--main); outline-offset: 2px; }
+label { display: block; font-size: 14px; margin-bottom: 4px; }
+input[type=text] { display: block; width: 100%; max-width: 320px; padding: 8px 12px; margin-bottom: 12px; }
+#say { margin: 12px 0 0; }
+#say:empty { margin: 0; }
+#say.bad { color: var(--bad); }
+progress { width: 100%; margin-top: 12px; accent-color: var(--main); }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+<section id="drop">
+<h1>Upload the spectra of one sample</h1>
+<p class="quiet">Bruker folder with the numbered experiments, or a zip file of it, up to {{megabytes}} MB. Needed: processed <sup>13</sup>C, <sup>1</sup>H, HSQC and HMBC. COSY and DEPT help.</p>
+<div class="buttons"><button class="main" id="zip">Choose zip file</button><button id="folder">Choose folder</button></div>
+<input type="file" id="zipFile" accept=".zip,application/zip" hidden><input type="file" id="folderFiles" webkitdirectory hidden>
+</section>
+<section id="result" hidden>
+<h1>The spectra are uploaded</h1>
+<p id="found" class="quiet"></p>
+<label for="formula">Molecular formula</label><input type="text" id="formula" maxlength="60" placeholder="C10H16O4" autocomplete="off" autocapitalize="off" spellcheck="false">
+<div class="buttons"><button class="main" id="start">Find the structure</button><button id="remove">Delete the spectra</button></div>
+</section>
+<progress id="bar" max="1" hidden aria-label="Upload"></progress>
+<p id="say" role="status"></p>
+<p class="quiet">Only the spectra are kept, for {{days}} days. <a class="out" href="{{address}}privacy" target="_blank" rel="noopener">Privacy notice</a>. If the upload fails here, use <a class="out" href="{{address}}" target="_blank" rel="noopener">the upload page</a>.</p>
+</main>
+<script>
+"use strict";
+const SAMPLES = "{{address}}samples";
+let code = "", can = {};
+function done(answer) {
+  code = answer.code; $("found").textContent = found(answer); $("start").disabled = false;
+  $("drop").hidden = true; $("result").hidden = false; $("formula").focus();
+}
+{{sending}}
+
+// The messages between this box and the assistant's app, see the specification of MCP Apps, 2026-01-26
+const waiting = new Map(); let last = 0;
+const post = message => parent.postMessage({jsonrpc: "2.0", ...message}, "*");
+const call = (method, params) => new Promise((resolve, reject) => { waiting.set(++last, {resolve, reject}); post({id: last, method, params}); });
+function look(context) {
+  if (context?.theme) document.documentElement.style.colorScheme = context.theme;
+  for (const [name, value] of Object.entries(context?.styles?.variables ?? {})) if (value) document.documentElement.style.setProperty(name, value);
+}
+addEventListener("message", ({source, data}) => {
+  if (source !== parent || data?.jsonrpc !== "2.0") return;
+  if (!data.method) {
+    const call = waiting.get(data.id); waiting.delete(data.id);
+    return data.error ? call?.reject(data.error) : call?.resolve(data.result);
+  }
+  if (data.method === "ui/notifications/host-context-changed") look(data.params);
+  if (data.method === "ui/notifications/tool-input" && !$("formula").value) $("formula").value = data.params?.arguments?.formula ?? "";
+  if (data.id !== undefined) post(["ping", "ui/resource-teardown"].includes(data.method) ? {id: data.id, result: {}} : {id: data.id, error: {code: -32601, message: "unknown"}});
+});
+// no form: the frame may not be allowed to send forms
+$("formula").onkeydown = e => { if (e.key === "Enter" && !$("start").disabled) $("start").click(); };
+$("start").onclick = async () => {
+  const formula = $("formula").value.trim();
+  if (!formula) { $("formula").focus(); return say("Please enter the molecular formula, for example from a mass spectrum.", true); }
+  $("start").disabled = true;
+  const text = `The spectra are uploaded, the sample code is ${code}. Find the structure. Molecular formula: ${formula}`;
+  try {
+    if ((await call("ui/message", {role: "user", content: [{type: "text", text}]}))?.isError) throw 0;
+    say("Sent to the chat.");
+  } catch { $("start").disabled = false; say("This app doesn't let the box write in the chat. Please write there: " + text); }
+};
+$("remove").onclick = async () => { await remove(code); $("drop").hidden = !$("result").hidden; };
+for (const link of document.querySelectorAll(".out")) link.onclick = e => { if (can.openLinks) { e.preventDefault(); call("ui/open-link", {url: link.href}).catch(() => {}); } };
+call("ui/initialize", {appInfo: {name: "nmr-elucidation-upload", version: "1"}, appCapabilities: {}, protocolVersion: "2026-01-26"}).then(answer => {
+  can = answer.hostCapabilities ?? {}; look(answer.hostContext); post({method: "ui/notifications/initialized"});
+  const size = () => post({method: "ui/notifications/size-changed", params: {width: document.documentElement.clientWidth, height: Math.ceil(document.querySelector("main").getBoundingClientRect().height)}});
+  new ResizeObserver(size).observe(document.querySelector("main"));
+});
+</script>
+</body>
+</html>
