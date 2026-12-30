@@ -109,7 +109,12 @@ def add(sample: dict, made: dict) -> None:
 def assign(samples: list[dict], notes: dict[str, bytes]) -> list[str]:
     """Gives the samples the structures of the tables and files that were sent along. Gives what a person should know."""
     problems = []
-    for place, data in sorted(notes.items(), key=lambda n: "nmredata" in PurePosixPath(n[0]).name.lower()):  # exports last, the drawing itself goes first
+    def rank(note: tuple[str, bytes]) -> tuple[bool, int]:
+        """The same structure is often there several times. The drawing itself goes first, then files in subfolders, and exports last."""
+        path = PurePosixPath(note[0])
+        return "nmredata" in path.name.lower(), len(path.parts)
+
+    for place, data in sorted(notes.items(), key=rank):
         path = PurePosixPath(place)
         if path.suffix.lower() in {".csv", ".tsv"}:
             text = data.decode("utf-8-sig", "replace")
