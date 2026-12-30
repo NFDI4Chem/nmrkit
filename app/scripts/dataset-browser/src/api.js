@@ -19,6 +19,8 @@ const json = async (path, options) => (await request(path, options)).json();
 const encodePath = (path) => path.split('/').map(encodeURIComponent).join('/');
 
 export const loadSettings = () => json('/settings');
+/** For each compound that Nutmeg has calculated: [{ job, solvent, method }]. */
+export const loadNutmeg = () => json('/nutmeg');
 export const loadSamples = () => json('/samples');
 export const loadGroups = () => json('/groups');
 export const loadAnswers = () => json('/answers');

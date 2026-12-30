@@ -171,6 +171,8 @@ def add_dataset_commands(groups) -> None:
                              "that server must replace what visitors send in it (or set DATASET_USER_HEADER)")
     browse.add_argument("--statistics-url", default=os.environ.get("DATASET_STATISTICS_URL", ""),
                         help="page with statistics, to link at the top while the dataset has no statistics/page.html (or set DATASET_STATISTICS_URL)")
+    browse.add_argument("--nutmeg-url", default=os.environ.get("DATASET_NUTMEG_URL", "https://nutmeg.nmrxiv.org"),
+                        help="Nutmeg server to link, also from the compounds it has calculated spectra of; empty for none (or set DATASET_NUTMEG_URL)")
     browse.set_defaults(func=browse_samples, rules=RULES)
 
     challenge = commands.add_parser("challenge", help="store the formulas of samples without a compound, for the challenge page of browse",
