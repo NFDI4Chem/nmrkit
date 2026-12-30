@@ -114,7 +114,8 @@ class ShiftPrediction:
                 "errors": {n: {"table": errors[n, CUMULATIVE]["mean_error"], "joined": errors[n, WITH_CSP5]["mean_error"], "signals": errors[n, WITH_CSP5]["signals"]}
                            for n in NUCLEI if (n, CUMULATIVE) in errors and (n, WITH_CSP5) in errors}}
 
-    def predict(self, smiles: str, solvent: str = "") -> dict:
+    def expected(self, smiles: str, solvent: str = "") -> dict:
+        """The signals as hose.predict.spectrum gives them."""
         try:
             import jpype
             import pystow  # noqa: F401, fetches the generator of the codes
@@ -127,9 +128,12 @@ class ShiftPrediction:
         path = self.database()
         db = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
         try:
-            found = self.shifts(db, CumulativeTable(db) if path.name.startswith(CUMULATIVE) else StoredTable(db), smiles, solvent)
+            return self.shifts(db, CumulativeTable(db) if path.name.startswith(CUMULATIVE) else StoredTable(db), smiles, solvent)
         finally:
             db.close()
+
+    def predict(self, smiles: str, solvent: str = "") -> dict:
+        found = self.expected(smiles, solvent)
         drawn = Chem.MolFromSmiles(found["smiles"])  # keeps the order of the atoms
         rdDepictor.Compute2DCoords(drawn)
         return {**found, "molfile": Chem.MolToMolBlock(drawn), **with_hydrogens(drawn)}

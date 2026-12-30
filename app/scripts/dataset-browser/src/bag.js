@@ -101,11 +101,30 @@ export function withoutRaw(bag) {
 const READ = /\/(fid|ser|acqus|acqu2s|nuslist|vdlist|difflist|QuantFactorSample\.xml|1r|1i|2rr|2ri|2ir|2ii|procs|proc2s|title|integrals\.txt)$/;
 const READ_ANYWHERE = /\.(jcamp|jdx|dx|jdf|mol|sdf|smi|smiles)$/i;
 
-/** Leave out the files in Bruker experiments that NMRium does not read, such as pulse programs: they are most of the files. */
+const TUNING = /\/pdata\/7\d\d\//;
+
+/** Leave out the curves of the probe's tuning, which TopSpin stores as processed spectra 700 and up, if there is anything else in the experiment. */
+export function withoutTuning(bag) {
+    const others = bag.entries.filter((e) => !TUNING.test(e.path));
+
+    return others.length < bag.entries.length && others.some((e) => RAW.test(e.path) || PROCESSED.test(e.path)) ? bagOf(bag.id, others) : bag;
+}
+
+const PDATA = /^(.*\/pdata\/[^/]+\/)[^/]+$/;
+
+/**
+ * Leave out the files in Bruker experiments that NMRium does not read, such as pulse programs: they are most of the files.
+ * Also what is left of a processed spectrum that is not there, or NMRium takes that for the spectrum and does not read the raw signal.
+ */
 export function withoutUnread(bag) {
     const experiments = bag.entries.filter((e) => /\/acqus$/.test(e.path)).map((e) => e.path.slice(0, -'acqus'.length));
+    const processed = new Set(bag.entries.filter((e) => /\/pdata\/[^/]+\/(1r|2rr)$/.test(e.path)).map((e) => PDATA.exec(e.path)[1]));
+    const isEmpty = (path) => PDATA.test(path) && !processed.has(PDATA.exec(path)[1]);
 
-    return bagOf(bag.id, bag.entries.filter(({ path }) => READ.test(path) || READ_ANYWHERE.test(path) || !experiments.some((e) => path.startsWith(e))));
+    return bagOf(
+        bag.id,
+        bag.entries.filter(({ path }) => (READ.test(path) || READ_ANYWHERE.test(path) || !experiments.some((e) => path.startsWith(e))) && !isEmpty(path)),
+    );
 }
 
 /** The spectra of one experiment in the archived .nmrium. */
@@ -150,7 +169,7 @@ const TECHNIQUES = [
 ];
 
 /** What kind of spectrum it is: { nuclei, technique, title }. */
-function kindOf(nuclei, pulse, dimension) {
+export function kindOf(nuclei, pulse, dimension) {
     // A 1D spectrum measured with noesypr1d is no NOESY: that only suppresses the solvent.
     const technique = dimension >= 2 ? TECHNIQUES.find(([pattern]) => pattern.test(pulse))?.[1] ?? '2D' : /dept/i.test(pulse) ? 'DEPT' : '';
 

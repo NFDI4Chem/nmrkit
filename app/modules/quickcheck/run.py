@@ -108,6 +108,16 @@ def check_sample(row: dict, peaks: dict, own: tuple, others: list[tuple], state:
     return result
 
 
+def report_of(c: dict, structure: Structure | None, samples: list[dict], method: dict) -> dict:
+    """The report of a compound from its checked samples. `method` says how the shifts were predicted."""
+    return {**{k: c[k] for k in ("compound_id", "name", "formula", "inchikey", "smiles")},
+            "verdict": judge_compound([s["verdict"] for s in samples]), "structure_review": c.get("review") or "",
+            "stereo": c.get("stereo") or "", "version": VERSION, "method": method,
+            "predictors": {n: f"{n} shifts: {method['name']}" for n in NUCLEI},
+            "molfile": Chem.MolToMolBlock(structure.mol) if structure else "",  # the atom numbers refer to it
+            "samples": samples}
+
+
 def based_on(samples: list[dict]) -> str:
     used = [n for n in NUCLEI if any(s.get(n, {}).get("verdict", UNCLEAR) != UNCLEAR for s in samples)]
     return " and ".join(used)
@@ -226,12 +236,7 @@ def quickcheck(a, rules, s3=None, predict=None, assigned=None) -> int:
             cid = c["compound_id"]
             structure = structure_of(cid)
             samples = [check(row) for row in samples_of.get(cid, [])]
-            report = {**{k: c[k] for k in ("compound_id", "name", "formula", "inchikey", "smiles")},
-                      "verdict": judge_compound([s["verdict"] for s in samples]), "structure_review": c.get("review") or "",
-                      "stereo": c.get("stereo") or "", "version": VERSION, "method": predict.about,
-                      "predictors": {n: f"{n} shifts: {predict.about['name']}" for n in NUCLEI},
-                      "molfile": Chem.MolToMolBlock(structure.mol) if structure else "",  # the atom numbers refer to it
-                      "samples": samples}
+            report = report_of(c, structure, samples, predict.about)
             if structure is None:
                 report["samples"][0]["notes"].append(f"The structure cannot be read, or has more than {MAX_HEAVY_ATOMS} atoms besides hydrogen.")
             rows.append(index_row(report))

@@ -1,0 +1,230 @@
+"""The addresses under /api/uploads of the dataset browser. Everybody sees only their own uploads."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable
+from typing import Annotated, Literal, Optional
+from urllib.parse import quote
+
+from anyio import CapacityLimiter, to_thread
+from fastapi import FastAPI, HTTPException, Path as PathParam, Query, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
+
+from app.modules import compound_assignments
+from app.modules.uploads import batches, nmrxiv
+from app.modules.uploads.files import MOST_BATCH, MOST_SAMPLE, MOST_SAMPLES, Refused, path_of
+from app.modules.uploads.structures import molfile
+
+PIECE = 2_000_000  # bytes sent in one request: the server in front of ours refuses 10 MB. The page takes smaller pieces where even this is too much.
+RECEIVING = 6  # requests with pieces at the same time
+
+BatchId = Annotated[str, PathParam(pattern=f"^{batches.ID}$")]
+SampleId = Annotated[str, PathParam(pattern=f"^{batches.SAMPLE}$")]
+Line = Annotated[str, Field(max_length=300)]
+
+
+class Announced(BaseModel, extra="forbid"):
+    name: Line
+    size: Annotated[int, Field(gt=0)]
+
+
+class Change(BaseModel, extra="forbid", str_strip_whitespace=True):
+    name: Annotated[Optional[str], Field(min_length=1, max_length=120, pattern=r"^[^/\\\x00-\x1f]+$")] = None
+    compound: Annotated[Optional[str], Field(max_length=300)] = None
+    structure: Annotated[Optional[str], Field(max_length=5000)] = None  # SMILES or InChI
+    reason: Annotated[Optional[str], Field(max_length=1000)] = None
+    left_out: Optional[bool] = None
+
+
+class Table(BaseModel, extra="forbid"):
+    text: Annotated[str, Field(max_length=500_000)]
+
+
+class Merge(BaseModel, extra="forbid"):
+    samples: Annotated[list[Annotated[str, Field(pattern=f"^{batches.SAMPLE}$")]], Field(min_length=1, max_length=MOST_SAMPLES)]
+
+
+class Token(BaseModel):
+    token: str  # checked by hand, because FastAPI's answer to a wrong field repeats it
+
+
+class Author(BaseModel, extra="forbid", str_strip_whitespace=True):
+    given: Annotated[str, Field(min_length=1, max_length=100)]
+    family: Annotated[str, Field(min_length=1, max_length=100)]
+    orcid: Annotated[str, Field(pattern=r"^(\d{4}-\d{4}-\d{4}-\d{3}[\dX])?$")] = ""
+    affiliation: Line = ""
+
+
+class Submission(BaseModel, extra="forbid", str_strip_whitespace=True):
+    samples: Annotated[list[Annotated[str, Field(pattern=f"^{batches.SAMPLE}$")]], Field(min_length=1, max_length=MOST_SAMPLES)]
+    licence: Literal[tuple(nmrxiv.LICENCES)]
+    authors: Annotated[list[Author], Field(min_length=1, max_length=50)]
+    description: Annotated[str, Field(max_length=5000)] = ""
+    doi: Annotated[str, Field(max_length=200, pattern=r"^(10\.\d{4,9}/\S+)?$")] = ""  # of the article
+    confirmed: Literal[True]  # that these samples become public and cannot be taken back
+
+
+class Paths(BaseModel, extra="forbid"):
+    paths: Annotated[list[Annotated[str, Field(max_length=1000)]], Field(min_length=1, max_length=2000)]
+
+
+def add_routes(app: FastAPI, uploads: batches.Uploads, person_of: Callable[[Request], str], files_of: Callable) -> None:
+    """`files_of(folder)` gives the files below a folder as (paths and sizes, a function that sends several as one)."""
+    receiving = CapacityLimiter(RECEIVING)
+
+    @app.exception_handler(batches.Gone)
+    async def gone(request: Request, error: batches.Gone):
+        return JSONResponse({"detail": "This upload is not there any more"}, status_code=404)
+
+    @app.exception_handler(Refused)
+    async def refused(request: Request, error: Refused):
+        return JSONResponse({"detail": str(error)}, status_code=422)
+
+    @app.exception_handler(batches.Changed)
+    async def changed(request: Request, error: batches.Changed):
+        return JSONResponse({"detail": str(error)}, status_code=409)
+
+    @app.exception_handler(nmrxiv.Problem)
+    async def problem(request: Request, error: nmrxiv.Problem):
+        return JSONResponse({"detail": str(error)}, status_code=422)
+
+    def person(request: Request) -> str:
+        if not (name := person_of(request)):
+            raise HTTPException(403, "The server does not know who you are, so it cannot keep your spectra")
+        return name
+
+    def shown(who: str, batch: str) -> dict:
+        found = uploads.get(who, batch)
+        return {**{k: found[k] for k in ("id", "created", "problems", "samples", "details")}, "parts": list(found["parts"].values()), "account": uploads.signed_in(who)}
+
+    @app.get("/api/uploads")
+    def listed(request: Request):
+        who = person(request)
+        return {"uploads": uploads.all(who), "days": batches.DAYS, "piece": PIECE, "mostSamples": MOST_SAMPLES, "mostSample": MOST_SAMPLE, "mostBatch": MOST_BATCH,
+                "nmrxiv": uploads.to.address if uploads.can_submit else "", "licences": nmrxiv.LICENCES, "account": uploads.signed_in(who)}
+
+    @app.post("/api/uploads")
+    def create(request: Request):
+        return {"id": uploads.create(person(request))}
+
+    @app.put("/api/uploads/account")
+    def sign_in(given: Token, request: Request):
+        """The token stays in the memory of this server. It is not written down, and no answer contains it."""
+        token = given.token.strip()
+        if not re.fullmatch(r"[\x21-\x7e]{10,200}", token):
+            raise HTTPException(422, "This is not a token of nmrXiv")
+        return {"account": uploads.sign_in(person(request), token)}
+
+    @app.delete("/api/uploads/account")
+    def sign_out(request: Request):
+        uploads.sign_out(person(request))
+        return {"account": ""}
+
+    @app.get("/api/uploads/{batch}")
+    def one(batch: BatchId, request: Request):
+        return shown(person(request), batch)
+
+    @app.delete("/api/uploads/{batch}")
+    def delete(batch: BatchId, request: Request):
+        uploads.delete(person(request), batch)
+        return {"deleted": True}
+
+    @app.post("/api/uploads/{batch}/parts")
+    def begin(batch: BatchId, given: Announced, request: Request):
+        return {"part": uploads.begin(person(request), batch, given.name, given.size)}
+
+    @app.put("/api/uploads/{batch}/parts/{part}")
+    async def piece(batch: BatchId, part: int, request: Request, at: Annotated[int, Query(ge=0)]):
+        """A piece of a part. One that was cut off, or sent twice, is written again from its start."""
+        async with receiving:
+            file, size = await to_thread.run_sync(uploads.arriving, person(request), batch, part)
+            have = file.stat().st_size
+            if at > have:
+                return JSONResponse({"detail": "A piece is missing", "have": have}, status_code=409)
+            with file.open("r+b") as out:
+                out.seek(at)
+                out.truncate()
+                async for block in request.stream():
+                    if out.tell() + len(block) > min(size, at + PIECE):
+                        raise HTTPException(413, "This piece is too large")
+                    out.write(block)
+                return {"have": out.tell()}
+
+    @app.post("/api/uploads/{batch}/parts/{part}")
+    def finish(batch: BatchId, part: int, request: Request):
+        uploads.finish(person(request), batch, part)
+        return shown(person(request), batch)
+
+    @app.delete("/api/uploads/{batch}/parts/{part}")
+    def cancel(batch: BatchId, part: int, request: Request):
+        uploads.cancel(person(request), batch, part)
+        return {"deleted": True}
+
+    @app.put("/api/uploads/{batch}/table")
+    def table(batch: BatchId, given: Table, request: Request):
+        problems = uploads.table(person(request), batch, given.text)
+        return {**shown(person(request), batch), "unread": problems}
+
+    @app.put("/api/uploads/{batch}/samples/{sid}")
+    def edit(batch: BatchId, sid: SampleId, given: Change, request: Request):
+        uploads.edit(person(request), batch, sid, given.model_dump(exclude_none=True))
+        return shown(person(request), batch)
+
+    @app.post("/api/uploads/{batch}/samples/{sid}/merge")
+    def merge(batch: BatchId, sid: SampleId, given: Merge, request: Request):
+        uploads.merge(person(request), batch, sid, given.samples)
+        return shown(person(request), batch)
+
+    @app.post("/api/uploads/{batch}/samples/{sid}/split")
+    def split(batch: BatchId, sid: SampleId, request: Request):
+        uploads.split(person(request), batch, sid)
+        return shown(person(request), batch)
+
+    @app.get("/api/uploads/{batch}/samples/{sid}/check")
+    def check(batch: BatchId, sid: SampleId, request: Request):
+        """In the form of /api/compounds/<id>/assignments, for the same view. Before the check it has only the structure."""
+        who = person(request)
+        report = uploads.report(who, batch, sid)
+        if report:
+            return compound_assignments.of_compound(report, [])
+        given = next(s for s in uploads.get(who, batch)["samples"] if s["id"] == sid)["structure"]
+        return {"molfile": molfile(given["smiles"]) if given else "", "signals": [], "check": None, "groups": [], "users": []}
+
+    @app.get("/api/uploads/{batch}/samples/{sid}/files")
+    def files(batch: BatchId, sid: SampleId, request: Request):
+        return files_of(uploads.sample_folder(person(request), batch, sid))[0]
+
+    @app.post("/api/uploads/{batch}/samples/{sid}/files")
+    def several(batch: BatchId, sid: SampleId, wanted: Paths, request: Request):
+        """Several files in one answer, in the form of /api/files."""
+        if any(str(path_of(p)) != p for p in wanted.paths):
+            raise HTTPException(404, "No such file")
+        try:
+            size, chunks = files_of(uploads.sample_folder(person(request), batch, sid))[1](wanted.paths)
+        except batches.Gone:
+            raise
+        except KeyError:
+            raise HTTPException(404, "No such file")
+        return StreamingResponse(chunks, media_type="application/octet-stream", headers={"Content-Length": str(size)})
+
+    @app.post("/api/uploads/{batch}/submit")
+    def submit(batch: BatchId, given: Submission, request: Request):
+        details = given.model_dump(exclude={"samples", "confirmed"})
+        uploads.submit(person(request), batch, given.samples, details)
+        return shown(person(request), batch)
+
+
+def submissions_key(name: str) -> str:
+    return f"submissions/{quote(name, safe='')}.json"
+
+
+def recorded(before: bytes | None, person: str, line: dict) -> bytes:
+    """The file with everything that a person submitted, with this news. It outlives the upload."""
+    found = json.loads(before or b"null") or {"format": 1, "person": person, "submissions": {}}
+    old = found["submissions"].get(line["id"], {})
+    steps = [*old.get("steps", []), {k: line[k] for k in ("state", "at", "error") if k in line}]
+    found["submissions"][line["id"]] = {**{k: v for k, v in line.items() if k not in {"id", "at"}}, "steps": steps}
+    return json.dumps(found, indent=1, ensure_ascii=False).encode()

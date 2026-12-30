@@ -3,7 +3,8 @@
 The server keeps the storage keys and hands the browser only what the app needs. It reads
 standardised/, metadata/, the tables in original/, the peak assignments in quickcheck/ and
 hose/ and the results in ailsa/, and writes nothing but metadata/<id>.json, votes/<person>.json, checks/<person>.json,
-suggestions/<person>.json, reviews/<person>.json and assignments/<compound id>/<sample id>/<person>.json.
+suggestions/<person>.json, reviews/<person>.json, submissions/<person>.json and assignments/<compound id>/<sample id>/<person>.json.
+Spectra that people upload to check them stay on this computer, see uploads/.
 It has no login, so it only listens on this computer. A server in front of it that has one can
 pass on who is logged in, in the header named by --user-header.
 """
@@ -41,9 +42,13 @@ from app.modules import ailsa_runs, challenge, compound_assignments, history, nu
 from app.modules.compound_search import CompoundSearch
 from app.modules.dataset import storage
 from app.modules.dataset.common import CAS_RE, UsageError, is_junk, valid_cas
+from app.modules.dataset.reader import reader_command
 from app.modules.dataset.registry import ID_RE
 from app.modules.shift_prediction import ShiftPrediction
 from app.modules.slow_requests import SlowRequests
+from app.modules.uploads import batches
+from app.modules.uploads import nmrxiv as submitting
+from app.modules.uploads import routes as upload_routes
 
 WEB = Path(__file__).parents[1] / "scripts" / "dataset-browser" / "dist"
 HOSTS = ["localhost", "127.0.0.1"]
@@ -432,7 +437,9 @@ class Assignments(BaseModel, extra="forbid"):
     assignments: Annotated[list[Assignment], Field(max_length=1000)]
 
 
-def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", user_header: str = "", nutmeg: str = "") -> FastAPI:
+def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", user_header: str = "", nutmeg: str = "",
+               uploads: Path | None = None, to: submitting.NmrXiv | None = None, outbox: submitting.Outbox | None = None) -> FastAPI:
+    """People can check their own spectra if there is a folder for `uploads`, and submit them if there are also `to` and `outbox`."""
     app = FastAPI(title="NMR dataset browser", docs_url=None, redoc_url=None, openapi_url=None)
     writing = threading.Lock()
     pool = ThreadPoolExecutor(AT_ONCE, "storage")
@@ -502,7 +509,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         found = versions.map(store.version, [LOOKUP, STATISTICS, INTERACTIVE, DIVERSITY, PREDICTION, ailsa_runs.RUNS, ailsa_runs.PROPOSALS])
         lookup, figures, interactive, diversity, prediction, ailsa, proposals = (str(version or "") for version in found)
         link = "" if figures or not statistics.startswith("https://") else statistics
-        return {"lookup": lookup, "statistics": figures, "statisticsLink": link, "diversity": interactive or diversity, "prediction": bool(prediction), "ailsa": bool(ailsa or proposals), "proposals": bool(proposals), "nutmeg": calculated.url}
+        return {"lookup": lookup, "statistics": figures, "statisticsLink": link, "diversity": interactive or diversity, "prediction": bool(prediction), "ailsa": bool(ailsa or proposals), "proposals": bool(proposals), "nutmeg": calculated.url, "uploads": bool(uploads)}
 
     def interactive_page(key: str, request: Request, policy: str = INTERACTIVE_CSP) -> Optional[Response]:
         def make() -> Optional[bytes]:
@@ -1026,6 +1033,30 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         answer.headers["Content-Security-Policy"] = AILSA_CSP
         return answer
 
+    def in_dataset(sample: dict, folder: Path) -> list[dict]:
+        """The samples of the same compound that the dataset has, and whether one of them is this measurement."""
+        compounds = {row["compound_id"] for row in read_table(store, "original/compounds.csv") if row.get("inchikey") == sample["structure"]["inchikey"]}
+        rows = [row for row in read_table(store, "original/compound-samples.csv") if row["compound_id"] in compounds] if compounds else []
+
+        def same(row: dict) -> bool:
+            stored = json.loads(read(store, f"original/{row['sample_id']}/source.json") or "{}").get("sha256")
+            return batches.same_spectra(folder, set(stored.values())) if isinstance(stored, dict) else False
+
+        return [{"compound": row["compound_id"], "sample": row["sample_id"], "collection": row["source"], "same": same(row)} for row in rows[:50]]
+
+    def record(name: str, line: dict) -> None:
+        with writing:
+            key = upload_routes.submissions_key(name)
+            store.write(key, upload_routes.recorded(read(store, key), name, line))
+
+    def files_below(folder: Path) -> tuple[list[dict], Callable]:
+        there = FolderStore(folder)
+        return [{"path": path, "size": size} for path, size in there.list("").items()], lambda paths: together(there, pool, paths)
+
+    if uploads:
+        app.state.uploads = batches.Uploads(uploads, prediction.expected, reader_command(), in_dataset, record, to, outbox)
+        upload_routes.add_routes(app, app.state.uploads, person, files_below)
+
     @app.get("/api/{path:path}")
     def unknown(path: str) -> Response:
         raise HTTPException(404, "Not found")
@@ -1065,7 +1096,11 @@ def browse(a, rules) -> int:
 
     import uvicorn
     print(f"Open http://localhost:{a.port} in your browser. Press Ctrl+C to stop.")
-    app = create_app(store, a.author, statistics=a.statistics_url, user_header=a.user_header, nutmeg=a.nutmeg_url)
+    outbox = submitting.BucketOutbox(storage.connect(), a.transfer_bucket) if a.transfer_bucket else None
+    to = submitting.NmrXiv(a.nmrxiv_url, a.site_url) if a.nmrxiv_url else None
+    app = create_app(store, a.author, statistics=a.statistics_url, user_header=a.user_header, nutmeg=a.nutmeg_url, uploads=a.uploads, to=to, outbox=outbox)
+    if a.uploads:
+        app.state.uploads.start()
     threading.Thread(target=keep_ready, args=[app.state.prepare, app.state.renew], daemon=True).start()
     uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning")
     return 0

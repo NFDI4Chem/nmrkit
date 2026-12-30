@@ -1,0 +1,158 @@
+import { describe, expect, it, vi } from 'vitest';
+import { doiOf, isBusy, isReady, isSubmitted, kindsOf, nameParts, orcidOf, partsOf, sendPart, working } from '../src/uploads.js';
+
+const file = (text) => new Blob([text]);
+const failure = (status, body = {}) => Object.assign(new Error('no'), { status, body });
+
+describe('partsOf', () => {
+    it('puts folders into one bundle and leaves zip files as they are', async () => {
+        const parts = partsOf([
+            { path: 'ä/1/fid', file: file('abc') },
+            { path: 'ä/1/acqus', file: file('de') },
+            { path: 'more.zip', file: file('zip') },
+        ]);
+        expect(parts.map((p) => p.name)).toEqual(['ä', 'more.zip']);
+        const bytes = new Uint8Array(await parts[0].body.arrayBuffer());
+        const text = (from, to) => new TextDecoder().decode(bytes.slice(from, to));
+        const length = Number(text(0, 16));
+        expect(JSON.parse(text(16, 16 + length))).toEqual([['ä/1/fid', 3], ['ä/1/acqus', 2]]);
+        expect(text(16 + length)).toBe('abcde');
+    });
+});
+
+describe('sendPart', () => {
+    /** A server that keeps what arrives. `troubles` are thrown one after the other, before or after a piece is kept. */
+    function server(troubles = [], most = Infinity) {
+        let kept = '';
+        const calls = { sizes: [], finished: 0 };
+        const api = {
+            beginPart: vi.fn(async () => ({ part: 1 })),
+            sendPiece: vi.fn(async (_batch, _part, at, piece) => {
+                calls.sizes.push(piece.size);
+                const trouble = troubles.shift();
+                if (trouble && !trouble.after) {
+                    throw trouble.error;
+                }
+                if (piece.size > most) {
+                    throw failure(413);
+                }
+                if (at > kept.length) {
+                    throw failure(409, { have: kept.length });
+                }
+                kept = kept.slice(0, at) + (await piece.text());
+                if (trouble) {
+                    throw trouble.error;
+                }
+
+                return { have: kept.length };
+            }),
+            finishPart: vi.fn(async () => {
+                calls.finished += 1;
+            }),
+        };
+
+        return { api, calls, kept: () => kept };
+    }
+    const options = (api, more = {}) => ({ piece: 4, api, wait: vi.fn(async () => {}), ...more });
+
+    it('sends all pieces and finishes', async () => {
+        const { api, calls, kept } = server();
+        const onSent = vi.fn();
+        await sendPart('b', { name: 'x', body: file('0123456789') }, options(api, { onSent }));
+        expect(kept()).toBe('0123456789');
+        expect(calls.finished).toBe(1);
+        expect(onSent.mock.calls.flat()).toEqual([4, 8, 10]);
+    });
+
+    it('sends a piece again when the server is away or the answer is lost', async () => {
+        const { api, kept } = server([{ error: failure(502) }, { error: failure(undefined), after: true }]);
+        const onWait = vi.fn();
+        await sendPart('b', { name: 'x', body: file('0123456789') }, options(api, { onWait }));
+        expect(kept()).toBe('0123456789');
+        expect(onWait.mock.calls.flat()).toContain(true);
+        expect(onWait.mock.calls.flat().at(-1)).toBe(false);
+    });
+
+    it('takes smaller pieces when they are too large, and gives up when that does not help', async () => {
+        const body = file('x'.repeat(2_000_000));
+        const some = server([], 1_000_000);
+        await sendPart('b', { name: 'x', body }, options(some.api, { piece: 2_000_000 }));
+        expect(some.calls.sizes).toEqual([2_000_000, 900_000, 900_000, 200_000]);
+        const none = server([], 10);
+        await expect(sendPart('b', { name: 'x', body }, options(none.api, { piece: 2_000_000 }))).rejects.toThrow();
+        expect(none.calls.finished).toBe(0);
+    });
+
+    it('goes back to what the server has', async () => {
+        const { api, kept } = server();
+        let lost = false;
+        const { sendPiece } = api;
+        api.sendPiece = async (...given) => {
+            if (given[2] === 8 && !lost) {
+                lost = true;
+                throw failure(409, { have: 4 });
+            }
+
+            return sendPiece(...given);
+        };
+        await sendPart('b', { name: 'x', body: file('0123456789') }, options(api));
+        expect(kept()).toBe('0123456789');
+    });
+
+    it('takes a lost answer to the last step for a yes, but not a first refusal', async () => {
+        const { api } = server();
+        api.finishPart = vi.fn().mockRejectedValueOnce(failure(502)).mockRejectedValueOnce(failure(404));
+        await sendPart('b', { name: 'x', body: file('0') }, options(api));
+        api.finishPart = vi.fn().mockRejectedValueOnce(failure(404));
+        await expect(sendPart('b', { name: 'x', body: file('0') }, options(api))).rejects.toThrow();
+    });
+
+    it('stops when the person stops it', async () => {
+        const { api, calls } = server();
+        const stopper = new AbortController();
+        await expect(sendPart('b', { name: 'x', body: file('0123456789') }, options(api, { signal: stopper.signal, onSent: () => stopper.abort() }))).rejects.toThrow();
+        expect(calls).toEqual({ sizes: [4], finished: 0 });
+    });
+});
+
+describe('the state of a sample', () => {
+    const sample = { left_out: false, error: '', has_peaks: true, structure: {}, verdict: 'fits', submission: null, obstacle: '' };
+
+    it('says what we are doing', () => {
+        expect(working(sample)).toBeNull();
+        expect(working({ ...sample, has_peaks: false })).toBe('Reading…');
+        expect(working({ ...sample, verdict: '' })).toBe('Checking…');
+        expect(working({ ...sample, verdict: '', structure: null })).toBeNull(); // waits for the person
+        expect(working({ ...sample, has_peaks: false, error: 'x' })).toBeNull();
+    });
+
+    it('asks the server again only while something is going on', () => {
+        expect(isBusy({ parts: [], samples: [sample] })).toBe(false);
+        expect(isBusy({ parts: [{ state: 'waiting' }], samples: [] })).toBe(true);
+        expect(isBusy({ parts: [], samples: [{ ...sample, submission: { state: 'sent' } }] })).toBe(true);
+        expect(isBusy({ parts: [], samples: [{ ...sample, submission: { state: 'published' } }] })).toBe(false);
+    });
+
+    it('takes a failed submission as not submitted', () => {
+        expect(isSubmitted({ submission: { state: 'failed' } })).toBe(false);
+        expect(isSubmitted({ submission: { state: 'queued' } })).toBe(true);
+        expect(isReady({ obstacle: 'Structure missing' })).toBe(false);
+    });
+});
+
+it('names each kind of spectrum once', () => {
+    const of = (nuclei, kind, pulse = '', name = '') => ({ nuclei, kind, pulse, name, dimension: nuclei.length });
+    expect(kindsOf({ experiments: [of(['1H'], '1h', 'noesypr1d'), of(['1H'], '1h'), of(['13C'], 'dept', 'dept'), of(['1H', '13C'], 'hsqc', 'hsqcedetgpsisp2.3')] })).toEqual(['¹H ×2', '¹³C DEPT', 'HSQC']);
+    expect(kindsOf({ experiments: [of(['1H'], '1h', '', '1h.dx'), of(['1H'], '1h', '', '1h.fid.dx'), of(['13C'], '13c', '', '13c.fid.dx')] })).toEqual(['¹H', '¹³C']);
+});
+
+it('reads names, ORCID iDs and DOIs', () => {
+    expect(nameParts('Erika Maria Mustermann')).toEqual({ given: 'Erika Maria', family: 'Mustermann' });
+    expect(nameParts('')).toEqual({ given: '', family: '' });
+    expect(orcidOf('https://orcid.org/0000-0002-1825-0097')).toBe('0000-0002-1825-0097');
+    expect(orcidOf('0000-0002-1694-233x')).toBe('0000-0002-1694-233X');
+    expect(orcidOf('0000-0002-1825-0098')).toBeNull();
+    expect(orcidOf(' ')).toBe('');
+    expect(doiOf('https://doi.org/10.1021/acs.joc.1c00001')).toBe('10.1021/acs.joc.1c00001');
+    expect(doiOf('joc 1')).toBeNull();
+});

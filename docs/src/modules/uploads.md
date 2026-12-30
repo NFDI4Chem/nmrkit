@@ -1,0 +1,46 @@
+# Uploads
+
+In the [dataset browser](/deployment/dataset-browser), people upload folders with their own spectra (**Contribute > Upload**). Each
+sample goes through the [quick check](/modules/quickcheck). Samples that pass can be published in nmrXiv.
+
+```bash
+python -m app.cli dataset browse --root WORK --uploads ./uploads
+```
+
+It needs `nmr-cli` (or its command in `NMR_CLI`).
+
+## Samples
+
+A sample is a folder with experiments in it: Bruker or Varian folders, or JEOL and JCAMP-DX files. Folders and zip files work.
+
+| Limit | |
+| --- | --- |
+| One sample | 200 MB, 60 experiments |
+| One upload | 2 GB, 50 samples |
+| Kept for | 14 days |
+
+Structures come from `.mol` or `.sdf` files in the folder, from a table (`.csv` or `.tsv`, with a column for the folder and one
+for SMILES or InChI), from a pasted table, or are drawn. If the files disagree, the person chooses.
+
+## Which samples can be submitted
+
+| Quick check | |
+| --- | --- |
+| Consistent | yes |
+| Needs review, Inconclusive | after the submitter has said why the structure is right; the comment is published too |
+| Inconsistent | no |
+
+Samples that are in the dataset already have no submit button. Only uploads can be submitted.
+
+## Submitting
+
+Publishing is on when both `--nmrxiv-url` and `--transfer-bucket` are given.
+
+1. The submitter connects their nmrXiv account with an API token. The server keeps the token in memory only.
+2. They enter authors and a licence, and confirm the list of samples.
+3. The server puts a zip of each sample in the transfer bucket and sends nmrXiv a link that works for one day.
+4. nmrXiv validates the sample and publishes it **at once, with a DOI**. This cannot be undone.
+5. The server deletes the zip and shows the DOI.
+
+nmrXiv takes these samples at `/api/v1/nmr-data/upload`. A sample keeps its id at every attempt, so nmrXiv never has it twice.
+What each person submitted is recorded in `submissions/<login>.json` in the dataset's bucket.

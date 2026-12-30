@@ -15,6 +15,11 @@ services:
       AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
       DATASET_USER_HEADER: X-Dataset-User  # the login name, set by the Caddyfile
       DATASET_STATISTICS_URL: ${STATISTICS_URL:-}
+      DATASET_UPLOADS: /uploads  # people can check their own spectra
+      # Submitting to nmrXiv is off unless both are set
+      NMRXIV_URL: ${NMRXIV_URL:-}
+      NMRXIV_TRANSFER_BUCKET: ${NMRXIV_TRANSFER_BUCKET:-}
+      DATASET_SITE_URL: ${SITE}
       # Docker may set a proxy of its own in every container, in both spellings, so both are set here.
       HTTPS_PROXY: ${STORAGE_PROXY:-}
       https_proxy: ${STORAGE_PROXY:-}
@@ -34,6 +39,7 @@ services:
     tmpfs: [/tmp]
     volumes:
       - cache:/cache  # the prediction table (over 2 GB; twice that while a new one arrives) and programs
+      - uploads:/uploads  # at most 20 GB; each upload is deleted after 14 days
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
@@ -57,3 +63,4 @@ services:
 
 volumes:
   cache:
+  uploads:

@@ -22,6 +22,17 @@ At its first start the browser downloads the table of shifts from the bucket (ov
 The first one also downloads two programs from SourceForge and
 GitHub. All are kept in the `cache` volume.
 
+## Uploads
+
+People can upload their own spectra and check them. The files stay in the `uploads` volume, visible only to the login that sent
+them, for at most 14 days and 20 GB in all. One sample is read at a time, which takes up to 1 GB of memory more.
+See [Uploads](/modules/uploads).
+
+Publishing in nmrXiv is off until `NMRXIV_URL` and `NMRXIV_TRANSFER_BUCKET` are set in `.env`. The storage key must be able to
+write to and delete from that bucket below `uploads-to-nmrxiv/`. Let the storage delete older files there after a few days,
+in case the browser is stopped before it can do so. Try it with a test instance of nmrXiv first: what is published in nmrXiv gets
+DOIs and cannot be taken back.
+
 ## Address and certificate
 
 The login speaks plain HTTP on port 8770, so put a web server with a certificate in front of it,
@@ -39,6 +50,7 @@ server {
         proxy_set_header Host $host;
         proxy_buffering off;            # whole samples are sent as large zip files
         proxy_read_timeout 300s;
+        client_max_body_size 2m;        # uploads come in pieces of 2 MB, or of 0.9 MB if they are refused
     }
 }
 ```
