@@ -15,14 +15,21 @@ from app.modules.quickcheck.review import is_dept
 
 FITS, LOOK, MISMATCH, UNCLEAR = "fits", "look at it", "does not fit", "cannot tell"
 
-# ppm: good match, still acceptable. nmr-cli's validate-assignments uses the same values.
-TOLERANCE = {"13C": (3.0, 6.0), "1H": (0.3, 0.6)}
+
+class Limits(NamedTuple):
+    """In ppm, by nucleus."""
+    good: dict[str, float]  # a good match
+    accepted: dict[str, float]  # still acceptable
+    mean: dict[str, float]  # mean deviation of a structure that fits
+
+
+NMRSHIFTDB2 = Limits({"13C": 3.0, "1H": 0.3}, {"13C": 6.0, "1H": 0.6}, {"13C": 2.5, "1H": 0.25})  # as nmr-cli's validate-assignments
+OWN = Limits({"13C": 2.0, "1H": 0.2}, {"13C": 4.0, "1H": 0.4}, {"13C": 2.0, "1H": 0.2})  # for our own prediction, which is closer
 # What a structure must reach to fit
 FOUND, EXPLAINED = 0.7, 0.85
-MEAN_DEVIATION = {"13C": 2.5, "1H": 0.25}
 HALF = 0.5
 ENOUGH_PEAKS = 0.3  # peaks per predicted signal, below which a spectrum says too little
-RELIABLE_SPHERES = 4  # nmrshiftdb2 predictions from fewer spheres are rough
+RELIABLE_SPHERES = 4  # predictions from fewer spheres are rough
 SAME_PEAK = {"13C": 0.3, "1H": 0.02}
 REFERENCE = {"13C": 0.3, "1H": 0.1}  # around 0 ppm: TMS or a similar standard
 SHIFTED_SCALE = 0.3  # ppm by which a 13C scale must be off to be corrected
@@ -39,6 +46,9 @@ class Signal:
     hydrogens: int = 0
     observed: float | None = None
     status: str = "not found"
+    hose: str = ""  # the code behind the prediction
+    table: float | None = None  # what the lookup table and CSP5 say, if `predicted` joins both
+    csp5: float | None = None
 
 
 class Measured(NamedTuple):
@@ -78,20 +88,30 @@ def predicted_signals(structure, prediction: dict[int, dict], nucleus: str) -> l
     signals = []
     for members in groups.values():
         atoms = sorted({a for a, _ in members})
+
+        def joined(source: str) -> float | None:
+            values = [p[source] for _, p in members if p.get(source) is not None]
+            return round(mean(values), 2) if values else None
+
         signals.append(Signal([a + 1 for a in atoms], round(mean(p["shift"] for _, p in members), 2),
                               min(p["low"] for _, p in members), max(p["high"] for _, p in members),
                               min(p["spheres"] for _, p in members),
-                              structure.mol.GetAtomWithIdx(atoms[0]).GetTotalNumHs()))
+                              structure.mol.GetAtomWithIdx(atoms[0]).GetTotalNumHs(), hose=members[0][1].get("hose", ""),
+                              table=joined("table"), csp5=joined("csp5")))
     return sorted(signals, key=lambda s: -s.predicted)
 
 
-def distance(signal: Signal, peak: float, nucleus: str) -> float:
-    """How far off a peak is, in units of the accepted tolerance. Rough predictions get more room."""
-    accepted = TOLERANCE[nucleus][1] * (1 if signal.spheres >= RELIABLE_SPHERES else 1.5 if signal.spheres == 3 else 2)
-    return abs(peak - signal.predicted) / accepted
+def room(spheres: int) -> float:
+    """Rough predictions get more room."""
+    return 1 if spheres >= RELIABLE_SPHERES else 1.5 if spheres == 3 else 2
 
 
-def match(signals: list[Signal], peaks: list[float], nucleus: str) -> None:
+def distance(signal: Signal, peak: float, nucleus: str, limits: Limits = NMRSHIFTDB2) -> float:
+    """How far off a peak is, in units of the accepted tolerance."""
+    return abs(peak - signal.predicted) / (limits.accepted[nucleus] * room(signal.spheres))
+
+
+def match(signals: list[Signal], peaks: list[float], nucleus: str, limits: Limits = NMRSHIFTDB2) -> None:
     """Give each signal a peak, both in order of shift, so that as many as possible fit as well as possible."""
     signals = sorted(signals, key=lambda s: s.predicted)
     peaks = sorted(peaks)
@@ -99,7 +119,7 @@ def match(signals: list[Signal], peaks: list[float], nucleus: str) -> None:
     best = [[float(i)] * (len(peaks) + 1) for i in range(len(signals) + 1)]
     for i, signal in enumerate(signals, 1):
         for j, peak in enumerate(peaks, 1):
-            d = distance(signal, peak, nucleus)
+            d = distance(signal, peak, nucleus, limits)
             best[i][j] = min(best[i - 1][j] + 1, best[i][j - 1], best[i - 1][j - 1] + (d * d if d <= 1 else 2))
     i, j = len(signals), len(peaks)
     while i and j:
@@ -113,10 +133,10 @@ def match(signals: list[Signal], peaks: list[float], nucleus: str) -> None:
     for signal in signals:
         if signal.observed is None and peaks:  # two signals can lie on top of each other
             near = min(peaks, key=lambda p: abs(p - signal.predicted))
-            if distance(signal, near, nucleus) <= 0.5:
+            if distance(signal, near, nucleus, limits) <= 0.5:
                 signal.observed = near
         if signal.observed is not None:
-            signal.status = "good" if distance(signal, signal.observed, nucleus) <= 0.5 else "far"
+            signal.status = "good" if distance(signal, signal.observed, nucleus, limits) <= 0.5 else "far"
 
 
 def merge_peaks(spectra: list[dict], nucleus: str) -> Measured:
@@ -160,7 +180,7 @@ def set_scale(peaks: list[float], solvent: str, frequency: float | None, correct
 
 
 def compare(signals: list[Signal], others: list[Signal], measured: Measured, nucleus: str, exchangeable: int = 0,
-            missed: bool = False) -> Comparison:
+            missed: bool = False, limits: Limits = NMRSHIFTDB2) -> Comparison:
     """`others` are the signals of further compounds in the same sample; they may explain peaks too.
 
     `exchangeable` is the number of hydrogens on O, N and S. They may cause as many peaks, anywhere.
@@ -179,12 +199,12 @@ def compare(signals: list[Signal], others: list[Signal], measured: Measured, nuc
         own = [p for p in peaks if p not in hidden]
     hidden += [p for p in own if p in measured.marked]
     own = [p for p in own if p not in measured.marked]
-    match(signals, own, nucleus)
+    match(signals, own, nucleus, limits)
     for s in signals:
-        if s.observed is None and any(distance(s, p, nucleus) <= 0.5 for p in hidden):
+        if s.observed is None and any(distance(s, p, nucleus, limits) <= 0.5 for p in hidden):
             s.status = "under solvent"
     used = {s.observed for s in signals}
-    unexplained = [p for p in own if p not in used and all(distance(s, p, nucleus) > 0.5 for s in [*signals, *others])]
+    unexplained = [p for p in own if p not in used and all(distance(s, p, nucleus, limits) > 0.5 for s in [*signals, *others])]
     impurities = [p for p in unexplained if nucleus == "1H" and any(abs(p - q) <= 0.03 for q in IMPURITIES.get(label, ()))]
     unexplained = [p for p in unexplained if p not in impurities]
     free = max(0, len(unexplained) - exchangeable)
@@ -198,19 +218,19 @@ def compare(signals: list[Signal], others: list[Signal], measured: Measured, nuc
     sure = [s.observed - s.predicted for s in matched if s.spheres >= RELIABLE_SPHERES]
     if len(sure) >= 4:
         result.offset = round(median(sure), 2)
-    result.verdict, result.reason = judge(result, len(visible), len(matched), nucleus)
+    result.verdict, result.reason = judge(result, len(visible), len(matched), limits.mean[nucleus])
     if missed and result.verdict != FITS and len(own) < HALF * len(visible):
         result.verdict, result.reason = UNCLEAR, f"too few peaks to judge: the spectrum shows more signals than were picked. {result.reason}"
     return result
 
 
-def judge(r: Comparison, expected: int, matched: int, nucleus: str) -> tuple[str, str]:
+def judge(r: Comparison, expected: int, matched: int, mean_deviation: float) -> tuple[str, str]:
     counts = f"{matched} of {expected} expected signals found, {len(r.unexplained)} of {len(r.peaks)} peaks unexplained"
     if not expected:
         return UNCLEAR, "nothing to compare: no shifts could be predicted"
     if not r.peaks:
         return UNCLEAR, "no peaks found apart from the solvent"
-    if r.explained >= EXPLAINED and r.found >= FOUND and r.mean_deviation <= MEAN_DEVIATION[nucleus]:
+    if r.explained >= EXPLAINED and r.found >= FOUND and r.mean_deviation <= mean_deviation:
         return FITS, counts
     if len(r.peaks) < ENOUGH_PEAKS * expected:
         return UNCLEAR, f"too few peaks: {counts}"

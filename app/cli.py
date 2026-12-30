@@ -46,9 +46,9 @@ CHALLENGE_HELP = "Store the formulas that papers print for samples without a com
 
 def run_quickcheck(a, rules) -> int:
     try:
-        from app.modules.quickcheck.run import quickcheck  # only this command needs RDKit and Java
+        from app.modules.quickcheck.run import quickcheck  # only this command needs RDKit and DuckDB
     except ImportError as e:
-        raise UsageError(f"quickcheck needs RDKit, jpype1 and pystow: {e}") from e
+        raise UsageError(f"quickcheck needs RDKit, duckdb and numpy: {e}") from e
     return quickcheck(a, rules)
 
 
@@ -256,6 +256,7 @@ def add_dataset_commands(groups) -> None:
     quick.add_argument("ids", nargs="*", metavar="COMPOUND_ID")
     quick.add_argument("--bucket", required=True)
     quick.add_argument("--root", required=True, help="folder for temporary files")
+    quick.add_argument("--tables", metavar="FOLDER", help="folder with the unpacked files of the HOSE table: corpus.sqlt, cumulative.sqlt, csp5.sqlt and *-codes.parquet")
     quick.add_argument("--source", nargs="+", metavar="NAME", help="all compounds with a sample in these collections")
     quick.add_argument("--all", action="store_true")
     quick.add_argument("--limit", type=int, help="only the first of the chosen compounds")
