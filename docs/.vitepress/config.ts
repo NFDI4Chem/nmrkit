@@ -36,7 +36,8 @@ export default defineConfigWithTheme<ThemeConfig>({
               items: [
                 { text: 'Overview', link: '/deployment/overview' },
                 { text: 'Docker', link: '/deployment/docker' },
-                { text: 'Cluster Deployment (K8S)', link: '/deployment/cluster-deployment' }
+                { text: 'Cluster Deployment (K8S)', link: '/deployment/cluster-deployment' },
+                { text: 'Dataset browser', link: '/deployment/dataset-browser' }
               ]
             },
             {
