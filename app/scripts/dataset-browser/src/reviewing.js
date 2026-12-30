@@ -1,4 +1,5 @@
 /** The structures that AILSA proposed for samples without a known compound, and whether spectroscopists agree with them. */
+import { Molecule } from 'openchemlib';
 
 export const PROPOSALS = 'proposals'; // their list, in the address: ailsa/proposals
 
@@ -35,6 +36,31 @@ export function stateLabel(run, review) {
     }
 
     return ['correct', 'wrong'].includes(state) ? `${STATES[state].label} by ${review.counts[state]}` : STATES[state].label;
+}
+
+/** In the usual order: carbon, hydrogen, and then by the alphabet. */
+const hill = (formula) => {
+    const place = (element) => ['C', 'H'].indexOf(element) + 1 || 3;
+    const parts = [...formula.matchAll(/([A-Z][a-z]?)(\d*)/g)].map(([text, element]) => ({ text, element }));
+
+    return parts.sort((a, b) => place(a.element) - place(b.element) || a.element.localeCompare(b.element)).map(({ text }) => text).join('');
+};
+
+/**
+ * The formula of the proposed structure, if it is not the one that AILSA was given. AILSA leaves the
+ * given one only if the spectra contradict it. The charge is not compared.
+ */
+export function otherFormula({ proposed, formula }) {
+    if (!proposed || !formula) {
+        return '';
+    }
+    try {
+        const own = hill(Molecule.fromSmiles(proposed.replace(/\[2H\]/g, '[H]')).getMolecularFormula().formula);
+
+        return own === hill(formula) ? '' : own;
+    } catch {
+        return ''; // a SMILES that cannot be read
+    }
 }
 
 const TODO = 'todo'; // what this person has not reviewed yet

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { chosenProposals, filtersOf, stateLabel, stateOf } from '../src/reviewing.js';
+import { chosenProposals, filtersOf, otherFormula, stateLabel, stateOf } from '../src/reviewing.js';
 
 const runs = ['A', 'B', 'C', 'D'].map((id) => ({ case: id, proposed: id === 'D' ? '' : 'CCO' }));
 const reviews = {
@@ -27,4 +27,12 @@ it('offers those still waiting, for all and for oneself', () => {
     expect(chosenProposals(runs, reviews, 'open').map((r) => r.case)).toEqual(['A']);
     expect(chosenProposals(runs, reviews, 'todo').map((r) => r.case)).toEqual(['A', 'B']);
     expect(filtersOf(runs, reviews).map(({ key, count }) => [key, count])).toEqual([['', 4], ['todo', 2], ['open', 1], ['correct', 1], ['split', 1], ['none', 1]]);
+});
+
+it('tells when the structure does not have the formula that was given', () => {
+    const of = (proposed, formula) => otherFormula({ proposed, formula });
+    expect([of('CCO', 'C2H6O'), of('', 'C2H6O'), of('C[N+](C)(C)C', 'C4H12N+'), of('OCF', 'CH3FO')]).toEqual(['', '', '', '']);
+    expect(of('OCF', 'CH2FO')).toBe('CH3FO');
+    expect([of('notasmiles((', 'C2H6O'), of('CCO', ''), of('[2H]C([2H])([2H])O', 'CH4O')]).toEqual(['', '', '']);
+    expect([of('CCO', 'C2H4O'), of('C[N+](C)(C)C', 'C4H11N')]).toEqual(['C2H6O', 'C4H12N']);
 });

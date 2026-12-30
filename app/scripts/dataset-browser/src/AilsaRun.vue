@@ -27,6 +27,7 @@
                 <template #tools><SolventBar :solvents="solvents" /></template>
             </SpectraCard>
         </div>
+        <p v-if="open && other" class="text-sm text-amber-800">The proposed structure is {{ formatFormula(other) }}, but the formula given to AILSA, as read from the paper, is {{ formatFormula(run.formula) }}. One of the two is wrong.</p>
         <ProposalReview v-if="open && run.proposed" :run="run" :review="review" @reviewed="$emit('reviewed', $event)" />
         <section v-if="open && details?.confidence" class="space-y-1 text-sm text-gray-700" aria-label="What AILSA says itself">
             <p>AILSA’s confidence in the proposed structure: <b>{{ details.confidence }}</b></p>
@@ -151,7 +152,7 @@ import { allTokens, correlationsOf, dollars, duration, labelOf, RESULTS, short, 
 import { loadAilsaRun } from './api.js';
 import { peakRows } from './assignments.js';
 import { arrowsOf, chosen } from './correlations.js';
-import { stateLabel, STATES, stateOf } from './reviewing.js';
+import { otherFormula, stateLabel, STATES, stateOf } from './reviewing.js';
 import { solventsOf } from './solvents.js';
 import { canJoin, combine, eachOf, inOrder, loadSpectrum, openSamples, withinBudget } from './spectra.js';
 import { thumbnail } from './structure.js';
@@ -189,6 +190,7 @@ const facts = computed(() => {
 
     return [formatFormula(formula), sample, `${Math.round(minutes)} min`, cost && `${short(allTokens(cost))} tokens`, cost && dollars(cost.usd)].filter(Boolean).join(' · ');
 });
+const other = computed(() => otherFormula(props.run));
 const openLabel = computed(() => (stateOf(props.run, props.review) === 'open' ? 'Proposed structure, awaiting confirmation' : stateLabel(props.run, props.review)));
 const assigned = computed(() => {
     if (!details.value) {

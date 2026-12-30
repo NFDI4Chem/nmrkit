@@ -42,7 +42,7 @@
 }
 
 .chip-on {
-    @apply border-teal-600 bg-teal-600 text-white;
+    @apply border-teal-600 bg-teal-600 text-white hover:text-white;
 }
 
 .mark {
