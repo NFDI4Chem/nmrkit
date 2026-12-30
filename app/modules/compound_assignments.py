@@ -16,6 +16,7 @@ import gzip
 import io
 import json
 from collections import defaultdict
+from collections.abc import Callable
 from statistics import median
 
 from rdkit import Chem, RDLogger
@@ -23,6 +24,7 @@ from rdkit import Chem, RDLogger
 RDLogger.DisableLog("rdApp.*")
 NUCLEI = ("13C", "1H")
 ONE_DIMENSIONAL = {"1H": {"1h"}, "13C": {"13c", "dept"}}  # how the bags name these experiments
+DETAILS = ("match", "spheres", "hose", "table", "csp5", "low", "high")  # of a signal, since the check has scores
 
 
 def read_author_shifts(data: bytes) -> dict[str, list[dict]]:
@@ -80,7 +82,8 @@ def assignments(report: dict, author_rows: list[dict], corrections: dict[str, di
                 shift = None if s["observed"] is None else round(s["observed"] - off, 3)
                 signals.append({"sample": sample["sample_id"], "nucleus": nucleus, "atoms": [a - 1 for a in s["atoms"]],
                                 "shift": shift, "origin": "quick check", "status": s["status"], "predicted": s["predicted"],
-                                "off": None if shift is None else round(abs(s["observed"] - s["predicted"]), 2)})
+                                "off": None if shift is None else round(abs(s["observed"] - s["predicted"]), 2),
+                                **{k: s[k] for k in DETAILS if "match" in s and k in s}})
     numbering = table_numbering(report) if author_rows else None
     if numbering:
         order, groups = numbering
@@ -160,13 +163,27 @@ def assessment(report: dict, corrections: dict[str, dict[str, float]]) -> dict |
     def results(sample: dict) -> list[dict]:
         found = [(nucleus, sample[nucleus], still_off(sample[nucleus], corrections, sample["sample_id"], nucleus)) for nucleus in NUCLEI if sample.get(nucleus)]
         return [{"nucleus": nucleus, **{k: r[k] for k in ("solvent", "verdict", "reason", "mean_deviation")},
+                 **{k: r[k] for k in ("score", "counts") if k in r},
                  "expected": sum(s["status"] != "under solvent" for s in r["signals"]), "found": sum(s["observed"] is not None for s in r["signals"]),
                  "peaks": [round(p - off, 3) for p in r.get("peaks", [])],
                  "moved": off if r["moved"] else 0,  # the bag may have corrected what the check did not notice
                  "unexplained": [round(p - off, 3) for p in r["unexplained"]]} for nucleus, r, off in found]
 
-    return {"verdict": report["verdict"], "samples": [
-        {"sample": s["sample_id"], "verdict": s["verdict"], "notes": s["notes"], "results": results(s)} for s in report["samples"]]}
+    return {"verdict": report["verdict"], **({"method": report["method"]} if "method" in report else {}), "samples": [
+        {"sample": s["sample_id"], "verdict": s["verdict"], "notes": s["notes"], "results": results(s),
+         **({"authors": from_zero(s["assignment_check"])} if s.get("assignment_check") else {})} for s in report["samples"]]}
+
+
+def from_zero(check: dict) -> dict:
+    """The check of the authors' assignments, with the atoms as the browser counts them."""
+    def moved(items: list[dict], convert: Callable) -> list[dict]:
+        return [{**item, "atoms": convert(item["atoms"])} for item in items]
+
+    def less(atoms: list[int]) -> list[int]:
+        return [a - 1 for a in atoms]
+
+    return {**check, "rows": moved(check["rows"], less), "issues": moved(check["issues"], less),
+            "swaps": moved(check["swaps"], lambda pair: [less(atoms) for atoms in pair])}
 
 
 def of_compound(report: bytes | None, author_rows: list[dict], user_files: list[dict] = (), corrections: dict[str, dict[str, float]] = {}) -> dict:
