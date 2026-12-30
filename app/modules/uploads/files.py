@@ -160,8 +160,8 @@ def about(place: Path) -> dict:
             "pulse": str(info.get("pulseSequence") or ""), "solvent": str(info.get("solvent") or "")}
 
 
-def unpack(file: Path, work: Path, room: int, samples_left: int) -> tuple[list[dict], dict[str, bytes]]:
-    """Writes the experiments to work/<number>/<experiment>. Gives the samples, and the tables and structure files by their place."""
+def unpack(file: Path, work: Path, room: int, samples_left: int) -> tuple[list[dict], dict[str, bytes], list[str]]:
+    """Writes the experiments to work/<number>/<experiment>. Gives the samples, the tables and structure files by their place, and the names of zip files inside, which stay closed."""
     with (zipped if is_zip(file) else bundle)(file) as (sizes, read):
         if len(sizes) > MOST_FILES:
             raise Refused("These are too many files. Please send fewer samples at once.")
@@ -187,7 +187,7 @@ def unpack(file: Path, work: Path, room: int, samples_left: int) -> tuple[list[d
             if path.suffix.lower() in STRUCTURES | TABLES and sizes[source] <= MOST_NOTE and not FRAGMENTS.match(path.name):
                 with read(source) as f:
                     notes[path.as_posix()] = f.read(MOST_NOTE)
-        return samples, notes
+        return samples, notes, [path.name for path in others.values() if path.suffix.lower() == ".zip"]
 
 
 def move(experiment: str, source: Path, target: Path) -> str:

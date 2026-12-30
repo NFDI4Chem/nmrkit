@@ -32,6 +32,8 @@ for SMILES or InChI), from a pasted table, or are drawn. If the files disagree, 
 
 Only uploads can be submitted, not samples of the dataset. An upload with the same measurement as a sample from nmrXiv is refused,
 except on a test site of nmrXiv. If the measurement came from elsewhere, the page only says so.
+Signals are compared by their checksums, from `original/<id>/source.json` and, for samples that came as a zip, from the manifest of the bag.
+If a sample from nmrXiv of the same compound has neither, an upload is refused too, because nobody can tell.
 
 ## Submitting
 

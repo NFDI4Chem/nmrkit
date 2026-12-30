@@ -1,5 +1,6 @@
 """Checking and submitting people's own spectra, without nmr-cli, Java and nmrXiv."""
 import datetime as dt
+import hashlib
 import io
 import json
 import tempfile
@@ -84,7 +85,7 @@ class Sorting(unittest.TestCase):
             for n, data in enumerate((zipped(content), bundled(content))):
                 file, out = Path(work) / f"{n}.in", Path(work) / str(n)
                 file.write_bytes(data)
-                samples, notes = files.unpack(file, out, files.MOST_BATCH, 50)
+                samples, notes, _ = files.unpack(file, out, files.MOST_BATCH, 50)
                 self.assertEqual([(s["name"], [(e["name"], e["form"], e["nuclei"], e["kind"]) for e in s["experiments"]]) for s in samples],
                                  [("one", [("one.jdx", "jcamp", ["1H"], "1h")]), ("A", [("1", "bruker", ["13C"], "13c")])])
                 self.assertEqual((out / "2/1/fid").read_text(), "signal of A/1")
@@ -272,7 +273,7 @@ class Site(unittest.TestCase):
         batch = self.checked()
         (sample,) = self.samples(batch)
         self.assertEqual((sample["name"], sample["verdict"], sample["obstacle"], sample["scores"]["13C"]["found"]), ("A", FITS, "", 5))
-        self.assertEqual([(d["sample"], d["collection"], d["same"]) for d in sample["in_dataset"]], [("N2345678A", "nmrxiv", False), ("N2345678B", "lab", False)])
+        self.assertEqual([(d["sample"], d["collection"], d["same"]) for d in sample["in_dataset"]], [("N2345678B", "lab", None), ("N2345678A", "nmrxiv", False)])
         check = self.site.get(f"/api/uploads/{batch}/samples/S001/check").json()
         self.assertEqual((check["check"]["verdict"], check["check"]["samples"][0]["sample"], len(check["signals"])), (FITS, "S001", 5))
         paths = [f["path"] for f in self.site.get(f"/api/uploads/{batch}/samples/S001/files").json()]
@@ -286,7 +287,7 @@ class Site(unittest.TestCase):
         (self.root / "f").write_text("signal of all/A/1")
         (self.store / "original/N2345678A/source.json").write_text(json.dumps({"sha256": {"1/fid": sha256(self.root / "f")}}))
         batch = self.checked()
-        self.assertEqual([d["same"] for d in self.samples(batch)[0]["in_dataset"]], [True, False])
+        self.assertEqual([d["same"] for d in self.samples(batch)[0]["in_dataset"]], [True, None])
         self.site.put("/api/uploads/account", json={"token": "1|abcdefghijkl"})
         self.nmrxiv.address = "https://nmrxiv.org"  # which has it
         self.assertEqual(self.samples(batch)[0]["obstacle"], "This measurement is in nmrXiv already")
@@ -333,7 +334,25 @@ class Site(unittest.TestCase):
         (self.store / f"original/{ids[-1]}").mkdir()
         (self.store / f"original/{ids[-1]}/source.json").write_text(json.dumps({"sha256": {"1/fid": sha256(self.root / "f")}}))
         found = self.samples(self.checked())[0]["in_dataset"]
-        self.assertEqual((len(found), found[0]["sample"], found[0]["same"], found[1]["same"]), (50, ids[-1], True, False))
+        self.assertEqual((len(found), found[0]["sample"], found[0]["same"], found[1]["same"]), (50, ids[-1], True, None))
+
+    def test_finds_the_same_measurement_in_a_sample_that_came_as_a_zip(self):
+        self.site.put("/api/uploads/account", json={"token": "1|abcdefghijkl"})
+        self.nmrxiv.address = "https://nmrxiv.org"
+        (self.store / "original/N2345678A/source.json").write_text(json.dumps({"sha256": {"S584.zip": "93"}}))
+        content = {**bruker("S584/1"), "S584/a.nmredata.sdf": structures.molfile(ANISOLE), "S584/structure.mol": structures.molfile(ANISOLE), "S584/S584.nmredata.zip": "PK"}
+        batch = self.send(zipped(content))
+        (sample,) = self.samples(batch)
+        self.assertEqual((sample["in_dataset"][0]["same"], sample["structure"]["from"]), (None, "structure.mol"))
+        self.assertIn("not known whether", sample["obstacle"])
+        self.assertEqual(self.submit(batch).status_code, 409)
+        self.assertEqual(self.site.get(f"/api/uploads/{batch}").json()["problems"], ["S584.nmredata.zip: this zip file inside the upload was left out."])
+        bag = self.store / "standardised/N2345678A/manifest-sha256.txt"
+        bag.parent.mkdir(parents=True)
+        for signal, same, obstacle in ((b"signal of S584/1", True, "This measurement is in nmrXiv already"), (b"another", False, "")):
+            bag.write_text(f"{hashlib.sha256(signal).hexdigest()}  data/estra gole/1/fid\n{hashlib.sha256(b'x').hexdigest()} data/estra gole/1/acqu\n")
+            (sample,) = self.samples(self.send(zipped(content)))
+            self.assertEqual(({d["sample"]: d["same"] for d in sample["in_dataset"]}["N2345678A"], sample["obstacle"]), (same, obstacle))
 
     def test_others_see_nothing(self):
         batch = self.checked()

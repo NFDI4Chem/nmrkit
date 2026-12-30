@@ -11,6 +11,7 @@ Everything that has to outlive a restart is in these files. The tokens for nmrXi
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import logging
 import re
@@ -111,6 +112,8 @@ class Uploads:
         public = self.to and urlsplit(self.to.address).hostname in {"nmrxiv.org", "www.nmrxiv.org"}
         if public and not sample["submission"] and any(k["same"] and k["collection"] == "nmrxiv" for k in sample["in_dataset"]):
             return "This measurement is in nmrXiv already"
+        if public and not sample["submission"] and any(k["same"] is None and k["collection"] == "nmrxiv" for k in sample["in_dataset"]):
+            return "nmrXiv has this compound, and it is not known whether from the same measurement"
         return obstacle(sample)
 
     # Reading and writing
@@ -236,7 +239,7 @@ class Uploads:
         work = Path(tempfile.mkdtemp(prefix=".work-", dir=folder))
         error = ""
         try:
-            found, notes = files.unpack(file, work, MOST_BATCH - b["bytes"], MOST_SAMPLES - len(b["samples"]))
+            found, notes, closed = files.unpack(file, work, MOST_BATCH - b["bytes"], MOST_SAMPLES - len(b["samples"]))
             with self.lock:
                 b = self._load(folder)
                 for f in found:
@@ -248,7 +251,9 @@ class Uploads:
                     b["samples"].append(sample)
                     b["bytes"] += sum(e["bytes"] for e in sample["experiments"])
                 self._name_apart(b["samples"])
-                b["problems"] += structures.assign(b["samples"], notes)
+                b["problems"] += structures.assign(b["samples"], notes) + [f"{name}: this zip file inside the upload was left out." for name in closed[:5]]
+                if len(closed) > 5:
+                    b["problems"].append(f"{len(closed) - 5} more zip files inside the upload were left out.")
                 b["parts"][part] = {**b["parts"][part], "state": "done"}
                 self._save(folder, b)
         except Gone:  # deleted meanwhile
@@ -672,6 +677,11 @@ class Uploads:
             threading.Thread(target=forever, args=[self.deliver, self.wake_sender, WAIT / 2], daemon=True, name="nmrxiv").start()
 
 
+def of_signals(checksums: dict[str, str]) -> set[str]:
+    """Those of the measured signals, by which the same measurement is recognised, and of processed spectra. Empty files are all alike."""
+    signal = re.compile(r"(^|/)(fid|ser|1r|2rr|[^/]+\.(jdf|jdx|dx|jcamp))$", re.I)
+    return {checksum.lower() for name, checksum in checksums.items() if signal.search(name)} - {hashlib.sha256().hexdigest()}
+
+
 def raw_checksums(folder: Path) -> set[str]:
-    """Of the raw signals of a sample, by which the same measurement is recognised."""
-    return {sha256(p) for p in folder.rglob("*") if p.is_file() and (p.name in {"fid", "ser"} or p.suffix.lower() in {".jdf", ".jdx", ".dx", ".jcamp"})}
+    return of_signals({p.relative_to(folder).as_posix(): sha256(p) for p in folder.rglob("*") if p.is_file()})
