@@ -113,9 +113,10 @@ export function withinBudget(spectra, budget = BUDGET) {
     return [now, later];
 }
 
-export async function loadSpectrum({ files, nmrium, path, sample, solvent, title, label, technique, nuclei }, withRaw = false) {
+/** With `fetchSeveral`, the files come from elsewhere than the dataset. */
+export async function loadSpectrum({ files, nmrium, path, sample, solvent, title, label, technique, nuclei, fetchSeveral = loadSeveral }, withRaw = false) {
     const wanted = withoutUnread(withRaw ? files : withoutRaw(files));
-    await fetchTogether(wanted.entries, loadSeveral);
+    await fetchTogether(wanted.entries, fetchSeveral);
     const blobs = await Promise.all(wanted.entries.map(async (entry) => ({ path: entry.path, blob: await entry.getBlob() })));
     const own = { nmriumState: { data: { spectra: storedSpectra(nmrium, path) } } }; // the whole file can be large
     const result = await read({ files: blobs, nmrium: own, path });

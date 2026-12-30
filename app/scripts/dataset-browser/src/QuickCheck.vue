@@ -11,7 +11,7 @@
             <ul class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-700" aria-label="Colours">
                 <li v-for="{ name, color, dashed } in KEY" :key="name" class="flex items-center gap-1"><svg class="h-3 w-1" aria-hidden="true"><line x1="2" x2="2" y1="0" y2="12" stroke-width="2.5" :stroke="color" :stroke-dasharray="dashed ? '3 2' : undefined" /></svg>{{ name }}</li>
             </ul>
-            <a :href="`/api/compounds/${id}/quickcheck.html`" class="ml-auto text-xs font-semibold text-teal-700 hover:underline" target="_blank" rel="noopener">Full report ↗</a>
+            <a v-if="id" :href="`/api/compounds/${id}/quickcheck.html`" class="ml-auto text-xs font-semibold text-teal-700 hover:underline" target="_blank" rel="noopener">Full report ↗</a>
         </div>
         <div class="space-y-2">
             <div v-for="sample in samples" :key="sample.sample" :class="{ 'rounded-lg border border-gray-200': samples.length > 1 }">
@@ -52,7 +52,8 @@ import { COLORS } from './origins.js';
 import { isotopes } from './spectra.js';
 
 const props = defineProps({
-    id: { type: String, required: true },
+    /** Of the compound, whose full report is linked. */
+    id: { type: String, default: '' },
     /** From the server: { verdict, samples }. */
     check: { type: Object, required: true },
     /** The molfile whose atoms the signals count. */

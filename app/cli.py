@@ -242,6 +242,13 @@ def add_dataset_commands(groups) -> None:
                         help="page with statistics, to link at the top while the dataset has no statistics/page.html (or set DATASET_STATISTICS_URL)")
     browse.add_argument("--nutmeg-url", default=os.environ.get("DATASET_NUTMEG_URL", "https://nutmeg.nmrxiv.org"),
                         help="Nutmeg server to link, also from the compounds it has calculated spectra of; empty for none (or set DATASET_NUTMEG_URL)")
+    browse.add_argument("--uploads", type=Path, default=os.environ.get("DATASET_UPLOADS") or None, metavar="DIR",
+                        help="folder for spectra that people upload to check them; without it the page is not there. Needs nmr-cli (or set DATASET_UPLOADS)")
+    browse.add_argument("--nmrxiv-url", default=os.environ.get("NMRXIV_URL", ""),
+                        help="nmrXiv to which people can submit the uploads that pass, which publishes them; needs --transfer-bucket (or set NMRXIV_URL)")
+    browse.add_argument("--transfer-bucket", default=os.environ.get("NMRXIV_TRANSFER_BUCKET", ""),
+                        help="S3 bucket from which nmrXiv fetches each submitted sample; it is deleted there afterwards (or set NMRXIV_TRANSFER_BUCKET)")
+    browse.add_argument("--site-url", default=os.environ.get("DATASET_SITE_URL", "https://nmr-data.nmrxiv.org"), help="address of this browser, for nmrXiv")
     browse.set_defaults(func=browse_samples, rules=RULES)
 
     challenge = commands.add_parser("challenge", help="store the formulas of samples without a compound, for the challenge page of browse",

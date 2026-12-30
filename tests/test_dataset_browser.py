@@ -224,7 +224,7 @@ class BrowserTest(unittest.TestCase):
             self.assertNotIn("allow-same-origin", page.headers["content-security-policy"])
 
     def test_links_pages_about_the_dataset_that_exist(self):
-        self.assertEqual(self.client.get("/api/settings").json(), {"lookup": "", "statistics": "", "statisticsLink": "", "diversity": "", "prediction": False, "ailsa": False, "proposals": False, "nutmeg": ""})
+        self.assertEqual(self.client.get("/api/settings").json(), {"lookup": "", "statistics": "", "statisticsLink": "", "diversity": "", "prediction": False, "ailsa": False, "proposals": False, "nutmeg": "", "uploads": False})
         self.assertEqual(self.client.get("/api/diversity.html").status_code, 404)
         (self.root / "hose").mkdir()
         (self.root / "hose/report.html").write_text("<p>diverse</p>")

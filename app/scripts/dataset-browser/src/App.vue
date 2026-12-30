@@ -8,7 +8,7 @@
             </a>
             <nav class="order-last flex w-full flex-wrap gap-x-2.5 gap-y-1 text-xs sm:order-none sm:ml-auto sm:w-auto sm:gap-x-4 sm:text-sm font-semibold text-gray-700" aria-label="Pages">
                 <a :href="`#${group?.id ?? lastGroup ?? ''}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': !elsewhere }">Compounds</a>
-                <HeaderMenu id="contribute" title="Contribute" :pages="CONTRIBUTE" :current="checking ? CHECK : challenge ? CHALLENGE : issues ? ISSUES : null" />
+                <HeaderMenu id="contribute" title="Contribute" :pages="CONTRIBUTE" :current="checking ? CHECK : challenge ? CHALLENGE : uploading ? UPLOAD : issues ? ISSUES : null" />
                 <template v-if="settings.prediction || asking">
                     <a :href="`#${PREDICTION}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': predicting }">Prediction</a>
                 </template>
@@ -30,6 +30,7 @@
         <template v-for="{ id, name, version } in frames" :key="id">
             <FramePage v-if="seen.has(id)" v-show="selected === id" :src="`/api/${id}.html`" :title="name" :version="version" />
         </template>
+        <UploadPage v-if="uploading" :address="uploading.id" @go="select($event ? `${UPLOAD}/${$event}` : UPLOAD)" />
         <IssuesPage v-if="issues" ref="reports" />
         <p v-if="framed && asking" class="flex-1 bg-white p-10 text-center text-sm text-gray-500" role="status">Loading…</p>
         <div v-show="!elsewhere" class="grid min-h-0 flex-1" :class="folded ? 'lg:grid-cols-[2.75rem_minmax(0,1fr)]' : 'lg:grid-cols-[20rem_minmax(0,1fr)]'">
@@ -98,6 +99,7 @@ import PageOutline from './PageOutline.vue';
 import PredictionPage from './PredictionPage.vue';
 import ReportIssue from './ReportIssue.vue';
 import StartPage from './StartPage.vue';
+import UploadPage from './UploadPage.vue';
 import { loadAnswers, loadGroups, loadNutmeg, loadSamples, loadSettings, loadStatus, loadVotes } from './api.js';
 import { groupByCompound } from './filters.js';
 import { ISSUES } from './issues.js';
@@ -106,6 +108,7 @@ import { PROPOSALS } from './reviewing.js';
 const PREDICTION = 'prediction'; // its address, beside those of the compounds
 const CHECK = 'check'; // alone, or before the id of a compound: check/C2345678A
 const CHALLENGE = 'challenge'; // alone, or before the id of a sample: challenge/N2345678A
+const UPLOAD = 'upload'; // alone, or before an upload and what is open of it: upload/<id>/S001
 const AILSA = 'ailsa'; // alone, or before a run: ailsa/CASE001
 
 const samples = ref([]);
@@ -138,6 +141,7 @@ const pageOf = (name) => (selected.value === name || selected.value?.startsWith(
 const checking = computed(() => pageOf(CHECK));
 const challenge = computed(() => pageOf(CHALLENGE));
 const ailsa = computed(() => pageOf(AILSA));
+const uploading = computed(() => pageOf(UPLOAD));
 const issues = computed(() => selected.value === ISSUES);
 const reports = ref(null);
 /** Pages about the whole dataset, which it holds itself. */
@@ -149,6 +153,7 @@ const FRAMES = [
 const frames = computed(() => FRAMES.map((page) => ({ ...page, version: settings.value[page.id] })).filter(({ version }) => version));
 const about = computed(() => FRAMES.map((page) => (page.id === 'statistics' && settings.value.statisticsLink ? { ...page, link: settings.value.statisticsLink } : page)).filter(({ id, link }) => asking.value || link || settings.value[id]));
 const CONTRIBUTE = computed(() => [
+    ...(settings.value.uploads ? [{ id: UPLOAD, icon: 'upload', name: 'Upload', about: 'Check your own spectra and publish them in nmrXiv' }] : []),
     { id: CHECK, icon: 'check', name: 'Check', about: 'Confirm structures against their spectra' },
     { id: CHALLENGE, icon: 'structure', name: 'Solve', about: 'Propose structures for unidentified samples' },
     ...(settings.value.proposals ? [{ id: `${AILSA}/${PROPOSALS}`, icon: 'several', name: 'Confirm', about: 'Review the structures AILSA proposed' }] : []),
@@ -157,7 +162,7 @@ const CONTRIBUTE = computed(() => [
 const seen = ref(new Set()); // these stay too: they are large
 const framed = computed(() => (FRAMES.some(({ id }) => id === selected.value) && (asking.value || settings.value[selected.value]) ? selected.value : null));
 watch(framed, (id) => id && seen.value.add(id), { immediate: true });
-const elsewhere = computed(() => Boolean(predicting.value || checking.value || ailsa.value || challenge.value || framed.value || issues.value));
+const elsewhere = computed(() => Boolean(predicting.value || checking.value || ailsa.value || challenge.value || uploading.value || framed.value || issues.value));
 const visited = ref(predicting.value); // then the page stays, with the structure drawn on it
 const lastGroup = ref(null);
 watch(predicting, (now) => (visited.value ||= now));
