@@ -1,0 +1,435 @@
+"""Checking and submitting people's own spectra, without nmr-cli, Java and nmrXiv."""
+import datetime as dt
+import io
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+pytest.importorskip("rdkit")
+
+from fastapi.testclient import TestClient
+
+from app.modules.dataset.common import UsageError
+from app.modules.dataset_browser import FolderStore, create_app
+from app.modules.quickcheck.compare import FITS, MISMATCH, UNCLEAR
+from app.modules.quickcheck.structure import read_structure
+from app.modules.uploads import batches, checking, files, nmrxiv, structures
+
+ANISOLE = "COc1ccccc1"
+ACQUS = "##TITLE= x\n##$NUC1= <{}>\n##$PULPROG= <zg30>\n##$SOLVENT= <CDCl3>\n##$SFO1= 100.1\n##$BF1= 100\n##END=\n"
+HERE = {"origin": "http://localhost:8765"}
+CARBONS = [159.7, 129.4, 120.6, 113.9, 55.1]
+
+
+def bruker(place, nucleus="13C"):
+    return {f"{place}/{name}": data for name, data in {"acqus": ACQUS.format(nucleus), "acqu": "x", "fid": f"signal of {place}", "pdata/1/procs": "x", "pdata/1/1r": "x"}.items()}
+
+
+def bundled(content):
+    data = {k: v if isinstance(v, bytes) else v.encode() for k, v in content.items()}
+    head = json.dumps([[k, len(v)] for k, v in data.items()]).encode()
+    return f"{len(head):016}".encode() + head + b"".join(data.values())
+
+
+def zipped(content):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for name, data in content.items():
+            z.writestr(name, data)
+    return out.getvalue()
+
+
+def predict(smiles, solvent=""):
+    """Anisole as the lookup table would have it: canonical SMILES COc1ccccc1."""
+    if smiles != ANISOLE:
+        raise UsageError("not known")
+
+    def signal(shift, atoms):
+        return {"shift": shift, "within": 1.0, "low": shift - 1, "high": shift + 1, "atoms": atoms, "spheres": 5, "hose": "C", "table_shift": shift, "csp5_shift": shift}
+
+    return {"smiles": smiles, "signals": {"13C": [signal(55.1, [0]), signal(159.8, [2]), signal(114.0, [3, 7]), signal(129.5, [4, 6]), signal(120.7, [5])],
+                                          "1H": [signal(3.8, [0]), signal(6.9, [3, 7]), signal(7.3, [4, 6]), signal(6.95, [5])]}}
+
+
+def spectra(peaks):
+    return {"spectra": [{"nucleus": "13C", "solvent": "CDCl3", "experiment": "1d", "pulse_sequence": "zgpg30", "frequency": 100.0, "name": "1", "peaks": peaks}], "problems": []}
+
+
+class Sorting(unittest.TestCase):
+    def test_a_sample_is_the_folder_around_its_experiments(self):
+        found, others = files.sort([*bruker("all/A/1"), *bruker("all/A/2"), *bruker("all/B/10"), "all/list.csv", "all/B/b.mol", "all/__MACOSX/A/._x", "all/.DS_Store"])
+        self.assertEqual({s.name: sorted(s.experiments) for s in found}, {"A": ["1", "2"], "B": ["10"]})
+        self.assertEqual({p.as_posix() for p in others.values()}, {"all/list.csv", "all/B/b.mol"})
+
+    def test_reads_varian_folders_and_single_files(self):
+        found, _ = files.sort(["x/proton.fid/fid", "x/proton.fid/procpar", "y/a.jdf", "y/b.dx", *bruker("z/1"), "z/1/pdata/1/peaks.dx"])
+        self.assertEqual({s.name: sorted(s.experiments) for s in found}, {"x": ["proton.fid"], "y": ["a.jdf", "b.dx"], "z": ["1"]})
+
+    def test_an_experiment_alone(self):
+        (sample,), _ = files.sort(list(bruker("10")))
+        self.assertEqual((sample.name, list(sample.experiments)), ("10", ["10"]))
+
+    def test_nothing_leads_out_of_the_folder(self):
+        self.assertIsNone(files.path_of("a/../../b"))
+        self.assertEqual(files.path_of("/etc/pass:wd").as_posix(), "etc/pass_wd")
+
+    def test_unpacks_zips_and_bundles_alike(self):
+        content = {**bruker("A/1"), "A/s.mol": "none", "one.jdx": "##TITLE= x\n##.OBSERVE NUCLEUS= ^1H\n"}
+        with tempfile.TemporaryDirectory() as work:
+            for n, data in enumerate((zipped(content), bundled(content))):
+                file, out = Path(work) / f"{n}.in", Path(work) / str(n)
+                file.write_bytes(data)
+                samples, notes = files.unpack(file, out, files.MOST_BATCH, 50)
+                self.assertEqual([(s["name"], [(e["name"], e["form"], e["nuclei"], e["kind"]) for e in s["experiments"]]) for s in samples],
+                                 [("one", [("one.jdx", "jcamp", ["1H"], "1h")]), ("A", [("1", "bruker", ["13C"], "13c")])])
+                self.assertEqual((out / "2/1/fid").read_text(), "signal of A/1")
+                self.assertTrue((out / "1/one.jdx").is_file())
+                self.assertEqual(notes, {"A/s.mol": b"none"})
+
+    def test_refuses_what_it_cannot_use(self):
+        with tempfile.TemporaryDirectory() as work:
+            file = Path(work) / "in"
+            for data, said in ((bundled(bruker("A/1"))[:-3], "completely"), (b"nonsense", "completely"), (zipped({"a.txt": "x"}), "No spectra"), (zipped(bruker("A/1"))[:60], "cannot be read")):
+                file.write_bytes(data)
+                with self.assertRaisesRegex(files.Refused, said):
+                    files.unpack(file, Path(work) / "out", files.MOST_BATCH, 50)
+            file.write_bytes(bundled({**bruker("A/1"), **bruker("B/1")}))
+            with self.assertRaisesRegex(files.Refused, "2 samples"):
+                files.unpack(file, Path(work) / "out", files.MOST_BATCH, 1)
+            with self.assertRaisesRegex(files.Refused, "too large"):
+                files.unpack(file, Path(work) / "small", 20, 50)
+
+
+class Structures(unittest.TestCase):
+    def samples(self, *names):
+        return [{"name": n.split("/")[-1], "folder": n, "structures": [], "structure": None, "compound": ""} for n in names]
+
+    def test_reads_tables_with_and_without_a_header(self):
+        for text in ("Folder,Name,SMILES\nA,anisole,COc1ccccc1\n", "A\tCOc1ccccc1\tanisole", "A;COc1ccccc1;anisole", "Sample;InChI;Name\nA;InChI=1S/C7H8O/c1-8-7-5-3-2-4-6-7/h2-6H,1H3;anisole"):
+            (row,), problems = structures.of_table(text)
+            self.assertEqual((row["folder"], row["structure"]["smiles"], row["name"], problems), ("A", ANISOLE, "anisole", []))
+
+    def test_says_which_rows_do_not_work(self):
+        samples = self.samples("all/A")
+        rows, problems = structures.of_table("A C1CC(\nB CCO")
+        self.assertEqual(problems + structures.use(samples, rows), ["A: the structure cannot be read.", "B: no sample has this name."])
+
+    def test_two_different_structures_wait_for_the_person(self):
+        samples = self.samples("all/A", "all/B")
+        mol = structures.molfile("CCO").encode()
+        structures.assign(samples, {"all/list.csv": b"folder,smiles\nA,COc1ccccc1\nB,OCC\n", "all/A/x.mol": mol, "all/B/x.mol": mol})
+        self.assertEqual((samples[0]["structure"], len(samples[0]["structures"])), (None, 2))
+        self.assertEqual(samples[1]["structure"]["smiles"], "CCO")
+
+    def test_a_file_beside_the_samples_goes_by_its_name(self):
+        samples = self.samples("all/A", "all/B 2")
+        self.assertEqual(structures.assign(samples, {"all/b_2.mol": structures.molfile("CCO").encode()}), [])
+        self.assertEqual((samples[0]["structure"], samples[1]["structure"]["smiles"]), (None, "CCO"))
+
+    def test_an_sdf_with_a_structure_for_each_sample(self):
+        samples = self.samples("all/A", "all/B")
+        sdf = "".join(name + structures.molfile(smiles) + "$$$$\n" for name, smiles in (("A", "CCO"), ("B", "CCN")))
+        structures.assign(samples, {"all/both.sdf": sdf.encode()})
+        self.assertEqual([s["structure"]["smiles"] for s in samples], ["CCO", "CCN"])
+
+
+class Checking(unittest.TestCase):
+    sample = {"id": "S001", "name": "A", "structure": structures.structure("c1ccccc1OC")}
+
+    def test_right_wrong_and_unknown(self):
+        for peaks, verdict in ((CARBONS, FITS), ([210.0, 41.0, 35.5, 27.0, 22.0], MISMATCH), ([], UNCLEAR)):
+            report = checking.check(self.sample, spectra(peaks), predict)
+            self.assertEqual(report["verdict"], verdict)
+        self.assertTrue(report["molfile"])
+
+    def test_atoms_are_those_of_the_drawing(self):
+        structure = read_structure("c1ccccc1OC", "", "")
+        found = checking.predictions(structure, predict(ANISOLE))
+        self.assertEqual({structure.mol.GetAtomWithIdx(a).GetSymbol() for a in found["13C"]}, {"C"})
+        methyl = next(a.GetIdx() for a in structure.mol.GetAtoms() if a.GetTotalNumHs() == 3)
+        self.assertEqual(found["13C"][methyl]["shift"], 55.1)
+        self.assertEqual({p["shift"] for h, p in found["1H"].items() if structure.parents[h] == methyl}, {3.8})
+
+    def test_without_a_prediction_nothing_is_said(self):
+        sample = {**self.sample, "structure": structures.structure("CCO")}
+        report = checking.check(sample, spectra(CARBONS), predict)
+        self.assertEqual(report["verdict"], UNCLEAR)
+        self.assertIn("No shifts could be predicted: not known.", report["samples"][0]["notes"])
+
+    def test_reads_only_the_compared_spectra(self):
+        seen = {}
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work) / "S001"
+            for name in ("1", "2"):
+                (folder / name).mkdir(parents=True)
+                (folder / name / "fid").write_text("x")
+
+            def pick(place, command):
+                seen["files"] = sorted(p.relative_to(place).as_posix() for p in place.rglob("*") if p.is_file())
+                return spectra([])
+
+            with mock.patch.object(checking, "pick_peaks", pick):
+                checking.peaks_of(folder, [{"name": "1", "nuclei": ["13C"], "dimension": 1}, {"name": "2", "nuclei": ["1H", "13C"], "dimension": 2}], [])
+            self.assertEqual((seen["files"], [p.name for p in Path(work).iterdir()]), (["1/fid"], ["S001"]))
+
+
+class FakeNmrXiv:
+    address, callback = "https://nmrxiv.example", "https://browser.example"
+
+    def __init__(self):
+        self.sent, self.status, self.lost = [], {"status": "RECEIVED"}, False
+
+    def who(self, token):
+        if token != "1|right-token":
+            raise nmrxiv.Problem("nmrXiv does not accept this token")
+        return "Ada"
+
+    def send(self, external, link, token):
+        self.sent.append((external, link, token))
+        if self.lost:
+            raise nmrxiv.Unclear("no answer")
+
+    def state(self, external, token):
+        return self.status
+
+
+class FakeOutbox:
+    def __init__(self):
+        self.files, self.all = {}, []
+
+    def put(self, name, file):
+        self.files[name] = file.read_bytes()
+        self.all.append(self.files[name])
+        return f"https://storage.example/{name}"
+
+    def remove(self, name):
+        del self.files[name]
+
+
+class Site(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        (self.root / "web").mkdir()
+        self.store = self.root / "store"
+        for key, text in {"original/compounds.csv": f"compound_id,inchikey\nC2345678A,{structures.structure(ANISOLE)['inchikey']}\n",
+                          "original/compound-samples.csv": "compound_id,sample_id,source\nC2345678A,N2345678A,nmrxiv\nC2345678A,N2345678B,lab\n",
+                          "original/N2345678A/source.json": json.dumps({"sha256": {"fid": "93"}})}.items():
+            (self.store / key).parent.mkdir(parents=True, exist_ok=True)
+            (self.store / key).write_text(text)
+        self.nmrxiv, self.outbox = FakeNmrXiv(), FakeOutbox()
+        self.peaks = CARBONS
+        for change in (mock.patch.object(checking, "pick_peaks", lambda *_: spectra(self.peaks)), mock.patch("app.modules.shift_prediction.ShiftPrediction.expected", lambda _, *a: predict(*a))):
+            change.start()
+            self.addCleanup(change.stop)
+        self.open()
+
+    def open(self, **more):
+        app = create_app(FolderStore(self.store), web=self.root / "web", user_header="x-user", uploads=self.root / "uploads", **{"to": self.nmrxiv, "outbox": self.outbox, **more})
+        self.uploads = app.state.uploads
+        self.site = TestClient(app, base_url="http://localhost:8765", headers={**HERE, "x-user": "ada"})
+
+    def work(self):
+        while self.uploads.work():
+            pass
+
+    def send(self, content, batch=None):
+        batch = batch or self.site.post("/api/uploads").json()["id"]
+        data = content if isinstance(content, bytes) else bundled(content)
+        part = self.site.post(f"/api/uploads/{batch}/parts", json={"name": "folder", "size": len(data)}).json()["part"]
+        for at in range(0, len(data), 500):
+            self.assertEqual(self.site.put(f"/api/uploads/{batch}/parts/{part}?at={at}", content=data[at:at + 500]).status_code, 200)
+        self.assertEqual(self.site.post(f"/api/uploads/{batch}/parts/{part}").status_code, 200)
+        self.work()
+        return batch
+
+    def samples(self, batch):
+        return self.site.get(f"/api/uploads/{batch}").json()["samples"]
+
+    def checked(self):
+        """One sample that fits."""
+        return self.send({**bruker("all/A/1"), "all/list.csv": f"folder,smiles\nA,{ANISOLE}\n"})
+
+    def submit(self, batch, *sids, **more):
+        given = {"samples": sids or ["S001"], "licence": "CC-BY-4.0", "authors": [{"given": "Ada", "family": "Lovelace"}], "confirmed": True, **more}
+        return self.site.post(f"/api/uploads/{batch}/submit", json={k: v for k, v in given.items() if v is not None})
+
+    def test_checks_what_was_uploaded(self):
+        batch = self.checked()
+        (sample,) = self.samples(batch)
+        self.assertEqual((sample["name"], sample["verdict"], sample["obstacle"], sample["scores"]["13C"]["found"]), ("A", FITS, "", 5))
+        self.assertEqual([(d["sample"], d["collection"], d["same"]) for d in sample["in_dataset"]], [("N2345678A", "nmrxiv", False), ("N2345678B", "lab", False)])
+        check = self.site.get(f"/api/uploads/{batch}/samples/S001/check").json()
+        self.assertEqual((check["check"]["verdict"], check["check"]["samples"][0]["sample"], len(check["signals"])), (FITS, "S001", 5))
+        paths = [f["path"] for f in self.site.get(f"/api/uploads/{batch}/samples/S001/files").json()]
+        self.assertIn("1/fid", paths)
+        got = self.site.post(f"/api/uploads/{batch}/samples/S001/files", json={"paths": ["1/fid", "1/acqu"]}).content
+        self.assertEqual(got[32:], b"signal of all/A/1x")
+        self.assertEqual(self.site.post(f"/api/uploads/{batch}/samples/S001/files", json={"paths": ["../../batch.json"]}).status_code, 404)
+
+    def test_finds_the_same_measurement_in_the_dataset(self):
+        from app.modules.dataset.common import sha256
+        (self.root / "f").write_text("signal of all/A/1")
+        (self.store / "original/N2345678A/source.json").write_text(json.dumps({"sha256": {"1/fid": sha256(self.root / "f")}}))
+        self.assertEqual([d["same"] for d in self.samples(self.checked())[0]["in_dataset"]], [True, False])
+
+    def test_others_see_nothing(self):
+        batch = self.checked()
+        for headers, status in (({"x-user": "bob"}, 404), ({"x-user": ""}, 403)):
+            for path in ("", "/samples/S001/check", "/samples/S001/files"):
+                self.assertEqual(self.site.get(f"/api/uploads/{batch}{path}", headers=headers).status_code, status)
+        self.assertEqual(self.site.get("/api/uploads", headers={"x-user": "bob"}).json()["uploads"], [])
+        self.assertEqual(self.site.get("/api/uploads", headers={"x-user": ".."}).json()["uploads"], [])
+
+    def test_a_piece_can_be_sent_again(self):
+        batch, data = self.site.post("/api/uploads").json()["id"], bundled(bruker("A/1"))
+        at = f"/api/uploads/{batch}/parts/" + str(self.site.post(f"/api/uploads/{batch}/parts", json={"name": "x", "size": len(data)}).json()["part"])
+        self.site.put(f"{at}?at=0", content=data[:150])
+        self.assertEqual(self.site.put(f"{at}?at=200", content=b"x").json()["have"], 150)
+        self.assertEqual(self.site.post(at).status_code, 422)  # not all there
+        self.site.put(f"{at}?at=100", content=data[100:])
+        self.assertEqual(self.site.put(f"{at}?at={len(data)}", content=b"more").status_code, 413)
+        self.assertEqual(self.site.post(at).status_code, 200)
+
+    def test_a_restart_goes_on(self):
+        batch, data = self.site.post("/api/uploads").json()["id"], bundled(bruker("A/1"))
+        at = f"/api/uploads/{batch}/parts/" + str(self.site.post(f"/api/uploads/{batch}/parts", json={"name": "x", "size": len(data)}).json()["part"])
+        self.site.put(f"{at}?at=0", content=data)
+        self.site.post(at)
+        self.open()
+        self.work()
+        self.assertEqual(self.samples(batch)[0]["obstacle"], "Structure missing")
+
+    def test_a_sample_that_stops_the_server_is_given_up(self):
+        batch = self.send(bruker("A/1"))
+        with mock.patch.object(checking, "check", side_effect=KeyboardInterrupt):
+            self.site.put(f"/api/uploads/{batch}/samples/S001", json={"structure": ANISOLE})
+            for _ in range(3):
+                with self.assertRaises(KeyboardInterrupt):
+                    self.uploads.work()
+            self.work()
+        self.assertEqual(self.samples(batch)[0]["obstacle"], "This sample could not be read")
+
+    def test_structures_merging_and_splitting(self):
+        batch = self.send({**bruker("all/A/1"), **bruker("all/B/1"), "all/C/x.jdf": "x", "all/C/y.jdf": "y"})
+        self.assertEqual([s["name"] for s in self.samples(batch)], ["A", "B", "C"])
+        self.assertEqual(self.site.put(f"/api/uploads/{batch}/table", json={"text": f"A {ANISOLE}\nQ CCO"}).json()["unread"], ["Q: no sample has this name."])
+        merged = self.site.post(f"/api/uploads/{batch}/samples/S001/merge", json={"samples": ["S002"]}).json()["samples"]
+        self.assertEqual([[e["name"] for e in s["experiments"]] for s in merged], [["1", "1_2"], ["x.jdf", "y.jdf"]])
+        apart = self.site.post(f"/api/uploads/{batch}/samples/S003/split").json()["samples"]
+        self.assertEqual([(s["name"], [e["name"] for e in s["experiments"]]) for s in apart[1:]], [("x", ["x.jdf"]), ("y", ["y.jdf"])])
+        self.work()
+        self.assertEqual([s["verdict"] for s in self.samples(batch)], [FITS, "", ""])
+        self.assertEqual(self.site.put(f"/api/uploads/{batch}/samples/S001", json={"name": "x"}).status_code, 409)
+        self.assertEqual(self.site.put(f"/api/uploads/{batch}/samples/S001", json={"structure": "C1CC("}).status_code, 409)
+        self.site.put(f"/api/uploads/{batch}/samples/S001", json={"structure": "CCO"})
+        self.assertEqual(self.samples(batch)[0]["verdict"], "")
+
+    def test_only_what_passed_can_be_submitted(self):
+        batch = self.checked()
+        self.assertEqual(self.submit(batch).json()["detail"], "Connect your nmrXiv account first")
+        self.site.put("/api/uploads/account", json={"token": "1|right-token"})
+        self.assertEqual(self.submit(batch, confirmed=False).status_code, 422)
+        self.assertEqual(self.submit(batch, licence=None).status_code, 422)
+        self.assertEqual(self.submit(batch, authors=[]).status_code, 422)
+        self.peaks = [210.0, 41.0, 35.5, 27.0, 22.0]
+        batch = self.checked()
+        self.assertEqual(self.site.put(f"/api/uploads/{batch}/samples/S001", json={"reason": "I know"}).status_code, 409)
+        self.assertEqual(self.submit(batch).json()["detail"], "A: Does not fit its structure")
+        self.peaks = []
+        batch = self.checked()
+        self.assertIn("say why", self.submit(batch).json()["detail"])
+        self.site.put(f"/api/uploads/{batch}/samples/S001", json={"reason": "Only a proton spectrum"})
+        self.assertEqual(self.submit(batch).status_code, 200)
+
+    def test_what_nmrxiv_cannot_read_is_not_submitted(self):
+        content = bruker("all/A/1")
+        del content["all/A/1/acqu"]
+        batch = self.send({**content, "all/list.csv": f"folder,smiles\nA,{ANISOLE}\n"})
+        self.assertEqual(self.samples(batch)[0]["obstacle"], "nmrXiv cannot read experiment 1: acqu missing")
+
+    def test_submits_and_follows_a_sample(self):
+        batch = self.checked()
+        self.assertEqual(self.site.put("/api/uploads/account", json={"token": "wrong-token-1"}).status_code, 422)
+        bad = self.site.put("/api/uploads/account", json={"token": "has spaces in it"})
+        self.assertNotIn("spaces", bad.text)
+        self.assertEqual(self.site.put("/api/uploads/account", json={"token": "1|right-token"}).json(), {"account": "Ada"})
+        self.assertEqual(self.submit(batch, doi="10.1/x").status_code, 422)
+        self.assertEqual(self.submit(batch, doi="10.1021/x", description="From our paper.").status_code, 200)
+        self.assertEqual(self.submit(batch).json()["detail"], "A: Submitted already")
+        self.assertEqual(self.site.put(f"/api/uploads/{batch}/samples/S001", json={"name": "B"}).status_code, 409)
+        self.assertEqual(self.site.delete(f"/api/uploads/{batch}").status_code, 409)
+        self.uploads.deliver()
+        ((external, link, token),) = self.nmrxiv.sent
+        self.assertEqual((external, token), (f"nmr-data-{batch}-s001", "1|right-token"))
+        self.assertTrue(link.startswith("https://storage.example/"))
+        with zipfile.ZipFile(io.BytesIO(self.outbox.all[0])) as z:
+            names, told = z.namelist(), json.loads(z.read("sample/publication-metadata.json"))
+        self.assertIn("sample/A/1_13c/acqus", names)
+        self.assertEqual([n for n in names if n.endswith(".mol")], ["sample/A/RDOXTESZEPMUJZ-UHFFFAOYSA-N.mol"])
+        study = told["hasPart"][0]
+        self.assertEqual((study["name"], study["license"]["rightsIdentifier"], study["author"][0]["familyName"]), ("A", "CC-BY-4.0", "Lovelace"))
+        self.assertEqual(study["about"]["hasBioChemEntityPart"]["smiles"], ANISOLE)
+        self.nmrxiv.status = {"status": "PUBLISHED", "identifier": "NMRXIV:S1", "doi": "10.57992/x", "url": "https://nmrxiv.org/S1"}
+        self.uploads.deliver()
+        sub = self.samples(batch)[0]["submission"]
+        self.assertEqual((sub["state"], sub["doi"], self.outbox.files), ("published", "10.57992/x", {}))
+        kept = json.loads((self.store / "submissions/ada.json").read_text())["submissions"][external]
+        self.assertEqual((kept["state"], [s["state"] for s in kept["steps"]], kept["licence"]), ("published", ["sent", "published"], "CC-BY-4.0"))
+        everything = b"".join(p.read_bytes() for p in self.root.rglob("*") if p.is_file())
+        self.assertNotIn(b"right-token", everything + self.site.get(f"/api/uploads/{batch}").content)
+        self.assertEqual(self.site.delete(f"/api/uploads/{batch}").status_code, 200)
+
+    def test_a_lost_answer_does_not_send_twice(self):
+        batch = self.checked()
+        self.site.put("/api/uploads/account", json={"token": "1|right-token"})
+        self.submit(batch)
+        self.nmrxiv.lost, self.nmrxiv.status = True, {"status": "FAILED"}  # its queue may try again
+        for _ in range(3):
+            self.uploads.asked.clear()
+            self.uploads.deliver()
+        self.assertEqual((len(self.nmrxiv.sent), self.samples(batch)[0]["submission"]["state"], len(self.outbox.files)), (1, "sent", 1))
+        with mock.patch.object(batches, "since", return_value=batches.PATIENCE + 1):
+            self.uploads.asked.clear()
+            self.uploads.deliver()
+        self.assertEqual((self.samples(batch)[0]["submission"]["state"], self.outbox.files, self.samples(batch)[0]["obstacle"]), ("failed", {}, ""))
+        self.submit(batch)
+        self.uploads.deliver()
+        self.assertEqual(self.nmrxiv.sent[0][0], self.nmrxiv.sent[1][0])  # the same id, so that nmrXiv knows it
+
+    def test_a_restart_waits_for_the_token(self):
+        batch = self.checked()
+        self.site.put("/api/uploads/account", json={"token": "1|right-token"})
+        self.submit(batch)
+        self.open()
+        self.uploads.deliver()
+        self.assertEqual((self.nmrxiv.sent, self.site.get("/api/uploads").json()["account"]), ([], ""))
+        self.site.put("/api/uploads/account", json={"token": "1|right-token"})
+        self.uploads.deliver()
+        self.assertEqual(len(self.nmrxiv.sent), 1)
+
+    def test_nothing_is_submitted_unless_switched_on(self):
+        batch = self.checked()
+        for off in ({"to": None}, {"outbox": None}):
+            self.open(**off)
+            self.assertEqual(self.site.get("/api/uploads").json()["nmrxiv"], "")
+            self.assertEqual(self.site.put("/api/uploads/account", json={"token": "1|right-token"}).status_code, 409)
+            self.assertEqual(self.submit(batch).status_code, 409)
+
+    def test_old_uploads_disappear(self):
+        batch = self.checked()
+        file = next(self.root.glob("uploads/*/*/batch.json"))
+        old = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=batches.DAYS + 1)).isoformat(timespec="seconds")
+        file.write_text(json.dumps({**json.loads(file.read_text()), "created": old}))
+        self.uploads.clean()
+        self.assertEqual(self.site.get(f"/api/uploads/{batch}").status_code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()
