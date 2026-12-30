@@ -297,7 +297,11 @@ def describe(sid: str, dst: Path, n_exp: int, n_jcamp: int, n_jeol: int = 0) -> 
 
 
 def values_only(text: str) -> str:
-    """The text without parameter names: those come from rules.json, but may look like a compound (ALPHA, DELTAX)."""
+    """The text without parameter names: those come from rules.json, but may look like a compound (ALPHA, DELTAX).
+
+    The rows of a 2D JCAMP file go too: "##PAGE= F1=2162.75" is a frequency, not the sample code F12-16.
+    """
+    text = re.sub(r"(?m)^##PAGE= *F\d *= *[-+\d.eE]+ *$", "", text)
     return re.sub(r"(?m)^##[^=\n]*=", "", text)
 
 

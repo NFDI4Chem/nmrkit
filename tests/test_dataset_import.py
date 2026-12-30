@@ -17,11 +17,11 @@ from unittest import mock
 from botocore.exceptions import ClientError
 
 from app import cli
-from app.modules.dataset import bags, bucket_bags, compounds, importer, jeol, registry, varian
+from app.modules.dataset import anonymise, bags, bucket_bags, compounds, importer, jeol, registry, varian
 from app.modules.dataset.common import RULES, Blocked, UsageError, load_rules
 from app.modules.dataset.corrections import correct_solvent
 from app.modules.dataset.registry import read_csv
-from app.modules.dataset.sources import Sample, Source, nmrxiv
+from app.modules.dataset.sources import Sample, Source, chemotion, nmrxiv
 from app.modules.dataset.tables import merge_table, read_table, table_bytes
 from tests.test_dataset import ACQUS, READER
 
@@ -445,6 +445,73 @@ class NmrXiv(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             source.fetch(sample, Path(folder))
             self.assertEqual([p.name for p in Path(folder).iterdir()], ["S10.zip"])
+
+
+class Chemotion(unittest.TestCase):
+    CC = {"rightsIdentifier": "CC-BY-SA-4.0"}
+
+    def metadata(self, licence, *names):
+        analyses = [{"name": n, "analyses": f"analysis_{i}", "license": licence, "description": "",
+                     "variableMeasured": [{"name": "Title", "value": "AB-1;x"}]} for i, n in enumerate(names)]
+        molecule = {"name": "menthol", "inChIKey": "KEY", "smiles": "C", "molecularFormula": "CH4"}
+        return {"@id": "https://doi.org/10.1/x", "name": "AB-1", "license": licence, "dateModified": "2024", "author": [{"name": "A B"}],
+                "hasPart": {"folderName": "sample_1", "about": {"hasBioChemEntityPart": molecule, "hasPart": analyses}}}
+
+    def bag(self, folder, metadata, files, manifest=""):
+        path = Path(folder) / "bag.zip"
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("data/publication-metadata.json", json.dumps(metadata))
+            z.writestr("manifest-md5.txt", manifest)
+            for name, content in files.items():
+                z.writestr(name, content)
+        return path
+
+    def test_metadata(self):
+        sample = Sample("CRD-1")
+        chemotion.describe(sample, self.metadata(self.CC, "1H--13C heteronuclear single quantum coherence", "mass spectrometry (MS)"))
+        self.assertEqual((sample.name, sample.inchikey, sample.licence, sample.credit, sample.hold),
+                         ("menthol", "KEY", "CC-BY-SA-4.0", "A B", ""))
+        self.assertIn("share alike", sample.sharing)
+        self.assertIn("AB-1 x", sample.clues)
+        for licence in ("", {"rightsIdentifier": "CC-BY-ND-4.0"}):
+            sample = Sample("CRD-1")
+            chemotion.describe(sample, self.metadata(licence, "13C NMR"))
+            self.assertTrue(sample.hold)
+
+    def test_calculated_spectra_are_not_taken(self):
+        self.assertTrue(chemotion.is_nmr({"name": "1H NMR", "description": "calculated: C 70.1, found: C 70.0"}))
+        self.assertFalse(chemotion.is_nmr({"name": "1H NMR", "description": "Calculated NMR spectrum"}))
+
+    def test_bag(self):
+        raw = io.BytesIO()
+        with zipfile.ZipFile(raw, "w") as z:
+            z.writestr("10/acqus", "x")
+            z.writestr("10/pdata/1/1r", "x")
+        first, second, mass = (f"data/sample_1/analysis_{i}/dataset_{i}/" for i in range(3))
+        files = {first + "a.zip": raw.getvalue(), first + "a.dx": "x", first + "a.infer.json": "{}", second + "b.dx": "x",
+                 second + "b.edit.jdx": "x", second + "b.processed_1.jdx": "x", mass + "ms.jdx": "x"}
+        with tempfile.TemporaryDirectory() as work:
+            metadata = self.metadata(self.CC, "1H NMR", "13C NMR", "mass spectrometry (MS)")
+            out = Path(work) / "out"
+            left_out = chemotion.unpack_bag(self.bag(work, metadata, files), out)
+            self.assertEqual(left_out, [first + "a.dx", second + "b.edit.jdx", second + "b.processed_1.jdx"])
+            self.assertTrue((out / first / "a.dx").is_file())
+            self.assertFalse((out / first / "a.infer.json").exists() or (out / mass).exists())
+            with self.assertRaises(Blocked):
+                chemotion.unpack_bag(self.bag(work, metadata, files, f"{'0' * 32}  {second}b.dx\n"), out)
+            with self.assertRaises(Blocked):
+                chemotion.unpack_bag(self.bag(work, metadata, {mass + "ms.jdx": "x"}), out)
+
+    def test_rows_of_a_2d_file_are_not_sample_codes(self):
+        self.assertEqual(anonymise.values_only("##PAGE= F1=2162.75\n##PAGE= F12-16\n##ALPHA= 1"), "\n F12-16\n 1")
+
+    def test_edited_copy_is_used_if_there_is_nothing_else(self):
+        self.assertEqual(chemotion.leave_out(["d/a.edit.jdx", "d/a.peak.jdx"], lambda name: False), ["d/a.peak.jdx"])
+
+    def test_known_samples_are_skipped(self):
+        source = chemotion.Chemotion()
+        source.urls = lambda: [f"{chemotion.SITE}/zip/samples/2024/1/publication_Sample_{n}.zip" for n in (1, 2, 2)]
+        self.assertEqual([s.path for s in source.samples({"CRD-1"})], ["CRD-2"])
 
 
 class Evidence(unittest.TestCase):

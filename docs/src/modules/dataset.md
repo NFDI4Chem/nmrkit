@@ -238,6 +238,7 @@ word for word, `credit`, `doi` and the record's `version`. Two columns limit its
 | Source | Samples |
 |--------|---------|
 | `bmrb` | Measured spectra of small molecules (entries `bmse...`), one sample for each sample that the entry describes. Entries without spectra are left out |
+| `chemotion` | Published samples with NMR data in the Chemotion Repository, from its public BagIt downloads. Only the NMR analyses and the metadata are stored. Exports of a spectrum that is also there as Bruker data, and edited copies of a JCAMP file, stay out of the anonymised copy |
 | `nmrxiv` | The BagIt archives in nmrXiv's public bucket, stored as they are. Only samples that nmrXiv lists as public, and whose release date is not in the future |
 | `npmrd` | Measured spectra from the bulk downloads of [NP-MRD](https://np-mrd.org/downloads), CC BY-NC 4.0. Simulated and predicted spectra are left out |
 

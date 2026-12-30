@@ -11,6 +11,7 @@ from app.modules.dataset.common import UsageError
 
 SOURCES = {
     "bmrb": "app.modules.dataset.sources.bmrb:Bmrb",
+    "chemotion": "app.modules.dataset.sources.chemotion:Chemotion",
     "nmrxiv": "app.modules.dataset.sources.nmrxiv:NmrXiv",
     "npmrd": "app.modules.dataset.sources.npmrd:NpMrd",
 }
