@@ -16,8 +16,9 @@ It has no login. Started by hand it answers only the computer it runs on (127.0.
 | `read_spectra` | Peak picking of a sample: carbons with their type, protons, HMBC and COSY correlations |
 | `solve_structure` | Generates all structures that fit atoms and correlations with LSD, and ranks them by predicted <sup>13</sup>C shifts |
 | `check_structure` | Predicts the <sup>13</sup>C shifts of a SMILES, and compares them with measured peaks |
+| `show_result` | Shows an interactive view of the result in the chat, and gives the link to the same view as a page |
 
-All tools but `add_sample` only read and compute. The assistant gives atoms and correlations as data. The server checks them, says in words what is
+All tools but `add_sample` only read and compute; what they computed is kept with an uploaded sample for the view. The assistant gives atoms and correlations as data. The server checks them, says in words what is
 wrong, and writes the input of LSD itself, so no command from outside reaches it.
 
 ## Running it
@@ -101,6 +102,7 @@ sample stands for the person. The assistant gives it with every call; the counts
 | Readings of spectra | 30 | not possible | 2,000 |
 | Calculations of structures | 40 | 200 | 1,500 |
 | Predictions | 200 | 2,000 | 10,000 |
+| Views of results and spectra | 300 | not possible | 20,000 |
 | Uploads | 10 for each internet address | | 200 |
 
 Samples that were put into the folder by hand, such as `EXAMPLE1`, are for everybody: together they may take half of the last column, and
@@ -112,6 +114,25 @@ A restart of the server sets the counts to zero.
 
 The address of an upload is only held in memory, as a hash with a key that changes every day. IPv6 addresses count by their first
 64 bits. A university or company that shares one address shares the ten uploads.
+
+## The view of a result
+
+`show_result` and the page `/view#CODE` show the same (`view.html`): the proposed structure with its shifts, the spectra, and tabs for
+candidates, peaks, correlations (as list and matrix, with the number of bonds in the chosen structure), the input of LSD, its runs, the
+timeline and the assistant's remarks. Pointing at a peak or a row marks its atoms and its place in the spectrum.
+
+- **Structures** are drawn by the Cheminformatics Microservice, which the browser asks itself. It allows pictures but no scripts from
+  other pages, so the marked atoms are a new picture. It colours the whole ring if two neighbours in a ring are marked, so then only
+  one is coloured.
+- **Spectra** open in NMRium (`nmrium.nmrxiv.org`) in a frame of the page. The page hands it the files (`/samples/CODE/spectra.zip`, or
+  one kind such as `hsqc.zip`). NMRium only takes files from the pages in `allowed-origins.json` of nmrium-react-wrapper. The linked
+  view beside it is a simple drawing of our own.
+- **In the chat** Claude shows frames only for connectors that it lists as *Verified*; for others it leaves them empty. The view there
+  has the linked spectra and a button that opens the page. After such a verification set `FRAMES=yes`: then the view offers NMRium in
+  the chat too.
+- **What it shows** comes from `steps.jsonl` in the folder of the sample: each call of the tools with its time and result, at most the
+  last 100 (`result.py`). It is deleted with the sample. For examples nothing is kept, because everybody uses them; a file made
+  beforehand can lie there, such as `ops/elucidation/example1.steps.jsonl` for `EXAMPLE1`.
 
 ## Privacy notice
 

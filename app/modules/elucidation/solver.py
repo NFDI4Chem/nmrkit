@@ -221,7 +221,7 @@ def ranked(mols: Iterable[Chem.Mol], p: Problem, predictor) -> list[dict]:
         missing = len(p.carbons) - len(rows)  # no prediction counts like a vague one
         score = misfit([(r["predicted"] - r["measured"], r["usual"]) for r in rows] + [(10, 10)] * missing)
         if smiles not in best or score < best[smiles]["misfit"]:
-            best[smiles] = {"smiles": smiles, "misfit": score, "rows": rows, "missing": missing}
+            best[smiles] = {"smiles": smiles, "misfit": score, "rows": rows, "missing": missing, "numbers": [n + 1 for n in order]}
     return sorted(best.values(), key=lambda b: b["misfit"])
 
 
@@ -316,8 +316,9 @@ def generated(p: Problem, seconds: float) -> tuple[str, int, list[Chem.Mol]]:
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def solve(p: Problem, predictor, seconds: int = 60) -> dict:
-    """Checks, runs LSD and ranks. The answer always says what to do next if there are no structures or too many."""
+def solve(p: Problem, predictor, seconds: int = 60, details: list[dict] | None = None) -> dict:
+    """Checks, runs LSD and ranks. The answer always says what to do next if there are no structures or too many.
+    `details` receives the structures of the answer with all shifts, which would be too long for an assistant."""
     if said := problems_of(p):
         return {"status": "not run", "problems": said}
     guesses = phenyl_guesses(p)
@@ -344,6 +345,8 @@ def solve(p: Problem, predictor, seconds: int = 60) -> dict:
     if end != "solved":
         return {"status": "not run", "problems": [end]}
     best = ranked(mols, p, predictor)
+    if details is not None:
+        details.extend(best[:SHOWN])
     shown = []
     for rank, c in enumerate(best[:SHOWN], 1):
         one = {"rank": rank, "smiles": c["smiles"], "misfit": round(c["misfit"], 1), **compared(c["rows"])}

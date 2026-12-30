@@ -25,9 +25,9 @@ class Most:
     every: int  # for everybody together
 
 
-MOST = {"read": Most(30, 0, 2000), "solve": Most(40, 200, 1500), "check": Most(200, 2000, 10000), "upload": Most(10, 10, 200),
+MOST = {"read": Most(30, 0, 2000), "solve": Most(40, 200, 1500), "check": Most(200, 2000, 10000), "look": Most(300, 0, 20000), "upload": Most(10, 10, 200),
         "attach": Most(0, 200, 200)}  # attached files all come from the assistant's own servers
-WORDS = {"read": "readings of spectra", "solve": "calculations of structures", "check": "predictions", "upload": "uploads", "attach": "attached files"}
+WORDS = {"read": "readings of spectra", "solve": "calculations of structures", "check": "predictions", "look": "views of results and spectra", "upload": "uploads", "attach": "attached files"}
 
 EXAMPLE = "example"  # stands for all samples that anyone may try; no code of an upload has seven letters
 

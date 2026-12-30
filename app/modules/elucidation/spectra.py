@@ -371,8 +371,9 @@ def hmbc_links(carbons: list[Carbon], folder: Path, signals: list[dict]) -> tupl
 
 
 def singlets(ppms: list[float], ppm: np.ndarray, data: np.ndarray, mhz: float) -> set[float]:
-    """Those of the shifts whose signal is one narrow line. Such a proton has no coupled proton on the next carbon: what the COSY shows for
-    it is a coupling over four or five bonds, which can be as strong there."""
+    """Those of the shifts whose signal is one narrow line. Such a proton mostly has no coupled proton on the next carbon: what the COSY shows
+    for it is then a coupling over four or five bonds, which can be as strong there. Neighbours that couple with less than 4 Hz, such as
+    H3 and H4 of a furan, are taken for singlets too, so the pairs that are left out must be named."""
     found = set()
     for at in ppms:
         near = np.abs(ppm - at) < 0.02
@@ -386,8 +387,9 @@ def singlets(ppms: list[float], ppm: np.ndarray, data: np.ndarray, mhz: float) -
     return found
 
 
-def cosy_pairs(carbons: list[Carbon], folder: Path, proton: Path | None = None) -> list[list[int]]:
-    """Pairs of carbons whose protons couple. Only peaks that fit one pair, on both sides of the diagonal, and no singlets of the 1H spectrum."""
+def cosy_pairs(carbons: list[Carbon], folder: Path, proton: Path | None = None) -> tuple[list[list[int]], list[list[int]]]:
+    """Pairs of carbons whose protons couple, and those left out because a proton is a singlet in the 1H spectrum.
+    Only peaks that fit one pair, on both sides of the diagonal."""
     from ailsa.readers.bruker import BrukerReader
 
     peaks = peaks_2d(BrukerReader.read_2d(folder), SNR)
@@ -400,7 +402,8 @@ def cosy_pairs(carbons: list[Carbon], folder: Path, proton: Path | None = None) 
         lines = BrukerReader.read_1d(proton)
         single = singlets([h for c in carbons for h in c.protons], np.asarray(lines.ppm_scale), np.asarray(lines.data, float), number(proton, "SFO1"))
         alone = {c.n for c in carbons if c.protons and single.issuperset(c.protons)}
-    return [list(pair) for pair in sorted(seen) if pair[0] < pair[1] and pair[::-1] in seen and not alone & set(pair)]
+    pairs = [list(pair) for pair in sorted(seen) if pair[0] < pair[1] and pair[::-1] in seen]
+    return [p for p in pairs if not alone & set(p)], [p for p in pairs if alone & set(p)]
 
 
 def proton_signals(folder: Path, hydrogens: int, solvent: list[tuple]) -> list[dict]:
@@ -472,6 +475,9 @@ def read(root: Path, formula: str) -> dict:
             notes.append(f"the HSQC cannot tell these neighbouring carbons apart, so their protons may be exchanged or shared: {close}")
     signals = proton_signals(found["1h"][0], counts.get("H", 0), solvent) if "1h" in found else []
     links, free, left_out = hmbc_links(carbons, found["hmbc"][0], signals) if "hmbc" in found else ([], [], 0)
+    pairs, doubtful = cosy_pairs(carbons, found["cosy"][0], found.get("1h", [None])[0]) if "cosy" in found else ([], [])
+    if doubtful:
+        notes.append(f"COSY pairs left out, because a proton of each is a singlet, so the coupling is probably over four or five bonds: {doubtful[:10]}")
     want = counts.get("C", 0)
     if len(carbons) < want:
         notes.append(f"{want} carbons in the formula, {len(carbons)} lines: look for equivalent carbons (tall lines) or missing ones")
@@ -486,6 +492,6 @@ def read(root: Path, formula: str) -> dict:
         "removed_13C_lines": removed,
         "proton_signals": signals,
         "hmbc": links, "hmbc_of_other_protons": free, "hmbc_peaks_left_out": left_out,
-        "cosy": cosy_pairs(carbons, found["cosy"][0], found.get("1h", [None])[0]) if "cosy" in found else [],
+        "cosy": pairs,
         "notes": notes,
     }
