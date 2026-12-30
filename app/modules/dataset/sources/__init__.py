@@ -29,6 +29,7 @@ SOURCES = {
     "acs-orginorgau": "app.modules.dataset.sources.acs:OrgInorgAu",
     "acs-orglett": "app.modules.dataset.sources.acs:OrgLett",
     "acs-suschemeng": "app.modules.dataset.sources.acs:SusChemEng",
+    "angewandte": "app.modules.dataset.sources.angewandte:Angewandte",
     "bmrb": "app.modules.dataset.sources.bmrb:Bmrb",
     "chemotion": "app.modules.dataset.sources.chemotion:Chemotion",
     "nmrxiv": "app.modules.dataset.sources.nmrxiv:NmrXiv",

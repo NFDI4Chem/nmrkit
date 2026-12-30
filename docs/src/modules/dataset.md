@@ -244,6 +244,7 @@ word for word, `credit`, `doi` and the record's `version`. Two columns limit its
 | `npmrd` | Measured spectra from the bulk downloads of [NP-MRD](https://np-mrd.org/downloads), CC BY-NC 4.0. Simulated and predicted spectra are left out |
 | `acs-jnatprod`, `acs-joc`, `acs-orglett` | Raw data published with papers of J. Nat. Prod., J. Org. Chem. and Org. Lett., from Figshare. See below |
 | `acs-acscatal`, `acs-analchem`, `acs-bioconjchem`, `acs-centsci`, `acs-infecdis`, `acs-inorgchem`, `acs-jacs`, `acs-jacsau`, `acs-jafc`, `acs-jmedchem`, `acs-medchemlett`, `acs-omega`, `acs-oprd`, `acs-organomet`, `acs-orginorgau`, `acs-suschemeng` | The same for ACS Catal., Anal. Chem., Bioconjugate Chem., ACS Cent. Sci., ACS Infect. Dis., Inorg. Chem., JACS, JACS Au, J. Agric. Food Chem., J. Med. Chem., ACS Med. Chem. Lett., ACS Omega, Org. Process Res. Dev., Organometallics, ACS Org. Inorg. Au and ACS Sustainable Chem. Eng. Solids, polymers, proteins, mixtures and reactions followed over time are left out |
+| `angewandte` | Raw data of papers in Angewandte Chemie, from the deposits listed in `sources/angewandte.json`: Zenodo and the repositories of universities. Each deposit's own licence |
 | `zenodo` | Measured spectra of small molecules from the records listed in `sources/zenodo.json`. Each record's own licence; without one its samples are held |
 
 `npmrd` needs about 55 GB for its archives. Give `--cache DIR` to keep them for the next
@@ -275,6 +276,13 @@ python -m app.cli dataset zenodo-structures --bucket my-bucket --cache DIR --dry
 ```
 
 It fills in only what is missing. A sample whose structure nobody states clearly stays without one.
+
+`angewandte` works in the same way, `--cache` and `structures.csv` included (`zenodo-structures --source angewandte`).
+The journal does not keep raw data, but its authors deposit them and link them to the article. An entry in
+`sources/angewandte.json` is the deposit's DOI with `_` for `/` and names the `paper`. Two more options are `archives`,
+to read only some files of a deposit, and `nested`, for archives that hold a zip file per compound. Besides Zenodo it
+reads Figshare, which several universities use (`figshare` is the article's number there), the Dataverse of TU
+Dortmund and TU Wien's InvenioRDM.
 
 ### Journals
 

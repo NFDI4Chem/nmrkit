@@ -204,7 +204,7 @@ class Records(unittest.TestCase):
         written = {}
         with mock.patch.object(zenodo, "read_table", lambda s3, bucket, key: (rows if key == zenodo.ORIGINAL else [], [], "")), \
                 mock.patch.object(zenodo, "merge_table", lambda s3, bucket, key, new, ids, columns: written.update({key: (new, ids)})):
-            zenodo.fill_in(argparse.Namespace(cache=self.cache, bucket="b", dry_run=False), None, s3=object())
+            zenodo.fill_in(argparse.Namespace(source="zenodo", cache=self.cache, bucket="b", dry_run=False), None, s3=object())
         new, ids = written[zenodo.ORIGINAL]
         self.assertEqual(ids, {"N1"})
         self.assertEqual((new[0]["compound_name"], new[0]["inchikey"]), ("phenol", "ISWSIDIOOBJBQZ-UHFFFAOYSA-N"))
