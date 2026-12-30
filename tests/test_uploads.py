@@ -79,7 +79,7 @@ class Sorting(unittest.TestCase):
         self.assertEqual(files.path_of("/etc/pass:wd").as_posix(), "etc/pass_wd")
 
     def test_unpacks_zips_and_bundles_alike(self):
-        content = {**bruker("A/1"), "A/s.mol": "none", "one.jdx": "##TITLE= x\n##.OBSERVE NUCLEUS= ^1H\n"}
+        content = {**bruker("A/1"), "A/s.mol": "none", "one.jdx": "##TITLE= x\n##.OBSERVE NUCLEUS=\t^1H\n"}
         with tempfile.TemporaryDirectory() as work:
             for n, data in enumerate((zipped(content), bundled(content))):
                 file, out = Path(work) / f"{n}.in", Path(work) / str(n)
@@ -90,6 +90,14 @@ class Sorting(unittest.TestCase):
                 self.assertEqual((out / "2/1/fid").read_text(), "signal of A/1")
                 self.assertTrue((out / "1/one.jdx").is_file())
                 self.assertEqual(notes, {"A/s.mol": b"none"})
+
+    def test_does_not_read_a_list_of_any_length(self):
+        with tempfile.TemporaryDirectory() as work:
+            for length in ("-000000000000001", "9999999999999999"):
+                file = Path(work) / "in"
+                file.write_bytes(length.encode() + b"[]")
+                with self.assertRaises(files.Refused):
+                    files.unpack(file, Path(work) / "out", files.MOST_BATCH, 50)
 
     def test_refuses_what_it_cannot_use(self):
         with tempfile.TemporaryDirectory() as work:

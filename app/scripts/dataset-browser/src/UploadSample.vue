@@ -100,7 +100,8 @@ const props = defineProps({
 const emit = defineEmits(['changed', 'back', 'open']);
 
 const fixed = computed(() => isSubmitted(props.sample));
-const known = computed(() => props.sample.in_dataset);
+/** The same measurement, or else others of the same compound. */
+const known = computed(() => (props.sample.in_dataset.some((k) => k.same) ? props.sample.in_dataset.filter((k) => k.same) : props.sample.in_dataset));
 const others = computed(() => props.batch.samples.filter((s) => s.id !== props.sample.id && !isSubmitted(s)));
 const around = computed(() => {
     const at = props.batch.samples.findIndex((s) => s.id === props.sample.id);
