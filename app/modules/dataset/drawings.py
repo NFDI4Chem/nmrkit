@@ -268,6 +268,26 @@ def read(a, rules, s3=None, source: Acs | None = None, reader=read_page) -> int:
 
 # --- rules --------------------------------------------------------------------------------------------------------
 
+def without_chairs(mol):
+    """The structure without the stereochemistry of sugars drawn as a chair.
+
+    DECIMER cannot read a chair, and takes its thick lines for wedges. That leaves some centres of the ring open.
+    """
+    from rdkit import Chem
+    if mol is None:
+        return None
+    mol = Chem.Mol(mol)
+    centres = dict(Chem.FindMolChiralCenters(mol, includeUnassigned=True, useLegacyImplementation=False))
+    for ring in mol.GetRingInfo().AtomRings():
+        atoms = [mol.GetAtomWithIdx(i) for i in ring]
+        stated = [centres[i] for i in ring if i in centres]
+        if len(ring) in {5, 6} and any(a.GetSymbol() == "O" and not a.GetIsAromatic() for a in atoms) and 2 <= stated.count("?") < len(stated):
+            for a in atoms:
+                a.SetChiralTag(Chem.ChiralType.CHI_UNSPECIFIED)
+    Chem.AssignStereochemistry(mol, cleanIt=True, force=True)
+    return mol
+
+
 def structure_of(r: Reading) -> tuple[dict | None, str, bool]:
     """(structure, why not, whether the printed formula confirms it) by the rules that need no spectra."""
     seen = skeletons([s for s, _, _ in r.drawings])
@@ -278,7 +298,7 @@ def structure_of(r: Reading) -> tuple[dict | None, str, bool]:
     first, second, confidence = max(r.drawings, key=lambda d: (bool(d[1]), d[2]))
     if reason := promising(first, confidence, r.formulas):
         return None, reason, False
-    structure, other = labels.facts(molecule(first)), labels.facts(molecule(second) or None)
+    structure, other = labels.facts(without_chairs(molecule(first))), labels.facts(without_chairs(molecule(second) or None))
     if not other or structure["inchikey"] != other["inchikey"]:
         return None, "read differently at another size", False
     return structure, "", bool(r.formulas)

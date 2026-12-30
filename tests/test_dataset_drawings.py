@@ -139,3 +139,10 @@ def test_formula_of_the_right_compound():
     # the usual text, followed by a compound that has no number of its own
     text = "4-Methoxybenzonitrile (3f). 7.4 (m, C6H5). HRMS calcd for C8H7NONa 156.0420. The next: HRMS calcd for C9H9NO 147.0684."
     assert formulas(text) == {"3f": ["C8H7NONa"]}
+
+
+def test_sugars_drawn_as_a_chair():
+    chair = "CC(=O)C1=CC=C(C=C1)S[C@H]2C(C([C@H](C(COC(=O)C)O2)OC(=O)C)OC(=O)C)OC(=O)C"
+    flat = "CC1=C(C2=CC=CC=C2N1)[C@H]3[C@@H]([C@H]([C@@H]([C@@H](CO)O3)O)O)O"
+    assert "@" not in structure_of(reading((chair, chair, 0.9)))[0]["smiles"]
+    assert structure_of(reading((flat, flat, 0.9)))[0]["smiles"].count("[C@") == 5
