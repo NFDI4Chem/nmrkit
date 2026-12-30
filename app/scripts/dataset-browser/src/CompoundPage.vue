@@ -49,7 +49,7 @@
                     </button>
                 </div>
                 <PeakTable v-if="tab === 'peaks'" class="h-64" :signals="signals" :focus="focus" @point="pointed = $event" @keep="keep" />
-                <QuickCheck v-else-if="tab === 'check'" :id="group.id" class="h-64" :check="assigned.check" @point="pointed = $event" @keep="keep" />
+                <QuickCheck v-else-if="tab === 'check'" :id="group.id" :class="checking ? 'h-80' : 'max-h-[40rem]'" :check="assigned.check" :signals="assigned.signals" @point="pointed = $event" @keep="keep" />
                 <CorrelationPanel v-else-if="tab === 'correlations'" v-model:filter="filter" v-model:as="as" class="h-80" v-bind="panel" @point="pointed = $event" @keep="keep" />
                 <AssignPanel v-else-if="tab === 'assign'" class="h-64" :work="assigning" @point="pointed = $event" @choose="show([$event])" />
                 <SpectrumTable v-else-if="tab === 'spectra'" :samples="listed" :names="names" :shown="shown" :show-names="showNames" @show="show" />

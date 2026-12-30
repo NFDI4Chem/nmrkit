@@ -4,7 +4,7 @@
             <svg class="absolute inset-0 h-full w-full" aria-hidden="true">
                 <g v-for="area in areas" :key="area.key" data-solvent>
                     <rect v-bind="area.box" :fill="SOLVENT" fill-opacity="0.16" />
-                    <text v-bind="area.text" :fill="SOLVENT" :text-anchor="area.anchor" font-size="11" font-weight="600">{{ area.name }}</text>
+                    <text v-bind="area.text" :fill="SOLVENT" :text-anchor="area.anchor" font-size="11" font-weight="600" stroke="white" stroke-width="3" stroke-linejoin="round" paint-order="stroke">{{ area.name }}</text>
                 </g>
                 <g v-for="mark in marks" :key="mark.key" :stroke="COLORS[mark.origin]" data-mark>
                     <line v-bind="mark.line" stroke-width="9" stroke-opacity="0.18" />
@@ -70,7 +70,7 @@ function place() {
                     anchor: across ? 'end' : 'start',
                     box: across ? { x: from, y: box.top, width: size, height: box.bottom - box.top } : { x: box.left, y: from, width: box.right - box.left, height: size },
                     // Along the band, on its left side, so that neighbours do not overlap.
-                    text: across ? { transform: `translate(${from - 4} ${box.top + 12}) rotate(-90)` } : { x: box.left + 45, y: from - 4 },
+                    text: across ? { transform: `translate(${from - 4} ${box.top + (hint.value ? 36 : 12)}) rotate(-90)` } : { x: box.left + 45, y: from - 4 },
                 });
             }
         }
