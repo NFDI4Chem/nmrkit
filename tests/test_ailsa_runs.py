@@ -35,6 +35,7 @@ import argparse, pathlib, sys
 p = argparse.ArgumentParser(); p.add_argument("run"); p.add_argument("data"); p.add_argument("-o"); p.add_argument("--label"); p.add_argument("--data-note")
 a = p.parse_args()
 if not pathlib.Path(a.data).is_dir(): sys.exit("Dataset folder not found")
+if pathlib.Path(a.run, "no-map").exists(): sys.exit("ValueError: atom map does not cover every atom")
 pathlib.Path(a.o).write_text(f"{a.label} ada@example.org /Users/ada/x /Users/Shared/y /home/ada adas-mac.local")
 pathlib.Path(a.o).with_name("data.json").write_text(pathlib.Path(a.run, "view.json").read_text())
 '''
@@ -253,6 +254,15 @@ class PublishTest(unittest.TestCase):
         text = "MULT 1 C 2 0 ; 150.3 Cq\nMULT 2 C 2 1 ; 130.4 CH, H 7.416 t 7.7 Hz\nMULT 3 C 3 2 ; 36.2 CH2, H 2.065 (a) / 1.38 (b)\nMULT 4 C 3 3 ; 20.8 CH3\nMULT 5 O 3 1\n"
         text += "HSQC 2 2\nHSQC 4 4 ; 1.76\nHSQC 5 5 ; declares the OH proton 4.40\nHMBC 1 4 ; H 1.76\n"
         self.assertEqual(ailsa_record.hydrogen_shifts(text), {2: [7.416], 3: [2.065, 1.38], 4: [1.76]})
+
+    def test_shows_a_run_that_proposed_nothing_after_all(self):
+        run = "results/CASE002/ailsa-runs/run"
+        self.write(f"{run}/no-map", "")
+        self.write(f"{run}/final/declaration.1.json", json.dumps({"ranking_id": None, "candidate": None, "iterations": [], "outcome": "insufficient_data"}))
+        code, said = self.publish()
+        self.assertEqual(code, 0)
+        self.assertIn("CASE002: AILSA made no page, ValueError: atom map", said)
+        self.assertEqual(self.details("CASE002")["signals"], [])
 
     def test_shows_the_rest_where_the_viewer_fails(self):
         shutil.rmtree(self.work / "cases/CASE002")
