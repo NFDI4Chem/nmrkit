@@ -2,6 +2,12 @@
     height: max(420px, calc(100vh - 17rem));
 }
 
+/* In a card, which has the border and the round corners. */
+.spectra-card .nmrium-host {
+    border: 0;
+    border-radius: 0 0 calc(0.5rem - 1px) calc(0.5rem - 1px);
+}
+
 /* Text for screen readers is placed absolutely. Without this it would leave a box that scrolls, and make the page itself as long as the list in the box. */
 :where([class*='overflow-auto'], [class*='overflow-y-auto']) {
     position: relative;
