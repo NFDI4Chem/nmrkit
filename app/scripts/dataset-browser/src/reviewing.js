@@ -51,9 +51,16 @@ const hill = (formula) => {
  * given one only if the spectra contradict it. The charge is not compared.
  */
 export function otherFormula({ proposed, formula }) {
-    const own = proposed && hill(Molecule.fromSmiles(proposed).getMolecularFormula().formula);
+    if (!proposed || !formula) {
+        return '';
+    }
+    try {
+        const own = hill(Molecule.fromSmiles(proposed.replace(/\[2H\]/g, '[H]')).getMolecularFormula().formula);
 
-    return own && own !== hill(formula) ? own : '';
+        return own === hill(formula) ? '' : own;
+    } catch {
+        return ''; // a SMILES that cannot be read
+    }
 }
 
 const TODO = 'todo'; // what this person has not reviewed yet

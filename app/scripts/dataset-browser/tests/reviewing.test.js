@@ -33,5 +33,6 @@ it('tells when the structure does not have the formula that was given', () => {
     const of = (proposed, formula) => otherFormula({ proposed, formula });
     expect([of('CCO', 'C2H6O'), of('', 'C2H6O'), of('C[N+](C)(C)C', 'C4H12N+'), of('OCF', 'CH3FO')]).toEqual(['', '', '', '']);
     expect(of('OCF', 'CH2FO')).toBe('CH3FO');
+    expect([of('notasmiles((', 'C2H6O'), of('CCO', ''), of('[2H]C([2H])([2H])O', 'CH4O')]).toEqual(['', '', '']);
     expect([of('CCO', 'C2H4O'), of('C[N+](C)(C)C', 'C4H11N')]).toEqual(['C2H6O', 'C4H12N']);
 });
