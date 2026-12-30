@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Upload NMR spectra</title>
+<title>NMR structure elucidation</title>
 <style>
 :root { color-scheme: light dark; --ink: light-dark(#1b2430, #e8ecf1); --quiet: light-dark(#5a6675, #a3aebb); --page: light-dark(#fff, #14181d); --box: light-dark(#f3f5f8, #1e242b); --line: light-dark(#c9d1da, #3a444f); --main: light-dark(#0b5cad, #7db8f5); --on: light-dark(#fff, #0d1520); --bad: light-dark(#a3261b, #ff9d92); }
 * { box-sizing: border-box; }
@@ -13,6 +13,11 @@ h1 { font-size: 1.6rem; line-height: 1.25; margin: 0 0 .5rem; }
 h2 { font-size: 1.1rem; margin: 0 0 .5rem; }
 p { margin: 0 0 1rem; }
 a { color: var(--main); }
+ol { margin: 0 0 1rem; padding-left: 1.4rem; }
+li { margin-bottom: .75rem; }
+.address { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-top: .5rem; }
+code { font: .95rem/1.4 ui-monospace, monospace; background: var(--box); border-radius: 4px; padding: .25rem .5rem; overflow-wrap: anywhere; }
+#how { margin: 1.5rem 0; }
 .quiet { color: var(--quiet); font-size: .925rem; }
 #drop, #result { background: var(--box); border: 1px solid var(--line); border-radius: 8px; padding: 1.25rem; margin: 1.5rem 0; }
 #drop.over { border-color: var(--main); }
@@ -31,10 +36,20 @@ progress { width: 100%; margin-top: 1rem; }
 </head>
 <body>
 <main>
-<h1>Upload NMR spectra</h1>
-<p>Send the Bruker spectra of one sample. You get a code. Give the code and the molecular formula to Claude or ChatGPT, and ask for the structure.</p>
+<h1>Find a structure from NMR spectra</h1>
+<p>Claude reads your spectra with this server, which generates the structures that fit and ranks them by predicted <sup>13</sup>C shifts.</p>
+<section id="how">
+<h2>How to use it</h2>
+<ol>
+<li><strong>Connect Claude, once.</strong> In Claude, open Settings, then Connectors, and choose "Add custom connector". Enter this address. No login is needed.
+<span class="address"><code id="address">/mcp</code><button id="copyAddress">Copy</button></span></li>
+<li><strong>Upload the spectra</strong> of one sample below. You get a code.</li>
+<li><strong>Ask Claude.</strong> Copy the request, paste it into a new chat, add the molecular formula and send it.</li>
+</ol>
+<p class="quiet">The formula has to be known, for example from a mass spectrum. The result is a proposal, without stereochemistry. In ChatGPT it depends on your plan whether you can add a connector.</p>
+</section>
 <section id="drop">
-<h2>Choose the spectra</h2>
+<h2>Upload the spectra</h2>
 <p class="quiet">The folder with the numbered experiments, or a zip file of it, up to {{megabytes}} MB. Needed: processed <sup>13</sup>C, <sup>1</sup>H, HSQC and HMBC. COSY and DEPT help.</p>
 <div class="buttons"><button class="main" id="zip">Choose zip file</button><button id="folder">Choose folder</button></div>
 <input type="file" id="zipFile" accept=".zip,application/zip" hidden><input type="file" id="folderFiles" webkitdirectory hidden>
@@ -108,6 +123,10 @@ async function take(files) {
   try { send(await zipOf(needed)); } catch { busy(false); say("The folder could not be read.", true); }
 }
 
+$("address").textContent = new URL("mcp", location.href).href;
+$("copyAddress").onclick = async () => {
+  try { await navigator.clipboard.writeText($("address").textContent); $("copyAddress").textContent = "Copied"; } catch { getSelection().selectAllChildren($("address")); }
+};
 $("zip").onclick = () => $("zipFile").click();
 $("folder").onclick = () => $("folderFiles").click();
 for (const id of ["zipFile", "folderFiles"]) $(id).onchange = e => { take([...e.target.files]); e.target.value = ""; };
@@ -121,7 +140,7 @@ drop.ondrop = e => {
   if (files.length === 1 && /\.zip$/i.test(files[0].name)) take(files); else say("Only a zip file can be dropped here. For a folder, use the button.", true);
 };
 $("copy").onclick = async () => {
-  const text = "Find the structure of sample " + code + " with the NMR structure elucidation tools. Molecular formula: ";
+  const text = "Find the structure of sample " + code + " with the NMR structure elucidation tools. Start with the tool guide. Molecular formula: ";
   try { await navigator.clipboard.writeText(text); $("copy").textContent = "Copied, add the formula"; } catch { say("Copying is not allowed here. Please copy the code by hand.", true); }
 };
 $("remove").onclick = async () => {
