@@ -11,7 +11,7 @@ It needs `nmr-cli` (or its command in `NMR_CLI`).
 
 ## Samples
 
-A sample is a folder with experiments in it: Bruker or Varian folders, or JEOL and JCAMP-DX files. Folders and zip files work.
+A sample is a folder with experiments in it: Bruker or Varian folders, or JEOL and JCAMP-DX files. These may lie one by one in folders named like experiments, such as `1_1h` and `2_13c`. Folders and zip files work.
 
 | Limit | |
 | --- | --- |

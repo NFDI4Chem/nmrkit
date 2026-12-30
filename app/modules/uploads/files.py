@@ -30,6 +30,7 @@ MOST_NOTE = 5 * MB  # bytes of a table or a structure file
 HEAD = 16  # digits that say how long the list at the start of a bundle is
 STRUCTURES = {".mol", ".sdf", ".sd"}
 TABLES = {".csv", ".tsv"}
+OF_ONE = re.compile(r"(\d+[ _.-]+)?(1h|2h|11b|13c|15n|19f|29si|31p|77se|proton|carbon|fluorine|phosphorus|apt|(jmod|dept|hsqc|hmbc|hmqc|[a-z]*cosy|[a-z]*tocsy|[a-z]*noesy|[a-z]*roesy|inadequate|jres)[a-z\d]*|(?<=\d_)(2d|nmr))([ _.-]*(\d+|nmr|spectrum))*$", re.I)  # a folder named like an experiment, as in the bags of nmrXiv
 FRAGMENTS = re.compile(r"fragments?(editor)?\.(mol|sdf?)$", re.I)  # loose pieces that the spectrometer's software keeps beside the spectra
 UNSAFE = re.compile(r'[\x00-\x1f\\:*?"<>|]')
 
@@ -71,11 +72,16 @@ def sort(names: list[str]) -> tuple[list[Found], dict[str, PurePosixPath]]:
             if path.suffix.lower() not in {*JCAMP_EXT, ".jdf"}:
                 others[name] = path
                 continue
-            experiment, inside = path, path.name
-        else:
-            inside = path.relative_to(experiment).as_posix()
-        sample = found.setdefault(experiment.parent, Found(experiment.parent, experiment.parent.name or PurePosixPath(experiment.name).stem))
-        sample.experiments.setdefault(experiment.name, {})[name] = inside
+            alone = sum(PurePosixPath(n).suffix.lower() in {*JCAMP_EXT, ".jdf"} for n in in_folder[path.parent]) == 1
+            home = path.parent.parent if alone and OF_ONE.match(path.parent.name) else path.parent
+            sample = found.setdefault(home, Found(home, home.name or path.stem))
+            title = path.name
+            while title in sample.experiments:
+                title = f"{path.parent.name}_{title}"
+            sample.experiments[title] = {name: title}
+            continue
+        sample = found.setdefault(experiment.parent, Found(experiment.parent, experiment.parent.name or experiment.name))
+        sample.experiments.setdefault(experiment.name, {})[name] = path.relative_to(experiment).as_posix()
     return sorted(found.values(), key=lambda s: natural(s.folder)), others
 
 

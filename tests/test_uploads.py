@@ -82,6 +82,26 @@ class Sorting(unittest.TestCase):
         found, _ = files.sort(["x/proton.fid/fid", "x/proton.fid/procpar", "y/a.jdf", "y/b.dx", *bruker("z/1"), "z/1/pdata/1/peaks.dx"])
         self.assertEqual({s.name: sorted(s.experiments) for s in found}, {"x": ["proton.fid"], "y": ["a.jdf", "b.dx"], "z": ["1"]})
 
+    def test_single_files_in_folders_named_like_experiments_are_one_sample(self):
+        found, others = files.sort(["b/N1/1_1h/x.jdf", "b/N1/2_13c/x.jdf", "b/N1/3_hsqc/z.jdx", "b/N1/KEY.sdf", "b/A/a.jdf", "b/B/a.jdf", "b/1_aspirin/a.jdf", "b/1H-indole/a.jdf"])
+        self.assertEqual({s.folder.as_posix(): s.experiments for s in found if s.name == "N1"},
+                         {"b/N1": {"x.jdf": {"b/N1/1_1h/x.jdf": "x.jdf"}, "2_13c_x.jdf": {"b/N1/2_13c/x.jdf": "2_13c_x.jdf"}, "z.jdx": {"b/N1/3_hsqc/z.jdx": "z.jdx"}}})
+        self.assertEqual({s.name for s in found}, {"N1", "A", "B", "1_aspirin", "1H-indole"})
+        self.assertEqual(list(others), ["b/N1/KEY.sdf"])
+        self.assertEqual([len(s.experiments) for s in files.sort(["1_1h/x.jdf", "2_13c/y.jdf"])[0]], [2])  # without a folder around them
+        self.assertEqual({s.name for s in files.sort(["b/1H/x.jdf", "b/1H/y.jdf", "b/13C/x.jdf", "b/13C/y.jdf"])[0]}, {"1H", "13C"})  # sorted by nucleus: nobody can tell
+
+    def test_the_structure_beside_folders_with_single_files_is_found(self):
+        jdx = "##TITLE= x\n##.OBSERVE NUCLEUS= ^1H\n"
+        with tempfile.TemporaryDirectory() as work:
+            file = Path(work) / "a.zip"
+            file.write_bytes(zipped({"N1/1_1h/x.jdx": jdx, "N1/2_13c/x.jdx": jdx, "N1/KEY.sdf": structures.molfile(ANISOLE)}))
+            (sample,), notes, _ = files.unpack(file, Path(work) / "out", files.MOST_BATCH, 50)
+            self.assertEqual({p.name for p in (Path(work) / "out" / "1").iterdir()}, {"x.jdx", "2_13c_x.jdx"})
+        sample.update(structures=[], structure=None, compound="")
+        structures.assign([sample], notes)
+        self.assertEqual(sample["structure"]["smiles"], ANISOLE)
+
     def test_an_experiment_alone(self):
         (sample,), _ = files.sort(list(bruker("10")))
         self.assertEqual((sample.name, list(sample.experiments)), ("10", ["10"]))
