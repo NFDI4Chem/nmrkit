@@ -164,7 +164,7 @@ const get = async part => { const answer = await fetch(`${HOME}samples/${code}/$
 const gains = {};  // how far each spectrum is magnified, in steps of two
 async function plot() {
   $("plot").hidden = viewer !== "plot"; $("nmrium").hidden = viewer !== "nmrium";
-  $("kinds").replaceChildren(...[...(viewer === "nmrium" ? ["", ...R.spectra] : R.spectra).map(k => el("button", {textContent: KINDS[k] ?? "All", ariaPressed: String(k === kind), onclick: () => { kind = k; plot(); }})),
+  $("kinds").replaceChildren(...[...(viewer === "nmrium" ? [...R.spectra, ""] : R.spectra).map(k => el("button", {textContent: KINDS[k] ?? "All", ariaPressed: String(k === kind), onclick: () => { kind = k; plot(); }})),
     el("span", {className: "fill"}), viewer === "plot" ? [["−", -1, "Show less of the weak signals"], ["+", 1, "Show more of the weak signals"]].map(([t, by, title]) => el("button", {textContent: t, title, ariaLabel: title, onclick: () => { gains[kind] = Math.max(-4, Math.min(8, (gains[kind] ?? 0) + by)); if (seen.has(kind)) render(seen.get(kind)); }})) : "", PLACE === "page" || framed() ? el("button", {textContent: viewer === "plot" ? "NMRium" : "Linked view", title: viewer === "plot" ? "All functions for spectra" : "Peaks linked with the structure", onclick: () => { viewer = viewer === "plot" ? "nmrium" : "plot"; if (!kind && viewer === "plot") kind = R.spectra[0]; plot(); }}) : ""].flat());
   if (viewer === "nmrium") return nmrium();
   const wanted = kind;
@@ -224,6 +224,7 @@ function render(s) {
   lines.onmousemove = !two ? null : e => { const r = box.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top; if (px < left || py > H - bottom) return $("tip")?.remove(); tip(`${(x0 - (px - left) / w * (x0 - x1)).toFixed(2)} / ${(y1 + (py - top) / h * (y0 - y1)).toFixed(s.kind === "cosy" ? 2 : 1)} ppm`, px, py); };
   lines.onmouseleave = () => $("tip")?.remove();
   $("axis").textContent = two ? (s.kind === "cosy" ? "¹H (ppm) against ¹H (ppm)" : "¹H (ppm) across, ¹³C (ppm) down") + (two && s.kind === "hsqc" ? ". CH and CH₃ blue, CH₂ orange if the spectrum is edited" : "") : (s.kind === "1h" ? "¹H (ppm)" : "¹³C (ppm)") + ". Point at a peak or a row to see its atoms";
+  if (silent) { $("axis").prepend("NMRium did not answer, so this is the simpler view. "); silent = false; }
   marks(kept);
 }
 let drawn = null;
@@ -255,32 +256,36 @@ function marks(focus) {
 
 // ---- NMRium, in a frame of its own: it takes the files from this page and sends them nowhere
 const framed = () => (can.sandbox?.csp?.frameDomains ?? []).some(d => d.replace(/\/$/, "") === NMRIUM);
-let given = null;
+let given = null, awake = false, silent = false;  // awake: it has said something; silent: it took no files, so the linked view was opened instead
 async function nmrium() {
   const wanted = kind, box = $("nmrium");
   const tell = text => { box.querySelector("p")?.remove(); if (text) box.append(el("p", {className: "quiet", textContent: text})); };
   $("axis").textContent = "The spectra stay in your browser: NMRium runs on this page and uploads nothing.";
-  let ready = !!frame;
-  if (!frame) { frame = el("iframe", {src: NMRIUM + "?workspace=default", title: "NMRium"}); box.append(frame); }
+  if (!frame) { frame = el("iframe", {src: NMRIUM + "?workspace=nmrXiv&hidePanelOnLoad=true", title: "NMRium"}); box.append(frame); }
   tell("Loading the spectra…");
   try {
     if (!seen.has("zip " + wanted)) seen.set("zip " + wanted, await (await get(wanted ? wanted + ".zip" : "spectra.zip")).blob());
   } catch (e) { return tell(e.message); }
   if (wanted !== kind) return;
-  given = {wanted, tries: 0, tell, send: () => {
-    if (given?.wanted !== wanted || given.done) return;
-    if (given.tries++ > 5) return tell("NMRium did not answer. The linked view shows the spectra too.");
-    frame.contentWindow.postMessage({type: "nmr-wrapper:load", data: {type: "file", data: [new File([seen.get("zip " + wanted)], (wanted || "spectra") + ".zip", {type: "application/zip"})], activeTab: NMRIUM_TABS[wanted || R.spectra[0]]}}, NMRIUM);
-    setTimeout(given.send, 9000);
+  const files = [new File([seen.get("zip " + wanted)], (wanted || "spectra") + ".zip", {type: "application/zip"})];
+  const mine = given = {sent: false, done: false, tell, send() {
+    if (given !== mine || mine.done || viewer !== "nmrium") return;
+    mine.sent = true;
+    frame.contentWindow.postMessage({type: "nmr-wrapper:load", data: {type: "file", data: files, activeTab: NMRIUM_TABS[wanted || R.spectra[0]]}}, NMRIUM);
   }};
-  if (ready) given.send(); else setTimeout(() => given.tries || given.send(), 6000);
+  if (awake) mine.send(); else setTimeout(() => mine.sent || mine.send(), 8000);
+  setTimeout(() => {  // large files take longer
+    if (given !== mine || mine.done || viewer !== "nmrium") return;
+    tell(""); silent = true; viewer = "plot"; kind = wanted || R.spectra[0]; plot();
+  }, 25000 + files[0].size / 2000);
 }
 addEventListener("message", ({source, origin, data}) => {
   if (!frame || source !== frame.contentWindow || origin !== NMRIUM || typeof data?.type !== "string") return;
   if (data.type === "nmr-wrapper:data-change") {
     const count = data.data?.state?.data?.spectra?.length ?? 0;
-    if (!count && given && !given.tries) given.send();  // it is there now
-    if (count && given?.tries) { given.done = true; given.tell(""); }
+    awake = true;
+    if (!count && given && !given.sent) given.send();  // it can take files now
+    if (count && given?.sent) { given.done = true; given.tell(""); }
   }
 });
 
@@ -374,7 +379,7 @@ function show() {
 }
 function start(result) {
   if (R && JSON.stringify(R) === JSON.stringify(result)) return;
-  R = result; at = Math.max(0, R.structures.findIndex(s => s.proposed)); kind = kind || (viewer === "nmrium" ? "" : R.spectra[0] ?? "");
+  R = result; at = Math.max(0, R.structures.findIndex(s => s.proposed)); kind = kind || (R.spectra[0] ?? "");
   show(); plot();
 }
 const load = async () => { try { start(await (await get("result")).json()); } catch (e) { if (!R) { $("say").textContent = e.message || "The result could not be loaded."; $("say").className = "bad"; } } };
