@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -89,6 +90,15 @@ class Sorting(unittest.TestCase):
         self.assertEqual({s.name for s in found}, {"N1", "A", "B", "1_aspirin", "1H-indole"})
         self.assertEqual(list(others), ["b/N1/KEY.sdf"])
         self.assertEqual([len(s.experiments) for s in files.sort(["1_1h/x.jdf", "2_13c/y.jdf"])[0]], [2])  # without a folder around them
+        self.assertEqual([n for n in ("1H", "10_1h_2", "3-HSQC NMR", "dept135", "13C_NMR_spectrum", "1H1", "2_nmr", "1H-indole", "1h!", "aspirin") if files.is_of_one(n)],
+                         ["1H", "10_1h_2", "3-HSQC NMR", "dept135", "13C_NMR_spectrum", "1H1", "2_nmr"])
+
+    def test_long_names_and_many_files_take_no_time(self):
+        start = time.perf_counter()
+        for name in ("1h" + "1" * 57 + "!", "dept" + "1" * 55 + "!", "1h" + "nmr1" * 14 + "!", "a" * 59 + "!", "1h" + "1" * 9_000 + "!"):
+            self.assertFalse(files.is_of_one(name))
+        self.assertEqual(len(files.sort([f"b/1h/{n}.jdx" for n in range(20_000)])[0]), 1)
+        self.assertLess(time.perf_counter() - start, 5)
         self.assertEqual({s.name for s in files.sort(["b/1H/x.jdf", "b/1H/y.jdf", "b/13C/x.jdf", "b/13C/y.jdf"])[0]}, {"1H", "13C"})  # sorted by nucleus: nobody can tell
 
     def test_the_structure_beside_folders_with_single_files_is_found(self):

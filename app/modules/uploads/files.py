@@ -10,6 +10,7 @@ import re
 import shutil
 import zipfile
 import zlib
+from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -30,7 +31,8 @@ MOST_NOTE = 5 * MB  # bytes of a table or a structure file
 HEAD = 16  # digits that say how long the list at the start of a bundle is
 STRUCTURES = {".mol", ".sdf", ".sd"}
 TABLES = {".csv", ".tsv"}
-OF_ONE = re.compile(r"(\d+[ _.-]+)?(1h|2h|11b|13c|15n|19f|29si|31p|77se|proton|carbon|fluorine|phosphorus|apt|(jmod|dept|hsqc|hmbc|hmqc|[a-z]*cosy|[a-z]*tocsy|[a-z]*noesy|[a-z]*roesy|inadequate|jres)[a-z\d]*|(?<=\d_)(2d|nmr))([ _.-]*(\d+|nmr|spectrum))*$", re.I)  # a folder named like an experiment, as in the bags of nmrXiv
+LONGEST = 60  # letters in the name of a folder for one experiment
+OF_ONE = re.compile(r"(\d+[ _.-]+)?(1h|2h|11b|13c|15n|19f|29si|31p|77se|proton|carbon|fluorine|phosphorus|apt|(jmod|dept|hsqc|hmbc|hmqc|[a-z]*cosy|[a-z]*tocsy|[a-z]*noesy|[a-z]*roesy|inadequate|jres)[a-z\d]*|(?<=\d_)(2d|nmr))\d*([ _.-]*(nmr|spectrum)\d*|[ _.-]+\d+)*$", re.I)  # a folder named like an experiment, as in the bags of nmrXiv
 FRAGMENTS = re.compile(r"fragments?(editor)?\.(mol|sdf?)$", re.I)  # loose pieces that the spectrometer's software keeps beside the spectra
 UNSAFE = re.compile(r'[\x00-\x1f\\:*?"<>|]')
 
@@ -55,6 +57,11 @@ def path_of(name: str) -> PurePosixPath | None:
     return PurePosixPath(*(UNSAFE.sub("_", p)[:150] for p in parts))
 
 
+def is_of_one(folder: str) -> bool:
+    """Whether a folder is named like an experiment. People choose the names, so long ones are not tried."""
+    return len(folder) <= LONGEST and bool(OF_ONE.match(folder))
+
+
 def sort(names: list[str]) -> tuple[list[Found], dict[str, PurePosixPath]]:
     """The samples, and the other files with their places, among them tables and structures."""
     paths = {name: path for name in names if (path := path_of(name))}
@@ -64,6 +71,7 @@ def sort(names: list[str]) -> tuple[list[Found], dict[str, PurePosixPath]]:
     with_spectrum = {p.parent.parent for p in paths.values() if p.name in {"1r", "2rr"} and p.parent.parent.name == "pdata"}
     folders = {f for f, inside in in_folder.items() if "acqus" in inside and (inside & {"fid", "ser"} or f / "pdata" in with_spectrum)
                or {"procpar", "fid"} <= inside}
+    single = Counter(p.parent for p in paths.values() if p.suffix.lower() in {*JCAMP_EXT, ".jdf"})  # files that are a spectrum each, by folder
     found: dict[PurePosixPath, Found] = {}
     others = {}
     for name, path in paths.items():
@@ -72,8 +80,7 @@ def sort(names: list[str]) -> tuple[list[Found], dict[str, PurePosixPath]]:
             if path.suffix.lower() not in {*JCAMP_EXT, ".jdf"}:
                 others[name] = path
                 continue
-            alone = sum(PurePosixPath(n).suffix.lower() in {*JCAMP_EXT, ".jdf"} for n in in_folder[path.parent]) == 1
-            home = path.parent.parent if alone and OF_ONE.match(path.parent.name) else path.parent
+            home = path.parent.parent if single[path.parent] == 1 and is_of_one(path.parent.name) else path.parent
             sample = found.setdefault(home, Found(home, home.name or path.stem))
             title = path.name
             while title in sample.experiments:
