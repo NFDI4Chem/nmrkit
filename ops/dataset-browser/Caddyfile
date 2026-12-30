@@ -28,6 +28,12 @@
 			header_up -Authorization
 			# Votes, assignments and metadata are saved under this name; it replaces what a visitor sends
 			header_up X-Dataset-User {http.auth.user.id}
+			# While the app starts, requests wait instead of failing
+			lb_try_duration 30s
+			transport http {
+				# The app closes a connection after 5 s without a request. One used at that moment gave a 502.
+				keepalive 2s
+			}
 		}
 	}
 }
