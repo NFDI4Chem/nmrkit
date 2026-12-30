@@ -6,6 +6,8 @@ rdkit-pypi>=2022.09.4
 HOSE_code_generator @ git+https://github.com/Ratsemaat/HOSE_code_generator
 jpype1==1.4.1
 pystow>=0.4.9
+duckdb>=1.1
+scipy>=1.10
 fastapi-versioning>=0.10.0
 scalar-fastapi>=1.8.2
 prometheus-fastapi-instrumentator
@@ -15,3 +17,5 @@ alembic==1.11.1
 psycopg2-binary
 python-multipart
 httpx
+boto3
+py2opsin

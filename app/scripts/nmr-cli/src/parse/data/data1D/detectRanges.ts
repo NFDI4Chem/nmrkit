@@ -1,4 +1,10 @@
-import { xFindClosestIndex } from 'ml-spectra-processing'
+import { xFindClosestIndex, xMaxValue } from 'ml-spectra-processing'
+import { detectCarbons } from './detectCarbons.js'
+import { quietNoise } from './noise.js'
+import { compoundHeight, scaleProtons } from './scaleProtons.js'
+import { isPlainProton } from './isPlainProton.js'
+import { findSolvent } from '../solvents.js'
+import type { Hints } from '../../hints.js'
 import { isProton } from '../../utility/isProton.js'
 import { Spectrum1D } from '@zakodium/nmrium-core'
 import {
@@ -66,6 +72,10 @@ interface AutoDetectOptions {
   to?: number
   minMaxRatio?: number
   lookNegative?: number
+  /** what is known about the compound */
+  hints?: Hints
+  /** the solvent, if the label of the file is wrong or missing */
+  solventName?: string
 }
 
 export function detectRanges(
@@ -74,14 +84,36 @@ export function detectRanges(
 ) {
   const { from, to, minMaxRatio = 0.05, lookNegative = false } = options
   const {
-    info: { nucleus, solvent, originFrequency },
+    info: { nucleus, originFrequency },
     data,
   } = spectrum
+  // some files bring a list of peaks of another nucleus
+  const [first, last] = [data.x[0], data.x[data.x.length - 1]]
+  spectrum.ranges.values = spectrum.ranges.values.filter(
+    ({ from, to }) => to > Math.min(first, last) && from < Math.max(first, last)
+  )
+  if (nucleus === '13C') {
+    detectCarbons(spectrum, options.solventName)
+    return
+  }
+
   let { x, re } = data
   const windowFromIndex = from ? xFindClosestIndex(x, from) : undefined
   const windowToIndex = to ? xFindClosestIndex(x, to) : undefined
 
   const isProtonic = isProton(nucleus)
+
+  const isPlain = isPlainProton(spectrum)
+  let share = minMaxRatio
+  if (isPlain) {
+    const solvent = findSolvent(options.solventName ?? spectrum.info.solvent)
+    const strongest = xMaxValue(re)
+    const limit = Math.max(
+      minMaxRatio * compoundHeight(x, re, solvent),
+      ABOVE_NOISE * quietNoise(re)
+    )
+    share = Math.min(limit / strongest, 1)
+  }
 
   const peakPickingOptions: OptionsXYAutoPeaksPicking = {
     ...defaultPeakPickingOptions,
@@ -89,7 +121,8 @@ export function detectRanges(
     sensitivity: 100,
     broadWidth: 0.05,
     thresholdFactor: 8,
-    minMaxRatio,
+    minMaxRatio: share,
+    maxAbsoluteRatio: share,
     direction: lookNegative ? 'both' : 'positive',
     frequency: originFrequency,
     sgOptions: undefined,
@@ -101,7 +134,8 @@ export function detectRanges(
     frequency: originFrequency,
     integrationSum: isProtonic ? spectrum.ranges.options.sum : 100,
     frequencyCluster: isProtonic ? 16 : 0,
-    clean: 0.5,
+    // small ranges are dropped later, when the solvent is known
+    clean: isPlain ? 0 : 0.5,
     keepPeaks: true,
     joinOverlapRanges: isProtonic,
   }
@@ -114,7 +148,6 @@ export function detectRanges(
   const ranges = xyAutoRangesPicking(
     { x, y: re },
     {
-      impurities: nucleus === '13C' ? { solvent: solvent || '' } : undefined,
       peakPicking: peakPickingOptions,
       ranges: rangesOptions,
     }
@@ -124,8 +157,14 @@ export function detectRanges(
     mapRanges(ranges, spectrum)
   )
 
-  updateRangesRelativeValues(spectrum)
+  if (isPlain) {
+    scaleProtons(spectrum, options.hints ?? {}, options.solventName)
+  } else {
+    updateRangesRelativeValues(spectrum)
+  }
 }
+
+const ABOVE_NOISE = 10 // standard deviations
 
 const defaultPeakPickingOptions: OptionsXYAutoPeaksPicking = {
   minMaxRatio: 1,

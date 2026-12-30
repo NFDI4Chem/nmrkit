@@ -19,6 +19,7 @@ name `nmr-converter`.
 | nmr-cli command | API endpoint | Description |
 |-----------------|--------------|-------------|
 | `parse-spectra` | `POST /spectra/parse/url`, `POST /spectra/parse/file` | Parse Bruker, JCAMP-DX, zipped archives into NMRium JSON |
+| `serve-spectra` | | Parse many folders in one process: options of `parse-spectra` as JSON lines on stdin, one answer line each |
 | `parse-publication-string` | `POST /spectra/parse/publication-string` | Reconstruct spectrum from ACS publication string |
 | `peaks-to-nmrium` | `POST /spectra/parse/peaks` | Generate spectrum from a peak list |
 | `predict` | `POST /predict/`, `POST /predict/file` | Predict spectra via nmrdb.org or nmrshift |
@@ -33,6 +34,7 @@ name `nmr-converter`.
 | `-s` | `capture_snapshot` | Capture spectra image snapshot |
 | `-d` | `auto_detection` | Automatic range/zone detection |
 | `-r` | `raw_data` | Include raw data in output |
+| `--hints` | | JSON file with the hydrogens of the compound, and the real solvent and scale correction of each experiment |
 
 ## Manual testing
 

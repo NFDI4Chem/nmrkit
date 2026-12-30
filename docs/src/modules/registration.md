@@ -6,6 +6,11 @@ RDKit cartridge.
 
 **Base path:** `/latest/registration`
 
+::: tip A registry in a file
+Set the environment variable `REGISTRATION_FILE` to use a SQLite file instead of PostgreSQL, such as the
+`corpus.sqlt` of [`hose build`](./hose). Use a copy: `/init` empties the registry in that file.
+:::
+
 ## Endpoints
 
 ### `POST /init`
@@ -14,6 +19,7 @@ Initialize (or re-initialize) the registration database.
 
 ::: danger
 This destroys all existing registration data. Set `confirm` to `true` to proceed.
+The server refuses it (403) unless `REGISTRATION_ALLOW_INIT=true` is set, because the API has no login.
 :::
 
 ```json

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import yargs, { type Argv, type CommandModule, type Options } from 'yargs'
-import { parseSpectra } from './parse/prase-spectra.js'
+import { parseSpectra, serveSpectra } from './parse/prase-spectra.js'
 import { generateSpectrumFromPublicationString } from './publication-string.js'
 import { generateNMRiumFromPeaks } from './peaks-to-nmrium.js'
 import type { PeaksToNMRiumInput } from './peaks-to-nmrium.js'
@@ -15,6 +15,7 @@ Usage: nmr-cli  <command> [options]
 
 Commands:
   parse-spectra                Parse a spectra file to NMRium file
+  serve-spectra                Parse many folders in one process, options as JSON lines on stdin
   parse-publication-string     resurrect spectrum from the publication string 
   predict                      Predict spectrum from Mol
   peaks-to-nmrium              Convert a peak list to NMRium object
@@ -38,6 +39,13 @@ Options for 'parse-spectra' command:
   -r, --raw-data           Include raw data in the output instead of data source
   --include                Include only files matching pattern(s) (glob/regex string, repeatable)
   --exclude                Exclude files matching pattern(s) (glob/regex string, repeatable)
+  --hints                  JSON file with what is known about the sample:
+                           { "hydrogens": 10, "exchangeable": 1,        scale the 1H integrals to them
+                             "limits": { "hmbc": {                      lower limits for 2D peaks
+                               "aboveNoise": 5, "ofStrongest": 0.005 } },
+                             "experiments": { "<folder>": {
+                               "solvent": "CDCl3",                      if the label of the file is wrong
+                               "shift": { "13C": -2.66 } } } }          ppm to add to the scale
   
 Arguments for 'parse-publication-string' command:
   publicationString   Publication string
@@ -170,6 +178,12 @@ export interface FileOptionsArgs {
    * Exclude files matching these pattern(s) when reading a directory (file-collection's filter.exclude).
    */
   exclude?: string[]
+  /**
+   * --hints
+   * JSON file with what is known about the sample: hydrogens, and for each
+   * experiment the solvent and what to add to its shift scale.
+   */
+  hints?: string
 }
 
 // Define options for parsing a spectra file
@@ -224,6 +238,10 @@ const fileOptions: { [key in keyof FileOptionsArgs]: Options } = {
     description:
       'Exclude files matching pattern(s) when reading a directory (glob/regex string)',
   },
+  hints: {
+    type: 'string',
+    description: 'JSON file with what is known about the sample',
+  },
 } as const
 
 const parseFileCommand: CommandModule<{}, FileOptionsArgs> = {
@@ -234,9 +252,13 @@ const parseFileCommand: CommandModule<{}, FileOptionsArgs> = {
       .options(fileOptions)
       .conflicts('u', 'dir') as Argv<FileOptionsArgs>
   },
-  handler: argv => {
-    parseSpectra(argv)
-  },
+  handler: argv => parseSpectra(argv),
+}
+
+const serveCommand: CommandModule = {
+  command: 'serve-spectra',
+  describe: 'Parse many folders in one process, options as JSON lines on stdin',
+  handler: () => serveSpectra(),
 }
 
 // Define the parse publication string command
@@ -339,6 +361,7 @@ const correlationCommand: CommandModule = {
 yargs(hideBin(process.argv))
   .usage(usageMessage)
   .command(parseFileCommand)
+  .command(serveCommand)
   .command(parsePublicationCommand)
   .command(parsePredictionCommand)
   .command(peaksToNMRiumCommand)

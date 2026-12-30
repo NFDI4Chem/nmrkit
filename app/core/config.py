@@ -31,4 +31,13 @@ cfg["password"] = POSTGRES_PASSWORD
 cfg["dbtype"] = "postgresql"
 cfg["standardization"] = config("STANDARDIZATION", cast=str, default="tautomer")
 
+# A registry file, such as the corpus.sqlt that `hose build` writes, instead of the PostgreSQL database
+REGISTRATION_FILE = config("REGISTRATION_FILE", cast=str, default="")
+if REGISTRATION_FILE:
+    cfg = {**lwreg.utils.defaultConfig(), "dbname": REGISTRATION_FILE, "dbtype": "sqlite3", "standardization": "sanitize",
+           "cacheConnection": False}  # SQLite connections cannot move between threads
+
 LWREG_CONFIG = cfg
+
+# POST /registration/init empties the registration database, and the API has no login. So it is off unless set to true.
+REGISTRATION_ALLOW_INIT = config("REGISTRATION_ALLOW_INIT", cast=bool, default=False)

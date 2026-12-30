@@ -1,8 +1,8 @@
 from typing import List, Annotated, Union
-from app.core.config import LWREG_CONFIG
+from app.core.config import LWREG_CONFIG, REGISTRATION_ALLOW_INIT
 from fastapi import APIRouter, HTTPException, Body, Query, status
 from lwreg.utils import (
-    initdb,
+    _initdb,  # initdb asks for confirmation on the terminal, which a server does not have
     bulk_register,
     query,
     retrieve,
@@ -52,7 +52,8 @@ def get_health() -> HealthCheck:
     description=(
         "Initialize (or re-initialize) the molecule registration database. "
         "**Warning:** This operation destroys all existing data in the registration "
-        "database. Set `confirm` to `true` to proceed."
+        "database. Set `confirm` to `true` to proceed. The server must allow it with "
+        "`REGISTRATION_ALLOW_INIT=true`."
     ),
     response_description="Boolean indicating whether initialization was successful",
     status_code=status.HTTP_200_OK,
@@ -62,6 +63,7 @@ def get_health() -> HealthCheck:
             "description": "Database initialized successfully",
             "content": {"application/json": {"example": True}},
         },
+        403: {"description": "This server does not allow it"},
     },
 )
 async def initialise_database(
@@ -85,7 +87,11 @@ async def initialise_database(
     ### Returns
     `true` if initialization was successful, `null` if confirm was `false`.
     """
-    return initdb(config=LWREG_CONFIG, confirm=confirm)
+    if not confirm:
+        return None
+    if not REGISTRATION_ALLOW_INIT:
+        raise HTTPException(status_code=403, detail="Set REGISTRATION_ALLOW_INIT=true on the server to allow this")
+    return _initdb(config=LWREG_CONFIG, confirm=True)
 
 
 @router.post(
@@ -191,7 +197,7 @@ async def register_compounds(
     except Exception as e:
         raise HTTPException(
             status_code=422,
-            detail="Registration failed: ALL_DUPLICATE_ENTRIES " + e.message,
+            detail="Registration failed: ALL_DUPLICATE_ENTRIES " + str(e),
         )
 
 
@@ -241,7 +247,7 @@ async def query_compounds(
         res = query(smiles=smi, config=LWREG_CONFIG)
         return res
     except Exception as e:
-        raise HTTPException(status_code=500, detail="Internal Server Error" + e.message)
+        raise HTTPException(status_code=500, detail="Internal Server Error" + str(e))
 
 
 @router.post(
@@ -294,4 +300,4 @@ async def retrieve_compounds(
         res = retrieve(ids=ids, config=LWREG_CONFIG)
         return res
     except Exception as e:
-        raise HTTPException(status_code=500, detail="Internal Server Error" + e.message)
+        raise HTTPException(status_code=500, detail="Internal Server Error" + str(e))
