@@ -104,6 +104,7 @@ export const saveMetadata = (id, revision, fields) =>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ revision, fields }),
     });
+export const loadHistory = (id, compound) => json(`/samples/${id}/history?compound=${compound}`);
 export const loadChallenge = () => json('/challenge');
 export const loadSuggestions = () => json('/suggestions');
 export const saveSuggestion = (sample, suggestion) =>
