@@ -164,13 +164,14 @@ def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", pr
         formula: Annotated[str, Field(max_length=60, description="molecular formula, such as C8H10O2")],
     ) -> dict:
         """Peak picking of the 1D and 2D spectra of a sample: carbons with their type, protons, HMBC and COSY correlations."""
+        unknown = {"problem": f"There is no sample with this code. Uploads are deleted after {upload.DAYS} days." + (" For a new upload, call upload_spectra." if address else "")}
         folder = samples.folder(sample)
         if not folder:
-            return {"problem": f"There is no sample with this code. Uploads are deleted after {upload.DAYS} days." + (" For a new upload, call upload_spectra." if address else "")}
+            return unknown
 
         def read() -> dict:
             raw.process(folder)  # for samples that came before this server could do it, or were put here by hand
-            return spectra.read(folder, formula)
+            return spectra.read(folder, formula) if folder.exists() else unknown  # it can be deleted meanwhile
 
         try:
             return limited("read", known(sample), read)

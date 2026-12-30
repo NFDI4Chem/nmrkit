@@ -52,8 +52,9 @@ def process(root: Path) -> None:
     """Processes what has only raw data. What cannot be processed stays as it is, and counts as not processed."""
     try:
         process_all(root)
-    except Exception:  # a full disk, or the sample was deleted meanwhile; what is processed already can still be read
-        logging.getLogger(__name__).exception("cannot process the raw spectra")
+    except Exception:  # a full disk, for example; what is processed already can still be read
+        if root.exists():  # else the sample was deleted meanwhile
+            logging.getLogger(__name__).exception("cannot process the raw spectra")
 
 
 def process_all(root: Path) -> None:
@@ -76,6 +77,8 @@ def process_all(root: Path) -> None:
                 try:
                     write(folder, Path(work) / str(number), known)
                 except Exception:
+                    if not root.exists():
+                        return
                     logging.getLogger(__name__).exception("cannot process %s", folder.name)
         (root / TRIED).touch()
 
