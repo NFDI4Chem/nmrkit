@@ -381,6 +381,7 @@ def add_hose_commands(groups) -> None:
     cumulative.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     cumulative.add_argument("--coconut", type=Path, metavar="FILE", help="the Parquet file with the shifts; downloaded if not given")
     cumulative.add_argument("--nmrexp", type=Path, nargs="+", metavar="FILE", help="Parquet files with the assigned shifts of NMRexp, see external.py")
+    cumulative.add_argument("--nmrexp-lists", type=Path, metavar="FILE", help="NMRexp_with_ids.parquet, to add how the 1H signals are split, with J")
     cumulative.add_argument("--dft8k", type=Path, nargs="+", metavar="FILE", help="the same with the calculated shifts of DFT8K")
     cumulative.set_defaults(func=run_hose("cumulative"), rules=RULES)
 

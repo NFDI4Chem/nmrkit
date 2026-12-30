@@ -18,7 +18,7 @@ from rdkit.Chem import AllChem
 from app.modules.dataset.common import UsageError
 from app.modules.dataset import compounds, registry as dataset_registry
 from app.modules.dataset.tables import read_table, table_bytes
-from app.modules.hose import (assignments, bmrb, build, codes, contradictions, cumulative, diversity, external, mnova, multiplicity, page, predict, ranges, scales, solvents,
+from app.modules.hose import (assignments, bmrb, build, codes, contradictions, cumulative, diversity, external, mnova, multiplets, multiplicity, page, predict, ranges, scales, solvents,
                               table, testgroup)
 from app.modules.quickcheck.review import Review
 from app.modules.hose.automatic import match_sample
@@ -468,6 +468,23 @@ class MestReNovaDocuments(unittest.TestCase):
         self.assertEqual(mnova.from_bucket(FakeS3(), "b"), [])
 
 
+class Multiplets(unittest.TestCase):
+    def test_names_of_patterns(self):
+        for name, expected in (("d", "d"), ("br s", "s"), ("brs", "s"), ("bs", "s"), ("broad s", "s"), ("app. t", "t"), ("p", "quint"), ("hept", "sept"), ("dq", "dq"),
+                               ("doublet of doublets", "dd"), ("tquint", "tquint"), ("m", ""), ("ds", ""), ("", ""), (None, ""), ("xy", "")):
+            self.assertEqual("".join(multiplets.letters(name)), expected, name)
+
+    def test_letters_follow_the_size_of_their_couplings(self):
+        self.assertEqual(multiplets.describe("td", ["2.1Hz", "8.0 Hz"]), "dt 8 2.1")
+        self.assertEqual(multiplets.describe("dd", ["8.0Hz"]), "dd")  # not clear which one it is
+        self.assertEqual((multiplets.describe("d", ["?"]), multiplets.describe("d", ["800Hz"]), multiplets.describe("s", ["3Hz"])), ("d", "d", "s"))
+
+    def test_atoms_get_the_splitting_of_their_signal(self):
+        text = str([("d", ["8.1Hz"], "2H", 7.21, 7.21), ("m", [], "1H", 3.12, 3.08), ("s", [], "3H", 2.0, 2.0), ("t", ["7Hz"], "3H", 2.0, 2.0)])
+        self.assertEqual(multiplets.of_atoms(text, [(0, 7.21), (1, 3.1), (2, 2.0), (3, 5.0)]), [(0, "d 8.1")])
+        self.assertEqual(multiplets.of_atoms("[(1", [(0, 1.0)]), [])
+
+
 class Cumulative(unittest.TestCase):
     A, B = "C-4;CO/C/N//,/", "C-4;CO/C/F//,/"  # the same for two spheres
 
@@ -543,6 +560,36 @@ class Cumulative(unittest.TestCase):
             self.assertEqual((flat["codes"], flat["measured"], flat["calculated_only"]), (2, 1, 1))
             db.close()
 
+    def test_the_table_knows_how_signals_are_split(self):
+        duckdb = pytest.importorskip("duckdb")
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            db = sqlite3.connect(root / "corpus.sqlt")
+            build.write_lookup(db, {"all": table.of([("x", "S1", (self.A, self.A), "1H", 3.0)])})
+            db.execute("create table shifts (skeleton text, code_2d text, nucleus text, shift real, flag text)")
+            db.execute("insert into shifts values ('S1', ?, '1H', 3.0, '')", (self.A,))
+            db.commit()
+            given = [("S1", self.A, "d 8.0"), ("S1", self.A, "d 8.4"), ("S2", self.A, "dd 7.0 2.0"), ("S3", self.B, "d 7.0"), ("S4", self.B, "s"), ("S4", self.B, "")]
+            duckdb.execute("create or replace temp table g (skeleton varchar, code varchar, multiplet varchar)")
+            duckdb.executemany("insert into g values (?, ?, ?)", given)
+            duckdb.execute(f"copy (select *, '1H' as nucleus, 3.0::float as shift from g) to '{root / 'n.parquet'}' (format parquet)")
+            duckdb.execute(f"copy (select 'S9' as skeleton, '{self.B}' as code, 40.0::float as shift) to '{root / 'c.parquet'}' (format parquet)")
+            sources = cumulative.Sources(root / "c.parquet", root / "n.parquet", split=True)
+            rows = list(cumulative.rows(root / "corpus.sqlt", sources, root))
+            db.close()
+        stored = sqlite3.connect(":memory:")
+        stored.execute(cumulative.SCHEMA)
+        stored.executemany(f"insert into cumulative values ({', '.join('?' * len(cumulative.COLUMNS))})", rows)
+        found = {(n, k, s, c): (count, text and json.loads(text)) for n, k, s, c, count, text in
+                 stored.execute("select nucleus, kind, spheres, code, multiplet_compounds, multiplets from cumulative")}
+        self.assertEqual(found["1H", "2D", 6, self.A], (2, [["d", 1, 8.2], ["dd", 1, 7.0, 2.0]]))  # each constitution once
+        self.assertEqual(found["1H", "2D", 2, "C-4;CO/C"], (4, [["d", 2, 7.6], ["dd", 1, 7.0, 2.0], ["s", 1]]))
+        self.assertEqual({count for (nucleus, kind, *_), (count, _) in found.items() if (nucleus, kind) != ("1H", "2D")}, {0})
+        lookup = cumulative.CumulativeTable(stored)
+        unknown = "C-4;CO/C/I//,/"
+        self.assertEqual(lookup.multiplet((unknown, unknown)), multiplets.Multiplet("d", 0.5, [7.6], 4, 2))
+        self.assertIsNone(lookup.multiplet(("C-4;N/C/I//,/",) * 2))
+
     def test_the_page_holds_the_numbers_of_the_table(self):
         db = sqlite3.connect(":memory:")
         db.execute(cumulative.SCHEMA)
@@ -559,8 +606,8 @@ class Cumulative(unittest.TestCase):
     def test_shifts_from_training_data_get_codes(self):
         duckdb = pytest.importorskip("duckdb")
         with mock.patch.object(external.codes, "flat_codes", lambda smiles, atoms: {a: f"code{a}" for a in atoms}):
-            self.assertEqual(external._many([("S1", "CO", [0, 0], ["13C", "1H"], [50.12345, 3.4], [2.0, 0.0])]),
-                             [("S1", "code0", "13C", 50.123, 2.0), ("S1", "code0", "1H", 3.4, 0.0)])
+            self.assertEqual(external._many([("S1", "CO", [0, 0], ["13C", "1H"], [50.12345, 3.4], [2.0, 0.0], ["", "d 8.1"])]),
+                             [("S1", "code0", "13C", 50.123, 2.0, ""), ("S1", "code0", "1H", 3.4, 0.0, "d 8.1")])
         with tempfile.TemporaryDirectory() as name:
             source = Path(name) / "x.parquet"
             duckdb.execute(f"copy (select 'S1' as skeleton) to '{source}' (format parquet)")
