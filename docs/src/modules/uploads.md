@@ -30,7 +30,8 @@ for SMILES or InChI), from a pasted table, or are drawn. If the files disagree, 
 | Needs review, Inconclusive | after the submitter has said why the structure is right; the comment is published too |
 | Inconsistent | no |
 
-Samples that are in the dataset already have no submit button. Only uploads can be submitted.
+Only uploads can be submitted, not samples of the dataset. An upload with the same measurement as a sample from nmrXiv is refused,
+except on a test site of nmrXiv. If the measurement came from elsewhere, the page only says so.
 
 ## Submitting
 
