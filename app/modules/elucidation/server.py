@@ -76,8 +76,9 @@ def upload_box(address: str, computes: ToolAnnotations) -> Apps:
     @apps.tool(resource_uri=box, meta=linked, name="upload_spectra", title=title, annotations=computes.model_copy(update={"title": title}), structured_output=False)
     def upload_spectra(formula: Annotated[str, Field(max_length=60, description="molecular formula, if the person has already given it")] = "") -> CallToolResult:
         """Shows a box in the chat where the person uploads the NMR spectra of a sample. Use it when there is no sample code yet."""
-        text = ("The box for the spectra is shown to the person. Ask them in one sentence to choose the zip file or folder there, and end your answer. Their next message "
-                f"brings the sample code and the formula; then start with guide and read_spectra. If they see no box, they can upload at {address} and paste the code here.")
+        text = ("A box for the spectra should now appear in the chat; you can't see whether it did. Ask the person in one or two sentences to choose the zip file or folder there, "
+                f"or, if there is no box, to upload at {address} and paste the code here. Then end your answer. The next message brings the sample code and the formula; "
+                "then start with guide and read_spectra.")
         return CallToolResult(content=[TextContent(type="text", text=text)], _meta={"ui": {"resourceUri": box}, **linked})
 
     return apps
