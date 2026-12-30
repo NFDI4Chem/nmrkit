@@ -1,6 +1,8 @@
 """The elucidation tools, tested on made-up spectra and results, without LSD, AILSA or Java."""
 import io
+import json
 import os
+import shutil
 import tempfile
 import time
 import unittest
@@ -189,6 +191,17 @@ SPECTRUM = "x" * 4 * spectra.LEAST_POINTS
 def experiment(folder, program="zgpg30", nucleus="13C"):
     return {f"{folder}/acqus": f"##OWNER= secret\n$$ /data/secret/acqus\n##$PULPROG= <{program}>\n##$NUC1= <{nucleus}>\n", f"{folder}/fid": "x", f"{folder}/pdata/1/1r": SPECTRUM,
             f"{folder}/pdata/1/procs": "x", f"{folder}/pdata/1/title": "secret name", f"{folder}/pdata/2/1r": SPECTRUM}
+
+
+class DeptTest(unittest.TestCase):
+    def test_what_is_left_of_ch3_in_a_dept90_is_no_ch(self):
+        def peak(ppm, height):
+            return SimpleNamespace(position=ppm, intensity=height, snr=100)
+
+        carbons = [spectra.Carbon(n, ppm, 100, 100, dept135="+") for n, ppm in enumerate((124.6, 29.5, 21.0, 19.4), 1)]
+        with mock.patch.object(spectra, "lines_of", return_value=[peak(124.6, 280), peak(29.5, 300), peak(21.0, -39), peak(19.4, 45)]):
+            spectra.add_dept(carbons, Path(), "dept90", [])
+        self.assertEqual([c.hydrogens({"dept135", "dept90"}) for c in carbons], ["CH", "CH", "CH3", "CH3"])
 
 
 class UploadTest(unittest.TestCase):
@@ -404,6 +417,71 @@ class ServerTest(unittest.TestCase):
         self.assertEqual({t.name for t in tools}, {"guide", "read_spectra", "solve_structure", "check_structure"})
         for t in tools:  # both directories ask for all three
             self.assertEqual((t.annotations.read_only_hint, t.annotations.destructive_hint, t.annotations.open_world_hint), (True, False, False))
+
+    def test_a_zip_file_attached_to_the_chat(self):
+        pytest.importorskip("mcp.server.extension")
+        pytest.importorskip("httpx")
+        from mcp.server.transport_security import TransportSecuritySettings
+        from starlette.testclient import TestClient
+
+        from app.modules.elucidation import attached, server
+
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        packed = io.BytesIO()
+        with zipfile.ZipFile(packed, "w") as archive:
+            for name, content in experiment("1").items():
+                archive.writestr(name, content)
+        body = packed.getvalue()
+        file = {"id": "file-1", "name": "a.zip", "mimeType": "application/zip", "size": len(body)}
+        app = server.build(root, Predictor(), address="http://127.0.0.1/", files=True).streamable_http_app(
+            stateless_http=True, json_response=True, transport_security=TransportSecuritySettings(allowed_hosts=["127.0.0.1"]))
+
+        def ask(method, can_send=True, **params):
+            able = {"extensions": {attached.NAME: {"upload": {}}}} if can_send else {}
+            meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": {"name": "t", "version": "1"},
+                    "io.modelcontextprotocol/clientCapabilities": able}
+            headers = {"accept": "application/json, text/event-stream", "mcp-protocol-version": "2026-07-28", "mcp-method": method}
+            if "name" in params:
+                headers["mcp-name"] = params["name"]
+            return client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": method, "params": {**params, "_meta": meta}}, headers=headers).json()
+
+        def add(**more):
+            return ask("tools/call", name="add_sample", arguments={"file": {**file, **more.pop("file", {})}}, **more)
+
+        def first(**more):
+            result = add(**more)["result"]
+            target = result["_meta"][attached.NAME]["uploads"][0]
+            return result["requestState"], target["url"].removeprefix("http://127.0.0.1"), target
+
+        with TestClient(app, base_url="http://127.0.0.1") as client:
+            self.assertEqual(ask("server/discover")["result"]["capabilities"]["extensions"][attached.NAME], {"upload": {}})
+            tool = {t["name"]: t for t in ask("tools/list")["result"]["tools"]}["add_sample"]
+            self.assertIn("x-mcp-file", tool["inputSchema"]["properties"]["file"])
+            self.assertEqual((tool["annotations"]["readOnlyHint"], tool["annotations"]["destructiveHint"]), (False, True))
+            self.assertEqual(add(can_send=False)["error"]["code"], -32021)
+            self.assertTrue(add(file={"size": upload.MOST_ZIP + 1})["result"]["isError"])
+
+            state, path, target = first()
+            self.assertEqual(target["credentials"], "omit")
+            self.assertEqual([client.put(path, content=body).status_code for _ in range(2)], [200, 404])  # one file, once
+            self.assertEqual(add(requestState=state, file={"name": "b.zip"})["error"]["code"], -32602)
+            stored = json.loads(add(requestState=state)["result"]["content"][0]["text"])
+            self.assertTrue((root / stored["code"] / "uploaded").exists())
+            self.assertEqual(add(requestState=state)["error"]["code"], -32602)  # used
+            self.assertEqual(add(requestState="made up")["error"]["code"], -32602)
+
+            state, path, _ = first()
+            self.assertTrue(add(requestState=state)["result"]["isError"])  # nothing arrived
+            state, path, _ = first()
+            self.assertEqual(client.put(path, content=body + b"x").status_code, 400)
+            self.assertTrue(add(requestState=state)["result"]["isError"])
+            wrong = {"digest": {"algorithm": "sha-256", "value": "x"}}
+            state, path, _ = first(file=wrong)
+            client.put(path, content=body)
+            self.assertTrue(add(requestState=state, file=wrong)["result"]["isError"])
+            self.assertEqual(client.put("/attached/unknown", content=body).status_code, 404)
+        self.assertEqual([f.name for f in root.iterdir()], [stored["code"]])  # nothing else is left
 
     def test_box_in_the_chat(self):
         pytest.importorskip("mcp.server.apps")

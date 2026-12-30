@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import json
 import logging
+import os
 import threading
 from pathlib import Path
 from typing import Annotated
@@ -19,11 +20,12 @@ from urllib.parse import urlsplit
 import uvicorn
 from mcp.server import MCPServer
 from mcp.server.apps import APP_MIME_TYPE, Apps, ResourceCsp
+from mcp.server.request_state import RequestStateSecurity
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field
 
-from app.modules.elucidation import limits, solver, spectra, upload
+from app.modules.elucidation import attached, limits, solver, spectra, upload
 
 AT_ONCE = 2  # LSD runs and readings of spectra; the others wait
 WAIT = 60  # seconds in the queue
@@ -84,18 +86,25 @@ def upload_box(address: str, computes: ToolAnnotations) -> Apps:
     return apps
 
 
-def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", proxy: str = "", stated: dict[str, str] | None = None) -> MCPServer:
-    """`proxy` is the address of the web server in front, if there is one; `stated` is what the operator says in the privacy notice."""
+def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", proxy: str = "", stated: dict[str, str] | None = None, files: bool = False) -> MCPServer:
+    """`proxy` is the address of the web server in front, if there is one; `stated` is what the operator says in the privacy notice.
+    `files` offers the tool for files attached to the chat."""
     samples = upload.Samples(folder)
     samples.keep_clean()
     computes = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
     about = "Reads NMR spectra, generates all structures that fit the correlations, and ranks them by predicted 13C shifts. The tool `guide` explains the steps."
     if address:
         about += " A person who has spectra but no sample code uploads them in the box that `upload_spectra` shows in the chat."
-    server = MCPServer("nmr-elucidation", title="NMR structure elucidation", instructions=about, log_level="WARNING", extensions=[upload_box(address, computes)] if address else [])
+    if files:
+        about += " A zip file attached to the chat is stored with `add_sample`."
+    counted = limits.Limits()
+    extensions = [upload_box(address, computes)] if address else []
+    if files:
+        extensions.append(attached.Attached(address, samples, counted))
+    server = MCPServer("nmr-elucidation", title="NMR structure elucidation", instructions=about, log_level="WARNING", extensions=extensions,
+                       request_state_security=RequestStateSecurity.ephemeral(ttl=attached.KEPT))
     places = threading.BoundedSemaphore(AT_ONCE)
     queue = threading.BoundedSemaphore(AT_ONCE + MOST_WAITING)
-    counted = limits.Limits()
 
     def tool(name: str, title: str):
         return server.tool(name=name, title=title, annotations=computes.model_copy(update={"title": title}), structured_output=False)
@@ -136,7 +145,8 @@ def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", pr
     @tool("guide", "How to find a structure")
     def guide() -> str:
         """The steps from spectra to a structure with these tools, and what the results can and cannot say."""
-        return GUIDE + (f"\n\nNo code yet: upload_spectra shows a box for the spectra in the chat. The same can be done at {address}." if address else "")
+        return GUIDE + (f"\n\nNo code yet: upload_spectra shows a box for the spectra in the chat. The same can be done at {address}." if address else "") + (
+            " A zip file attached to the chat: add_sample." if files else "")
 
     @tool("read_spectra", "Read the spectra of a sample")
     def read_spectra(
@@ -177,6 +187,8 @@ def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", pr
         return solver.check(smiles, peaks, predictor)
 
     upload.add_routes(server, samples, counted, proxy, stated)
+    if files:
+        attached.add_route(server, extensions[-1])
     return server
 
 
@@ -201,6 +213,8 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1", help="where to listen; anything but 127.0.0.1 needs --proxy")
     parser.add_argument("--proxy", default="", help="IP address from which the web server in front sends requests; only it is answered and may say who the visitor is")
     parser.add_argument("--notice", type=Path, help=f"JSON file for the privacy notice with {', '.join(upload.TO_STATE)}; a draft without it")
+    parser.add_argument("--files", action="store_true", default=os.environ.get("FILES") == "yes",
+                        help="offer add_sample for files attached to the chat (or set FILES=yes); Claude only sends files to connectors that people add from its directory")
     args = parser.parse_args()
     if args.host != "127.0.0.1" and not args.proxy:
         parser.error("--host needs --proxy")
@@ -212,7 +226,7 @@ def main() -> None:
     hosts = [public.netloc, f"127.0.0.1:{args.port}", f"localhost:{args.port}"]
     security = TransportSecuritySettings(allowed_hosts=hosts, allowed_origins=[f"{public.scheme}://{public.netloc}", *(f"http://{h}" for h in hosts[1:])])
     stated = json.loads(args.notice.read_text(encoding="utf-8")) if args.notice else {}
-    app = build(args.samples, solver.TablePredictor(args.table), address=address, proxy=args.proxy, stated=stated).streamable_http_app(
+    app = build(args.samples, solver.TablePredictor(args.table), address=address, proxy=args.proxy, stated=stated, files=args.files).streamable_http_app(
         stateless_http=True, json_response=True, transport_security=security, host=args.host)
     # without access log: it would hold addresses. proxy_headers would replace the address that only_from needs.
     uvicorn.run(only_from(args.proxy, app), host=args.host, port=args.port, access_log=False, proxy_headers=False, log_level="warning")

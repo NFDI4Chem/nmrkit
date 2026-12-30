@@ -150,13 +150,13 @@ class Samples:
             return True
 
 
-async def receive(request, file: Path) -> None:
+async def receive(request, file: Path, most: int | None = None) -> None:
     """Writes the body of a request to a file, and stops as soon as it is too large."""
-    size = 0
+    size, most = 0, MOST_ZIP if most is None else most
     with file.open("wb") as out:
         async for block in request.stream():
             size += len(block)
-            if size > MOST_ZIP:
+            if size > most:
                 raise Refused(f"This file is too large. At most {MOST_ZIP // 2**20} MB can be sent.")
             out.write(block)
 

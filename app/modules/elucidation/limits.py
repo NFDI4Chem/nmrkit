@@ -25,8 +25,9 @@ class Most:
     every: int  # for everybody together
 
 
-MOST = {"read": Most(30, 0, 2000), "solve": Most(40, 200, 1500), "check": Most(200, 2000, 10000), "upload": Most(10, 10, 200)}
-WORDS = {"read": "readings of spectra", "solve": "calculations of structures", "check": "predictions", "upload": "uploads"}
+MOST = {"read": Most(30, 0, 2000), "solve": Most(40, 200, 1500), "check": Most(200, 2000, 10000), "upload": Most(10, 10, 200),
+        "attach": Most(0, 200, 200)}  # attached files all come from the assistant's own servers
+WORDS = {"read": "readings of spectra", "solve": "calculations of structures", "check": "predictions", "upload": "uploads", "attach": "attached files"}
 
 
 class Reached(ValueError):

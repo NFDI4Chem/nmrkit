@@ -12,11 +12,12 @@ It has no login. Started by hand it answers only the computer it runs on (127.0.
 |------|--------------|
 | `guide` | The steps from spectra to a structure, and what the results cannot say |
 | `upload_spectra` | Shows a box in the chat where the person uploads the spectra of a sample |
+| `add_sample` | Stores a zip file that is attached to the chat (only with `--files`) |
 | `read_spectra` | Peak picking of a sample: carbons with their type, protons, HMBC and COSY correlations |
 | `solve_structure` | Generates all structures that fit atoms and correlations with LSD, and ranks them by predicted <sup>13</sup>C shifts |
 | `check_structure` | Predicts the <sup>13</sup>C shifts of a SMILES, and compares them with measured peaks |
 
-All tools only read and compute. The assistant gives atoms and correlations as data. The server checks them, says in words what is
+All tools but `add_sample` only read and compute. The assistant gives atoms and correlations as data. The server checks them, says in words what is
 wrong, and writes the input of LSD itself, so no command from outside reaches it.
 
 ## Running it
@@ -45,12 +46,20 @@ The page at `http://127.0.0.1:8790/` does the same for apps without such boxes: 
 paste. Both use `sending.js`. Because every app runs the box under an address of its own, `/samples` accepts requests from any web
 page (CORS). There are no logins that such a page could misuse, and the limits below hold for it too.
 
+With `--files` the server also takes a zip file that is attached to the chat, by the
+[extension for file uploads](https://claude.com/docs/connectors/building/files) of MCP. Claude calls `add_sample` with the size of the
+file, gets an address, sends the file there and calls the tool again. It does this only for connectors that people add from its
+directory, and after Anthropic has approved the host. For others the tool would only fail, so it is off until then. The extension is
+experimental and can change. These files all come from Anthropic's servers, so they share one limit of 200 a day.
+
 - Only the files that are needed are kept, under new names. Titles, notes, the names of folders and the comments in the parameter files
   are left out.
 - The spectra must be processed (`1r` for 1D, `2rr` for 2D). Those that are not are named. Projections in 2D experiments and the
   pulse profiles that TopSpin writes to `pdata/700` and up are not taken for spectra.
 - Uploads are deleted after 7 days, or at once with the button. Samples that were put into the folder by hand stay.
 - Anyone who has the code can read the spectra.
+- `EXAMPLE1` (C<sub>12</sub>H<sub>22</sub>O<sub>2</sub>) is a sample for trying the connector: [S851 of nmrXiv](https://nmrxiv.org/sample/S851), CC0. To set it up, upload the
+  sample's zip file, copy the folder with the new code to `EXAMPLE1` and delete the file `uploaded` in the copy, so that it stays.
 - At most 200 MB are accepted for one sample and 20 GB for all. Names and stated sizes in the zip file are not trusted.
 
 ## How it works
