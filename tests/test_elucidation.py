@@ -183,9 +183,12 @@ class SpectraTest(unittest.TestCase):
         self.assertEqual(spectra.one_bond_halves([methyl], [doublet[0], lone], 600), set())
 
 
+SPECTRUM = "x" * 4 * spectra.LEAST_POINTS
+
+
 def experiment(folder, program="zgpg30", nucleus="13C"):
-    return {f"{folder}/acqus": f"##OWNER= secret\n$$ /data/secret/acqus\n##$PULPROG= <{program}>\n##$NUC1= <{nucleus}>\n", f"{folder}/fid": "x", f"{folder}/pdata/1/1r": "x",
-            f"{folder}/pdata/1/procs": "x", f"{folder}/pdata/1/title": "secret name", f"{folder}/pdata/2/1r": "y"}
+    return {f"{folder}/acqus": f"##OWNER= secret\n$$ /data/secret/acqus\n##$PULPROG= <{program}>\n##$NUC1= <{nucleus}>\n", f"{folder}/fid": "x", f"{folder}/pdata/1/1r": SPECTRUM,
+            f"{folder}/pdata/1/procs": "x", f"{folder}/pdata/1/title": "secret name", f"{folder}/pdata/2/1r": SPECTRUM}
 
 
 class UploadTest(unittest.TestCase):
@@ -212,6 +215,20 @@ class UploadTest(unittest.TestCase):
                          {"uploaded"} | {f"{n}/{f}" for n in (1, 2) for f in ("acqus", "fid", "pdata/1/1r", "pdata/1/procs")})
         self.assertIn("1H", (folder / "1/acqus").read_text())  # 2 before 10
         self.assertNotIn("secret", (folder / "1/acqus").read_text())
+
+    def test_says_what_is_not_processed(self):
+        def raw(folder, program):  # as TopSpin leaves it: a profile in 700, in 2D experiments maybe a projection
+            files = {**experiment(folder, program, "1H"), f"{folder}/acqu2s": "x", f"{folder}/pdata/700/1r": "x" * 2048}
+            return files
+
+        answer = self.samples.add(self.zip({**experiment("1"), **raw("2", "hsqcedetgp"), **raw("3", "hmbcgp"), "3/pdata/2/2rr": "x"}))
+        self.assertEqual((answer["spectra"], answer["unprocessed"], answer["missing"]), (["13C", "HMBC"], ["HSQC"], ["1H"]))
+        folder = self.samples.folder(answer["code"])
+        self.assertTrue((folder / "3/pdata/1/2rr").exists())
+        profile = {**experiment("1"), "1/pdata/1/1r": "x" * 2048}
+        del profile["1/pdata/2/1r"]
+        with self.assertRaisesRegex(upload.Refused, "not processed: 13C"):
+            self.samples.add(self.zip(profile))
 
     def test_names_cannot_lead_out_of_the_folder(self):
         self.samples.add(self.zip({**experiment("../../out"), **experiment("/etc/x")}))

@@ -21,6 +21,7 @@ SOLVENTS = {  # name in TopSpin: (13C shift, half the width of its multiplet, 1H
     "Acetone": [(29.84, 0.9, 2.05), (206.26, 0.4, None)], "C6D6": [(128.06, 0.6, 7.16)], "CD2Cl2": [(53.84, 0.9, 5.32)],
     "CD3CN": [(1.32, 0.9, 1.94), (118.26, 0.4, None)], "Pyr": [(123.87, 0.8, 7.22), (135.91, 0.8, 7.58), (150.35, 0.8, 8.74)],
 }
+LEAST_POINTS = 4096  # of a 1D spectrum
 SNR = 5.0
 NEAR_DEPT = 0.3  # ppm between a 13C line and the same line in a DEPT
 NEAR_HSQC = 1.0
@@ -95,11 +96,19 @@ def kind_of(folder: Path) -> str:
     return "1h" if nucleus == "1H" and not (folder / "ser").exists() else ""
 
 
-def experiments(root: Path) -> dict[str, list[Path]]:
+def is_spectrum(name: str, size: int, two: bool) -> bool:
+    """Whether a file in pdata is the spectrum of its experiment. TopSpin also writes 1r files into 2D experiments (projections), and small
+    ones into pdata/700 and up of any experiment (profiles of shaped pulses)."""
+    return name == "2rr" if two else name == "1r" and size >= LEAST_POINTS * 4
+
+
+def experiments(root: Path, processed: bool = True) -> dict[str, list[Path]]:
+    """The experiments of each kind with a spectrum, or with `processed` False those that only have raw data."""
     found: dict[str, list[Path]] = defaultdict(list)
     for acqus in sorted(root.rglob("acqus"), key=lambda p: (len(p.parts), p.parent.name.zfill(9))):
         folder = acqus.parent
-        if any(folder.glob("pdata/*/1r")) or any(folder.glob("pdata/*/2rr")):
+        two = (folder / "acqu2s").exists()
+        if processed == any(is_spectrum(f.name, f.stat().st_size, two) for f in folder.glob("pdata/*/*r")):
             if kind := kind_of(folder):
                 found[kind].append(folder)
     return found
@@ -397,6 +406,8 @@ def read(root: Path, formula: str) -> dict:
     top = max((p.intensity for p in lines), default=1)
     carbons = [Carbon(n, round(p.position, 2), round(100 * p.intensity / top), round(p.snr)) for n, p in enumerate(lines, 1)]
     notes: list[str] = []
+    if raw := sorted(set(experiments(root, processed=False)) - set(found)):
+        notes.append(f"measured, but not processed, so they could not be read: {', '.join(raw)}")
     if solvent_name and not solvent:
         notes.append(f"the lines of the solvent {solvent_name} are not known here and may be among the carbons")
     seen = set(found)

@@ -92,7 +92,7 @@ function send(blob) {
     const answer = request.response;
     if (request.status !== 201 || !answer) return say(answer?.problem || "The upload failed. Please try again.", true);
     say(""); code = answer.code; $("code").textContent = code;
-    $("found").textContent = "Found: " + answer.spectra.join(", ") + "." + (answer.missing.length ? " Not found: " + answer.missing.join(", ") + ". Without them the structure may stay open." : "");
+    $("found").textContent = "Found: " + answer.spectra.join(", ") + "." + (answer.unprocessed.length ? " Not processed, so they can't be used: " + answer.unprocessed.join(", ") + ". Process them in TopSpin and upload again." : "") + (answer.missing.length ? " Not found: " + answer.missing.join(", ") + ". Without them the structure may stay open." : "");
     $("copy").textContent = "Copy request"; $("result").hidden = false; $("result").focus();
   };
   say("Sending…"); request.send(blob);

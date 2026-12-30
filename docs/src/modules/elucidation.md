@@ -40,6 +40,8 @@ folder or a zip file with the processed Bruker spectra of one sample. The page g
 
 - Only the files that are needed are kept, under new names. Titles, notes, the names of folders and the comments in the parameter files
   are left out.
+- The spectra must be processed (`1r` for 1D, `2rr` for 2D). The page names those that are not. Projections in 2D experiments and the
+  pulse profiles that TopSpin writes to `pdata/700` and up are not taken for spectra.
 - Uploads are deleted after 7 days, or at once with the button on the page. Samples that were put into the folder by hand stay.
 - Anyone who has the code can read the spectra.
 - At most 200 MB are accepted for one sample and 20 GB for all. Names and stated sizes in the zip file are not trusted.

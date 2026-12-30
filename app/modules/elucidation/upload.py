@@ -35,10 +35,10 @@ class Refused(ValueError):
     """The upload cannot be used; the text is for the person."""
 
 
-def wanted(names: list[str]) -> dict[str, str]:
-    """Which entries of the zip are kept, and the new name of each: experiments are numbered anew, with one processing each."""
+def wanted(files: dict[str, int]) -> dict[str, str]:
+    """Which entries of the zip (name and size) are kept, and the new name of each: experiments are numbered anew, with one processing each."""
     folders: dict[PurePosixPath, list[tuple[PurePosixPath, str]]] = {}
-    for name in names:
+    for name in files:
         path = PurePosixPath(name.replace("\\", "/"))
         if name.endswith("/") or "__MACOSX" in path.parts:
             continue
@@ -47,10 +47,11 @@ def wanted(names: list[str]) -> dict[str, str]:
         elif path.name in KEPT_PROCESSED and path.parent.parent.name == "pdata" and path.parent.name.isdigit():
             folders.setdefault(path.parent.parent.parent, []).append((path, name))
     kept = {}
-    experiments = [f for f, files in folders.items() if any(p.name == "acqus" for p, _ in files)]
+    experiments = [f for f, inside in folders.items() if any(p.name == "acqus" for p, _ in inside)]
     experiments.sort(key=lambda f: [part.zfill(12) for part in f.parts])
     for number, folder in enumerate(experiments, 1):
-        processed = {int(p.parent.name) for p, _ in folders[folder] if p.name in ("1r", "2rr")}
+        two = any(p.name == "acqu2s" for p, _ in folders[folder])
+        processed = {int(p.parent.name) for p, name in folders[folder] if spectra.is_spectrum(p.name, files[name], two)}
         first = min(processed, default=None)
         for path, name in folders[folder]:
             if path.name in KEPT:
@@ -66,11 +67,11 @@ def unpack(file: Path, folder: Path) -> None:
     """Writes the kept files under names made here, so that no name in the zip can lead out of the folder."""
     try:
         with zipfile.ZipFile(file) as archive:
-            names = archive.namelist()
-            if len(names) > MOST_ENTRIES:
+            files = {entry.filename: entry.file_size for entry in archive.infolist()}
+            if len(files) > MOST_ENTRIES:
                 raise Refused("This file holds too many files. Please send the folder of one sample.")
             left = MOST_KEPT
-            for name, new in wanted(names).items():
+            for name, new in wanted(files).items():
                 target = folder / new
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with archive.open(name) as source, target.open("xb") as out:
@@ -128,8 +129,10 @@ class Samples:
             try:
                 unpack(file, work)
                 found = spectra.experiments(work)
+                raw = [NAMES[k] for k in NAMES if k in spectra.experiments(work, processed=False).keys() - found.keys()]
                 if not found:
-                    raise Refused("No processed Bruker spectra were found in this file. Each experiment needs its acqus file and its folder pdata.")
+                    raise Refused(f"The spectra in this file are not processed: {', '.join(raw)}. Please process them in TopSpin first." if raw else
+                                  "No processed Bruker spectra were found in this file. Each experiment needs its acqus file and its folder pdata.")
                 (work / "uploaded").touch()
                 code = "".join(secrets.choice(LETTERS) for _ in range(12))
                 work.chmod(0o755)
@@ -137,7 +140,7 @@ class Samples:
             finally:
                 shutil.rmtree(work, ignore_errors=True)
         missing = [NAMES[k] for k in ("13c", "1h", "hsqc", "hmbc") if k not in found]
-        return {"code": code, "days": DAYS, "spectra": [NAMES[k] for k in NAMES if k in found], "missing": missing}
+        return {"code": code, "days": DAYS, "spectra": [NAMES[k] for k in NAMES if k in found], "unprocessed": raw, "missing": [m for m in missing if m not in raw]}
 
     def remove(self, code: str) -> bool:
         with self.lock:
