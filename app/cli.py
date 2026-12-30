@@ -3,7 +3,7 @@
 Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,
                                   list,compounds,quickcheck,browse,challenge,labels,match,zenodo-structures,mnova,
                                   stats,formulas,review} --root ROOT ...
-       python -m app.cli hose {build,cumulative,predict,diversity} ...
+       python -m app.cli hose {build,cumulative,predict,diversity,nmrexp,learn} ...
        python -m app.cli ailsa publish RESULTS ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
@@ -53,6 +53,9 @@ def run_quickcheck(a, rules) -> int:
 
 
 HOSE_HELP = "Results go to hose/ in the bucket: compounds.csv, shifts.csv.gz, corpus.sqlt.gz and summary.json. See docs/src/modules/hose.md."
+
+
+NETWORKS = ["flat", "3D", "3D and solvent", "3D, without automatic matches"]  # as in hose/network/training.py, which needs torch
 
 
 def run_hose(name: str):
@@ -378,6 +381,17 @@ def add_hose_commands(groups) -> None:
     diverse.add_argument("--upload", action="store_true", help="store the results in the bucket")
     diverse.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     diverse.set_defaults(func=run_diversity, rules=RULES)
+    learn = commands.add_parser("learn", help="test whether a neural network learns shifts from 3D surroundings, and compare it with the table")
+    learn.add_argument("--database", required=True, help="corpus.sqlt, written by hose build with the test group")
+    learn.add_argument("--root", required=True, help="folder for the results and for what a second run can use again")
+    learn.add_argument("--geometries", type=Path, metavar="FILE", help="conformers.sqlt of hose diversity; what is not in it is calculated")
+    learn.add_argument("--nmrshiftdb2", type=Path, metavar="FILE", help="nmrshiftdb2withsignals.sd; downloaded if not given")
+    learn.add_argument("--csp5", type=Path, metavar="FILE", help="also compare with CSP5; its predictions are kept in this file, csp5.sqlt of hose build will do")
+    learn.add_argument("--variants", nargs="+", choices=NETWORKS, default=NETWORKS, metavar="NAME", help=f"networks to train: {'; '.join(NETWORKS)}")
+    learn.add_argument("--epochs", type=int, default=12)
+    learn.add_argument("--seeds", type=int, default=1, help="trainings of each network, whose predictions are averaged")
+    learn.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    learn.set_defaults(func=run_hose("learn"), rules=RULES)
 
     papers = commands.add_parser("nmrexp", help="match the peak lists of NMRexp, read from papers, with atoms; needs the csp5 package")
     papers.add_argument("--source", type=Path, required=True, metavar="FILE", help="NMRexp_with_ids.parquet, from doi 10.5281/zenodo.23668018")
