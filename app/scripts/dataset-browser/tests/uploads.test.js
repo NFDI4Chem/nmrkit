@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { doiOf, isBusy, isReady, isSubmitted, kindsOf, nameParts, orcidOf, partsOf, sendPart, working } from '../src/uploads.js';
+import { doiOf, isBusy, isReady, isSubmitted, kindsOf, nameParts, orcidOf, partsOf, sendPart, siteName, working } from '../src/uploads.js';
 
 const file = (text) => new Blob([text]);
 const failure = (status, body = {}) => Object.assign(new Error('no'), { status, body });
@@ -155,4 +155,9 @@ it('reads names, ORCID iDs and DOIs', () => {
     expect(orcidOf(' ')).toBe('');
     expect(doiOf('https://doi.org/10.1021/acs.joc.1c00001')).toBe('10.1021/acs.joc.1c00001');
     expect(doiOf('joc 1')).toBeNull();
+});
+
+it('says when samples go to a test site', () => {
+    expect(siteName('https://nmrxiv.org')).toBe('nmrXiv');
+    expect(siteName('https://dev.nmrxiv.org/')).toBe('the nmrXiv test site dev.nmrxiv.org');
 });

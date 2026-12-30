@@ -14,6 +14,13 @@ export const isZip = (name) => /\.zip$/i.test(name);
 export const megabytes = (bytes) => (bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} kB` : `${Math.round(bytes / 1e6).toLocaleString('en-GB')} MB`);
 export const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/** nmrXiv, or which test site of it. */
+export function siteName(address) {
+    const { host } = new URL(address);
+
+    return host === 'nmrxiv.org' || host === 'www.nmrxiv.org' ? 'nmrXiv' : `the nmrXiv test site ${host}`;
+}
+
 /** What was dropped: every file below the folders, as { path, file }. Must be called before the event ends. */
 export async function droppedFiles(transfer) {
     const entries = [...transfer.items].map((item) => item.webkitGetAsEntry?.()).filter(Boolean);
