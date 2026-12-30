@@ -30,6 +30,7 @@ MOST_NOTE = 5 * MB  # bytes of a table or a structure file
 HEAD = 16  # digits that say how long the list at the start of a bundle is
 STRUCTURES = {".mol", ".sdf", ".sd"}
 TABLES = {".csv", ".tsv"}
+FRAGMENTS = re.compile(r"fragments?(editor)?\.(mol|sdf?)$", re.I)  # loose pieces that the spectrometer's software keeps beside the spectra
 UNSAFE = re.compile(r'[\x00-\x1f\\:*?"<>|]')
 
 
@@ -183,7 +184,7 @@ def unpack(file: Path, work: Path, room: int, samples_left: int) -> tuple[list[d
             samples.append({"folder": str(sample.folder) if sample.name == sample.folder.name else "", "name": sample.name, "experiments": experiments, "place": str(number)})
         notes = {}
         for source, path in others.items():
-            if path.suffix.lower() in STRUCTURES | TABLES and sizes[source] <= MOST_NOTE:
+            if path.suffix.lower() in STRUCTURES | TABLES and sizes[source] <= MOST_NOTE and not FRAGMENTS.match(path.name):
                 with read(source) as f:
                     notes[path.as_posix()] = f.read(MOST_NOTE)
         return samples, notes
