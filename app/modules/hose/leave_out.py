@@ -123,7 +123,7 @@ def predict(corpus: Path, sources: Sources, folder: Path, papers: Iterable[set[s
         best = {n: ranges.with_range(limits, nucleus, choose(p, *(o.get(n) for o in others))) for n, p in measured.items()}
         result.executemany(f"insert into expected values ({', '.join('?' * 14)})", (
             (cid, nucleus, atom, p.shift, p.low, p.high, p.spheres, p.kind, p.compounds, p.q1, p.q3, p.origin, p.within, cut(pair[KINDS.index(p.kind)], p.spheres))
-            for cid, atom, skeleton, hydrogens, *pair in atoms if (nucleus == "13C" or hydrogens) and (p := best[numbers[skeleton, *pair]])))
+            for cid, atom, skeleton, hydrogens, *pair in atoms if (nucleus == "13C" or hydrogens) and (p := best[numbers[(skeleton, *pair)]])))
         db.execute("drop table t")
         result.commit()
         print(f"{nucleus}: shifts expected for {len(numbers)} surroundings", flush=True)
