@@ -2,6 +2,7 @@ import { xFindClosestIndex, xMaxValue } from 'ml-spectra-processing'
 import { detectCarbons } from './detectCarbons.js'
 import { quietNoise } from './noise.js'
 import { compoundHeight, scaleProtons } from './scaleProtons.js'
+import { isPlainProton } from './isPlainProton.js'
 import { findSolvent } from '../solvents.js'
 import type { Hints } from '../../hints.js'
 import { isProton } from '../../utility/isProton.js'
@@ -102,10 +103,9 @@ export function detectRanges(
 
   const isProtonic = isProton(nucleus)
 
-  const isPlainProton =
-    isProtonic && String(spectrum.info.experiment || '1d') === '1d'
+  const isPlain = isPlainProton(spectrum)
   let share = minMaxRatio
-  if (isPlainProton) {
+  if (isPlain) {
     const solvent = findSolvent(options.solventName ?? spectrum.info.solvent)
     const strongest = xMaxValue(re)
     const limit = Math.max(
@@ -135,7 +135,7 @@ export function detectRanges(
     integrationSum: isProtonic ? spectrum.ranges.options.sum : 100,
     frequencyCluster: isProtonic ? 16 : 0,
     // small ranges are dropped later, when the solvent is known
-    clean: isPlainProton ? 0 : 0.5,
+    clean: isPlain ? 0 : 0.5,
     keepPeaks: true,
     joinOverlapRanges: isProtonic,
   }
@@ -157,7 +157,7 @@ export function detectRanges(
     mapRanges(ranges, spectrum)
   )
 
-  if (isPlainProton) {
+  if (isPlain) {
     scaleProtons(spectrum, options.hints ?? {}, options.solventName)
   } else {
     updateRangesRelativeValues(spectrum)

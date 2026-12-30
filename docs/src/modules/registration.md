@@ -19,6 +19,7 @@ Initialize (or re-initialize) the registration database.
 
 ::: danger
 This destroys all existing registration data. Set `confirm` to `true` to proceed.
+The server refuses it (403) unless `REGISTRATION_ALLOW_INIT=true` is set, because the API has no login.
 :::
 
 ```json

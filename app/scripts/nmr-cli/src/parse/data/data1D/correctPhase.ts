@@ -46,9 +46,9 @@ interface Top {
  */
 export function correctPhase(spectrum: Spectrum1D): boolean {
   const { nucleus, experiment } = spectrum.info
+  if (nucleus === '1H') return correctProtons(spectrum)
   // DEPT and APT have lines of both signs by design
   if (String(experiment || '1d') !== '1d') return false
-  if (nucleus === '1H') return correctProtons(spectrum)
   if (nucleus !== '13C') return false
 
   let round = 0

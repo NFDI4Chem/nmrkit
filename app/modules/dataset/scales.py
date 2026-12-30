@@ -14,6 +14,7 @@ from app.modules.dataset.common import read_text
 
 SCALES = "review/scales.csv"
 WRONG_LOCK = "locked on another solvent"
+UNCALIBRATED = "never calibrated"
 SAME_MAGNET = 5  # ppm; the frequencies at 0 ppm of spectra from one magnet differ by less
 LEAST = 0.1  # ppm; not worth moving a 2D spectrum for
 LEAST_UNLISTED = {"1H": 0.04}  # ppm; if the list says nothing about the 1D spectra
@@ -84,6 +85,18 @@ def uncalibrated(folder: Path, axis: str, nuclei: list[str]) -> bool:
     return bool(base) and abs(zero - base) / base * 1e6 < 0.005
 
 
+def default_of(rows: list[dict]) -> float | None:
+    """What to add if nobody calibrated the spectrum: the default is off by the same ppm on every magnet."""
+    found = [float(r["add_ppm"]) for r in rows if r["reason"] == UNCALIBRATED]
+    return median(found) if found and max(found) - min(found) < 2 * LEAST else None
+
+
+def same_solvent(one: Path, other: Path) -> bool:
+    """Whether two spectra can come from the same tube, by the solvent that their files name."""
+    labels = [parameter(read_text(f / "acqus"), "SOLVENT") if (f / "acqus").is_file() else None for f in (one, other)]
+    return not all(labels) or labels[0] == labels[1]
+
+
 def as_measured(folder: Path, nucleus: str) -> dict:
     """A 1D spectrum with a right scale, as a row of the list would say it."""
     return {"add_ppm": "0", "stored_sf": str(zeros(folder, [nucleus]).get(nucleus, "")), "bf1": ""}
@@ -94,8 +107,8 @@ def shifts_for(rows: list[dict], folders: dict[str, str], twod: dict[str, list[s
     """What nmr-cli should know about each experiment, and the experiments whose scale stays doubtful.
 
     `folders` maps the experiments, as the list names them, to their folders in the bag; `twod` holds the nuclei
-    of the 2D ones, `oned` the nucleus of the others. The list has 1D spectra only, and a 2D spectrum of the same magnet is moved to fit them.
-    After a wrong lock it moves only if both the 1H and the 13C spectrum had that lock, because otherwise it may
+    of the 2D ones, `oned` the nucleus of the others. The list has 1D spectra only, and a 2D spectrum of the same
+    magnet and in the same solvent is moved to fit them. After a wrong lock it moves only if both the 1H and the 13C spectrum had that lock, because otherwise it may
     have been measured in another tube.
     """
     hints: dict[str, dict] = {}
@@ -107,12 +120,15 @@ def shifts_for(rows: list[dict], folders: dict[str, str], twod: dict[str, list[s
             hint["shift"][row["nucleus"]] = float(row["add_ppm"])
             if row["solvent"]:
                 hint["solvent"] = row["solvent"]
-    lock = {r["nucleus"] for r in sure if r["reason"] == WRONG_LOCK}
     for folder, nuclei in twod.items():
+        here = [r for r in rows if r["experiment"] not in folders or same_solvent(payload / folders[r["experiment"]], payload / folder)]
+        beside = {name: nucleus for name, nucleus in oned.items() if same_solvent(payload / name, payload / folder)}
+        sure = [r for r in here if r["certain"] == "yes"]
+        lock = {r["nucleus"] for r in sure if r["reason"] == WRONG_LOCK}
         axes = zeros(payload / folder, nuclei)
         same = len(nuclei) == 2 and nuclei[0] == nuclei[1]
         moves = {}
-        listed = {r["nucleus"] for r in rows}
+        listed = {r["nucleus"] for r in here}
         for axis, zero in axes.items():
             nucleus = nuclei[0] if axis == "F1" else axis
             if nucleus in listed:
@@ -120,9 +136,11 @@ def shifts_for(rows: list[dict], folders: dict[str, str], twod: dict[str, list[s
             elif not uncalibrated(payload / folder, axis, nuclei):
                 continue  # somebody set its zero, and the peaks mostly fit better without a change
             else:
-                fitting = [as_measured(payload / name, nucleus) for name, n in oned.items() if n == nucleus]
+                fitting = [as_measured(payload / name, nucleus) for name, n in beside.items() if n == nucleus]
                 least = LEAST_UNLISTED.get(nucleus, LEAST_UNLISTED_OTHER)
             add = shift_of(zero, fitting)
+            if add is None and nucleus in listed and uncalibrated(payload / folder, axis, nuclei):
+                add = default_of(fitting)
             if nucleus == "1H" and nucleus not in listed and add and abs(add) > MOST_UNLISTED_1H:
                 add = None
             if add is None and nucleus in listed and fitting:

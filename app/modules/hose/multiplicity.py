@@ -1,7 +1,7 @@
 """What DEPT and HSQC spectra say about a 13C peak: how many hydrogens the carbon has, and where they are.
 
-The stored peaks of DEPT spectra are the positive ones only, so in a DEPT-135 the CH2 carbons are missing like the
-quaternary ones. No observation is certain: peaks are missed, and a DEPT-90 often shows CH3 and CH2 as well. So each
+The CH2 carbons of a DEPT-135 point down, but not every file shows the sign: of some only the positive peaks were read,
+of others the size. Those without a negative peak say little about CH2. No observation is certain: peaks are missed, and a DEPT-90 often shows CH3 and CH2 as well. So each
 one counts by how often it was seen for carbons with 0, 1, 2 and 3 hydrogens in 1,200 samples whose authors assigned
 the spectra. APT spectra are not used, there were too few to learn from.
 """
@@ -12,7 +12,9 @@ import math
 from dataclasses import dataclass, field
 
 SEEN = {
-    "DEPT-135": {"absent": (0.94, 0.07, 0.83, 0.07), "weak": (0.03, 0.03, 0.09, 0.04), "positive": (0.03, 0.90, 0.08, 0.89)},
+    "DEPT-135": {"absent": (0.92, 0.04, 0.50, 0.04), "weak": (0.04, 0.02, 0.30, 0.05), "positive": (0.04, 0.94, 0.20, 0.91)},
+    "signed DEPT-135": {"absent": (0.94, 0.03, 0.03, 0.03), "weak": (0.03, 0.01, 0.02, 0.02), "positive": (0.02, 0.93, 0.05, 0.92),
+                        "negative": (0.01, 0.03, 0.90, 0.03)},
     "DEPT-90": {"absent": (0.93, 0.03, 0.33, 0.52), "weak": (0.05, 0.04, 0.27, 0.28), "positive": (0.02, 0.93, 0.40, 0.20)},
     "edited HSQC": {"absent": (0.95, 0.12, 0.03, 0.04), "negative": (0.01, 0.02, 0.91, 0.04), "positive": (0.04, 0.86, 0.06, 0.92)},
     "HSQC": {"absent": (0.95, 0.08, 0.05, 0.05), "present": (0.05, 0.92, 0.95, 0.95)},
@@ -35,13 +37,20 @@ def dept_kind(spectrum: dict) -> str | None:
     program = (spectrum["experiment"] + spectrum["pulse_sequence"]).lower()
     if "dept" not in program or "deptq" in program or len(spectrum["peaks"]) < FEWEST:
         return None
-    return next((f"DEPT-{angle}" for angle in ("135", "90") if angle in program), None)
+    if "135" in program:
+        return "signed DEPT-135" if any((h or 0) < 0 for h in spectrum.get("intensities") or []) else "DEPT-135"
+    return "DEPT-90" if "90" in program else None
 
 
 def in_dept(spectrum: dict, peak: float) -> str:
-    heights = [abs(h or 0.0) for h in spectrum.get("intensities") or [1.0] * len(spectrum["peaks"])]
+    heights = [h or 0.0 for h in spectrum.get("intensities") or [1.0] * len(spectrum["peaks"])]
     near = [h for p, h in zip(spectrum["peaks"], heights) if abs(p - peak) <= SAME_DEPT]
-    return "absent" if not near else "weak" if max(near) < WEAK * max(heights) else "positive"
+    if not near:
+        return "absent"
+    height = max(near, key=abs)
+    if abs(height) < WEAK * max(map(abs, heights)):
+        return "weak"
+    return "negative" if height < 0 and dept_kind(spectrum) == "signed DEPT-135" else "positive"
 
 
 def is_edited(correlation: dict) -> bool:

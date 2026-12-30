@@ -26,6 +26,7 @@ import shutil
 import sqlite3
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
+from itertools import chain
 from pathlib import Path
 from statistics import median
 
@@ -33,7 +34,7 @@ from app.modules.dataset.common import UsageError
 from app.modules.dataset.compounds import COMPOUNDS, INDEX, LINKS
 from app.modules.dataset.storage import connect
 from app.modules.dataset.tables import read_table, table_bytes
-from app.modules.hose import contradictions, diversity, evaluate, ranges, registry, report, sources, table, testgroup
+from app.modules.hose import contradictions, diversity, evaluate, mnova, ranges, registry, report, sources, table, testgroup
 from app.modules.hose.automatic import match_sample
 from app.modules.hose.codes import KINDS, MAX_ATOMS, hybridisation, make_codes
 from app.modules.hose.evaluate import RELIABLE
@@ -116,7 +117,10 @@ def assigned_by_people(s3, bucket: str, index: list[dict], members: dict[str, li
     """The author's assignments on the compounds' atoms, and the drawings that fit none of the sample's compounds."""
     shifts, unmatched = [], []
     rows = [r for r in index if any(c in structures for c in members.get(r["id"], []))]
-    for sid, name, spectrum in sources.by_people(s3, bucket, rows, root):
+    read, done = {r["id"] for r in rows}, set()
+    # MestReNova documents only for samples without another file: most of those files were exported from them.
+    documents = ((sid, *rest) for sid, *rest in mnova.from_bucket(s3, bucket) if sid in read and sid not in done)
+    for sid, name, spectrum in chain(sources.by_people(s3, bucket, rows, root), documents):
         for cid in members[sid]:
             atoms = overlay(spectrum.mol, structures[cid]) if cid in structures else None
             if atoms:
@@ -124,6 +128,8 @@ def assigned_by_people(s3, bucket: str, index: list[dict], members: dict[str, li
                 shifts += [{"compound_id": cid, "sample_id": sid, "origin": AUTHOR, "nucleus": nucleus, "atom": atom, "shift": ppm,
                             "solvent": standard(spectrum.solvent), "file": name}
                            for atom, nucleus, ppm in per_signal(structures[cid].groups, values)]
+                if spectrum.kind != mnova.KIND:
+                    done.add(sid)
                 break
         else:
             unmatched.append({"sample_id": sid, "file": name})

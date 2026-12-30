@@ -1,0 +1,119 @@
+{
+ "about": "Deposits with raw NMR data of papers in Angewandte Chemie, by DOI with _ for /. paper: the article. figshare: the number of the article there. archives: read only these files. nested: zip files within the archive count as folders. For the others see zenodo.json.",
+ "records": {
+  "10.5281_zenodo.13841907": {
+   "paper": "10.1002/anie.202416036"
+  },
+  "10.5281_zenodo.3894256": {
+   "paper": "10.1002/anie.202006707"
+  },
+  "10.5281_zenodo.14007120": {
+   "paper": "10.1002/anie.202417719"
+  },
+  "10.5281_zenodo.3895605": {
+   "paper": "10.1002/anie.202007864"
+  },
+  "10.5281_zenodo.17599065": {
+   "paper": "10.1002/anie.202300773"
+  },
+  "10.5281_zenodo.7991566": {
+   "paper": "10.1002/anie.202305776"
+  },
+  "10.5281_zenodo.15534851": {
+   "paper": "10.1002/anie.202207406",
+   "sample": "NMR/([^/]+)/"
+  },
+  "10.5281_zenodo.11102723": {
+   "paper": "10.1002/anie.202406767",
+   "sample": "NMR/[^/]+/([^/]+)/",
+   "exclude": "Deuterium"
+  },
+  "10.5281_zenodo.6849938": {
+   "paper": "10.1002/anie.202207557",
+   "include": "Synthesis/\\d"
+  },
+  "10.5281_zenodo.10423610": {
+   "paper": "10.1002/anie.202311984"
+  },
+  "10.5281_zenodo.12189034": {
+   "paper": "10.1002/anie.202405922",
+   "include": "NMR-appendix/\\d",
+   "sample": "NMR-appendix/(\\d+)/"
+  },
+  "10.5281_zenodo.4812771": {
+   "paper": "10.1002/anie.202105219",
+   "include": "compunds/\\d/"
+  },
+  "10.5281_zenodo.10212222": {
+   "paper": "10.1002/anie.202318254",
+   "exclude": "-VT-"
+  },
+  "10.5281_zenodo.15572911": {
+   "paper": "10.1002/anie.202507602"
+  },
+  "10.5281_zenodo.14718089": {
+   "paper": "10.1002/anie.202411707"
+  },
+  "10.5281_zenodo.14718208": {
+   "paper": "10.1002/anie.202411713",
+   "nested": true,
+   "sample": "compound (\\w+)|(rTCO-Reso)"
+  },
+  "10.5281_zenodo.15525527": {
+   "paper": "10.1002/anie.202508404",
+   "sample": "Raw data/([^/]+)/spectra/"
+  },
+  "10.5281_zenodo.18851416": {
+   "paper": "10.1002/anie.6963888",
+   "sample": "([^/]+)/spectra/"
+  },
+  "10.5281_zenodo.20426024": {
+   "paper": "10.1002/anie.1983055",
+   "nested": true,
+   "sample": "compound_([^/]+)/",
+   "exclude": "qNMR"
+  },
+  "10.17877_resolv-2025-m9i8ry5l": {
+   "paper": "10.1002/anie.202506305",
+   "exclude": "CompChem"
+  },
+  "10.48436_0cv9a-tfm43": {
+   "paper": "10.1002/anie.202411536",
+   "sample": "(JTE\\d+)"
+  },
+  "10.48436_pzh0v-8e846": {
+   "paper": "10.1002/anie.202314637",
+   "sample": "(JTE\\d+)"
+  },
+  "10.17035_d.2017.0011648620": {
+   "paper": "10.1002/anie.201605239",
+   "figshare": 27051979,
+   "nested": true,
+   "exclude": "X-ray"
+  },
+  "10.17035_d.2018.0062874363": {
+   "paper": "10.1002/anie.201810141",
+   "figshare": 27052462,
+   "sample": "open-data/([^/]+)/"
+  },
+  "10.17035_d.2020.0109448471": {
+   "paper": "10.1002/anie.202007176",
+   "figshare": 27053056,
+   "sample": "(KS_\\d+)|(ADG-[^/]+)|(?:Esters|alkene products|alkynes|diazo)/([^/]+)/"
+  },
+  "10.17035_cardiff.28525574.v1": {
+   "paper": "10.1002/anie.202424559",
+   "figshare": 28525574,
+   "archives": [
+    "Analytical data.zip"
+   ]
+  },
+  "10.25442_hku.24303499": {
+   "paper": "10.1002/anie.202212447",
+   "figshare": 24303499,
+   "archives": [
+    "Nuclear_Magnetic_Resonance_raw_data.zip"
+   ]
+  }
+ }
+}

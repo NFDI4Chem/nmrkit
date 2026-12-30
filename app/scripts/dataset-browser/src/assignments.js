@@ -115,7 +115,7 @@ export function peakRows(signals) {
 
 const LISTED = 3;
 
-/** One line for each nucleus and origin, such as "13C 158.58 ppm (NPQEPTJ34)". */
+/** One line for each nucleus and origin, such as "13C 128.40 ppm (N12345678)". */
 export function describe(signals) {
     const groups = new Map();
     for (const signal of signals.filter((s) => s.status !== 'replaced')) {
