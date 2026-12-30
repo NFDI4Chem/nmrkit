@@ -60,6 +60,7 @@ export default defineConfigWithTheme<ThemeConfig>({
                 { text: 'AILSA runs', link: '/modules/ailsa' },
                 { text: 'Review', link: '/modules/review' },
                 { text: 'Diversity analysis', link: '/modules/diversity' },
+                { text: 'HMBC peaks', link: '/modules/hmbc' },
                 { text: 'Search (planned)', link: '/modules/search' },
                 { text: 'Training (planned)', link: '/modules/training' },
                 { text: 'Validation (planned)', link: '/modules/validation' },
