@@ -7,13 +7,15 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from app.modules import history
 from app.modules.dataset.common import UsageError, is_junk
 from app.modules.dataset.registry import read_csv
 from app.modules.dataset.tables import merge_table, read_table
 
 WORKERS = 16
 CONNECTIONS = 96  # kept open; an import uploads several samples at once
-NOT_SYNCED = ("metadata/", "quickcheck/", "hose/", "formulas/", "statistics/")  # only ever in the bucket: written by the browser and by commands
+# only ever in the bucket: written by the browser and by commands
+NOT_SYNCED = ("metadata/", "quickcheck/", "hose/", "formulas/", "statistics/", "history/")
 SHARED_TABLES = {"original/index.csv", "original/evidence.csv", "anonymised/index.csv",
                  "standardised/index.csv"}  # rows from every collection
 
@@ -80,6 +82,17 @@ def upload_table(s3, bucket: str, key: str, root: Path) -> None:
     merge_table(s3, bucket, key, rows, own_ids(root, key), list(rows[0]) if rows else ["id"])
 
 
+def record_uploads(s3, pool, bucket: str, keys: list[str], before: dict, after: dict) -> None:
+    """Write in the history of each sample which of its files were uploaded."""
+    folders = {"/".join(key.split("/")[:2]) + "/" for key in keys}
+    was: dict[str, dict] = {}
+    now_is: dict[str, dict] = {}
+    for files, found in ((before, was), (after, now_is)):
+        for key, content in files.items():
+            found.setdefault("/".join(key.split("/")[:2]) + "/", {})[key] = content
+    list(pool.map(lambda f: history.record_files(s3, bucket, f.split("/")[1], f, was.get(f, {}), now_is.get(f, {})), sorted(folders)))
+
+
 def sync(a, rules, s3=None) -> int:
     s3 = s3 or connect()
     local = local_files(Path(a.root), a.only)
@@ -106,8 +119,10 @@ def sync(a, rules, s3=None) -> int:
             list(pool.map(upload, [k for k in todo if k not in SHARED_TABLES]))
             for key in sorted(SHARED_TABLES & set(todo)):  # last, so that a table never lists missing files
                 upload_table(s3, a.bucket, key, Path(a.root))
+            before = there
             print(f"uploaded {len(todo)}")
             there = remote_files(s3, a.bucket, a.only)
+            record_uploads(s3, pool, a.bucket, [k for k in todo if k not in SHARED_TABLES], before, there)
             todo = different(there)
     extra = sorted(set(there) - set(local))
     print(f"{len(local)} local, {len(there)} in bucket, {len(todo)} missing or different, {len(extra)} only in bucket")

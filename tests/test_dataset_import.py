@@ -20,6 +20,7 @@ from app import cli
 from app.modules.dataset import (
     anonymise, bags, bucket_bags, compounds, formulas, importer, jeol, registry, stats, stats_page, varian,
 )
+from app.modules import history
 from app.modules.dataset.common import RULES, Blocked, UsageError, load_rules
 from app.modules.dataset.corrections import correct_solvent
 from app.modules.dataset.registry import read_csv
@@ -54,7 +55,7 @@ seqfil 2 2 8 0 0 2 1 0 1 64
 solvent 2 2 8 0 0 2 1 0 1 64
 1 "cdcl3"
 0 
-"""
+"""  # noqa: W291
 
 
 POINTS = struct.pack(">6d", 0, 0.0288, 0.0576, 0.144, 0, 0)  # measured points, big-endian in every file
@@ -351,7 +352,9 @@ class Bags(unittest.TestCase):
         code, said = build()
         self.assertEqual(code, 0, said)
         self.assertNotIn(f"standardised/{sid}/left", there)
-        self.assertEqual({k: v for k, v in there.items() if not k.startswith("standardised/")}, before)
+        self.assertEqual({k: v for k, v in there.items() if not k.startswith(("standardised/", "history/"))}, before)
+        self.assertEqual({(e["what"], e["where"]) for e in history.read(s3, "b", sid)},
+                         {("files changed", f"standardised/{sid}/"), ("entry added", "standardised/index.csv")})
         self.assertGreaterEqual(s3.copied, 5)
         row = read_table(s3, "b", "standardised/index.csv")[0][0]
         self.assertEqual((row["not_in_viewer"], row["pulse_programs"] != ""), ("2_hsqc", True))
@@ -713,8 +716,8 @@ class Statistics(unittest.TestCase):
             "original/index.csv": table_bytes(index, registry.INDEX_COLUMNS),
             "original/compounds.csv": table_bytes([{"compound_id": "C1", "formula": "C10H20O", "inchikey": "K1", "samples": "2", "sources": "x; y"}],
                                                   compounds.COMPOUND_COLUMNS),
-            "original/compound-samples.csv": table_bytes([{"compound_id": "C1", "sample_id": s, "source": "-"} for s in ("N2", "N3")] + [
-                                                             {"compound_id": "", "sample_id": "N4", "source": "y"}],
+            "original/compound-samples.csv": table_bytes([{"compound_id": "C1", "sample_id": s, "source": "-"} for s in ("N2", "N3")]
+                                                         + [{"compound_id": "", "sample_id": "N4", "source": "y"}],
                                                          compounds.LINK_COLUMNS),
             "anonymised/N2/1/acqus": b"##$NUC1= <1H>\n##$PULPROG= <zg30>\n##$SOLVENT= <DMSO>\n##$BF1= 400.1\n##$TE= 298.1\n##$NS= 16\n",
             "anonymised/N2/1/fid": b"1", "anonymised/N2/jcamp/1.jdx": spectrum.encode(), "anonymised/N3/jcamp/1.jdx": spectrum.encode()})

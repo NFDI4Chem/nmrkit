@@ -2,7 +2,7 @@
 
 Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,
                                   list,compounds,quickcheck,browse,challenge,labels,match,zenodo-structures,mnova,
-                                  stats,formulas,review} --root ROOT ...
+                                  stats,formulas,review,history} --root ROOT ...
        python -m app.cli hose {build,cumulative,predict,diversity,nmrexp,learn} ...
        python -m app.cli ailsa publish RESULTS ...
 
@@ -17,7 +17,7 @@ import os
 import sys
 from pathlib import Path
 
-from app.modules import dataset
+from app.modules import dataset, history
 from app.modules.dataset import (
     anonymise, articles, bags, bucket_bags, compounds, drawings, formulas, grouping, importer, labels, match,
     reader, registry, stats, stats_page, storage,
@@ -261,8 +261,9 @@ def add_dataset_commands(groups) -> None:
     quick.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="samples to read at the same time")
     quick.add_argument("--peaks-only", action="store_true", help="collect the peaks in quickcheck/peaks/ and stop")
     quick.set_defaults(func=run_quickcheck, rules=RULES)
+
     one = commands.add_parser("labels", help="find the structures behind the compound numbers of a paper",
-                                description=labels.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+                              description=labels.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     one.add_argument("labels", nargs="+", help="as in the folder names, e.g. 3aa or 'Compound 4 (denigrin G)'")
     one.add_argument("--doi", default="", help="of the paper")
     one.add_argument("--pdf", nargs="*", type=Path, default=[], help="supporting information")
@@ -327,6 +328,19 @@ def add_dataset_commands(groups) -> None:
     known.add_argument("--root", required=True, help="folder for spectra.csv, the same as for stats")
     known.set_defaults(func=formulas.run, rules=RULES)
 
+    past = commands.add_parser("history", help="show what was changed in a sample, and record changes that were missed",
+                               description=history.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    past.add_argument("ids", nargs="*", metavar="ID", help="samples (N...) or compounds (C...)")
+    past.add_argument("--bucket", required=True)
+    past.add_argument("--json", action="store_true", help="print the lines as they are stored")
+    past.add_argument("--catch-up", action="store_true", help="write down the changes since the last catch-up that no line explains")
+    past.add_argument("--add", type=Path, metavar="FILE", help="add earlier changes from a file with lines as --json prints them, each with an id")
+    past.set_defaults(func=history.run, rules=RULES)
+
+    for command in commands.choices.values():
+        command.add_argument("--by", default="", help="your name, for the history of the samples (or set DATASET_AUTHOR; else your name in git)")
+        command.add_argument("--why", default="", help="the reason for the change, for the history of the samples")
+
 
 def run_diversity(a, rules) -> int:
     try:
@@ -381,6 +395,7 @@ def add_hose_commands(groups) -> None:
     diverse.add_argument("--upload", action="store_true", help="store the results in the bucket")
     diverse.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     diverse.set_defaults(func=run_diversity, rules=RULES)
+
     learn = commands.add_parser("learn", help="test whether a neural network learns shifts from 3D surroundings, and compare it with the table")
     learn.add_argument("--database", required=True, help="corpus.sqlt, written by hose build with the test group")
     learn.add_argument("--root", required=True, help="folder for the results and for what a second run can use again")
@@ -485,6 +500,8 @@ def main(argv=None) -> int:
     a = parser.parse_args(argv)
     if a.command == "add" and len(a.folders) > 1 and (a.name or a.cas or a.source_path or a.clues):
         parser.error("--name, --cas, --clues and --source-path need exactly one folder")
+    if a.group == "dataset":
+        history.begin(f"dataset {a.command}", a.by, a.why)
     try:
         return a.func(a, load_rules(a.rules))
     except UsageError as e:

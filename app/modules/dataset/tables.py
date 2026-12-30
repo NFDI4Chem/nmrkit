@@ -12,6 +12,7 @@ import json
 import random
 import time
 
+from app.modules import history
 from app.modules.dataset.common import UsageError
 
 ATTEMPTS = 40
@@ -92,7 +93,7 @@ def merge_corrections(s3, bucket: str, source: str, samples: dict[str, dict]) ->
 def merge_table(s3, bucket: str, key: str, rows: list[dict], ids: set[str], columns: list[str]) -> int:
     """Replace the rows of `ids` in a table of the bucket by `rows`, and leave all others as they are.
 
-    An id without a row in `rows` is taken out. Returns the number of rows the table has now.
+    An id without a row in `rows` is taken out. The history of each sample says what changed. Returns the number of rows the table has now.
     """
     if stray := {r["id"] for r in rows} - ids:
         raise ValueError(f"rows of other samples: {', '.join(sorted(stray)[:5])}")
@@ -101,6 +102,9 @@ def merge_table(s3, bucket: str, key: str, rows: list[dict], ids: set[str], colu
         merged = merge_rows(old, rows, ids, key in SORTED_TABLES)
         names = list(dict.fromkeys([*there, *columns]))
         if put_if_unchanged(s3, bucket, key, table_bytes(merged, names), etag):
-            return len(merged)
+            break
         wait(attempt)
-    raise UsageError(f"{key} is being changed by others all the time; try again later")
+    else:
+        raise UsageError(f"{key} is being changed by others all the time; try again later")
+    history.record_rows(s3, bucket, key, old, [{k: r.get(k) for k in names} for r in merged if r["id"] in ids], ids)
+    return len(merged)

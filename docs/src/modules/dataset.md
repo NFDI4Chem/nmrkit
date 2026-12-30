@@ -431,6 +431,40 @@ It also says where stereochemistry comes only from a sample name, or where names
 Compound ids are random and stay the same between runs, so keep `compounds.csv`. They are not
 written to `anonymised/` or `standardised/`.
 
+## History of each sample
+
+Every change to a sample is written down in `history/<sample id>.jsonl` in the bucket, one line per change:
+
+| Field | Content |
+|-------|---------|
+| `at`, `by`, `why` | When, who, and the reason given with `--why` |
+| `what`, `where` | What happened, and to which table or folder |
+| `values` | The old and the new value of each column that changed |
+| `rows_removed`, `rows_added` | The same for tables with several rows per sample |
+| `files_added`, `files_changed`, `files_removed` | File names, with the old and the new MD5 of changed ones. A new folder has only their number |
+| `command`, `code`, `run` | The command, the commit of nmrkit, and an id that the changes of one run share |
+
+`import`, `rebuild`, `sync --upload`, `bag-bucket` and `compounds` record what they change, and so does the web app
+when somebody saves metadata, assignments, suggestions or reviews. Votes and checks are about compounds, so they are in
+`history/<compound id>.jsonl`. Give your name and the reason with any of the commands:
+
+```bash
+python -m app.cli dataset bag-bucket my-bucket N12345678 --force --root work --by Ada --why "wrong structure in the paper"
+python -m app.cli dataset history N12345678 --bucket my-bucket      # read it; --json for the lines as stored
+python -m app.cli dataset history --bucket my-bucket --catch-up     # find changes that nobody recorded
+```
+
+- `--catch-up` compares the tables with those of its last run, kept in `history/_tables/`, and adds a line for each
+  difference that no line explains. Run it after changing the bucket in any other way. The first run writes down the state of
+  every sample. A file that changes without its row in a table is not noticed.
+- `--add FILE` adds earlier changes from a file with such lines, each with an `id` as well. They are marked as `recovered`.
+- `bag-bucket` reads the old bag before it replaces it, and notes the compound facts and peaks that differ.
+- Lines are only added, never changed. Old files are not kept: the history says what changed, but cannot bring it back.
+- New code that writes a table or files about samples has to call `record_rows` or `record_files` in `app/modules/history.py`;
+  `merge_table` does it by itself.
+- The history names compounds. Never copy it to `anonymised/`.
+- In the web app, it is under **Sample details**. Suggestions and reviews by others are left out there.
+
 ## Browsing and adding metadata
 
 `browse` starts a web app on your computer. It lists the compounds in `standardised/`, shows

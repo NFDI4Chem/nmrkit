@@ -67,7 +67,7 @@ class FakeS3:
         body.iter_chunks = lambda size: iter(lambda: body.read(size), b"")
         return {"ContentLength": len(self.files[Key]), "Body": body, "ETag": hashlib.md5(self.files[Key]).hexdigest()}
 
-    def put_object(self, Bucket, Key, Body, ContentType):
+    def put_object(self, Bucket, Key, Body, ContentType, IfMatch=None, IfNoneMatch=None):
         self.files[Key] = Body
 
 
@@ -274,6 +274,24 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual([h["fields"]["notes"] for h in saved["history"]], ["first"])
         self.assertEqual(before, {p: p.read_bytes() for p in before})
         self.assertEqual([s["described"] for s in self.client.get("/api/samples").json()], [True, False])
+
+    def test_tells_the_history_of_a_sample(self):
+        for store in (FolderStore(self.root), BucketStore(FakeS3({k: v.encode() for k, v in DATASET.items()}), "b")):
+            self.client = self.serve(store)
+            address = f"/api/samples/{SID}/history"
+            self.assertEqual(self.client.get(address).json(), [])
+            self.save(notes="first")
+            self.save(1, notes="second")
+            for vote in ("up", "down"):
+                self.assertEqual(self.client.put("/api/compounds/C2345678A/vote", json={"vote": vote}, headers=HERE).status_code, 200)
+            store.note(SID, {"at": "2026-12-28", "what": "molecule suggested", "where": "suggestions/Bo.json", "by": "Bo", "values": {"smiles": ["", "CCO"]}})
+            latest, first = self.client.get(address).json()
+            self.assertEqual((latest["by"], latest["what"], latest["details"]), ("Ada", "metadata saved", ["notes: first -> second"]))
+            self.assertEqual(first["details"], ["notes: (empty) -> first"])
+            both = self.client.get(address, params={"compound": "C2345678A"})
+            self.assertEqual([line["details"] for line in both.json()][:2], [["vote: up -> down"], ["vote: (empty) -> up"]])
+            self.assertNotIn("Bo", both.text)  # nobody should follow the suggestions of others
+            self.assertEqual(self.client.get(address, params={"compound": "../x"}).status_code, 422)
 
     def test_does_not_overwrite_a_newer_version(self):
         self.save(notes="theirs")
