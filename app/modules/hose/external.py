@@ -26,29 +26,45 @@ COLUMNS = {"entry", "smiles", "skeleton", "atom", "nucleus", "shift", "margin"}
 BATCH = 500  # molecules
 
 
-def _many(batch: list[tuple]) -> list[tuple[str, str, str, float, float]]:
+def _many(batch: list[tuple]) -> list[tuple[str, str, str, float, float, str]]:
     found = []
-    for skeleton, smiles, atoms, nuclei, shifts, margins in batch:
+    for skeleton, smiles, atoms, nuclei, shifts, margins, splittings in batch:
         try:
             made = codes.flat_codes(smiles, sorted(set(atoms)))
         except Exception:  # Java exceptions cannot travel between processes; a few structures have no codes
             continue
-        found += [(skeleton, made[atom], nucleus, round(ppm, 3), round(margin, 2)) for atom, nucleus, ppm, margin in zip(atoms, nuclei, shifts, margins)]
+        found += [(skeleton, made[atom], nucleus, round(ppm, 3), round(margin, 2), splitting)
+                  for atom, nucleus, ppm, margin, splitting in zip(atoms, nuclei, shifts, margins, splittings)]
     return found
 
 
-def read(sources: list[Path], target: Path, jobs: int) -> Path:
-    """Write skeleton, 2D code with six spheres, nucleus, shift and margin of every signal to a Parquet file, kept while the sources stay the same."""
+def has_multiplets(codes: Path) -> bool:
+    """Whether a file of read() was made with multiplets."""
     import duckdb
 
-    if target.exists() and target.stat().st_mtime >= max(s.stat().st_mtime for s in sources):
+    read = f"read_parquet('{codes}')"
+    there = {row[0] for row in duckdb.execute(f"describe select * from {read}").fetchall()}
+    return "multiplet" in there and bool(duckdb.execute(f"select exists(select 1 from {read} where multiplet <> '')").fetchall()[0][0])
+
+
+def read(sources: list[Path], target: Path, jobs: int, multiplets: Path | None = None) -> Path:
+    """Write skeleton, 2D code with six spheres, nucleus, shift, margin and multiplet of every signal to a Parquet file, kept while the sources stay the same.
+
+    `multiplets` is the file of multiplets.read; without it the column is empty.
+    """
+    import duckdb
+
+    if target.exists() and target.stat().st_mtime >= max(s.stat().st_mtime for s in [*sources, *([multiplets] if multiplets else [])]) \
+            and bool(multiplets) == has_multiplets(target):
         return target
     db, names = duckdb.connect(), [os.fspath(s) for s in sources]
     there = {row[0] for row in db.execute("describe select * from read_parquet(?)", [names]).fetchall()}
     if missing := COLUMNS - there:
         raise UsageError(f"{names[0]} has no column {', '.join(sorted(missing))}")
-    rows = db.execute("select any_value(skeleton), any_value(smiles), list(atom), list(nucleus), list(shift), list(coalesce(margin, 0)) from read_parquet(?) "
-                      "where nucleus in ('13C', '1H') group by entry", [names])
+    given = f"read_parquet('{multiplets}')" if multiplets else "(select '' as entry, 0 as atom, '' as multiplet limit 0)"
+    rows = db.execute(f"""select any_value(skeleton), any_value(smiles), list(s.atom), list(nucleus), list(shift), list(coalesce(margin, 0)), list(coalesce(multiplet, ''))
+        from read_parquet(?) s left join {given} m on s.entry = m.entry and s.atom = m.atom and nucleus = '1H'
+        where nucleus in ('13C', '1H') group by s.entry""", [names])
 
     def batches() -> Iterator[list[tuple]]:
         while batch := rows.fetchmany(BATCH):
@@ -66,7 +82,7 @@ def read(sources: list[Path], target: Path, jobs: int) -> Path:
                 break
             out.writelines("\t".join(map(str, row)) + "\n" for row in waiting.pop(0).result())
     duckdb.connect().execute(f"""copy (from read_csv('{text}', delim = '\t', header = false, quote = '', escape = '',
-        columns = {{'skeleton': 'varchar', 'code': 'varchar', 'nucleus': 'varchar', 'shift': 'float', 'margin': 'float'}})) to '{part}' (format parquet, compression zstd)""")
+        columns = {{'skeleton': 'varchar', 'code': 'varchar', 'nucleus': 'varchar', 'shift': 'float', 'margin': 'float', 'multiplet': 'varchar'}}, nullstr = '\\N')) to '{part}' (format parquet, compression zstd)""")
     text.unlink()
     part.replace(target)
     return target

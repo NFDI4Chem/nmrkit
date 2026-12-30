@@ -53,6 +53,8 @@ def spectrum(smiles: str, table: StoredTable | CumulativeTable, weights: combine
                     "hose": cut(codes[atoms[0]][KINDS.index(p.kind)], p.spheres), "compounds": p.compounds,
                     "origin": p.origin, "origins": p.origins, "rough": p.spheres <= ROUGH,
                     **({"multiplicity": MULTIPLICITY[min(hydrogens, 3)], "hybridisation": hybridisation(codes[atoms[0]][KINDS.index("2D")])} if nucleus == "13C" else {"hydrogens": hydrogens * len(atoms)})})
+                if nucleus == "1H" and isinstance(table, CumulativeTable) and (split := table.multiplet(codes[atoms[0]])):
+                    signals[nucleus][-1]["multiplet"] = split._asdict()
                 if values := [network[nucleus][a].shift for a in atoms if a in network.get(nucleus, {})]:
                     expected = mean(values)
                     signals[nucleus][-1].update(shift=round(weights.shift(nucleus, p, expected), 3), within=weights.within(nucleus, p, expected), table_shift=p.shift,
@@ -82,5 +84,7 @@ def predict(a, rules, s3=None) -> int:
             both = f"; table {s['table_shift']:.2f}, CSP5 {s['csp5_shift']:.2f}{', FAR APART' if s['far'] else ''}" if "csp5_shift" in s else ""
             give = f" ± {s['within']:.2f}" if s["within"] is not None else ""
             print(f"{nucleus:4}{s['shift']:9.2f}{give}  {s['low']:.2f} to {s['high']:.2f}, {s['compounds']} compounds, {s['spheres']} spheres {s['code']}"
-                  f"{', rough' if s['rough'] else ''}{', from predicted COCONUT shifts' if s['origin'] == 'coconut' else ''}; atoms {', '.join(map(str, s['atoms']))}{both}")
+                  f"{', rough' if s['rough'] else ''}{', from predicted COCONUT shifts' if s['origin'] == 'coconut' else ''}; atoms {', '.join(map(str, s['atoms']))}{both}"
+                  + (f"; {m['pattern']} ({m['share']:.0%} of {m['compounds']})" + (f", J {', '.join(f'{j:.1f}' for j in m['couplings'])} Hz" if m["couplings"] else "")
+                     if (m := s.get("multiplet")) else ""))
     return 0
