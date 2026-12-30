@@ -28,6 +28,7 @@ OWN = Limits({"13C": 2.0, "1H": 0.2}, {"13C": 4.0, "1H": 0.4}, {"13C": 2.0, "1H"
 # What a structure must reach to fit
 FOUND, EXPLAINED = 0.7, 0.85
 HALF = 0.5
+MISSING_TO_REJECT = 2  # signals; a single one that is off, in a very small compound, is worth a look but proves nothing
 ENOUGH_PEAKS = 0.3  # peaks per predicted signal, below which a spectrum says too little
 RELIABLE_SPHERES = 4  # predictions from fewer spheres are rough
 SAME_PEAK = {"13C": 0.3, "1H": 0.02}
@@ -234,9 +235,9 @@ def judge(r: Comparison, expected: int, matched: int, mean_deviation: float) -> 
         return FITS, counts
     if len(r.peaks) < ENOUGH_PEAKS * expected:
         return UNCLEAR, f"too few peaks: {counts}"
-    if r.found < FOUND and r.explained < FOUND or r.found < HALF and r.explained < EXPLAINED:
+    if expected - matched >= MISSING_TO_REJECT and (r.found < FOUND and r.explained < FOUND or r.found < HALF and r.explained < EXPLAINED):
         return MISMATCH, counts
-    if r.found < HALF:
+    if r.found < HALF and expected - matched >= MISSING_TO_REJECT:
         return UNCLEAR, f"many signals missing, probably a weak spectrum: {counts}"
     if r.found >= FOUND and r.explained >= EXPLAINED:
         return LOOK, f"{counts}, but on average {r.mean_deviation} ppm away"
