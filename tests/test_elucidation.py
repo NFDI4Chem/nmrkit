@@ -415,7 +415,11 @@ class ServerTest(unittest.TestCase):
             built = server.build(Path(folder), Predictor(), address="https://example.org/")
             tool = {t.name: t for t in asyncio.run(built.list_tools())}["upload_spectra"]
             box = list(asyncio.run(built.read_resource(tool.meta["ui"]["resourceUri"])))[0]
+            answer = asyncio.run(built.call_tool("upload_spectra", {}))
+        for meta in (tool.meta, answer.meta):
+            self.assertEqual(meta["ui"]["resourceUri"], meta["ui/resourceUri"])
         self.assertTrue(tool.annotations.read_only_hint)
+        self.assertEqual(server.Boxes().settings(), {"mimeTypes": ["text/html;profile=mcp-app"]})
         self.assertEqual(box.mime_type, "text/html;profile=mcp-app")
         self.assertEqual(box.meta["ui"]["csp"], {"connectDomains": ["https://example.org"]})
         self.assertIn('"https://example.org/samples"', box.content)

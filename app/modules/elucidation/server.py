@@ -8,6 +8,7 @@ It only answers this computer, or with --host and --proxy also the web server in
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import threading
@@ -17,9 +18,9 @@ from urllib.parse import urlsplit
 
 import uvicorn
 from mcp.server import MCPServer
-from mcp.server.apps import Apps, ResourceCsp
+from mcp.server.apps import APP_MIME_TYPE, Apps, ResourceCsp
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field
 
 from app.modules.elucidation import limits, solver, spectra, upload
@@ -29,7 +30,6 @@ WAIT = 60  # seconds in the queue
 MOST_WAITING = 10  # calls in the queue
 SECONDS = 60  # for LSD; an assistant gives up after about 4 minutes
 MOST_SMILES = 300  # characters
-BOX = "ui://nmr-elucidation/upload.html"
 
 GUIDE = """How a structure is found with these tools
 
@@ -56,18 +56,30 @@ sure it is."""
 Sample = Annotated[str, Field(pattern=r"^([A-Za-z0-9]{4,40})?$", description="code of the sample; calls without one share a daily limit")]
 
 
+class Boxes(Apps):
+    def settings(self) -> dict:
+        """The library leaves this empty. It was the reason why Claude drew no box for others (github.com/anthropics/claude-ai-mcp/issues/165)."""
+        return {"mimeTypes": [APP_MIME_TYPE]}
+
+
 def upload_box(address: str, computes: ToolAnnotations) -> Apps:
     """The tool that shows a box for the spectra in the chat (MCP Apps). The box sends them to this server itself, past the assistant."""
-    apps = Apps()
+    apps = Boxes()
     public = urlsplit(address)
-    apps.add_html_resource(BOX, upload.filled("panel.html", address), title="Upload NMR spectra", csp=ResourceCsp(connect_domains=[f"{public.scheme}://{public.netloc}"]), prefers_border=True)
+    page = upload.filled("panel.html", address)
+    box = f"ui://nmr-elucidation/upload-{hashlib.sha256(page.encode()).hexdigest()[:8]}.html"  # apps keep a page by its address, so a new page needs a new one
+    linked = {"ui/resourceUri": box}  # the older place for the link, which some apps still read
+    for uri in (box, "ui://nmr-elucidation/upload.html"):  # the second one for chats that started with the first version
+        apps.add_html_resource(uri, page, title="Upload NMR spectra", csp=ResourceCsp(connect_domains=[f"{public.scheme}://{public.netloc}"]), prefers_border=True)
     title = "Upload NMR spectra"
 
-    @apps.tool(resource_uri=BOX, name="upload_spectra", title=title, annotations=computes.model_copy(update={"title": title}), structured_output=False)
-    def upload_spectra(formula: Annotated[str, Field(max_length=60, description="molecular formula, if the person has already given it")] = "") -> str:
+    @apps.tool(resource_uri=box, meta=linked, name="upload_spectra", title=title, annotations=computes.model_copy(update={"title": title}), structured_output=False)
+    def upload_spectra(formula: Annotated[str, Field(max_length=60, description="molecular formula, if the person has already given it")] = "") -> CallToolResult:
         """Shows a box in the chat where the person uploads the NMR spectra of a sample. Use it when there is no sample code yet."""
-        return ("The box for the spectra is shown to the person. Ask them in one sentence to choose the zip file or folder there, and end your answer. Their next message "
-                f"brings the sample code and the formula; then start with guide and read_spectra. If they see no box, they can upload at {address} and paste the code here.")
+        text = ("A box for the spectra should now appear in the chat; you can't see whether it did. Ask the person in one or two sentences to choose the zip file or folder there, "
+                f"or, if there is no box, to upload at {address} and paste the code here. Then end your answer. The next message brings the sample code and the formula; "
+                "then start with guide and read_spectra.")
+        return CallToolResult(content=[TextContent(type="text", text=text)], _meta={"ui": {"resourceUri": box}, **linked})
 
     return apps
 
