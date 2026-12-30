@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { combine, eachOf, groupSamples, inOrder, sampleFacts, showing, typesOf, withinBudget } from '../src/spectra.js';
+import { combine, eachOf, firstLook, groupSamples, inOrder, sampleFacts, showing, typesOf, withinBudget } from '../src/spectra.js';
 
 const spectrum = (nuclei, size = 1) => ({ nuclei, files: { entries: [{ path: 'data/a/1/fid', size }] } });
 
@@ -77,4 +77,14 @@ it('sorts the spectra of a file that holds several kinds by what they are', () =
     const plain = { names: ['¹H', '¹H'], named: new Map(), state: { data: { spectra: [one('a', '1H')] } } };
     const bundle = { names: ['¹H', '¹H'], named: new Map([['b', ['¹H', '¹H']], ['c', ['¹³C', '¹³C']]]), state: { data: { spectra: [one('b', '1H'), one('c', '13C')] } } };
     expect(combine([plain, bundle]).groups).toEqual([{ name: '¹H', ids: ['a', 'b'] }, { name: '¹³C', ids: ['c'] }]);
+});
+
+it('shows a few small spectra of the first kind before the others', () => {
+    const of = (name, title, size, doubtful = false) => ({ name, title, nuclei: title, doubtful, files: { entries: [{ path: 'data/a/1/pdata/1/1r', size }] } });
+    const names = (spectra) => firstLook(spectra).map((s) => s.name);
+    expect(names([of('c', '13C', 1), of('large', '1H', 3e6), of('doubt', '1H', 1, true), of('small', '1H', 2e6), of('huge', '1H', 9e6)])).toEqual(['small', 'large', 'doubt']);
+    expect(names([of('huge', '1H', 9e9), of('c', '13C', 1)])).toEqual(['huge']);
+    expect(names([of('c', '13C', 1)])).toEqual(['c']);
+    expect(firstLook(Array.from({ length: 40 }, (_, i) => of(i, '1H', 1)))).toHaveLength(12);
+    expect(firstLook([])).toEqual([]);
 });
