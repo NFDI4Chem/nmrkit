@@ -42,8 +42,8 @@ GUIDE = """How a structure is found with these tools
    aromatic C-O. Each C=O makes one O hyb 2. The number of atoms with hyb 2 is even.
 4. solve_structure, first with the strong HMBC peaks (height 10 or more). HMBC shows carbons two or three bonds from the proton.
    In aromatic rings and at double bonds four bonds occur, mostly as weak peaks.
-5. No structure: some peak is longer than three bonds, or an atom is wrong. Leave out the weakest peaks, then try
-   long_range_allowed 1 or 2. Too many structures: add weaker peaks, COSY pairs or groups that are certain.
+5. No structure: some peak is false or longer than three bonds, or an atom is wrong. Overlapping protons give false peaks. Keep only
+   the HMBC peaks of height 20 or more, then 30 or more. After that try long_range_allowed 1 or 2. Too many structures: add weaker peaks, COSY pairs or groups that are certain.
    Equal phenyl or other certain aromatic rings belong in aromatic_rings.
 6. The structures are ranked by predicted 13C shifts. A low misfit and no carbon in `off` speak for a structure. If the second one
    is less than about 3 behind in misfit, the shifts do not decide between them: compare the correlations.

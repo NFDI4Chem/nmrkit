@@ -339,7 +339,7 @@ def solve(p: Problem, predictor, seconds: int = 60) -> dict:
     if end == "too many":
         return {"status": "too many", **counted, "next": "Too many to rank. " + MORE}
     if end == "no structure":
-        return {"status": "no structure", **counted, "next": "Two statements contradict each other. Leave out the correlations added last, or the weakest ones; "
+        return {"status": "no structure", **counted, "next": "Two statements contradict each other. Leave out the correlations added last, or keep only HMBC peaks of height 20, then 30 or more; "
                 "check hydrogens and hybridisation of doubtful atoms; if all peaks are certain, raise long_range_allowed by one."}
     if end != "solved":
         return {"status": "not run", "problems": [end]}
