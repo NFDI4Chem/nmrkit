@@ -230,6 +230,12 @@ class UploadTest(unittest.TestCase):
         with self.assertRaisesRegex(upload.Refused, "not processed: 13C"):
             self.samples.add(self.zip(profile))
 
+    def test_a_stopped_upload_leaves_nothing(self):
+        (self.root / ".upload-x").mkdir()
+        (self.root / ".upload-x/sample.zip").write_text("titles")
+        upload.Samples(self.root)
+        self.assertEqual(list(self.root.iterdir()), [])
+
     def test_names_cannot_lead_out_of_the_folder(self):
         self.samples.add(self.zip({**experiment("../../out"), **experiment("/etc/x")}))
         self.assertEqual({f.name for f in self.root.parent.iterdir()}, {"samples", "x.zip"})

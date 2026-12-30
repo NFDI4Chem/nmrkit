@@ -21,10 +21,10 @@ FROM python:3.12-slim-bookworm
 COPY --from=eclipse-temurin:17-jre /opt/java/openjdk /opt/java
 COPY --from=made /venv /venv
 COPY --from=made /jars /jars
-RUN mkdir /samples /work && chown nobody /samples /work
+RUN mkdir /samples && chown nobody /samples
 WORKDIR /code
 COPY app ./app
 USER nobody
-ENV PATH=/venv/bin:/usr/local/bin:/usr/bin:/bin PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 JAVA_HOME=/opt/java HOME=/tmp TMPDIR=/work NMRKIT_HOSE_JARS=/jars
-VOLUME ["/samples", "/work"]
+ENV PATH=/venv/bin:/usr/local/bin:/usr/bin:/bin PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 JAVA_HOME=/opt/java HOME=/tmp NMRKIT_HOSE_JARS=/jars
+VOLUME /samples
 ENTRYPOINT ["python", "-W", "ignore", "-m", "app.modules.elucidation.server", "--table", "/table/cumulative.sqlt", "--samples", "/samples", "--host", "0.0.0.0"]

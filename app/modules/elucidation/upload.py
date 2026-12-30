@@ -93,6 +93,8 @@ class Samples:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.lock = threading.Lock()
+        for folder in root.glob(".upload-*"):  # left by a stop of the server; they can hold the whole zip with its titles
+            shutil.rmtree(folder, ignore_errors=True)
 
     def folder(self, code: str) -> Path | None:
         folder = self.root / code
@@ -105,9 +107,6 @@ class Samples:
         old = time.time() - DAYS * 86400
         for folder in self.uploads():
             if (folder / "uploaded").stat().st_mtime < old:
-                shutil.rmtree(folder, ignore_errors=True)
-        for folder in self.root.glob(".upload-*"):  # left by a stop of the server
-            if folder.stat().st_mtime < old:
                 shutil.rmtree(folder, ignore_errors=True)
 
     def keep_clean(self) -> None:
@@ -206,7 +205,7 @@ def add_routes(server, samples: Samples, counted: limits.Limits, proxy: str = ""
         except limits.Reached as e:
             return JSONResponse({"problem": str(e)}, 429, headers={"Retry-After": str(counted.wait())})
         arriving.add(id(request))
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory(prefix=".upload-", dir=samples.root) as folder:
             file = Path(folder) / "sample.zip"
             try:
                 with fail_after(SENDING):
