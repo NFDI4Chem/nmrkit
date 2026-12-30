@@ -16,7 +16,8 @@ import numpy as np
 from app import cli
 from app.modules.dataset import registry as tool
 from app.modules.dataset import bags, publication, reader, storage
-from app.modules.dataset.common import CAS_RE
+from app.modules.dataset.common import CAS_RE, RULES, load_rules
+from app.modules.dataset.jcamp import clean_jcamp
 
 ACQUS = """##TITLE= Parameter file, TopSpin 3.5 pl 5
 ##OWNER= nmrsu
@@ -85,6 +86,13 @@ for line in sys.stdin:
         "images": [{"id": s["id"], "image": base64.b64encode(b"png").decode()} for s in spectra]}))
     print(json.dumps({"done": True}), flush=True)
 """
+
+
+def enter_context(case, context):
+    """unittest's enterContext, which only Python 3.11 has."""
+    value = context.__enter__()
+    case.addCleanup(context.__exit__, None, None, None)
+    return value
 
 
 class FakeS3:
@@ -188,9 +196,25 @@ class Case(unittest.TestCase):
         self.experiment("2", data=b"xxIsoborneolxx")
         self.assertEqual(self.add_and_run()[0], 1)
 
+    def test_probe_head_in_a_title_is_not_a_clue(self):
+        self.experiment("2", data=b"5678")
+        acqus = self.src / "2/acqus"
+        acqus.write_text(acqus.read_text().replace("##END=", "##$PROBHD= <Z109742_0036 (CPQCI 600S3)>\n##END="))
+        (self.src / "1/pdata/1/title").write_text("CPQCI\n")
+        self.assertEqual(self.add_and_run()[0], 0)
+        self.assertIn("CPQCI", next(self.root.glob("anonymised/N*/2/acqus")).read_text())
+
     def test_pulse_program_name_in_a_title_is_not_a_clue(self):
         self.experiment("2", pulprog="hmbcgplpndqf", data=b"5678")
         (self.src / "2/pdata/1/title").write_text("Code menthol\nhmbcgp_short.x CDCl3 hmbcgp\n")
+        code, text, _, _ = self.add_and_run()
+        self.assertEqual(code, 0, text)
+
+    def test_noah_and_selective_noe_are_experiments(self):
+        self.experiment("2", pulprog="noah2_BScqcqse", data=b"5678")
+        (self.src / "2/pdata/1/title").write_text("Code menthol\nNOAH-2 BS - 2D HMBC & HSQC\n")
+        self.experiment("3", pulprog="selnogp", data=b"91011")
+        (self.src / "3/pdata/1/title").write_text("Code menthol\nSELNOGP\n")
         code, text, _, _ = self.add_and_run()
         self.assertEqual(code, 0, text)
 
@@ -227,6 +251,26 @@ class Case(unittest.TestCase):
         doc = (out / "jcamp/1.jdx").read_text()
         for field in ("VAR_NAME", "SYMBOL", ".NUCLEUS", "UNITS", "PAGE", "DATA TABLE", "END NTUPLES"):
             self.assertIn(f"##{field}=", doc)
+
+    def spinsolve(self, reference, points=16384, base="61.7981315590441", nucleus="^1H", extra=""):
+        """The reference line that the copy of a benchtop signal gets."""
+        text = f"##TITLE= x\n##JCAMP-DX= 5.01\n##DATA TYPE= NMR FID\n##DATA CLASS= NTUPLES\n##.OBSERVE FREQUENCY= {base}\n" \
+               f"##.OBSERVE NUCLEUS= {nucleus}\n##.SHIFT REFERENCE= {reference}\n##$SW= 80.9\n##$BF1= {base}\n##$SF= 61.7978386498045\n" \
+               f"{extra}##VAR_DIM= {points}, {points}, {points}, 2\n##PAGE= N=1\n##DATA TABLE= (X++(R..R)), XYDATA\n0.0 1.0 2.0\n##END=\n"
+        rules = load_rules(RULES)
+        doc, = clean_jcamp(text, rules, [])
+        self.assertEqual(clean_jcamp(doc, rules, []), [doc])  # a corrected copy passes the leak check
+        return next(x for x in doc.splitlines() if "SHIFT REFERENCE" in x).split("= ", 1)[1]
+
+    def test_reference_point_of_a_zero_filled_spectrum_is_corrected(self):
+        for point in ("16384", "32767.5"):  # filled to two and four times its length
+            self.assertEqual(self.spinsolve(f"(INTERNAL, Chloroform, {point}, 4.74)"), "(INTERNAL, Chloroform, 8192, 4.7398)")
+
+    def test_reference_that_fits_the_frequencies_is_kept(self):
+        right = "(INTERNAL, Methanol, 16384, 4.74)"
+        self.assertEqual(self.spinsolve(right, points=32768), right)
+        bruker = "(INTERNAL, CDCl3, 1, 16.1)"
+        self.assertEqual(self.spinsolve(bruker, extra="##$SFO1= 61.8\n"), bruker)
 
     def test_text_in_jcamp_table_blocks(self):
         (self.src / "menthol.jdx").write_text(JDX.format(table="10.5+1+2\nmenthol"))

@@ -75,16 +75,23 @@ def clean_record(name: str, kind: int, raw: bytes, rules: dict, notes: list[str]
     return bytes(4) + raw[4:16] + content + raw[32:36] + name.upper().encode("ascii").ljust(28, b" ")
 
 
+def is_number_list(raw: bytes) -> bool:
+    """Whether these are 8-byte numbers and not text. Lists are big-endian, also in files with little-endian data."""
+    used = raw.strip(b"\0")
+    if len(raw) % 8 or (used and all(32 <= c < 127 for c in used)):
+        return False
+    values = struct.unpack(f">{len(raw) // 8}d", raw)
+    # most text read as numbers gives values far outside this range
+    return all(v == 0 or 1e-12 < abs(v) < 1e12 for v in values)
+
+
 def number_lists(blob: bytes, notes: list[str]) -> list[bytes]:
-    """The list of values for each axis, such as the points measured in non-uniform sampling."""
+    """The list of values for each axis, such as the points measured in non-uniform sampling. Unused places are 0."""
     starts, lengths = struct.unpack_from(">8I", blob, 1220), struct.unpack_from(">8I", blob, 1252)
-    order = ">" if blob[8] == 0 else "<"
     kept = []
     for start, length in zip(starts, lengths):
         raw = blob[start:start + length]
-        values = struct.unpack(f"{order}{length // 8}d", raw) if length % 8 == 0 and len(raw) == length else None
-        # text read as numbers gives values far outside this range
-        if values is None or not all(v == 0 or 1e-12 < abs(v) < 1e12 for v in values):
+        if len(raw) != length or not is_number_list(raw):
             notes.append("a list of values in a .jdf file could not be read and was left out")
             raw = b""
         kept.append(raw)

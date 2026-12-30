@@ -12,11 +12,23 @@ export interface ExperimentHints {
   solvent?: string
 }
 
+/** A 2D peak has to be higher than both. */
+export interface Limits {
+  /** standard deviations of the noise */
+  aboveNoise: number
+  /** share of the strongest peak */
+  ofStrongest: number
+}
+
+export const LIMITS: Limits = { aboveNoise: 15, ofStrongest: 0.03 }
+
 export interface Hints {
   /** hydrogens in the compound; only for samples of one known compound */
   hydrogens?: number
   /** those bound to O, N or S, which give no signal in D2O or CD3OD */
   exchangeable?: number
+  /** what a 2D peak must reach, by the kind of experiment, for example "hmbc" */
+  limits?: Record<string, Partial<Limits>>
   /** by the name of the folder that holds the experiment */
   experiments?: Record<string, ExperimentHints>
 }

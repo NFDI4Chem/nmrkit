@@ -10,7 +10,31 @@ from pathlib import Path
 from app.modules.dataset.common import UsageError
 
 SOURCES = {
+    "acs-acscatal": "app.modules.dataset.sources.acs:AcsCatal",
+    "acs-analchem": "app.modules.dataset.sources.acs:AnalChem",
+    "acs-bioconjchem": "app.modules.dataset.sources.acs:BioconjChem",
+    "acs-centsci": "app.modules.dataset.sources.acs:CentSci",
+    "acs-infecdis": "app.modules.dataset.sources.acs:InfecDis",
+    "acs-inorgchem": "app.modules.dataset.sources.acs:InorgChem",
+    "acs-jacs": "app.modules.dataset.sources.acs:Jacs",
+    "acs-jacsau": "app.modules.dataset.sources.acs:JacsAu",
+    "acs-jafc": "app.modules.dataset.sources.acs:Jafc",
+    "acs-jmedchem": "app.modules.dataset.sources.acs:JMedChem",
+    "acs-jnatprod": "app.modules.dataset.sources.acs:JNatProd",
+    "acs-joc": "app.modules.dataset.sources.acs:Joc",
+    "acs-medchemlett": "app.modules.dataset.sources.acs:MedChemLett",
+    "acs-omega": "app.modules.dataset.sources.acs:AcsOmega",
+    "acs-oprd": "app.modules.dataset.sources.acs:Oprd",
+    "acs-organomet": "app.modules.dataset.sources.acs:Organometallics",
+    "acs-orginorgau": "app.modules.dataset.sources.acs:OrgInorgAu",
+    "acs-orglett": "app.modules.dataset.sources.acs:OrgLett",
+    "acs-suschemeng": "app.modules.dataset.sources.acs:SusChemEng",
+    "angewandte": "app.modules.dataset.sources.angewandte:Angewandte",
+    "bmrb": "app.modules.dataset.sources.bmrb:Bmrb",
+    "chemotion": "app.modules.dataset.sources.chemotion:Chemotion",
     "nmrxiv": "app.modules.dataset.sources.nmrxiv:NmrXiv",
+    "npmrd": "app.modules.dataset.sources.npmrd:NpMrd",
+    "zenodo": "app.modules.dataset.sources.zenodo:Zenodo",
 }
 
 
@@ -34,6 +58,8 @@ class Sample:
     review: str = ""  # doubts about the labels
     sharing: str = ""  # limits on passing on an anonymised copy
     hold: str = ""  # why no anonymised copy may be made
+    solvent: str = ""  # as a name in rules.json, if the source states it; replaces another one in the files
+    note: str = ""  # anything else to know, such as the shift reference
     kind: str = "measured"  # or predicted, simulated
 
 
@@ -41,6 +67,7 @@ class Source:
     """Base class. The object lives for the whole import, so it may keep connections and open archives."""
 
     name = ""
+    part: tuple[int, int] | None = None  # (2, 4) for the second of four parts; for sources that can be split
 
     def __init__(self, cache: Path | None = None) -> None:
         self.cache = cache

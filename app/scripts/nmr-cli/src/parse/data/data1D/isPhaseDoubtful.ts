@@ -1,5 +1,7 @@
 import type { Spectrum1D } from '@zakodium/nmrium-core'
 
+import { isPlainProton } from './isPlainProton.js'
+
 const NOISE = 5
 const MAX_NEGATIVE = 0.05
 
@@ -10,7 +12,7 @@ const MAX_NEGATIVE = 0.05
  */
 export function isPhaseDoubtful(spectrum: Spectrum1D): boolean {
   const { info, filters, data } = spectrum
-  if (info.nucleus !== '1H' || info.experiment !== '1d') return false
+  if (!info.experiment || !isPlainProton(spectrum)) return false
   if (!filters.some(({ name }) => name === 'phaseCorrection')) return false
 
   return negativeShare(data.re) > MAX_NEGATIVE

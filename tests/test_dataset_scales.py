@@ -39,6 +39,20 @@ class Scales(unittest.TestCase):
         self.assertEqual(self.shifts(row("2", "13C", -1, sf="100.60989939"))[0].get("3_hsqc"), None)
         self.assertEqual(self.shifts(row("2", "13C", -0.5, sf="125.76"))[1], ["3_hsqc"])  # another magnet
 
+    def test_a_2d_spectrum_follows_only_the_1d_in_its_solvent(self):
+        (self.payload / "2_13c").mkdir()
+        (self.payload / "2_13c/acqus").write_text("##$SOLVENT= <DMSO>\n")
+        (self.payload / "3_hsqc/acqus").write_text("##$SOLVENT= <CDCl3>\n")
+        self.assertEqual(list(self.shifts(row("2", "13C", -0.5))[0]), ["2_13c"])
+        (self.payload / "3_hsqc/acqus").write_text("##$SOLVENT= <DMSO>\n")
+        self.assertEqual(self.shifts(row("2", "13C", -0.5))[0]["3_hsqc"], {"shift": {"13C": -0.5}})
+
+    def test_the_default_zero_is_off_by_the_same_on_another_magnet(self):
+        (self.payload / "3_hsqc/acqu2s").write_text("##$BF1= 100.61\n")
+        self.assertEqual(self.shifts(row("2", "13C", 1.4, sf="201.2")), ({"2_13c": {"shift": {"13C": 1.4}, "solvent": "CDCl3"},
+                                                                          "3_hsqc": {"shift": {"13C": 1.4}}}, []))
+        self.assertEqual(self.shifts(row("2", "13C", 1.4, sf="201.2", reason="other"))[1], ["3_hsqc"])
+
     def test_a_raw_2d_spectrum_has_its_zero_at_the_base_frequency(self):
         folder = self.payload / "3_hsqc"
         shutil.rmtree(folder / "pdata")

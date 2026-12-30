@@ -38,3 +38,6 @@ if REGISTRATION_FILE:
            "cacheConnection": False}  # SQLite connections cannot move between threads
 
 LWREG_CONFIG = cfg
+
+# POST /registration/init empties the registration database, and the API has no login. So it is off unless set to true.
+REGISTRATION_ALLOW_INIT = config("REGISTRATION_ALLOW_INIT", cast=bool, default=False)

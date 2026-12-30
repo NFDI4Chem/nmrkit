@@ -23,6 +23,7 @@ python -m app.cli dataset bag    --all --root nmr-data
 | `check` | Searches published copies for leaks again |
 | `verify` | Opens published copies with **nmr-cli**, the reader behind NMRium, and counts the spectra |
 | `import` | Brings the samples of a repository into an S3 bucket |
+| `match` | Finds the compounds of a journal's samples in the papers' supporting information |
 | `rebuild` | Builds anonymised copies again from the originals in a bucket |
 | `bag` | Packages the originals as BagIt bags in `standardised/`, like nmrXiv's. Bags that are up to date are skipped |
 | `bag-bucket` | Does the same for the samples of an S3 bucket, one at a time |
@@ -136,19 +137,30 @@ standardised/<id>/
   out. 1H signals must reach 5 % of the compound's strongest, not of the solvent's or water's, and
   0.2 hydrogens. The peaks are automatic and not reviewed. `logs` in the `.nmrium` file names each spectrum
   they were picked for. If picking takes too long or fails, the bag has no peaks.
+- **Downward 13C lines** (APT, DEPTQ, the CH2 of a DEPT-135) are picked too, with heights below zero.
+  They must be 10 standard deviations above the noise, sharp, and not beside a strong upward line.
+  Many such spectra carry an ordinary pulse program: there, two lines of 20 standard deviations must point
+  down. The solvent alone proves nothing, because the feet of a very strong one reach below zero.
+  Lines below 3 % of the strongest are left out here too. In a DEPT-90 nothing is picked below zero.
 - **Solvent**: its signals are kept, with the kind `nmrSolvent`. In 13C they are recognised by
   their pattern, also when the label is wrong. In 1H, water is marked too, and TMS as `reference`.
 - **Phase**: where a 13C spectrum processed from the raw signal is skewed or upside down, the angles
   at the tops of its lines give the correction. A 1H spectrum with much signal below zero is
   corrected the same way, or by the angles that leave the least there. `logs` names these spectra.
 - **1H integrals** of the ranges add up to the hydrogens of the compound if the sample is one known
-  compound, without the marked signals. In D2O and CD3OD the hydrogens on O, N and S don't count.
+  compound, without the marked signals. This holds for a 1D NOESY with presaturation too. In D2O and CD3OD the hydrogens on O, N and S don't count.
 - **Shift scales** listed in `review/scales.csv` with `certain` = yes are corrected in the shift
   filter of the spectrum (`shiftX`, `shift2DX`, `shift2DY`). The files stay as they were received,
-  and `logs` says what was added, so it can be taken back. 2D spectra of the same magnet move with
-  the 1D ones. After a wrong lock they do so only if both the 1H and the 13C spectrum had it.
+  and `logs` says what was added, so it can be taken back. 2D spectra of the same magnet
+  and in the same solvent move with the 1D ones. After a wrong lock they do so only if both the 1H and the 13C spectrum had it.
   An axis of a 2D spectrum that was never calibrated is moved to the 1D spectra of the same magnet
   as well, from 0.04 to 1 ppm for 1H and from 0.3 ppm for other nuclei. An axis with a zero of its own stays.
+  If the 1D spectrum was not calibrated either but comes from another magnet, the 2D axis gets the
+  same amount, because the default zero depends on the solvent only.
+- **Diagonal**: in a processed COSY, TOCSY or NOESY both axes have the same middle. If the second one
+  is noted elsewhere and the diagonal shows that this is wrong, it is moved (`shift2DY`).
+- **Raw 2D spectra**: the peaks lie up to one row (0.8 ppm in 13C) below where NMRium draws the signal.
+  NMRium spreads N points over the whole width, although the last point lies one step before its end.
 - **Corrections** in `corrections.json` are applied. A corrected solvent is mentioned in the
   description.
 - **No bag** is made for samples that are `held` or `withheld`, or without a spectrum that opens.
@@ -168,15 +180,27 @@ For data that was never published, state author and licence in `standardised/col
 ```
 
 `not_in_viewer` in the index lists experiments that are in the bag but that NMRium does not
-open, mainly 2D Varian data. If NMRium does not open a JCAMP file, a simpler copy with the same
+open, mainly 2D Varian data. nmr-cli reads raw 2D spectra of Varian itself, so their peaks and pictures are in
+the bag and the viewer shows the other spectra. If NMRium does not open a JCAMP file, a simpler copy with the same
 points is put beside it (`-readable-1.jdx`). A processed spectrum is left out when its parameter
 files or its real part are missing, because it keeps NMRium from opening the raw signal.
 
 `doubtful_phase` lists 1H spectra for which only the raw signal exists and the automatic phase
 correction left much signal below zero. Do not rely on their peaks.
 
-`doubtful_axis` lists 2D spectra whose files do not say how the second axis was measured (Bruker
-data from before `FnMODE`, and JEOL data with non-uniform sampling). They have no peaks, and the second axis of their picture is a guess.
+`corrected_axis` lists spectra whose files say wrongly where the signals are. Their peaks and pictures are
+right, and the log of the viewer file names them: Varian signals that TopSpin converted (mirrored), processed
+JEOL spectra whose cut edges the file does not mention (too wide), 13C spectra with the frequency or the name
+of 1H, and Varian, SpinWorks and converted Bruker spectra with a displaced zero. The displaced ones carry the
+correction in their shift filter. For the others, a viewer that reads the files again draws the wrong axis.
+
+`doubtful_axis` lists 2D spectra whose files do not say how the second axis was measured. They have no peaks,
+and the second axis of their picture is a guess. For Bruker data from before `FnMODE`, `MC2` in `proc2s` says it,
+and for JEOL data with non-uniform sampling the list of measured points in the file; only spectra without these
+are listed. Bruker data with non-uniform sampling whose `nuslist` is missing are listed too.
+
+NMRium transforms raw TPPI signals and signals with non-uniform sampling in its own way, which mirrors or scatters
+the peaks of some. The peaks and pictures in the bag come from nmr-cli and are right.
 
 `moved_scale` lists the spectra whose shift scale was corrected, and `doubtful_scale` those that
 may need it but were left alone.
@@ -220,7 +244,118 @@ word for word, `credit`, `doi` and the record's `version`. Two columns limit its
 
 | Source | Samples |
 |--------|---------|
+| `bmrb` | Measured spectra of small molecules (entries `bmse...`), one sample for each sample that the entry describes. Entries without spectra are left out |
+| `chemotion` | Published samples with NMR data in the Chemotion Repository, from its public BagIt downloads. Only the NMR analyses and the metadata are stored. Exports of a spectrum that is also there as Bruker data, and edited copies of a JCAMP file, stay out of the anonymised copy |
 | `nmrxiv` | The BagIt archives in nmrXiv's public bucket, stored as they are. Only samples that nmrXiv lists as public, and whose release date is not in the future |
+| `npmrd` | Measured spectra from the bulk downloads of [NP-MRD](https://np-mrd.org/downloads), CC BY-NC 4.0. Simulated and predicted spectra are left out |
+| `acs-jnatprod`, `acs-joc`, `acs-orglett` | Raw data published with papers of J. Nat. Prod., J. Org. Chem. and Org. Lett., from Figshare. See below |
+| `acs-acscatal`, `acs-analchem`, `acs-bioconjchem`, `acs-centsci`, `acs-infecdis`, `acs-inorgchem`, `acs-jacs`, `acs-jacsau`, `acs-jafc`, `acs-jmedchem`, `acs-medchemlett`, `acs-omega`, `acs-oprd`, `acs-organomet`, `acs-orginorgau`, `acs-suschemeng` | The same for ACS Catal., Anal. Chem., Bioconjugate Chem., ACS Cent. Sci., ACS Infect. Dis., Inorg. Chem., JACS, JACS Au, J. Agric. Food Chem., J. Med. Chem., ACS Med. Chem. Lett., ACS Omega, Org. Process Res. Dev., Organometallics, ACS Org. Inorg. Au and ACS Sustainable Chem. Eng. Solids, polymers, proteins, mixtures and reactions followed over time are left out |
+| `angewandte` | Raw data of papers in Angewandte Chemie, from the deposits listed in `sources/angewandte.json`: Zenodo and the repositories of universities. Each deposit's own licence |
+| `zenodo` | Measured spectra of small molecules from the records listed in `sources/zenodo.json`. Each record's own licence; without one its samples are held |
+
+`npmrd` needs about 55 GB for its archives. Give `--cache DIR` to keep them for the next
+run. NP-MRD has no record of physical samples, so all spectra of one compound in one solvent
+make a sample, separately for deposited spectra and those taken over from other databases. A
+spectrum listed under several compounds makes a sample that names all of them, with a note
+in `review`.
+
+If a source states the solvent and the files name another one, the source wins: the import adds
+the solvent to the collection's `corrections.json` and builds the copy with it.
+
+Shift scales are left as they are. BMRB's 13C scale is usually set by DSS, which reads about
+2.7 ppm higher than the TMS scale of the other sources; `note` in `original/index.csv` holds the
+reference that the entry states.
+
+`zenodo` needs `--cache DIR`. Records on [Zenodo](https://zenodo.org) are organised as their authors liked, so
+somebody has to look at a record before it goes into `sources/zenodo.json`. The sample is read from the folder names;
+where that fails, the entry has regular expressions that say what to take (`include`, `exclude`) and what names the
+sample (`sample`). An archive is deleted from the cache when its last sample is done. Small records come
+first. Of large archives, only the parts needed are downloaded.
+
+What a compound number stands for comes from the record's structure files and documents (see `dataset labels`). Two
+more things can be put into the cache folder: the supporting information of a paper as `papers/<record>/*.pdf`, and
+`structures.csv` with the columns `record,label,name,smiles,basis` for what a person has looked up. Samples
+that were imported before that get their structures with
+
+```bash
+python -m app.cli dataset zenodo-structures --bucket my-bucket --cache DIR --dry-run
+```
+
+It fills in only what is missing. A sample whose structure nobody states clearly stays without one.
+
+`angewandte` works in the same way, `--cache` and `structures.csv` included (`zenodo-structures --source angewandte`).
+The journal does not keep raw data, but its authors deposit them and link them to the article. An entry in
+`sources/angewandte.json` is the deposit's DOI with `_` for `/` and names the `paper`. Two more options are `archives`,
+to read only some files of a deposit, and `nested`, for archives that hold a zip file per compound. Besides Zenodo it
+reads Figshare, which several universities use (`figshare` is the article's number there), the Dataverse of TU
+Dortmund and TU Wien's InvenioRDM.
+
+### Journals
+
+```bash
+python -m app.cli dataset import acs-joc --bucket my-bucket --root work --cache cache --merge-every 1000
+python -m app.cli dataset match  acs-joc --bucket my-bucket --cache cache
+```
+
+Authors sort raw data into folders in their own ways, mostly by the compound's number in the paper. All spectra with
+the same number in one paper make a sample, whichever zip they are in. Its address is `<paper DOI>#<number>`. Words
+that tell spectra with the same number apart (`cis-3ak`, `6a-Ts`, `3a crude`) make samples of their own. The files of
+a sample are stored in a zip with their original paths; a zip within the published zip becomes a folder. The rules are
+in `sources/sifolders.py`. Changing them changes addresses, and a rerun then imports the samples concerned once more.
+
+After `import`, the samples have no compound, only a number (in `original_name`). `match` reads each paper's
+supporting information and structure files and fills in name and structure where these are certain (see
+[below](#structures-behind-the-compound-numbers-of-a-paper)); `review` says why a sample has none. Samples whose
+number is shared with an isomer or a derivative, or whose folder names disagree, stay without a structure. `--again`
+repeats it for all samples, after `labels.py` has improved.
+
+The supporting information of many J. Org. Chem. papers shows spectra and numbers only, and the names are in the
+article. With `--articles`, `match` reads articles too, and looks only at the papers it has one of:
+
+```bash
+python -m app.cli dataset articles acs-joc acs-jnatprod --bucket my-bucket --articles articles
+python -m app.cli dataset match acs-joc --bucket my-bucket --cache cache --articles articles --dry-run found.csv
+python -m app.cli dataset match acs-joc --bucket my-bucket --cache cache --articles articles --leave-out ids.txt
+```
+
+`dataset articles` gets the articles whose text PubMed Central has. Put articles you have yourself into the same folder
+as PDF files, under any name; they are recognised by the DOI on their first two pages. `--dry-run` lists what would be
+found and changes nothing, so that you can check it against the spectra, and `--leave-out` skips the samples that do not
+fit. In a trial on open articles, about half of the numbered samples of J. Org. Chem. got a structure this way. Articles
+of Org. Lett. and JACS rarely print names.
+
+Many pages of the supporting information show a spectrum with the compound's number and its structure drawn beside it.
+`dataset drawings` reads these drawings with [DECIMER](https://github.com/Kohulan/DECIMER-Image_Transformer), on your
+own computer:
+
+```bash
+pip install decimer decimer-segmentation
+python -m app.cli dataset drawings read acs-joc --bucket my-bucket --cache cache
+python -m app.cli dataset drawings accept acs-joc --bucket my-bucket --cache cache --dry-run found.csv
+python -m app.cli dataset drawings accept acs-joc --bucket my-bucket --cache cache
+```
+
+`read` keeps its answers in the cache and goes on where it stopped; `--minutes 60` ends it after an hour. It takes a few seconds for a page. On several cores,
+start one run per core with `--part 1/4` to `--part 4/4` and `TF_NUM_INTRAOP_THREADS=1`; each needs about 3 GB of memory.
+On processors with AMX, `ONEDNN_DEFAULT_FPMATH_MODE=BF16` saves a third of the time.
+DECIMER alone is wrong too often, so `accept` only takes a structure if the page shows one structure and names one
+compound, DECIMER reads the same from it at two sizes, and either the formula printed with the number fits and the
+spectra do not contradict, or the spectra fit and DECIMER is sure. This needs the module `quickcheck`. In a test on 326
+compounds of known structure it accepted 109, and 108 of them were right. Test it yourself with `--known`, which reads
+up to three samples of each paper that have a structure. It also finds wrong structures in the index.
+
+The samples get the review "structure read from a drawing in the supporting information", so that you can find them again.
+`accept --suggested found.csv` applies the rules to structures from elsewhere, such as MestReNova documents; the table has
+the columns `sample_id` and `smiles`, and the review says "structure read from a MestReNova document of the sample".
+`dataset match --again` removes these structures; run `accept` again after it.
+
+Large journals go faster in parts that run at the same time, each with its own `--root`: `--part 1/4` to `--part 4/4`.
+With several imports at once, `--merge-every 1000` keeps them from rewriting the shared tables all the time.
+Journals with much raw data that is not of small molecules in solution go through `sources/selection.py`, which lists the
+papers and folder names to leave out, and the papers whose folders have to be read in their own way. Look through the
+folder names of new papers before importing them.
+
+Zip files with only MestReNova documents (`.mnova`) are left out, because nmrkit cannot read them.
 
 To add a source, write a class with `samples()` and `fetch()` in
 `app/modules/dataset/sources/` and name it in `SOURCES`. The base class explains both.
@@ -240,6 +375,22 @@ The three `index.csv` files and `original/evidence.csv` hold rows for every coll
 `sync` changes only the rows of the samples in the local copy of a table, and removes those
 of samples that were blocked or withheld. It cannot see that a row in the bucket is newer,
 so start from the latest tables.
+
+## Structures behind the compound numbers of a paper
+
+Raw data published with papers sits in folders such as `3aa` or `Compound 4 (denigrin G)`. This command says what
+such labels stand for:
+
+```bash
+python -m app.cli dataset labels 3aa 3ab --pdf si.pdf --structures unpacked-zip/
+```
+
+It uses, in this order: structure files and ChemDraw XML drawings that carry the number; the systematic name printed
+with the number, read by OPSIN; and a trivial name, looked up in PubChem through the Cheminformatics Microservice
+(not with `--offline`). A name's structure has to fit the molecular formula that the paper states for the number.
+If sources disagree, or PubChem has several structures under a name, there is no structure and the last column says why.
+
+`dataset match` calls `match_paper()` in `labels.py`. The command needs Java, `py2opsin` and `pdftotext` (poppler-utils).
 
 ## Compounds and their samples
 
@@ -451,6 +602,108 @@ The app is built from the source of nmrXiv's
 [BagIt viewer](https://github.com/NFDI4Chem/nmrxiv/tree/main/resources/bagit-viewer),
 taken from a fixed commit by `tools/fetch-viewer.mjs`. To work on it, run `npm run dev` beside
 a running `browse`.
+## MestReNova documents
+
+```bash
+python -m app.cli dataset mnova spectrum.mnova                              # print what it holds
+python -m app.cli dataset mnova --bucket my-bucket --root tables --upload   # all documents of the dataset
+```
+
+`.mnova` files are read without MestReNova, also inside zip archives. The format is not published;
+the reader takes only the records it knows and checks their lengths. The second form writes these
+tables, and `--upload` copies them to `mnova/` in the bucket:
+
+| File | Content |
+|------|---------|
+| `documents.csv` | One row per document, with the version of MestReNova and what could not be read |
+| `spectra.csv.gz` | Title, solvent, nucleus, frequency, pulse sequence, date and other parameters |
+| `multiplets.csv.gz` | The authors' multiplets: shift, pattern, couplings, number of atoms, label |
+| `assignments.csv.gz` | One row per assigned shift. `atom` counts from 1 in the molfile, `hydrogen` 0 is the atom itself, 1 to n are its hydrogens. `correlations` lists the assigned 2D partners the same way |
+| `structures.csv` | The molecules drawn in the documents. `agrees` compares them with the sample's compound |
+| `structure-suggestions.csv` | Samples without a compound whose documents show one single structure that no other sample of the paper shows. Check them before use: authors reuse documents and forget old drawings |
+| `documents.jsonl.gz` | Everything that was read, molfiles included |
+
+Shifts that MestReNova predicted are left out. Integrals, and
+peaks that belong to no multiplet or assignment, are not read. The tables name compounds, so they must
+not be copied to `anonymised/`.
+## Statistics
+
+```bash
+python -m app.cli dataset stats --bucket my-bucket --root work --licence my-collection=CC0-1.0
+```
+
+Counts compounds, samples and spectra, and how they were measured: nuclei, solvents, temperatures, experiments,
+pulse programs, scans, magnets and probes, as on nmrXiv's statistics page. It also counts molecular weights, elements,
+licences, and how many compounds have a full set of spectra for structure elucidation. It needs RDKit, only reads from
+the bucket, and writes two files to `--root`:
+
+| File | Content |
+|------|---------|
+| `stats.json` | One row per bar of a chart: `chart`, `source`, `group`, `label`, `count`. No compound is named |
+| `spectra.csv` | One row per spectrum with its parameters. Keep it: the next run then reads only new spectra |
+
+- Every figure is given for each source and for `all`. Compounds do not add up, because one can be in several sources.
+- Samples that `compounds.csv` does not know yet are counted as compounds by their InChIKey. The numbers of compounds are
+  preliminary then, and the command says so; run `compounds` and count again.
+- Spectra are counted in `anonymised/`, so samples that are `held`, `blocked` or `withheld` add none.
+- JCAMP files count only in samples without raw data. `exports` says how many were left out, and how many of
+  these have no raw spectrum of the same nuclei beside them.
+- `--licence` names the licence of a source whose samples state none.
+- `--group small=x,y` counts the sources `x` and `y` as one, called `small`, so that a compound in both counts once.
+
+### The page in the dataset browser
+
+```bash
+npm pack d3@7   # holds dist/d3.min.js
+python -m app.cli dataset stats-page --root work --page index.html --d3 d3.min.js --bucket my-bucket
+```
+
+The dataset browser shows the same page as the statistics dashboard, read-only. The command puts the dashboard's page file,
+`stats.json` and d3 into one HTML file and writes it to `statistics/page.html` in the bucket, with `stats.json` beside it.
+It also writes `dashboard.json` to `--root`: the same figures in the form the dashboard reads. Update both in one go:
+
+1. Get the dashboard's present page file (document `files/index.html`), because its design may have been changed there.
+2. Run `stats`, then `stats-page`.
+3. Upload `dashboard.json` to the dashboard and point its dataset `stats` at it.
+
+The command stops when the page uses a function of the dashboard that `stats_page.html` does not offer, and names sources
+that the page does not list yet. `stats.json` in the bucket holds the command that made the figures.
+
+## Formulas for structure elucidation
+
+```bash
+python -m app.cli dataset formulas --bucket my-bucket --root work
+```
+
+Structure elucidation needs the molecular formula, which `anonymised/` leaves out. This writes it to
+`formulas/index.csv` in the bucket, by sample id, for samples with one compound, an HSQC (or HMQC) and an HMBC.
+Anything else that points to the compound stays out, and the anonymised copies do not change.
+
+| Column | Content |
+|--------|---------|
+| `formula` | The whole compound, without charge and with deuterium as H |
+| `largest_part` | For salts and solvates: the formula of the largest part. Empty otherwise |
+| `heavy_atoms` | Atoms other than hydrogen, in the largest part |
+| `usable` | `yes` if the sample meets the rules below |
+| `missing` | The rules it does not meet |
+| `spectra` | 1H, 13C, multiplicity, COSY, HSQC, HMBC: which of them the sample has, in any format |
+| `raw_only` | Those that the Bruker data hold only as a raw signal, without a processed spectrum |
+| `note` | Charge, deuterium, number of parts, spectra left out, or structure data that disagree |
+
+The rules are those by which the benchmark of [Ailsa](https://doi.org/10.26434/chemrxiv.15014849/v1) was chosen:
+
+- Bruker data, all in one sample. Raw data count, because they can be processed, for example with NMRPipe;
+- HSQC or HMQC, and HMBC;
+- a 13C spectrum that shows all carbons (13C, UDEFT, DEPTQ, APT or JMOD);
+- a source of multiplicities (DEPT, DEPTQ, APT, JMOD or an edited HSQC);
+- one compound without salts or solvates, of C, H, N, O, P, F, Cl, Br and I, with fewer than 40 heavy atoms.
+
+Whether the 13C spectrum really shows all carbons is not checked. 1H and COSY are not required.
+
+Spectra listed in `review/disputed.csv` (columns `id` and `experiment`), which occur under two different compounds, are
+left out if the bucket has that file. `note` names them.
+
+Run it again after an import, after `compounds`. The table is replaced as a whole.
 
 ## Where the ids are explained
 
@@ -501,7 +754,8 @@ files within those. In the copy they look like this:
 | JEOL Delta | `jeol/<n>.jdf` | Header texts are blanked, parameters filtered, the text copy of all settings dropped. The signal is unchanged |
 | JCAMP-DX | `jcamp/<n>.jdx` | Everything but the listed fields |
 
-nmr-cli cannot open 2D Varian data yet, so `verify` reports those samples.
+nmr-cli reads raw 2D Varian data, except J-resolved spectra, spectra with non-uniform sampling and those in which
+other parameters than `phase` were varied. `verify` reports these.
 
 Only measured spectra are wanted. Files whose path says simulated, predicted or calculated
 are left out.

@@ -5,7 +5,9 @@ import { correctPhase } from '../build/parse/data/data1D/correctPhase.js'
 import { isPhaseDoubtful } from '../build/parse/data/data1D/isPhaseDoubtful.js'
 import { detectRanges } from '../build/parse/data/data1D/detectRanges.js'
 import { scaleProtons } from '../build/parse/data/data1D/scaleProtons.js'
+import { isPlainProton } from '../build/parse/data/data1D/isPlainProton.js'
 import { dropNoise } from '../build/parse/data/data2d/dropNoise.js'
+import { detectionParts } from '../build/parse/data/data2d/detectionParts.js'
 import { readAnalogueMode } from '../build/parse/prase-spectra.js'
 import { hintsFor, moveScale } from '../build/parse/hints.js'
 
@@ -47,10 +49,72 @@ test('weak carbons are found beside a strong solvent, which is marked', () => {
   assert.deepEqual(found, [[21, 'signal'], [77, 'nmrSolvent'], [128, 'signal'], [170, 'signal']])
 })
 
+const shown = spectrum =>
+  spectrum.ranges.values.flatMap(r =>
+    r.signals.map(s => [Math.round(s.delta), s.kind, Math.sign(s.peaks[0].y)])
+  )
+const pick = (lines, pulseSequence) => {
+  const spectrum = carbon(lines, 'CDCl3')
+  spectrum.info.pulseSequence = pulseSequence
+  detectCarbons(spectrum)
+  return shown(spectrum)
+}
+
+test('the downward lines of edited spectra are picked with heights below zero', () => {
+  const lines = [[21, 60], [35, -50], [128.3, 40]]
+  const expected = [[21, 'signal', 1], [35, 'signal', -1], [128, 'signal', 1]]
+  assert.deepEqual(pick(lines, 'dept135'), expected)
+  assert.deepEqual(pick(lines, 'jmod'), expected)
+  // under an ordinary name one line proves nothing, two do
+  assert.deepEqual(pick(lines, 'zgpg30'), expected.filter(([, , sign]) => sign > 0))
+  assert.deepEqual(pick([...lines, [60, -50]], 'zgpg30'), [expected[0], expected[1], [60, 'signal', -1], expected[2]])
+  // what points down in a DEPT-90 is left over
+  assert.deepEqual(pick([...lines, [60, -50]], 'dept90'), expected.filter(([, , sign]) => sign > 0))
+})
+
+test('a solvent that points down is marked, and its feet are not signals', () => {
+  const lines = [...CHLOROFORM.map(([ppm, height]) => [ppm, -height]), [21, 60], [35, -50]]
+  assert.deepEqual(pick(lines, 'jmod'), [[21, 'signal', 1], [35, 'signal', -1], [77, 'nmrSolvent', -1]])
+})
+
+test('the feet of a very strong solvent do not turn an ordinary spectrum round', () => {
+  // the solvent swings further below zero than above
+  const swing = CHLOROFORM.flatMap(([ppm, height]) => [[ppm, height / 10], [ppm + 0.12, -height]])
+  const found = pick([...swing, [21, 60], [128.3, 40], [170.2, 45]], 'zgpg30')
+  assert.deepEqual(found.filter(([, kind]) => kind === 'signal').map(([ppm]) => ppm), [21, 128, 170])
+  assert.ok(found.some(([ppm, kind, sign]) => ppm === 77 && kind === 'nmrSolvent' && sign > 0))
+})
+
+test('feet of a strong line and waves of the baseline are no downward lines', () => {
+  const waves = Array.from({ length: 80 }, (_, i) => [100 + i * 0.02, -30])
+  const lines = [[21, 2000], [21.7, -100], [35, 40], [35.2, -40], ...waves]
+  assert.deepEqual(pick(lines, 'jmod').filter(([, , sign]) => sign < 0), [])
+})
+
 test('the solvent is recognised with a wrong label and a scale that is off', () => {
   const spectrum = carbon([...CHLOROFORM.map(([d, h]) => [d - 1.2, h]), [40, 60]], 'DMSO')
   detectCarbons(spectrum)
   assert.deepEqual(spectrum.ranges.values.map(r => r.signals[0].kind), ['signal', 'nmrSolvent'])
+})
+
+test('the C=O of acetone is marked, although it moves with water', () => {
+  const methyl = [1, 3, 6, 7, 6, 3, 1].map((h, i) => [29.84 + (i - 3) * 0.194, h * 100])
+  for (const carbonyl of [206.45, 207.3]) {
+    const spectrum = carbon([...methyl, [carbonyl - 0.15, 60], [carbonyl, 900], [128, 40]], 'Acetone')
+    detectCarbons(spectrum)
+    const found = spectrum.ranges.values.flatMap(r => r.signals.map(s => [Math.round(s.delta), s.kind]))
+    const compound = found.filter(([, kind]) => kind === 'signal').map(([ppm]) => ppm)
+    assert.ok(compound.includes(128), `${carbonyl}: ${JSON.stringify(found)}`)
+    assert.ok(found.some(([ppm, kind]) => ppm === Math.round(carbonyl) && kind === 'nmrSolvent'))
+  }
+})
+
+test('a ketone far from the C=O of acetone stays a signal of the compound', () => {
+  const methyl = [1, 3, 6, 7, 6, 3, 1].map((h, i) => [29.84 + (i - 3) * 0.194, h * 100])
+  const spectrum = carbon([...methyl, [206.26, 600], [207.3, 300], [128, 400]], 'Acetone')
+  detectCarbons(spectrum)
+  const kinds = spectrum.ranges.values.map(r => r.signals[0].kind)
+  assert.deepEqual(kinds, ['nmrSolvent', 'signal', 'nmrSolvent', 'signal'])
 })
 
 test('noise alone gives no carbons', () => {
@@ -105,6 +169,13 @@ test('weak protons are found beside strong water', () => {
     .filter(r => r.signals[0].kind === 'signal')
     .map(r => [Math.round(r.signals[0].delta * 10) / 10, Math.round(r.integration)])
   assert.deepEqual(found, [[6.2, 1], [7.4, 2]])
+})
+
+test('a 1D NOESY with presaturation counts hydrogens, a selective one does not', () => {
+  const is = (experiment, pulseSequence) =>
+    isPlainProton({ info: { nucleus: '1H', experiment, pulseSequence } })
+  assert.ok(is('noesy', 'noesypr1d') && is('noesy', 'noesygppr1d') && is('1d', 'zg30') && is('', undefined))
+  assert.ok(!is('noesy', 'selnogpzs.2') && !is('dept', 'dept135'))
 })
 
 /** A 13C spectrum with a phase error, before the phase correction. */
@@ -177,6 +248,7 @@ test('zones in the noise and on the ridge of a strong signal are dropped', () =>
   const all = [zone(100, 50), zone(40, 150), zone(60, 120), zone(160, 50)]
   const spectrum = { info: { experiment: 'hsqc' }, data: { rr: { z, minX: 0, maxX: 199, minY: 0, maxY: 199 } } }
   assert.deepEqual(dropNoise(all, spectrum), all.slice(0, 2))
+  assert.deepEqual(dropNoise(all, spectrum, 5), all.slice(0, 3)) // a lower limit lets the weak one in
 })
 
 test('signals at both ends of the carbon axis are artefacts', () => {
@@ -208,4 +280,22 @@ test('a scale is moved by its shift filter', () => {
   moveScale(hsqc, hintsFor(hsqc, hints).shift)
   assert.deepEqual(hsqc.filters.map(f => f.value.shift), [-1.5])
   assert.deepEqual(hintsFor({ selector: { files: ['data/x/4_1h/fid'] } }, hints), {})
+})
+
+test('water at the ends of the carbon axis and its ridge do not hide the compound', () => {
+  const spectrum = (ends, ridge) => {
+    const z = Array.from({ length: 100 }, () => new Array(101).fill(0))
+    z[50][30] = 10 // 3 ppm
+    z[0][47] = ends // 4.7 ppm
+    z[60][47] = ridge
+    return { info: { nucleus: ['1H', '13C'] }, data: { rr: { z, minX: 0, maxX: 10, minY: 0, maxY: 99 } } }
+  }
+  const whole = { fromX: 0, toX: 10, fromY: 0, toY: 99 }
+  assert.deepEqual(detectionParts(spectrum(20, 20)), [whole])
+  assert.deepEqual(detectionParts(spectrum(1000, 20)), [{ ...whole, fromY: 4, toY: 95 }])
+  const parts = detectionParts(spectrum(1000, 100))
+  assert.deepEqual(parts.map(p => [p.fromX, p.toX, p.fromY]), [[0, 4.4, 4], [4.4, 5, 4], [5, 10, 4]])
+  const same = spectrum(1000, 100)
+  same.info.nucleus = ['1H', '1H']
+  assert.deepEqual(detectionParts(same), [whole])
 })

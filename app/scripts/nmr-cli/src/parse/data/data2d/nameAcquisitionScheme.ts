@@ -57,19 +57,37 @@ export function nameJeolScheme(spectrum: Spectrum2D) {
   kept.originalInfo = { ...kept.originalInfo, ...found }
 }
 
+/** FnTYPE in acqus */
+const BRUKER_NUS = 2
+
 /**
  * Bruker data from before FnMODE existed do not say how the increments were taken,
  * and the JEOL reader puts the increments of non-uniform sampling side by side.
- * The position of the peaks on the indirect axis is a guess then.
+ * Where readIncrements did not find it elsewhere in the files, the position of
+ * the peaks on the indirect axis is a guess.
  */
 export function isIndirectAxisUnknown(spectrum: Spectrum2D) {
   const { info, selector, meta } = spectrum
-  const sampling = String((meta as { sampling?: unknown })?.sampling ?? '')
-  if (isRawJeol(spectrum)) return /^(nonuniform|nus)/i.test(sampling)
+  const { sampling = '', nuslist, FnTYPE } = (meta ?? {}) as {
+    sampling?: unknown
+    FnTYPE?: unknown
+    nuslist?: number[]
+  }
+  if (isRawJeol(spectrum)) {
+    return /^(nonuniform|nus)/i.test(String(sampling)) && !nuslist?.length
+  }
 
   const { acquisitionScheme, isFid } = info as {
     acquisitionScheme?: unknown
     isFid?: boolean
+  }
+  // some archives keep the signal but not the list of the measured increments
+  const isSparse = Number([FnTYPE].flat()[0]) === BRUKER_NUS
+  if (isFid && isSparse && !nuslist?.length) return true
+
+  // the reconstruction is for complex points, and TPPI has real ones
+  if (isFid && nuslist?.length && /^tppi$/i.test(String(acquisitionScheme))) {
+    return true
   }
   const files = (selector as { files?: string[] } | undefined)?.files ?? []
   return Boolean(

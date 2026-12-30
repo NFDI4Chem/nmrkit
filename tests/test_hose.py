@@ -18,7 +18,7 @@ from rdkit.Chem import AllChem
 from app.modules.dataset.common import UsageError
 from app.modules.dataset import compounds, registry as dataset_registry
 from app.modules.dataset.tables import read_table, table_bytes
-from app.modules.hose import (assignments, bmrb, build, codes, contradictions, cumulative, diversity, external, multiplicity, predict, ranges, scales, solvents,
+from app.modules.hose import (assignments, bmrb, build, codes, contradictions, cumulative, diversity, external, mnova, multiplicity, page, predict, ranges, scales, solvents,
                               table, testgroup)
 from app.modules.quickcheck.review import Review
 from app.modules.hose.automatic import match_sample
@@ -278,6 +278,9 @@ class Multiplicity(unittest.TestCase):
         self.assertIn(self.likely(20.0, [plain, dept], [edited]), (1, 3))
         self.assertEqual(self.likely(50.0, [plain, dept], [self.hsqc((1.2, 20.1, 9.0), (1.0, 30.0, 9.0))]), 0)
         self.assertEqual(multiplicity.evidence([20.0], [dept], [])[20.0].against, [0.0] * 4)  # without the plain spectrum it says nothing
+        signed = self.spectrum("dept135", [20.0, 50.0], intensities=[5.0, -4.0])
+        self.assertEqual(self.likely(50.0, [plain, signed]), 2)
+        self.assertIn(self.likely(20.0, [plain, signed]), (1, 3))
 
     def test_close_signals_are_told_apart(self):
         """Two carbons with nearly the same expected shift, one CH2 and one CH."""
@@ -448,6 +451,23 @@ class Scale(unittest.TestCase):
         self.assertEqual([(k["peaks"], k["added"]) for k in s.apply("N1", {"spectra": [corrected]})], [([100.0], -1.5)])
 
 
+class MestReNovaDocuments(unittest.TestCase):
+    def test_only_what_an_author_assigned_to_the_samples_own_compound(self):
+        def row(sample, atom="1", hydrogen="0", nucleus="13C", shift="18.1", low="", high="", molecule="1"):
+            return {"sample_id": sample, "file": "x.mnova", "member": "", "molecule": molecule, "atom": atom, "hydrogen": hydrogen, "nucleus": nucleus,
+                    "shift": shift, "low": low, "high": high, "solvent": "CDCl3"}
+
+        block = Chem.MolToMolBlock(Chem.MolFromSmiles("CCO"))
+        assigned = [row("N1"), row("N1", hydrogen="2", nucleus="1H", shift="1.2"), row("N1", "2", shift="57.0", low="55.0", high="59.0"),
+                    row("N1", molecule="2"), row("N2"), row("N3", nucleus="15N")]
+        structures = [{**row(s), "agrees": "yes"} for s in ("N1", "N2", "N3")] + [{**row("N1", molecule="2"), "agrees": "no"}]
+        documents = [{**row(s), "automatic_assignments": "3" if s == "N2" else ""} for s in ("N1", "N2", "N3")]
+        stored = [json.dumps({"sample_id": s, "file": "x.mnova", "member": "", "document": {"molecules": [{"molfile": block}]}}) for s in ("N1", "N2", "N3", "N1")]
+        (sample, name, found), = mnova.read(assigned, structures, documents, stored)
+        self.assertEqual((sample, name, found.solvent, found.shifts), ("N1", "x.mnova", "CDCl3", [(0, "13C", 18.1), (0, "1H", 1.2)]))
+        self.assertEqual(mnova.from_bucket(FakeS3(), "b"), [])
+
+
 class Cumulative(unittest.TestCase):
     A, B = "C-4;CO/C/N//,/", "C-4;CO/C/F//,/"  # the same for two spheres
 
@@ -513,7 +533,28 @@ class Cumulative(unittest.TestCase):
             errors, *_ = cumulative.compare(root / "corpus.sqlt", sources, root)
             self.assertEqual({e["table"]: e["mean_error"] for e in errors if e["tested_on"] == "nmrshiftdb2"},
                              {"measured": 0.1, "measured with NMRexp": 0.1, "DFT8K added": 0.1, "cumulative": 0.1})
+            joined = next(e for e in errors if e["table"] == "cumulative")
+            self.assertEqual(joined["by_spheres"], [{"spheres": 6, "signals": 1, "mean_error": 0.1, "median_error": 0.1}])
+            self.assertIn({"origin": "nmrexp", "constitutions": 1, "13C": 0, "1H": 1}, cumulative.contents(root / "corpus.sqlt", sources))
+            stored = sqlite3.connect(":memory:")
+            stored.execute(cumulative.SCHEMA)
+            stored.executemany(f"insert into cumulative values ({', '.join('?' * len(cumulative.COLUMNS))})", [tuple(r.values()) for r in rows])
+            flat = next(c for c in cumulative.coverage(stored) if (c["nucleus"], c["kind"], c["spheres"]) == ("1H", "2D", 6))
+            self.assertEqual((flat["codes"], flat["measured"], flat["calculated_only"]), (2, 1, 1))
             db.close()
+
+    def test_the_page_holds_the_numbers_of_the_table(self):
+        db = sqlite3.connect(":memory:")
+        db.execute(cumulative.SCHEMA)
+        db.execute("insert into cumulative (nucleus, kind, spheres, code, measured_compounds, measured_shift) values ('13C', '2D', 2, ?, 7, 45.2)",
+                   (codes.cut(page.EXAMPLE["code"], 2),))
+        self.assertEqual([(r["spheres"], r["compounds"], r["shift"]) for r in page.example(db)], [(2, 7, 45.2)])
+        own = {"table": "dataset", "codes": "3D and 2D", "tested_on": "</script>", "nucleus": "13C", "mean_error": 3.7}
+        text = page.write({"prediction": [own, {**own, "codes": "2D"}], "contradictions": {"a": 2, "b": 3}}, {"rows": 25, "prediction": []})
+        self.assertEqual(text.count("</script>"), 1)
+        line = next(x for x in text.splitlines() if x.startswith("const D = "))
+        figures = json.loads(line.removeprefix("const D = ").removesuffix(";"))
+        self.assertEqual((figures["rows"], figures["contradictions"], figures["prediction"]), (25, 5, [own]))
 
     def test_shifts_from_training_data_get_codes(self):
         duckdb = pytest.importorskip("duckdb")

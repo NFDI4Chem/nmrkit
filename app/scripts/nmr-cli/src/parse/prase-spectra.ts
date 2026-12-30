@@ -12,18 +12,30 @@ import { FileOptionsArgs } from '../index.js'
 import { isSpectrum2D } from './data/data2d/isSpectrum2D.js'
 import { initiateDatum2D } from './data/data2d/initiateDatum2D.js'
 import { initiateDatum1D } from './data/data1D/initiateDatum1D.js'
+import {
+  correctCutAxis,
+  correctNucleus,
+  correctSqueezedAxis,
+  correctVarianSense,
+  correctZero,
+} from './data/correctAxis.js'
+import { alignDiagonal } from './data/data2d/alignDiagonal.js'
+import { correctAxisEnds } from './data/data2d/correctAxisEnds.js'
 import { correctStripShift } from './data/data2d/correctStripShift.js'
 import {
   isIndirectAxisUnknown,
   nameAcquisitionScheme,
   nameJeolScheme,
 } from './data/data2d/nameAcquisitionScheme.js'
+import { readIncrements } from './data/data2d/readIncrements.js'
+import { readVarian2D } from './data/data2d/readVarian2D.js'
+import { transform2D } from './data/data2d/transform2D.js'
 import { detectZones } from './data/data2d/detectZones.js'
 import { isPhaseDoubtful } from './data/data1D/isPhaseDoubtful.js'
 import { correctPhase } from './data/data1D/correctPhase.js'
 import { hintsFor, moveScale, type Hints } from './hints.js'
 import { detectRanges } from './data/data1D/detectRanges.js'
-import { Filters1DManager, Filters2DManager } from 'nmr-processing'
+import { Filters1DManager } from 'nmr-processing'
 import { type ArgumentsCamelCase } from 'yargs'
 import { createWriteStream, readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
@@ -236,6 +248,12 @@ function processSpectra(
     const is2D = isSpectrum2D(inputSpectrum)
     let spectrum = null
 
+    if (correctNucleus(inputSpectrum)) {
+      logger.info(
+        { id: inputSpectrum.id, stage: 'parsing' },
+        `Corrected the nucleus for spectrum: ${inputSpectrum.id}`
+      )
+    }
     try {
       spectrum = is2D
         ? initiateDatum2D(inputSpectrum)
@@ -250,6 +268,19 @@ function processSpectra(
 
     const known = hintsFor(inputSpectrum, hints)
     if (isSpectrum2D(spectrum)) nameJeolScheme(spectrum)
+    const isMeasured = Boolean(known.shift?.[String(spectrum.info.nucleus)])
+    const isCorrected = [
+      correctCutAxis(spectrum),
+      correctSqueezedAxis(spectrum),
+      !isSpectrum2D(spectrum) && correctVarianSense(spectrum),
+      Boolean(correctZero(spectrum, isMeasured)),
+    ].some(Boolean)
+    if (isCorrected) {
+      logger.info(
+        { id: inputSpectrum.id, stage: 'parsing' },
+        `Corrected the axis for spectrum: ${inputSpectrum.id}`
+      )
+    }
     const isAxisUnknown =
       isSpectrum2D(spectrum) && isIndirectAxisUnknown(spectrum)
     if (isAxisUnknown) {
@@ -266,9 +297,19 @@ function processSpectra(
           nameAcquisitionScheme(spectrum)
         }
         const moved = moveScale(spectrum, known.shift)
-        isSpectrum2D(spectrum)
-          ? Filters2DManager.reapplyFilters(spectrum)
-          : Filters1DManager.reapplyFilters(spectrum)
+        if (isSpectrum2D(spectrum) && alignDiagonal(spectrum) && !isCorrected) {
+          logger.info(
+            { id: inputSpectrum.id, stage: 'parsing' },
+            `Corrected the axis for spectrum: ${inputSpectrum.id}`
+          )
+        }
+        if (isSpectrum2D(spectrum)) {
+          const wasRaw = !spectrum.info.isFt
+          transform2D(spectrum)
+          if (wasRaw && spectrum.info.isFt) correctAxisEnds(spectrum)
+        } else {
+          Filters1DManager.reapplyFilters(spectrum)
+        }
         logger.info(
           { id: inputSpectrum.id, stage: 'processing' },
           `Processed spectrum: ${inputSpectrum.id}`
@@ -302,7 +343,7 @@ function processSpectra(
     if (autoDetection && spectrum.info.isFt && !isAxisUnknown) {
       try {
         isSpectrum2D(spectrum)
-          ? detectZones(spectrum)
+          ? detectZones(spectrum, hints)
           : detectRanges(spectrum, { hints, solventName: known.solvent })
         logger.info(
           { id: inputSpectrum.id, stage: 'detection' },
@@ -481,6 +522,30 @@ async function readExperiments(collection: FileCollection, logger: FifoLogger) {
   return { state, readable }
 }
 
+/**
+ * Add what the readers of nmrium-core-plugins leave out: raw 2D spectra of Varian,
+ * and how the increments of raw 2D spectra were measured. NMRium does not open
+ * the Varian ones either, so the log says which they are.
+ */
+async function complete(
+  data: NmriumData,
+  collection: FileCollection,
+  logger: FifoLogger
+) {
+  const { spectra, failed } = await readVarian2D(collection)
+  for (const { id } of spectra) {
+    logger.info({ id, stage: 'parsing' }, `Read by nmr-cli only: ${id}`)
+  }
+  for (const { name, reason } of failed) {
+    logger.error(
+      { stage: 'parsing', details: reason },
+      `Failed to read experiment: ${name}`
+    )
+  }
+  data.spectra.push(...spectra)
+  await readIncrements(data, collection)
+}
+
 /** The folders that hold a Bruker experiment, with a slash at the end. */
 function brukerFolders({ files }: FileCollection) {
   return files
@@ -497,6 +562,7 @@ async function loadSpectrumFromFilePath(
   const fileCollection = await loadFileCollection(path, include, exclude)
 
   const { state, readable } = await readExperiments(fileCollection, logger)
+  if (state.data) await complete(state.data, readable, logger)
 
   if (state.data && !options.r) {
     linkToFiles(state.data, readable)
@@ -573,4 +639,5 @@ export {
   core,
   buildWebSource,
   loadFileCollection,
+  complete,
 }
