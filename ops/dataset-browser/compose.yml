@@ -51,6 +51,9 @@ services:
       browser:
         condition: service_healthy
     restart: unless-stopped
+    logging:  # one line for each request, so old ones have to go
+      driver: json-file
+      options: {max-size: 20m, max-file: "3"}
 
 volumes:
   cache:
