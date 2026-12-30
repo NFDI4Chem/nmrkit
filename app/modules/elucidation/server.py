@@ -8,7 +8,7 @@ It only answers this computer. Before it goes online it needs a proxy with limit
 from __future__ import annotations
 
 import argparse
-import re
+import logging
 import threading
 from pathlib import Path
 from typing import Annotated
@@ -17,7 +17,7 @@ from mcp.server import MCPServer
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from app.modules.elucidation import solver, spectra
+from app.modules.elucidation import solver, spectra, upload
 
 AT_ONCE = 2  # LSD runs and readings of spectra; the others wait
 WAIT = 60  # seconds in the queue
@@ -35,6 +35,7 @@ GUIDE = """How a structure is found with these tools
    In aromatic rings and at double bonds four bonds occur, mostly as weak peaks.
 5. No structure: some peak is longer than three bonds, or an atom is wrong. Leave out the weakest peaks, then try
    long_range_allowed 1 or 2. Too many structures: add weaker peaks, COSY pairs or groups that are certain.
+   Equal phenyl or other certain aromatic rings belong in aromatic_rings.
 6. The structures are ranked by predicted 13C shifts. A low misfit and no carbon in `off` speak for a structure. If the second one
    is less than about 3 behind in misfit, the shifts do not decide between them: compare the correlations.
 7. Look at what the first structure leaves unexplained: correlations left out, carbons in `off`, splitting of the protons.
@@ -43,7 +44,9 @@ What it cannot say: stereochemistry, and whether the formula is right. A result 
 sure it is."""
 
 
-def build(samples: Path, predictor, seconds: int = SECONDS) -> MCPServer:
+def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "") -> MCPServer:
+    samples = upload.Samples(folder)
+    samples.keep_clean()
     server = MCPServer("nmr-elucidation", title="NMR structure elucidation", instructions="Reads NMR spectra, generates all structures that fit "
                        "the correlations, and ranks them by predicted 13C shifts. The tool `guide` explains the steps.", log_level="WARNING")
     places = threading.BoundedSemaphore(AT_ONCE)
@@ -63,7 +66,7 @@ def build(samples: Path, predictor, seconds: int = SECONDS) -> MCPServer:
     @tool("guide", "How to find a structure")
     def guide() -> str:
         """The steps from spectra to a structure with these tools, and what the results can and cannot say."""
-        return GUIDE
+        return GUIDE + (f"\n\nSpectra are uploaded at {address}, which gives the code of the sample." if address else "")
 
     @tool("read_spectra", "Read the spectra of a sample")
     def read_spectra(
@@ -71,13 +74,16 @@ def build(samples: Path, predictor, seconds: int = SECONDS) -> MCPServer:
         formula: Annotated[str, Field(max_length=60, description="molecular formula, such as C8H10O2")],
     ) -> dict:
         """Peak picking of the 1D and 2D spectra of a sample: carbons with their type, protons, HMBC and COSY correlations."""
-        folder = samples / sample
-        if not re.fullmatch(r"[A-Za-z0-9]{4,40}", sample) or not folder.is_dir():
-            return {"problem": "there is no sample with this code"}
+        folder = samples.folder(sample)
+        if not folder:
+            return {"problem": f"There is no sample with this code. Uploads are deleted after {upload.DAYS} days." + (f" New ones: {address}" if address else "")}
         try:
             return limited(lambda: spectra.read(folder, formula))
         except ValueError as e:
             return {"problem": str(e)}
+        except Exception:  # damaged files; the message could name folders of the server
+            logging.getLogger(__name__).exception("cannot read %s", sample)
+            return {"problem": "The spectra of this sample cannot be read. A file may be damaged or missing, such as fid or ser."}
 
     @tool("solve_structure", "Generate and rank structures")
     def solve_structure(problem: solver.Problem) -> dict:
@@ -95,6 +101,7 @@ def build(samples: Path, predictor, seconds: int = SECONDS) -> MCPServer:
         """Predicted 13C shifts of a structure from a table of measured shifts, with their usual error, and compared with measured peaks if given."""
         return solver.check(smiles, peaks, predictor)
 
+    upload.add_routes(server, samples)
     return server
 
 
@@ -104,7 +111,8 @@ def main() -> None:
     parser.add_argument("--samples", type=Path, required=True, help="folder with one folder of Bruker experiments for each sample code")
     parser.add_argument("--port", type=int, default=8790)
     args = parser.parse_args()
-    build(args.samples, solver.TablePredictor(args.table)).run("streamable-http", host="127.0.0.1", port=args.port, stateless_http=True, json_response=True)
+    args.samples.mkdir(parents=True, exist_ok=True)
+    build(args.samples, solver.TablePredictor(args.table), address=f"http://127.0.0.1:{args.port}/").run("streamable-http", host="127.0.0.1", port=args.port, stateless_http=True, json_response=True)
 
 
 if __name__ == "__main__":

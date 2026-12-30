@@ -33,12 +33,26 @@ The address is `http://127.0.0.1:8790/mcp`. `samples` has one folder for each sa
 Bruker experiments. `NMRKIT_HOSE_JARS` can name a folder with the two Java programs for HOSE codes; otherwise they are downloaded at
 the first start.
 
+## Uploading spectra
+
+Assistants cannot pass files to a connector. The server therefore has a page at `http://127.0.0.1:8790/`, where a person chooses the
+folder or a zip file with the processed Bruker spectra of one sample. The page gives a code of twelve characters for the assistant.
+
+- Only the files that are needed are kept, under new names. Titles, notes, the names of folders and the comments in the parameter files
+  are left out.
+- Uploads are deleted after 7 days, or at once with the button on the page. Samples that were put into the folder by hand stay.
+- Anyone who has the code can read the spectra.
+- At most 200 MB are accepted for one sample and 20 GB for all. Names and stated sizes in the zip file are not trusted.
+
 ## How it works
 
 - **Peaks.** All local maxima above the noise. HMBC peaks are given for each proton with their height relative to the strongest one.
   Remainders of one-bond couplings are left out, also where such a half lies on another proton.
 - **Structures.** LSD runs for at most 60 seconds, two runs at a time, and stops at 20,000 solutions. Rings of three and four atoms
   are only allowed on request.
+- **Phenyl rings.** With several equal carbons LSD tries every way to spread them and does not finish. If the carbons fit phenyl rings
+  and LSD cannot finish, the rings are assumed, and the answer says so. The assistant can also give rings itself (`aromatic_rings`).
+  Sugars such as lactose still do not finish.
 - **Ranking.** Each carbon counts by its error relative to the usual error of its prediction. `misfit` is the sum; smaller is better.
   It is no probability.
 
@@ -46,6 +60,6 @@ It does not find stereochemistry, and it takes the molecular formula as given.
 
 ## Before it goes online
 
-- A way to bring in spectra: assistants cannot pass files to a connector.
-- Limits for each user, and a proxy with HTTPS.
+- Limits for each user, for uploads too, and a proxy with HTTPS.
+- A privacy notice, and the real address in the page and in `guide`: now it is always 127.0.0.1.
 - Free users of Claude can add it by its address. For ChatGPT's free plan it probably has to be listed in OpenAI's directory.

@@ -26,7 +26,11 @@ from app.modules.elucidation.spectra import formula_of, unsaturation
 
 RDLogger.DisableLog("rdApp.*")
 MOST_ATOMS = 60  # of LSD
+LONGEST_LIST = 5  # carbons that one HMBC peak may name in LSD
 MOST_SOLUTIONS = 20000  # LSD stops there
+MORE = (
+    "Give phenyl and other certain aromatic rings in aromatic_rings, above all if carbons occur more than once. For equivalent carbons decide which copy sits where: "
+    "the copies are interchangeable, so one correlation can name one copy. Add COSY pairs, certain bonds, and correlations of carbons without hydrogen.")
 SYMBOLS = {("S", 4): "S4", ("S", 6): "S6", ("P", 5): "P5"}
 SHOWN = 8
 DETAILED = 3
@@ -66,6 +70,9 @@ class Problem(Strict):
     hmbc: list[Correlation] = Field(default=[], max_length=80)
     cosy: list[tuple[int, int]] = Field(default=[], max_length=20, description="pairs of carbons whose protons couple over three bonds, so the carbons are bonded")
     bonds: list[tuple[int, int]] = Field(default=[], max_length=60, description="bonds that are certain")
+    aromatic_rings: list[Annotated[list[int], Field(min_length=5, max_length=6)]] = Field(
+        default=[], max_length=8, description="aromatic rings that are certain, "
+        "each as its atoms in order around the ring. A phenyl is [ipso, ortho, meta, para, meta, ortho]. Needed for two or more equal phenyl groups, or LSD does not finish.")
     long_range_allowed: int = Field(default=0, ge=0, le=3, description="how many HMBC peaks LSD may ignore as longer than 3 bonds")
     ring_neighbours: bool = Field(default=True, description="if two aromatic CH shifts occur twice each, take them as neighbours in a phenyl or para-substituted ring")
     small_rings: bool = Field(default=False, description="allow rings of three and four atoms")
@@ -113,6 +120,16 @@ def problems_of(p: Problem) -> list[str]:
                 said.append(f"{name} {a}-{b}: there is no such pair")
             elif name == "COSY" and not (atoms[a - 1][1] and atoms[b - 1][1]):
                 said.append(f"COSY {a}-{b}: both atoms need a hydrogen")
+    inside: set[int] = set()
+    for ring in p.aromatic_rings:
+        if any(n not in known for n in ring) or len(set(ring)) < len(ring):
+            said.append(f"ring {ring}: there is no such atom, or one is named twice")
+        elif len(ring) == 6 and any(atoms[n - 1][2] != 2 for n in ring):
+            said.append(f"ring {ring}: all six atoms need hyb 2")
+        elif shared := inside & set(ring):
+            if len(shared) > 2:
+                said.append(f"ring {ring}: it shares more than two atoms with another ring")
+        inside |= set(ring)
     return said
 
 
@@ -123,9 +140,10 @@ def ring_pairs(p: Problem) -> list[tuple[int, int]]:
     """
     if not p.ring_neighbours:
         return []
+    given = {n for ring in p.aromatic_rings for n in ring}
     copies: dict[float, list[int]] = {}
     for n, c in enumerate(p.carbons, 1):
-        if c.h == 1 and c.hyb == 2 and 100 <= c.ppm <= 165:
+        if c.h == 1 and c.hyb == 2 and 100 <= c.ppm <= 165 and n not in given:
             copies.setdefault(c.ppm, []).append(n)
     twos = [numbers for numbers in copies.values() if len(numbers) == 2]
     return [(a, b) for one, other in zip(twos[::2], twos[1::2]) for a, b in zip(one, reversed(other))] if len(twos) == 2 else []
@@ -144,7 +162,7 @@ def lsd_file(p: Problem) -> str:
     pairs = ring_pairs(p)
     lines += [f"COSY {a} {b} 3 3" for a, b in pairs]
     lines += [f"COSY {a} {b}" for a, b in dict.fromkeys(tuple(sorted(x)) for x in p.cosy) if (a, b) not in {tuple(sorted(x)) for x in pairs}]
-    lines += [f"BOND {a} {b}" for a, b in dict.fromkeys(tuple(sorted(x)) for x in p.bonds)]
+    lines += [f"BOND {a} {b}" for a, b in dict.fromkeys(tuple(sorted(x)) for x in [*p.bonds, *(x for ring in p.aromatic_rings for x in zip(ring, ring[1:] + ring[:1]))])]
     if not p.small_rings:
         lines += ['DEFF F1 "ring3"', 'DEFF F2 "ring4"', 'FEXP "NOT F1 AND NOT F2"']
     if p.long_range_allowed:
@@ -243,41 +261,102 @@ class TablePredictor:
         return {n: {"shift": s.shift, "usual": max(LEAST, (s.within or 15) / 1.645), "spheres": s.spheres, "compounds": s.compounds} for n, s in found.items() if s}
 
 
-def solve(p: Problem, predictor, seconds: int = 60) -> dict:
-    """Checks, runs LSD and ranks. The answer always says what to do next if there are no structures or too many."""
-    if said := problems_of(p):
-        return {"status": "not run", "problems": said}
+def phenyl_guesses(p: Problem) -> list[Problem]:
+    """The same problem with its carbons put into phenyl rings, if their number allows that.
+
+    For k phenyls: k carbons without hydrogen, twice 2k aromatic CH and k more, equal ones with equal shifts. Which of the
+    2k are ortho is not known, so there are two guesses for each kind of carbon without hydrogen. A correlation then names
+    all copies of its carbon, because the copies of the input were numbered without the rings. Where these are more than LSD
+    takes, the correlation is left out: that allows more structures, never fewer.
+    """
+    if p.aromatic_rings:
+        return []
+    kinds: dict[tuple, list[int]] = {}
+    for n, c in enumerate(p.carbons, 1):
+        if c.hyb == 2 and c.h < 2 and 100 <= c.ppm <= 165:
+            kinds.setdefault((c.ppm, c.h), []).append(n)
+    ch = [numbers for (_, h), numbers in kinds.items() if h]
+    if len(ch) != 3:
+        return []
+    ch.sort(key=len)
+    k = len(ch[0])
+    if [len(x) for x in ch] != [k, 2 * k, 2 * k]:
+        return []
+    of = {n: numbers for numbers in kinds.values() for n in numbers}
+    hmbc = [c.model_copy(update={"carbons": sorted({x for n in c.carbons for x in of.get(n, [n])} - {c.proton_on})}) for c in p.hmbc]
+    guesses = []
+    for (_, h), ipso in kinds.items():
+        if h or len(ipso) != k:
+            continue
+        for ortho, meta in (ch[1:], ch[:0:-1]):
+            rings = [[ipso[i], ortho[2 * i], meta[2 * i], ch[0][i], meta[2 * i + 1], ortho[2 * i + 1]] for i in range(k)]
+            guesses.append(p.model_copy(update={"aromatic_rings": rings, "hmbc": [c for c in hmbc if 0 < len(c.carbons) <= LONGEST_LIST]}))
+    return guesses
+
+
+def generated(p: Problem, seconds: float) -> tuple[str, int, list[Chem.Mol]]:
+    """Runs LSD: how it ended ("solved", "no structure", "too many", "timeout", else what it refused), the count, and the molecules."""
     from ailsa.lsd.runner import LSDRunner
 
     folder = Path(tempfile.mkdtemp(prefix="elucidation-"))
     try:
         file = folder / "problem.lsd"
         file.write_text(lsd_file(p))
-        run = LSDRunner().run_file(file, timeout=seconds)
+        run = LSDRunner().run_file(file, timeout=max(1, int(seconds)))
         if run.outcome in ("error", "not_run", "blocked"):
-            return {"status": "not run", "problems": [f"LSD refused the input: {run.error_line or run.outcome}"]}
+            return f"LSD refused the input: {run.error_line or run.outcome}", 0, []
         if run.outcome == "timeout":
-            return {"status": "too many", "next": f"LSD did not finish in {seconds} s. Add correlations, COSY pairs or certain bonds."}
-        counted = {"assignments_found": run.solution_count}
+            return "timeout", 0, []
         if not run.solution_count:
-            return {"status": "no structure", **counted, "next": "Two statements contradict each other. Leave out the correlations added last, or the weakest ones; "
-                    "check hydrogens and hybridisation of doubtful atoms; if all peaks are certain, raise long_range_allowed by one."}
+            return "no structure", 0, []
         if run.solution_count >= MOST_SOLUTIONS:
-            return {"status": "too many", **counted, "next": "Too many to rank. Add correlations that link parts not yet linked, or carbons without hydrogen."}
-        found = ranked(solutions(file.with_suffix(".sol"), p), p, predictor)
-        shown = []
-        for rank, c in enumerate(found[:SHOWN], 1):
-            one = {"rank": rank, "smiles": c["smiles"], "misfit": round(c["misfit"], 1), **compared(c["rows"])}
-            if c["missing"]:
-                one["carbons_without_prediction"] = c["missing"]
-            if rank > DETAILED:
-                del one["off"]
-            shown.append(one)
-        if pairs := ring_pairs(p):
-            counted["taken_as_neighbours_in_a_ring"] = pairs
-        return {"status": "solved", **counted, "different_structures": len(found), "structures": shown}
+            return "too many", run.solution_count, []
+        return "solved", run.solution_count, list(solutions(file.with_suffix(".sol"), p))
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def solve(p: Problem, predictor, seconds: int = 60) -> dict:
+    """Checks, runs LSD and ranks. The answer always says what to do next if there are no structures or too many."""
+    if said := problems_of(p):
+        return {"status": "not run", "problems": said}
+    guesses = phenyl_guesses(p)
+    several = any(len(g.aromatic_rings) > 1 for g in guesses)  # hopeless without the rings, so the time is for the guesses
+    end, count, mols = ("too many", 0, []) if several else generated(p, seconds)
+    assumed = None
+    if guesses and end in ("too many", "timeout"):
+        found = [generated(g, seconds / len(guesses)) for g in guesses]
+        if any(e == "solved" for e, _, _ in found):
+            end, count, mols = "solved", sum(n for _, n, _ in found), [m for _, _, ms in found for m in ms]
+            assumed = f"{len(guesses[0].aromatic_rings)} phenyl ring(s), because LSD does not finish without this"
+            if any(e in ("too many", "timeout") for e, _, _ in found):
+                assumed += "; one way to place their carbons did not finish"
+        elif several and all(e == "no structure" for e, _, _ in found):
+            end, count, mols = generated(p, seconds)
+    counted: dict = {"assignments_found": count}
+    if end == "timeout":
+        return {"status": "too many", "next": f"LSD did not finish in {seconds} s. " + MORE}
+    if end == "too many":
+        return {"status": "too many", **counted, "next": "Too many to rank. " + MORE}
+    if end == "no structure":
+        return {"status": "no structure", **counted, "next": "Two statements contradict each other. Leave out the correlations added last, or the weakest ones; "
+                "check hydrogens and hybridisation of doubtful atoms; if all peaks are certain, raise long_range_allowed by one."}
+    if end != "solved":
+        return {"status": "not run", "problems": [end]}
+    best = ranked(mols, p, predictor)
+    shown = []
+    for rank, c in enumerate(best[:SHOWN], 1):
+        one = {"rank": rank, "smiles": c["smiles"], "misfit": round(c["misfit"], 1), **compared(c["rows"])}
+        if c["missing"]:
+            one["carbons_without_prediction"] = c["missing"]
+        if rank > DETAILED:
+            del one["off"]
+        shown.append(one)
+    if assumed:
+        counted["assumed"] = assumed
+    elif pairs := ring_pairs(p):
+        counted["taken_as_neighbours_in_a_ring"] = pairs
+    return {"status": "solved", **counted, "different_structures": len(best), "structures": shown}
 
 
 def check(smiles: str, peaks: list[float], predictor) -> dict:
