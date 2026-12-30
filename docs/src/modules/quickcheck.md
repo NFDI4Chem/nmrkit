@@ -7,16 +7,17 @@ swapped files, wrong structures, impure samples and shifted ppm scales. It does 
 ```bash
 python -m app.cli dataset compounds  --bucket my-bucket                       # first, lists the compounds
 python -m app.cli dataset review     --bucket my-bucket --all                 # finds shifted scales and disputed spectra
-python -m app.cli dataset quickcheck --bucket my-bucket --root work --all
-python -m app.cli dataset quickcheck --bucket my-bucket --root work C1234ABCD  # or --source nmrxiv, --limit 20
+python -m app.cli dataset quickcheck --bucket my-bucket --root work --tables hose --all
+python -m app.cli dataset quickcheck --bucket my-bucket --root work --tables hose C1234ABCD  # or --source nmrxiv, --limit 20
 ```
 
-It needs RDKit, Java, `jpype1`, `pystow`, nmr-cli (see `NMR_CLI` under [Dataset](./dataset)) and the
-`AWS_` variables. The first run downloads the predictors of
-[nmrshiftdb2](https://sourceforge.net/projects/nmrshiftdb2/files/data/) (42 MB) and the CDK.
+It needs RDKit, DuckDB, nmr-cli (see `NMR_CLI` under [Dataset](./dataset)) and the `AWS_` variables.
+`--tables` names a folder with the files of the [HOSE table](./hose): `corpus.sqlt`, `cumulative.sqlt` and the
+three `*-codes.parquet` from `hose/` in the bucket, unpacked, and `csp5.sqlt`, which `hose build --csp5` keeps.
+The first run works out `left-out.sqlt` there in about 4 minutes, and again whenever one of the files, or which compounds a paper describes, changed.
 
 ::: tip Nothing leaves your computer
-The shifts are predicted locally, with the program and HOSE codes that nmrshiftdb2 publishes.
+The shifts are predicted locally, with our own HOSE table and the neural network CSP5.
 No structure and no shift is sent to a service. `POST /validate/assignments` does use the
 nmrshiftdb2 website, and needs assigned shifts.
 :::
@@ -33,6 +34,36 @@ nmrshiftdb2 website, and needs assigned shifts.
 
 The reports name the compounds and contain predicted shifts, which are marked as such. Never copy
 them into `anonymised/` or use the predicted shifts as data.
+
+## The prediction
+
+The expected shifts join those of the cumulative table and of CSP5, with the weights that `hose predict --csp5` uses.
+The published table knows the compound's own spectrum, so with it every spectrum would confirm its structure. `hose/leave_out.py`
+therefore works out anew what the sources of the table say. Left out are the compound's own constitution, in any source,
+and all constitutions of the papers that describe it. CSP5 cannot unlearn: nmrshiftdb2 and NMRexp, which it learned from,
+hold some of the compounds. On those they do not hold, the check is as good as on the others (see below).
+
+Compounds that the HOSE table does not have yet get "cannot tell" and a note, until the table is built again.
+
+## The score
+
+As in nmrXiv, each nucleus gets a score from 1 to 10. It starts at 10 and loses 0.5 points per ppm of mean deviation (¹H: 5),
+2 points for each atom without a signal, and 1 for each borderline atom, half of that where the prediction knows
+only one or two spheres. An atom matches within 2 ppm (¹H: 0.2) and is borderline within 4 ppm (0.4), 1.5 times that with
+three spheres and twice with fewer. Atoms under the solvent do not count. Unexplained peaks do not lower the score, but
+the verdict. A spectrum with the verdict "cannot tell" has no score.
+
+Where authors assigned the spectra, `assignment_check` compares each of their shifts with the one expected for that atom:
+
+| Field | Content |
+|---|---|
+| `result` | `consistent`, `review`, `inconsistent` (a shift is too far off) or `not_assessable` |
+| `rows` | Each shift with its atoms, the expected shift and `ok`, `review`, `fail` or `not_assessable`. Two hydrogens of one carbon are compared by their mean |
+| `swaps` | Pairs that fit better the other way round, by at least 2 ppm (¹H: 0.2). Hints, nothing is changed |
+| `issues` | `missing_signal`, `prediction_impossible`, `equivalence_violation` |
+| `offset` | Median deviation, only where most shifts are off by about the same, so that the reference is probably wrong |
+
+The rules are those of `POST /validate/assignments`, which nmrXiv uses. The prediction and the narrower limits are not.
 
 ## How it works
 
@@ -58,21 +89,30 @@ them into `anonymised/` or use the predicted shifts as data.
 
 | Verdict | Meaning |
 |---------|---------|
-| fits | At least 70% of the expected signals found, at least 85% of the peaks explained, mean deviation at most 2.5 ppm (¹³C) or 0.25 ppm (¹H) |
+| fits | At least 70% of the expected signals found, at least 85% of the peaks explained, mean deviation at most 2 ppm (¹³C) or 0.2 ppm (¹H) |
 | look at it | In between, or ¹³C and ¹H disagree, or one sample fits and another does not |
-| does not fit | Less than 70% of the signals found and of the peaks explained, or less than 50% and 85% |
+| does not fit | Less than 70% of the signals found and of the peaks explained, or less than 50% and 85%, with at least two signals missing |
 | cannot tell | No usable 1D spectrum, too few peaks, or more than 100 atoms besides hydrogen. Often a weak spectrum, where nmr-cli sees only the solvent |
 
 ## How far to trust it
 
-The limits were set on 531 samples from four collections. As a control, 525 of these samples were
-compared with the structure of another compound of about the same size.
+The limits were tried on 3,977 samples of all collections, 1,743 of them from the fixed test group of the HOSE table,
+which the ranges and the weight of CSP5 were not learned from. Each spectrum was compared with its stated structure and
+with those of three other compounds of about the same size. "Before" is version 3, which used the predictors of nmrshiftdb2
+and wider limits.
 
-| | fits | look at it | does not fit | cannot tell |
-|---|---|---|---|---|
-| Stated structure | 54% | 27% | 2% | 17% |
-| Wrong structure | 5% | 34% | 40% | 21% |
+| | | fits | look at it | does not fit | cannot tell |
+|---|---|---|---|---|---|
+| Stated structure | before | 79.3% | 20.3% | 0.3% | 0.1% |
+| | now | 88.2% | 11.1% | 0.7% | 0.1% |
+| Wrong structure | before | 8.6% | 55.8% | 34.5% | 1.1% |
+| | now | 2.9% | 35.7% | 60.5% | 0.9% |
+| Another compound of the same paper | before | 48.5% | 45.3% | 6.1% | 0.1% |
+| | now | 41.2% | 44.7% | 14.0% | 0.2% |
 
-So "does not fit" is rarely a false alarm, but a wrong structure is not always caught, and
-isomers with similar shifts can both fit. A verdict from ¹H alone is weaker: 11% of the wrong
-structures fit the ¹H spectrum, but 3% the ¹³C spectrum. The column `based_on` in the index tells which was used.
+On the test group alone 85.4% of the stated and 3.8% of the wrong structures fit. For 2,881 samples whose compounds are neither in
+nmrshiftdb2 nor in NMRexp, so that CSP5 cannot know them from there, it is 91.4% and 3.2%.
+
+So "does not fit" is rarely a false alarm, but a wrong structure is not always caught, and two compounds of one
+series are often too alike to tell. A verdict from ¹H alone is weaker: 8% of the wrong structures fit the ¹H spectrum,
+3% the ¹³C spectrum. The column `based_on` in the index tells which was used.

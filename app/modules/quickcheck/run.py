@@ -1,6 +1,7 @@
 """Check for each compound in a dataset bucket whether its measured 1D spectra fit its structure.
 
-Compares the 13C and 1H peaks of every sample with the shifts nmrshiftdb2 predicts for the structure.
+Compares the 13C and 1H peaks of every sample with the shifts that our HOSE table and CSP5 predict for the structure.
+The table leaves out what the compound and its papers taught it. Each nucleus gets a score from 1 to 10, as in nmrXiv.
 Everything runs on this computer. The results go to the bucket:
 
   quickcheck/index.csv              one row per compound: verdict and the main numbers
@@ -18,6 +19,7 @@ import json
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
+from functools import lru_cache
 from pathlib import Path
 
 from rdkit import Chem
@@ -28,23 +30,24 @@ from app.modules.dataset.reader import reader_command
 from app.modules.dataset.storage import WORKERS, connect
 from app.modules.dataset.tables import read_table, table_bytes
 from app.modules.quickcheck.bucket_peaks import PEAKS, all_peaks
-from app.modules.quickcheck.compare import (LOOK, MISMATCH, UNCLEAR, Comparison, compare, judge_compound, judge_sample,
+from app.modules.quickcheck.compare import (LOOK, MISMATCH, NMRSHIFTDB2, OWN, UNCLEAR, Comparison, Limits, compare, judge_compound, judge_sample,
                                             merge_peaks, predicted_signals)
+from app.modules.quickcheck.own_prediction import CORPUS, OwnPrediction, prepare
 from app.modules.quickcheck.peaks import NUCLEI
-from app.modules.quickcheck.predictor import Predictor
 from app.modules.quickcheck.review import Review, experiment_of
 from app.modules.quickcheck.report import page
+from app.modules.quickcheck.score import WORDS, Assigned, check_assignments, score
 from app.modules.quickcheck.structure import MAX_HEAVY_ATOMS, Structure, read_structure
 
-VERSION = "3"  # raise it when the comparison changes
+VERSION = "4"  # raise it when the comparison changes
 BAGS = "standardised/index.csv"
 RESULTS = "quickcheck/index.csv"
 SAMPLES = "quickcheck/samples.csv"
 REPORTS = "quickcheck/reports/"
 COLUMNS = ["compound_id", "name", "formula", "verdict", "based_on", "samples", "samples_checked", "sources",
-           *(f"{n}_{c}" for n in NUCLEI for c in ("verdict", "expected", "found", "unexplained", "mean_deviation", "scale_error")),
+           *(f"{n}_{c}" for n in NUCLEI for c in ("verdict", "score", "expected", "found", "unexplained", "mean_deviation", "scale_error")),
            "stereo", "structure_review", "note", "version", "report"]
-SAMPLE_COLUMNS = ["sample_id", "compound_id", "source", "verdict", "based_on", *(f"{n}_{c}" for n in NUCLEI for c in ("verdict", "reason")),
+SAMPLE_COLUMNS = ["sample_id", "compound_id", "source", "verdict", "based_on", *(f"{n}_{c}" for n in NUCLEI for c in ("verdict", "score", "reason")), "assignment_check",
                   "compound_verdict", "note", "version"]
 
 
@@ -75,7 +78,7 @@ def as_dict(c: Comparison, solvent: str) -> dict:
     return {"solvent": solvent, **values}
 
 
-def check_sample(row: dict, peaks: dict, own: tuple, others: list[tuple], state: str) -> dict:
+def check_sample(row: dict, peaks: dict, own: tuple, others: list[tuple], state: str, limits: Limits = NMRSHIFTDB2) -> dict:
     """Compare one sample with the compound; `others` are further compounds the sample holds."""
     result = {"sample_id": row["sample_id"], "source": row["source"], "notes": []}
     if state != "clean":
@@ -97,8 +100,10 @@ def check_sample(row: dict, peaks: dict, own: tuple, others: list[tuple], state:
         extra = [s for st, p in others for s in predicted_signals(st, p[nucleus], nucleus)]
         movable = sum(st.exchangeable() for st in [structure, *(st for st, _ in others)]) if nucleus == "1H" else 0
         found[nucleus] = compare(predicted_signals(structure, predictions[nucleus], nucleus), extra, measured, nucleus, movable,
-                                 missed=nucleus == "13C" and peaks.get("missed", False))
-        result[nucleus] = as_dict(found[nucleus], measured.solvent)
+                                 missed=nucleus == "13C" and peaks.get("missed", False), limits=limits)
+        result[nucleus] = {**as_dict(found[nucleus], measured.solvent), **score(found[nucleus], structure, nucleus)}
+        for signal in result[nucleus]["signals"]:
+            signal["match"] = WORDS[signal["status"]]
     result["verdict"] = judge_sample(found.get("13C"), found.get("1H"))
     return result
 
@@ -117,7 +122,7 @@ def index_row(report: dict) -> dict:
         results = [s[nucleus] for s in report["samples"] if s.get(nucleus)]
         if results:  # the sample that shows the most
             best = max(results, key=lambda r: (r["verdict"] != UNCLEAR, r["found"], r["explained"]))
-            row.update({f"{nucleus}_verdict": best["verdict"], f"{nucleus}_expected": len(best["signals"]),
+            row.update({f"{nucleus}_verdict": best["verdict"], f"{nucleus}_score": best["score"], f"{nucleus}_expected": len(best["signals"]),
                         f"{nucleus}_found": sum(s["observed"] is not None for s in best["signals"]),
                         f"{nucleus}_unexplained": len(best["unexplained"]), f"{nucleus}_mean_deviation": best["mean_deviation"],
                         f"{nucleus}_scale_error": -best["moved"] or ""})
@@ -131,7 +136,8 @@ def sample_rows(report: dict) -> list[dict]:
     """The verdict of each sample, because a compound can fit through one sample while another shows something else."""
     return [{"sample_id": s["sample_id"], "compound_id": report["compound_id"], "source": s["source"], "verdict": s["verdict"],
              "based_on": based_on([s]), "compound_verdict": report["verdict"], "note": " ".join(s["notes"]), "version": report["version"],
-             **{f"{n}_{k}": s[n][k] for n in NUCLEI if s.get(n) for k in ("verdict", "reason")}} for s in report["samples"]]
+             "assignment_check": s.get("assignment_check", {}).get("result", ""),
+             **{f"{n}_{k}": s[n][k] for n in NUCLEI if s.get(n) for k in ("verdict", "score", "reason")}} for s in report["samples"]]
 
 
 def choose(a, compounds: list[dict], links: list[dict]) -> list[dict]:
@@ -145,7 +151,7 @@ def choose(a, compounds: list[dict], links: list[dict]) -> list[dict]:
     return [c for c in compounds if a.all or c["compound_id"] in wanted][:a.limit]
 
 
-def quickcheck(a, rules, s3=None, predictors=None) -> int:
+def quickcheck(a, rules, s3=None, predict=None, assigned=None) -> int:
     s3 = s3 or connect()
     compounds, links = (read_table(s3, a.bucket, key)[0] for key in (COMPOUNDS, LINKS))
     if not compounds:
@@ -178,54 +184,65 @@ def quickcheck(a, rules, s3=None, predictors=None) -> int:
         print(f"peaks of {len(ready)} samples are in {PEAKS}, {from_bags} of them from standardised bags")
         return 0
 
-    own_predictors = predictors is None
-    predictors = predictors or {n: Predictor(n, max(1, a.jobs // 2)) for n in NUCLEI}
+    if predict is None:
+        if not a.tables:
+            raise UsageError("--tables is needed: the folder with the files of the HOSE table")
+        prepare(Path(a.tables), list(index.values()), links)
+        predict, assigned = OwnPrediction(Path(a.tables)), Assigned(Path(a.tables) / CORPUS)
     by_id = {c["compound_id"]: c for c in compounds}
-    known: dict[str, tuple[Structure | None, dict]] = {}
 
-    def facts(cid: str) -> tuple[Structure | None, dict]:
-        if cid not in known:
-            c = by_id[cid]
-            structure = read_structure(c["smiles"], c["inchi"], c["inchikey"])
-            if len(known) % 500 == 499:
-                print(f"shifts of {len(known) + 1} compounds predicted", flush=True)
-            known[cid] = (structure, {n: predictors[n](structure.molblock) if structure else {} for n in NUCLEI})
-        return known[cid]
+    @lru_cache(maxsize=2000)
+    def structure_of(cid: str) -> Structure | None:
+        return read_structure(*(by_id[cid][k] for k in ("smiles", "inchi", "inchikey")))
+
+    @lru_cache(maxsize=2000)
+    def facts(cid: str, solvent: str) -> tuple[Structure | None, dict]:
+        structure = structure_of(cid)
+        return structure, {n: predict(cid, structure, solvent, n) if structure else {} for n in NUCLEI}
+
+    def solvent_of(peaks: dict) -> str:
+        return next((m.solvent for n in NUCLEI if (m := merge_peaks(peaks["spectra"], n)).peaks), "")
+
+    def check(row: dict) -> dict:
+        cid, sid = row["compound_id"], row["sample_id"]
+        found = peaks.get(sid, {"spectra": []})
+        solvent = solvent_of(found)
+        own = facts(cid, solvent)
+        others = [facts(x, solvent) for x in compounds_in[sid] if x != cid]
+        result = check_sample(row, found, own, [x for x in others if x[0]], index.get(sid, {}).get("anonymised", ""), OWN)
+        if own[0] and not any(own[1].values()):
+            result["notes"].append("No shifts are expected yet: the lookup table does not know this compound.")
+        if own[0] and assigned and (by_authors := assigned.get(cid, sid, own[0])):
+            carried = {n: {own[0].parents[h] if n == "1H" else h: p for h, p in own[1][n].items()} for n in NUCLEI}
+            result["assignment_check"] = check_assignments(by_authors, own[0], carried)
+        return result
 
     def put(key: str, body: str, kind: str) -> None:
         s3.put_object(Bucket=a.bucket, Key=key, Body=body.encode(), ContentType=kind)
 
     rows, checked, uploads = [], [], []
-    try:
-        with ThreadPoolExecutor(WORKERS) as pool:
-            list(pool.map(facts, {x for sid in needed for x in compounds_in[sid]}))  # predict several at a time
-            for c in chosen:
-                cid = c["compound_id"]
-                own = facts(cid)
-                samples = []
-                for row in samples_of.get(cid, []):
-                    others = [facts(x) for x in compounds_in[row["sample_id"]] if x != cid]
-                    samples.append(check_sample(row, peaks.get(row["sample_id"], {"spectra": []}), own,
-                                                [x for x in others if x[0]], index.get(row["sample_id"], {}).get("anonymised", "")))
-                report = {**{k: c[k] for k in ("compound_id", "name", "formula", "inchikey", "smiles")},
-                          "verdict": judge_compound([s["verdict"] for s in samples]), "structure_review": c.get("review") or "",
-                          "stereo": c.get("stereo") or "",
-                          "version": VERSION, "predictors": {n: f"{n} shifts: nmrshiftdb2 {p.version}" for n, p in predictors.items()},
-                          "molfile": Chem.MolToMolBlock(own[0].mol) if own[0] else "",  # the atom numbers refer to it
-                          "samples": samples}
-                if own[0] is None:
-                    report["samples"][0]["notes"].append(f"The structure cannot be read, or has more than {MAX_HEAVY_ATOMS} atoms besides hydrogen.")
-                rows.append(index_row(report))
-                checked += sample_rows(report)
-                base = f"{REPORTS}{cid}"
-                uploads.append(pool.submit(put, base + ".json", json.dumps(report, ensure_ascii=False, indent=1), "application/json"))
-                uploads.append(pool.submit(put, base + ".html", page(report, own[0].mol if own[0] else None), "text/html; charset=utf-8"))
-            for upload in uploads:
-                upload.result()
-    finally:
-        if own_predictors:
-            for p in predictors.values():
-                p.close()
+    with ThreadPoolExecutor(WORKERS) as pool:
+        for c in chosen:
+            cid = c["compound_id"]
+            structure = structure_of(cid)
+            samples = [check(row) for row in samples_of.get(cid, [])]
+            report = {**{k: c[k] for k in ("compound_id", "name", "formula", "inchikey", "smiles")},
+                      "verdict": judge_compound([s["verdict"] for s in samples]), "structure_review": c.get("review") or "",
+                      "stereo": c.get("stereo") or "", "version": VERSION, "method": predict.about,
+                      "predictors": {n: f"{n} shifts: {predict.about['name']}" for n in NUCLEI},
+                      "molfile": Chem.MolToMolBlock(structure.mol) if structure else "",  # the atom numbers refer to it
+                      "samples": samples}
+            if structure is None:
+                report["samples"][0]["notes"].append(f"The structure cannot be read, or has more than {MAX_HEAVY_ATOMS} atoms besides hydrogen.")
+            rows.append(index_row(report))
+            checked += sample_rows(report)
+            base = f"{REPORTS}{cid}"
+            uploads.append(pool.submit(put, base + ".json", json.dumps(report, ensure_ascii=False, indent=1), "application/json"))
+            uploads.append(pool.submit(put, base + ".html", page(report, structure.mol if structure else None), "text/html; charset=utf-8"))
+            if len(rows) % 1000 == 0:
+                print(f"{len(rows)} compounds checked", flush=True)
+        for upload in uploads:
+            upload.result()
 
     done = {r["compound_id"] for r in rows}
     for key, new, columns in ((SAMPLES, checked, SAMPLE_COLUMNS), (RESULTS, rows, COLUMNS)):
