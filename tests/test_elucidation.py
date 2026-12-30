@@ -429,6 +429,8 @@ class ServerTest(unittest.TestCase):
             tools = asyncio.run(server.build(Path(folder), Predictor()).list_tools())
         self.assertEqual({t.name for t in tools}, {"guide", "read_spectra", "solve_structure", "check_structure"})
         for t in tools:  # both directories ask for all three
+            for name, given in t.input_schema["properties"].items():  # Claude's directory refuses parameters without a type or description
+                self.assertTrue(given.get("type") and given.get("description"), (t.name, name))
             self.assertEqual((t.annotations.read_only_hint, t.annotations.destructive_hint, t.annotations.open_world_hint), (True, False, False))
 
     def test_icon(self):
