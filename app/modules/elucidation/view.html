@@ -224,6 +224,7 @@ function render(s) {
   lines.onmousemove = !two ? null : e => { const r = box.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top; if (px < left || py > H - bottom) return $("tip")?.remove(); tip(`${(x0 - (px - left) / w * (x0 - x1)).toFixed(2)} / ${(y1 + (py - top) / h * (y0 - y1)).toFixed(s.kind === "cosy" ? 2 : 1)} ppm`, px, py); };
   lines.onmouseleave = () => $("tip")?.remove();
   $("axis").textContent = two ? (s.kind === "cosy" ? "¹H (ppm) against ¹H (ppm)" : "¹H (ppm) across, ¹³C (ppm) down") + (two && s.kind === "hsqc" ? ". CH and CH₃ blue, CH₂ orange if the spectrum is edited" : "") : (s.kind === "1h" ? "¹H (ppm)" : "¹³C (ppm)") + ". Point at a peak or a row to see its atoms";
+  if (silent) { $("axis").prepend("NMRium did not answer, so this is the simpler view. "); silent = false; }
   marks(kept);
 }
 let drawn = null;
@@ -255,7 +256,7 @@ function marks(focus) {
 
 // ---- NMRium, in a frame of its own: it takes the files from this page and sends them nowhere
 const framed = () => (can.sandbox?.csp?.frameDomains ?? []).some(d => d.replace(/\/$/, "") === NMRIUM);
-let given = null;
+let given = null, silent = false;  // silent: NMRium took no files, so the linked view was opened instead
 async function nmrium() {
   const wanted = kind, box = $("nmrium");
   const tell = text => { box.querySelector("p")?.remove(); if (text) box.append(el("p", {className: "quiet", textContent: text})); };
@@ -269,9 +270,9 @@ async function nmrium() {
   if (wanted !== kind) return;
   given = {wanted, tries: 0, tell, send: () => {
     if (given?.wanted !== wanted || given.done) return;
-    if (given.tries++ > 5) return tell("NMRium did not answer. The linked view shows the spectra too.");
+    if (given.tries++ > 1) { tell(""); silent = true; viewer = "plot"; kind = wanted || R.spectra[0]; return plot(); }
     frame.contentWindow.postMessage({type: "nmr-wrapper:load", data: {type: "file", data: [new File([seen.get("zip " + wanted)], (wanted || "spectra") + ".zip", {type: "application/zip"})], activeTab: NMRIUM_TABS[wanted || R.spectra[0]]}}, NMRIUM);
-    setTimeout(given.send, 9000);
+    setTimeout(given.send, 8000);
   }};
   if (ready) given.send(); else setTimeout(() => given.tries || given.send(), 6000);
 }
