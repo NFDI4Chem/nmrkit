@@ -281,6 +281,9 @@ On 6,592 signals of compounds that were left out with their papers:
 | Pattern, where `share` is 80% or more (80% of the signals) | 90% |
 | Couplings, where the pattern is right | median error 0.1 Hz, mean 0.3 Hz |
 
+Each build judges the patterns again on 4,000 constitutions left out of the counts (not their papers), and writes the result to
+`multiplets` in `cumulative.json`. The lookup page shows it with an example, and the prediction page of the dataset browser has a column for pattern and J.
+
 In a test that ranked 954 compounds against about 24 isomers each, patterns and couplings put the right one first in 70% of cases, instead of 62%
 with ¹H shifts alone. With ¹³C shifts too it was 89% instead of 88%, no better than with the n+1 rule. Couplings depend on the 3D shape, which 2D codes do not show.
 

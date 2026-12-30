@@ -354,11 +354,14 @@ def cumulative(a, rules, s3=None) -> int:
                         f"sum(measured_compounds > 0 and coconut_compounds > 0) from {CUMULATIVE}").fetchone()
     with_multiplets = db.execute(f"select count(*) from {CUMULATIVE} where multiplet_compounds > 0").fetchone()[0]
     found = {"coverage": coverage(db), "sources": contents(corpus, sources), "example": page.example(db)}
+    if split:
+        found["multiplets"] = {"codes": with_multiplets, "example": page.example_multiplets(db),
+                               "test": multiplets.judge(connected(root), f"read_parquet('{sources.nmrexp}')", CUT, SPHERES)}
     errors, within, weights = compare(corpus, sources, root)
     ranges.write(db, within)
     if weights.weights:
         weights.write(db)
-    summary = {"rows": counts[0], "measured": counts[1], "coconut": counts[2], "in_both": counts[3], "with_multiplets": with_multiplets, **found, "prediction": errors,
+    summary = {"rows": counts[0], "measured": counts[1], "coconut": counts[2], "in_both": counts[3], **found, "prediction": errors,
                "coconut_source": coconut.URL, "nmrexp_and_dft8k_source": external.SOURCE if a.nmrexp or a.dft8k else "", "measured_enough": MEASURED_ENOUGH}
     db.executemany("insert into about values (?, ?)", [(k, json.dumps(v)) for k, v in summary.items()])
     db.commit()

@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 from app.modules.hose.codes import SPHERES, cut
+from app.modules.hose.multiplets import LEAST_SPHERES
 
 PAGE = "lookup.html"
 TEMPLATE = Path(__file__).with_name(PAGE)
@@ -36,6 +37,17 @@ def example(db) -> list[dict]:
                          "and spheres = ? and code = ? and measured_compounds > 0", (spheres, code)).fetchone()
         if row:
             found.append({"spheres": spheres, "code": code, **dict(zip(names, row))})
+    return found
+
+
+def example_multiplets(db) -> list[dict]:
+    """How the hydrogen on the example's carbon is split, for each number of spheres."""
+    found = []
+    for spheres in range(LEAST_SPHERES, SPHERES + 1):
+        row = db.execute("select multiplet_compounds, multiplets from cumulative where nucleus = '1H' and kind = '2D' and spheres = ? and code = ? "
+                         "and multiplet_compounds > 0", (spheres, cut(EXAMPLE["code"], spheres))).fetchone()
+        if row:
+            found.append({"spheres": spheres, "compounds": row[0], "patterns": json.loads(row[1])})
     return found
 
 

@@ -590,12 +590,24 @@ class Cumulative(unittest.TestCase):
         self.assertEqual(lookup.multiplet((unknown, unknown)), multiplets.Multiplet("d", 0.5, [7.6], 4, 2))
         self.assertIsNone(lookup.multiplet(("C-4;N/C/I//,/",) * 2))
 
+    def test_patterns_are_judged_without_the_tested_constitutions(self):
+        duckdb = pytest.importorskip("duckdb")
+        db = duckdb.connect()
+        db.execute("create table g (skeleton varchar, code varchar, multiplet varchar)")
+        db.executemany("insert into g values (?, ?, ?)", [(f"S{n}", self.A, "d 8.0") for n in range(5)] + [("S0", self.B, "")])
+        self.assertEqual(multiplets.judge(db, "g", cumulative.CUT, 6, tested=1),
+                         {"signals": 1, "predicted": 1, "right": 1, "couplings": 1, "median_error": 0.0, "mean_error": 0.0})
+        self.assertEqual(multiplets.judge(db, "g", cumulative.CUT, 6, tested=5)["predicted"], 0)  # nothing is left to predict from
+
     def test_the_page_holds_the_numbers_of_the_table(self):
         db = sqlite3.connect(":memory:")
         db.execute(cumulative.SCHEMA)
         db.execute("insert into cumulative (nucleus, kind, spheres, code, measured_compounds, measured_shift) values ('13C', '2D', 2, ?, 7, 45.2)",
                    (codes.cut(page.EXAMPLE["code"], 2),))
         self.assertEqual([(r["spheres"], r["compounds"], r["shift"]) for r in page.example(db)], [(2, 7, 45.2)])
+        db.execute("insert into cumulative (nucleus, kind, spheres, code, multiplet_compounds, multiplets) values ('1H', '2D', 3, ?, 4, '[[\"q\",3,7.1]]')",
+                   (codes.cut(page.EXAMPLE["code"], 3),))
+        self.assertEqual(page.example_multiplets(db), [{"spheres": 3, "compounds": 4, "patterns": [["q", 3, 7.1]]}])
         own = {"table": "dataset", "codes": "3D and 2D", "tested_on": "</script>", "nucleus": "13C", "mean_error": 3.7}
         text = page.write({"prediction": [own, {**own, "codes": "2D"}], "contradictions": {"a": 2, "b": 3}}, {"rows": 25, "prediction": []})
         self.assertEqual(text.count("</script>"), 1)
