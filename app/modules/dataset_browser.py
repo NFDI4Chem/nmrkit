@@ -43,6 +43,7 @@ from app.modules.dataset import storage
 from app.modules.dataset.common import CAS_RE, UsageError, is_junk, valid_cas
 from app.modules.dataset.registry import ID_RE
 from app.modules.shift_prediction import ShiftPrediction
+from app.modules.slow_requests import SlowRequests
 
 WEB = Path(__file__).parents[1] / "scripts" / "dataset-browser" / "dist"
 HOSTS = ["localhost", "127.0.0.1"]
@@ -135,8 +136,9 @@ class FolderStore:
 
 
 class BucketStore:
-    def __init__(self, s3, bucket: str):
-        self.s3, self.bucket = s3, bucket
+    def __init__(self, s3, bucket: str, quick=None):
+        """`quick` is a client that soon gives up waiting, for the versions of files, which every page needs first."""
+        self.s3, self.bucket, self.quick = s3, bucket, quick or s3
 
     def list(self, prefix: str) -> dict[str, int]:
         pages = self.s3.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix)
@@ -151,8 +153,8 @@ class BucketStore:
 
     def version(self, key: str) -> str:
         try:
-            return self.s3.head_object(Bucket=self.bucket, Key=key)["ETag"]
-        except self.s3.exceptions.ClientError as error:
+            return self.quick.head_object(Bucket=self.bucket, Key=key)["ETag"]
+        except self.quick.exceptions.ClientError as error:
             if error.response["Error"]["Code"] in {"404", "NoSuchKey"}:
                 return ""
             raise
@@ -457,6 +459,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             response.headers["Cache-Control"] = "no-cache"
         return response
 
+    app.add_middleware(SlowRequests, pools={"files": pool, "versions": versions})
     # Added last, so it runs first: a foreign host name that resolves to 127.0.0.1 gets nothing.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOSTS)
 
@@ -1054,7 +1057,7 @@ def browse(a, rules) -> int:
     if not (WEB / "index.html").exists():
         raise UsageError(f"build the web app first: cd {WEB.parent} && npm ci && npm run build")
     if a.bucket:
-        store = BucketStore(storage.connect(**PATIENCE), a.bucket)
+        store = BucketStore(storage.connect(**PATIENCE), a.bucket, storage.connect(connect_timeout=3, read_timeout=3))
     elif Path(a.root).is_dir():
         store = FolderStore(Path(a.root))
     else:
