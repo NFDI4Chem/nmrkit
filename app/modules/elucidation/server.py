@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import threading
+import time
 from base64 import b64encode
 from pathlib import Path
 from typing import Annotated
@@ -26,7 +27,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, Icon, TextContent, ToolAnnotations
 from pydantic import Field
 
-from app.modules.elucidation import attached, limits, raw, solver, spectra, upload
+from app.modules.elucidation import attached, limits, raw, result, solver, spectra, upload
 
 AT_ONCE = 2  # LSD runs and readings of spectra; the others wait
 WAIT = 60  # seconds in the queue
@@ -49,6 +50,8 @@ GUIDE = """How a structure is found with these tools
 6. The structures are ranked by predicted 13C shifts. A low misfit and no carbon in `off` speak for a structure. If the second one
    is less than about 3 behind in misfit, the shifts do not decide between them: compare the correlations.
 7. Look at what the first structure leaves unexplained: correlations left out, carbons in `off`, splitting of the protons.
+8. show_result at the end. It shows the person the structures, shifts, correlations, spectra and calculations, so keep your own
+   answer short: the proposal, how sure it is, and what would decide the open questions. No tables of shifts.
 
 Give the code of the sample in `sample` with solve_structure and check_structure too: calls without it share a small daily limit.
 
@@ -65,26 +68,51 @@ class Boxes(Apps):
         return {"mimeTypes": [APP_MIME_TYPE]}
 
 
-def upload_box(address: str, computes: ToolAnnotations) -> Apps:
+def linked(box: str) -> dict:
+    return {"ui/resourceUri": box}  # the older place for the link, which some apps still read
+
+
+def upload_box(apps: Apps, address: str, computes: ToolAnnotations) -> None:
     """The tool that shows a box for the spectra in the chat (MCP Apps). The box sends them to this server itself, past the assistant."""
-    apps = Boxes()
     public = urlsplit(address)
     page = upload.filled("panel.html", address)
     box = f"ui://nmr-elucidation/upload-{hashlib.sha256(page.encode()).hexdigest()[:8]}.html"  # apps keep a page by its address, so a new page needs a new one
-    linked = {"ui/resourceUri": box}  # the older place for the link, which some apps still read
     for uri in (box, "ui://nmr-elucidation/upload.html"):  # the second one for chats that started with the first version
         apps.add_html_resource(uri, page, title="Upload NMR spectra", csp=ResourceCsp(connect_domains=[f"{public.scheme}://{public.netloc}"]), prefers_border=True)
     title = "Upload NMR spectra"
 
-    @apps.tool(resource_uri=box, meta=linked, name="upload_spectra", title=title, annotations=computes.model_copy(update={"title": title}), structured_output=False)
+    @apps.tool(resource_uri=box, meta=linked(box), name="upload_spectra", title=title, annotations=computes.model_copy(update={"title": title}), structured_output=False)
     def upload_spectra(formula: Annotated[str, Field(max_length=60, description="molecular formula, if the person has already given it")] = "") -> CallToolResult:
         """Shows a box in the chat where the person uploads the NMR spectra of a sample. Use it when there is no sample code yet."""
         text = ("A box for the spectra should now appear in the chat; you can't see whether it did. Ask the person in one or two sentences to choose the zip file or folder there, "
                 f"or, if there is no box, to upload at {address} and paste the code here. Then end your answer. The next message brings the sample code and the formula; "
                 "then start with guide and read_spectra.")
-        return CallToolResult(content=[TextContent(type="text", text=text)], _meta={"ui": {"resourceUri": box}, **linked})
+        return CallToolResult(content=[TextContent(type="text", text=text)], _meta={"ui": {"resourceUri": box}, **linked(box)})
 
-    return apps
+
+def result_box(apps: Apps, address: str, computes: ToolAnnotations, shown, frames: bool) -> None:
+    """The tool that shows a result in the chat. `shown` gives the text for the assistant and the content of the view.
+    `frames` declares NMRium, which Claude only shows for connectors that it has verified."""
+    public = urlsplit(address)
+    page = upload.filled("view.html", address).replace("{{place}}", "chat")
+    box = f"ui://nmr-elucidation/result-{hashlib.sha256(page.encode()).hexdigest()[:8]}.html"
+    apps.add_html_resource(box, page, title="Result", prefers_border=True, csp=ResourceCsp(
+        connect_domains=[f"{public.scheme}://{public.netloc}"], resource_domains=[upload.DRAWINGS], frame_domains=[upload.NMRIUM] if frames else None))
+    title = "Show the result"
+
+    @apps.tool(resource_uri=box, meta=linked(box), name="show_result", title=title, annotations=computes.model_copy(update={"title": title}), structured_output=False)
+    def show_result(
+        sample: Annotated[str, Field(pattern=r"^[A-Za-z0-9]{4,40}$", description="code of the sample")],
+        smiles: Annotated[str, Field(max_length=MOST_SMILES, description="the proposed structure; empty for the first one of the last solve_structure")] = "",
+        remarks: Annotated[list[Annotated[str, Field(max_length=300)]], Field(max_length=8, description="short sentences for the report: what supports the proposal, what stays open")] = [],
+    ) -> CallToolResult:
+        """Shows the person an interactive view of the result: structures with shifts, spectra, peaks, correlations, and the calculations made for this sample. Use it once at the end."""
+        try:
+            text, content = shown(sample, smiles, remarks)
+        except FileNotFoundError:
+            text, content = "This sample was deleted meanwhile.", None
+        meta = {"ui": {"resourceUri": box}, **linked(box)}
+        return CallToolResult(content=[TextContent(type="text", text=text)], is_error=content is None, _meta=meta | ({"result": content} if content else {}))
 
 
 class InPlace:
@@ -94,9 +122,10 @@ class InPlace:
         return dict(handler.resolve_ref_schema(handler(core_schema)))
 
 
-def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", proxy: str = "", stated: dict[str, str] | None = None, files: bool = False) -> MCPServer:
+def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", proxy: str = "", stated: dict[str, str] | None = None, files: bool = False,
+          frames: bool = False) -> MCPServer:
     """`proxy` is the address of the web server in front, if there is one; `stated` is what the operator says in the privacy notice.
-    `files` offers the tool for files attached to the chat."""
+    `files` offers the tool for files attached to the chat, `frames` lets the view in the chat hold NMRium."""
     samples = upload.Samples(folder)
     samples.keep_clean()
     computes = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
@@ -106,7 +135,11 @@ def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", pr
     if files:
         about += " A zip file attached to the chat is stored with `add_sample`."
     counted = limits.Limits()
-    extensions = [upload_box(address, computes)] if address else []
+    apps = Boxes()
+    if address:
+        upload_box(apps, address, computes)
+        result_box(apps, address, computes, lambda *asked: shown(*asked), frames)
+    extensions = [apps] if address else []
     if files:
         extensions.append(attached.Attached(address, samples, counted))
     server = MCPServer("nmr-elucidation", title="NMR structure elucidation", instructions=about, log_level="WARNING", extensions=extensions,
@@ -170,8 +203,13 @@ def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", pr
             return unknown
 
         def read() -> dict:
+            began = time.time()
             raw.process(folder)  # for samples that came before this server could do it, or were put here by hand
-            return spectra.read(folder, formula) if folder.exists() else unknown  # it can be deleted meanwhile
+            if not folder.exists():  # it can be deleted meanwhile
+                return unknown
+            answer = spectra.read(folder, formula)
+            result.note(folder, "read", began, **{k: v for k, v in answer.items() if k != "problem"}, problems=[answer["problem"]] if "problem" in answer else [])
+            return answer
 
         try:
             return limited("read", known(sample), read)
@@ -187,8 +225,14 @@ def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", pr
         sample: Sample = "",
     ) -> dict:
         """All structures that fit the atoms and correlations (structure generator LSD), ranked by predicted 13C shifts. Mistakes in the input come back in words."""
+        def run() -> dict:
+            began, details = time.time(), []
+            answer = solver.solve(problem, predictor, seconds, details)
+            result.note(samples.folder(sample) if sample else None, "solve", began, **result.solved(problem, answer, details))
+            return answer
+
         try:
-            return limited("solve", known(sample), lambda: solver.solve(problem, predictor, seconds))
+            return limited("solve", known(sample), run)
         except ValueError as e:
             return {"status": "not run", "problems": [str(e)]}
 
@@ -203,9 +247,36 @@ def build(folder: Path, predictor, seconds: int = SECONDS, address: str = "", pr
             counted.take("check", known(sample))
         except limits.Reached as e:
             return {"status": "limit reached", "next": str(e)}
-        return solver.check(smiles, peaks, predictor)
+        began = time.time()
+        answer = solver.check(smiles, peaks, predictor)
+        if "problem" not in answer:
+            result.note(samples.folder(sample) if sample else None, "check", began, smiles=answer["smiles"], mean_error=answer.get("mean_error"))
+        return answer
 
-    upload.add_routes(server, samples, counted, proxy, stated)
+    def shown(sample: str, smiles: str, remarks: list[str]) -> tuple[str, dict | None]:
+        folder = samples.folder(sample)
+        if not folder:
+            return f"There is no sample with this code. Uploads are deleted after {upload.DAYS} days.", None
+        try:
+            counted.take("look", known(sample))
+        except limits.Reached as e:
+            return str(e), None
+        began, proposal = time.time(), {"smiles": result.bare(smiles) if smiles else "", "remarks": remarks}
+        if smiles and not proposal["smiles"]:
+            return "This SMILES cannot be read.", None
+        now = result.view(folder, upload.DAYS, proposal)
+        if smiles and not any(s["smiles"] == proposal["smiles"] for s in now["structures"]):
+            proposal["structure"] = result.placed(smiles, now["carbons"], predictor)
+        if smiles and not proposal.get("structure", True):
+            return "There are no carbon shifts for this structure yet. Call read_spectra first, then this tool again.", None
+        if not smiles and not now["structures"]:
+            return "There is no result for this sample yet. Call solve_structure with the code in `sample`, then this tool again.", None
+        result.note(folder, "show", began, **proposal)
+        text = (f"The result is shown in the chat, if this app can show it; you can't see whether it did. Give the person this link too, it opens the same view with the spectra in NMRium: {address}view#{sample} "
+                "Whoever has the link can see and delete the sample.")
+        return text, result.view(folder, upload.DAYS, proposal)
+
+    upload.add_routes(server, samples, counted, proxy, stated, known)
     if files:
         attached.add_route(server, extensions[-1])
     return server
@@ -234,6 +305,8 @@ def main() -> None:
     parser.add_argument("--notice", type=Path, help=f"JSON file for the privacy notice with {', '.join(upload.TO_STATE)}; a draft without it")
     parser.add_argument("--files", action="store_true", default=os.environ.get("FILES") == "yes",
                         help="offer add_sample for files attached to the chat (or set FILES=yes); Claude only sends files to connectors that people add from its directory")
+    parser.add_argument("--frames", action="store_true", default=os.environ.get("FRAMES") == "yes",
+                        help="let the result in the chat hold NMRium (or set FRAMES=yes); Claude only shows it for connectors that it has verified")
     args = parser.parse_args()
     if args.host != "127.0.0.1" and not args.proxy:
         parser.error("--host needs --proxy")
@@ -245,7 +318,7 @@ def main() -> None:
     hosts = [public.netloc, f"127.0.0.1:{args.port}", f"localhost:{args.port}"]
     security = TransportSecuritySettings(allowed_hosts=hosts, allowed_origins=[f"{public.scheme}://{public.netloc}", *(f"http://{h}" for h in hosts[1:])])
     stated = json.loads(args.notice.read_text(encoding="utf-8")) if args.notice else {}
-    app = build(args.samples, solver.TablePredictor(args.table), address=address, proxy=args.proxy, stated=stated, files=args.files).streamable_http_app(
+    app = build(args.samples, solver.TablePredictor(args.table), address=address, proxy=args.proxy, stated=stated, files=args.files, frames=args.frames).streamable_http_app(
         stateless_http=True, json_response=True, transport_security=security, host=args.host)
     # without access log: it would hold addresses. proxy_headers would replace the address that only_from needs.
     uvicorn.run(only_from(args.proxy, app), host=args.host, port=args.port, access_log=False, proxy_headers=False, log_level="warning")

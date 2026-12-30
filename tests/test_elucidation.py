@@ -21,7 +21,7 @@ pytest.importorskip("scipy")
 import numpy as np
 from rdkit import Chem
 
-from app.modules.elucidation import limits, raw, solver, spectra, upload
+from app.modules.elucidation import limits, raw, result, solver, spectra, upload
 from app.modules.elucidation.solver import Problem
 
 
@@ -664,6 +664,121 @@ class ServerTest(unittest.TestCase):
         self.assertIn('"https://example.org/samples"', box.content)
         self.assertNotIn("{{", box.content)
         self.assertNotIn("<form", box.content)  # frames of apps may not send forms
+
+    def test_the_view_of_a_result_in_the_chat(self):
+        pytest.importorskip("mcp.server.apps")
+        import asyncio
+
+        from app.modules.elucidation import server
+
+        with tempfile.TemporaryDirectory() as folder:
+            sample = Path(folder) / "abcdefghjkmn"
+            sample.mkdir()
+            (sample / "uploaded").touch()
+            for frames in (False, True):
+                built = server.build(Path(folder), Predictor(), address="https://example.org/", frames=frames)
+                tool = {t.name: t for t in asyncio.run(built.list_tools())}["show_result"]
+                box = list(asyncio.run(built.read_resource(tool.meta["ui"]["resourceUri"])))[0]
+                csp = {"connectDomains": ["https://example.org"], "resourceDomains": [upload.DRAWINGS]} | ({"frameDomains": [upload.NMRIUM]} if frames else {})
+                self.assertEqual(box.meta["ui"]["csp"], csp)
+            self.assertNotIn("{{", box.content)
+            empty = asyncio.run(built.call_tool("show_result", {"sample": sample.name}))
+            self.assertTrue(empty.is_error)
+            with mock.patch.object(solver, "generated", return_value=("solved", 2, two_structures())):
+                asyncio.run(built.call_tool("solve_structure", {"sample": sample.name, "problem": ETHYL_ACETATE | {"hmbc": [{"carbons": [1], "proton_on": 2}]}}))
+            shown = asyncio.run(built.call_tool("show_result", {"sample": sample.name, "remarks": ["fits"]}))
+            other = asyncio.run(built.call_tool("show_result", {"sample": sample.name, "smiles": "CCC(=O)OC"}))
+            with mock.patch.object(result, "view", side_effect=FileNotFoundError):
+                self.assertTrue(asyncio.run(built.call_tool("show_result", {"sample": sample.name})).is_error)
+            wrong = asyncio.run(built.call_tool("show_result", {"sample": sample.name, "smiles": "C(("}))
+        self.assertIn("https://example.org/view#abcdefghjkmn", shown.content[0].text)
+        self.assertEqual((shown.meta["result"]["structures"][0]["smiles"], shown.meta["result"]["remarks"]), ("CCOC(C)=O", ["fits"]))
+        self.assertEqual([s["smiles"] for s in other.meta["result"]["structures"] if s.get("proposed")], ["CCC(=O)OC"])
+        self.assertTrue(wrong.is_error)
+
+
+def two_structures():
+    with tempfile.TemporaryDirectory() as folder:
+        file = Path(folder) / "x.sol"
+        file.write_text(RESULT)
+        return list(solver.solutions(file, Problem.model_validate(ETHYL_ACETATE)))
+
+
+class ResultTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp()) / "abcdefghjkmn"
+        self.folder.mkdir()
+        self.addCleanup(shutil.rmtree, self.folder.parent)
+
+    def solve(self, hmbc):
+        problem, details = Problem.model_validate(ETHYL_ACETATE | {"hmbc": hmbc}), []
+        with mock.patch.object(solver, "generated", return_value=("solved", 2, two_structures())):
+            answer = solver.solve(problem, Predictor(), details=details)
+        result.note(self.folder, "solve", time.time(), **result.solved(problem, answer, details))
+
+    def test_only_uploads_keep_their_calls(self):
+        self.solve([])
+        self.assertEqual(result.steps_of(self.folder), [])
+        (self.folder / "uploaded").touch()
+        with mock.patch.object(result, "MOST_STEPS", 2):
+            for _ in range(3):
+                self.solve([])
+        self.assertEqual(len(result.steps_of(self.folder)), 2)
+        shutil.rmtree(self.folder)  # deleted during a calculation
+        self.solve([])
+        self.assertFalse(self.folder.exists())
+
+    def test_atoms_shifts_and_bonds_belong_together(self):
+        (self.folder / "uploaded").touch()
+        read = {"formula": "C4H8O2", "carbons": [{"n": 1, "ppm": 171.0, "type": "C"}, {"n": 2, "ppm": 60.4, "type": "CH2", "protons": [4.1]},
+                                                 {"n": 3, "ppm": 21.0, "type": "CH3", "protons": [2.0]}, {"n": 4, "ppm": 14.2, "type": "CH3", "protons": [1.3]}],
+                "hmbc": [{"proton_on": 2, "peaks": [{"to": [1], "height": 100}]}, {"proton_on": 3, "peaks": [{"to": [1], "height": 80}, {"to": [2], "height": 4}]}], "cosy": [[2, 4]]}
+        result.note(self.folder, "read", time.time(), **read)
+        self.solve([{"carbons": [1], "proton_on": 2}])
+        shown = result.view(self.folder, 7)
+        first = shown["structures"][0]
+        self.assertTrue(first["proposed"])
+        self.assertEqual(first["smiles"], "CCOC(C)=O")
+        self.assertEqual(first["numbers"], [4, 2, 6, 1, 3, 5])
+        links = [(c["type"], c["from"], c["to"], c["used"], c.get("height"), bonds) for c, bonds in zip(shown["correlations"], first["bonds"])]
+        self.assertEqual(links, [("HMBC", [2], [1], True, 100, 3), ("HMBC", [3], [1], False, 80, 2), ("HMBC", [3], [2], False, 4, 4), ("COSY", [2], [4], False, None, 3)])
+        self.assertEqual((shown["weight"], shown["steps"][1]["hmbc"], shown["steps"][1]["last"]), (88.11, 1, True))
+
+    def test_equal_carbons_of_a_structure_that_was_not_generated(self):
+        carbons = [{"n": 1, "ppm": 171.0}, {"n": 2, "ppm": 18.5}, {"n": 3, "ppm": 18.5}, {"n": 4, "ppm": 18.5}, {"n": 5, "ppm": 60.0}]
+        placed = result.placed("CC(C)(C)OC=O", carbons, Predictor())
+        self.assertEqual(sorted(placed["numbers"][:1] + placed["numbers"][2:4]), [2, 3, 4])
+        self.assertIsNone(result.placed("no", carbons, Predictor()))
+        apart = {"smiles": "C.CO", "numbers": [1, 2, 3]}
+        self.assertEqual(result._bonds(apart, [{"type": "HMBC", "from": [1], "to": [2]}, {"type": "HMBC", "from": [3], "to": [2]}]), [None, 2])
+
+    def test_routes(self):
+        pytest.importorskip("mcp.server.mcpserver")
+        pytest.importorskip("httpx")
+        from starlette.testclient import TestClient
+
+        from app.modules.elucidation import server
+
+        (self.folder / "uploaded").touch()
+        self.solve([])
+        inside = self.folder / "1" / "pdata" / "1"
+        inside.mkdir(parents=True)
+        (self.folder / "1" / "acqus").write_text(experiment("1")["1/acqus"])
+        (self.folder / "1" / "fid").write_bytes(b"x")
+        (inside / "1r").write_bytes(bytes(4 * spectra.LEAST_POINTS))
+        client = TestClient(server.build(self.folder.parent, Predictor()).streamable_http_app())
+        page = client.get("/view")
+        self.assertNotIn("{{", page.text)
+        self.assertIn(f"frame-src {upload.NMRIUM}", page.headers["content-security-policy"])
+        shown = client.get("/samples/abcdefghjkmn/result")
+        self.assertEqual((shown.json()["spectra"], shown.headers["access-control-allow-origin"]), (["13c"], "*"))
+        with zipfile.ZipFile(io.BytesIO(client.get("/samples/abcdefghjkmn/13c.zip").content)) as archive:
+            self.assertEqual(sorted(archive.namelist()), ["abcdefghjkmn/1_13c/acqus", "abcdefghjkmn/1_13c/pdata/1/1r"])
+        with mock.patch.object(upload, "MOST_LEAVING", 0):
+            self.assertEqual(client.get("/samples/abcdefghjkmn/spectra.zip").status_code, 503)
+        self.assertEqual(client.get("/samples/abcdefghjkmn/hsqc.zip").status_code, 200)  # nothing is left counted
+        for wrong in ("/samples/abcdefghjkmn/steps.jsonl", "/samples/abcdefghjkmn/hsqc", "/samples/unknown/result", "/samples/..%2Fabcdefghjkmn/result"):
+            self.assertEqual(client.get(wrong).status_code, 404, wrong)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 // Choosing and sending the spectra of a sample, for the page and for the box in the chat. They set SAMPLES (the address) and done(answer).
 const $ = id => document.getElementById(id);
-const KEEP = /(^|\/)(acqus|acqu2s|fid|ser|pdata\/\d+\/(procs|proc2s|1r|1i|2rr|2ri|2ir|2ii))$/;
+const KEEP = /(^|\/)(acqus|acqu2s|fid|ser|nuslist|pdata\/\d+\/(procs|proc2s|1r|1i|2rr|2ri|2ir|2ii))$/;
 function say(text, bad = false) { $("say").textContent = text; $("say").className = bad ? "bad" : ""; }
 function busy(on) { for (const id of ["zip", "folder"]) $(id).disabled = on; $("bar").hidden = !on; if (on) $("bar").removeAttribute("value"); }
 

@@ -14,6 +14,7 @@ services:
       http_proxy: ""
       https_proxy: ""
       FILES: ${FILES:-no}
+      FRAMES: ${FRAMES:-no}
     ports:
       - "${LISTEN:-0.0.0.0:8790}:8790"
     healthcheck:

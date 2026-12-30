@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Result of the structure elucidation</title>
+<style>
+:root { color-scheme: light dark; --ink: var(--color-text-primary, light-dark(#141413, #faf9f5)); --quiet: var(--color-text-secondary, light-dark(#55534d, #c2c0b6)); --line: var(--color-border-tertiary, light-dark(#dddbd3, #45443f)); --edge: var(--color-border-primary, light-dark(#8a8985, #7d7b74)); --main: var(--color-background-inverse, light-dark(#141413, #faf9f5)); --on: var(--color-text-inverse, light-dark(#fff, #141413)); --bad: var(--color-text-danger, light-dark(#7f2c28, #ee8884)); --soft: light-dark(#f3f2ec, #32312d); --mark: light-dark(#ddeafb, #1d3b5c); --one: light-dark(#257de0, #338ced); --two: light-dark(#f47230, #e76624); --three: light-dark(#00b894, #00a888); --more: light-dark(#d5efd9, #1f4527); --gone: light-dark(#fbe3e1, #55282a); }
+* { box-sizing: border-box; }
+body { margin: 0; background: transparent; color: var(--ink); font: 15px/1.45 var(--font-sans, system-ui, sans-serif); }
+body.page { background: light-dark(#fff, #262624); }
+main { padding: 16px; max-width: 1280px; margin: 0 auto; container-type: inline-size; }
+h1 { font-size: 18px; font-weight: 600; margin: 0; }
+h2 { font-size: 15px; font-weight: 600; margin: 0 0 6px; }
+p { margin: 0 0 8px; }
+a { color: inherit; }
+.quiet { color: var(--quiet); font-size: 13px; }
+.bad { color: var(--bad); }
+[hidden] { display: none !important; }
+header { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-bottom: 12px; }
+header .fill, .bar .fill { flex: 1; }
+button { font: inherit; font-size: 13px; min-height: 32px; padding: 4px 10px; border-radius: var(--border-radius-md, 8px); border: 1px solid var(--line); background: transparent; color: var(--ink); cursor: pointer; }
+button[aria-pressed=true], button[aria-selected=true] { background: var(--main); border-color: var(--main); color: var(--on); }
+button.link { border: 0; padding: 0 2px; min-height: 24px; text-decoration: underline; }
+:is(button, a, tr, [tabindex]):focus-visible { outline: 2px solid var(--one); outline-offset: 1px; }
+@media (pointer: coarse) { button { min-height: 40px; } }
+.cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+@container (min-width: 620px) { .cards { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); } }
+.card { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
+.bar { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.drawing { background: #fff; flex: 1; min-height: 240px; position: relative; }
+.drawing img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.drawing span { color: #55534d; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 12px; text-align: center; overflow-wrap: anywhere; font-size: 13px; }
+.under { padding: 6px 10px; margin: 0; overflow-wrap: anywhere; }
+#plot { position: relative; height: 320px; touch-action: pan-y; }
+body.page #plot, body.page #nmrium { height: 460px; }
+#plot svg, #plot canvas { position: absolute; display: block; }
+#nmrium iframe { width: 100%; height: 100%; border: 0; display: block; }
+#nmrium { position: relative; }
+#nmrium p { position: absolute; left: 8px; bottom: 4px; padding: 2px 8px; margin: 0; background: var(--soft); border-radius: 6px; pointer-events: none; }
+#tip { position: absolute; pointer-events: none; background: var(--main); color: var(--on); border-radius: 6px; padding: 3px 8px; font-size: 12px; white-space: nowrap; z-index: 2; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 16px 0 8px; }
+#panel { border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow: auto; max-height: 380px; position: relative; }
+body.page #panel { max-height: 560px; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 13px; }
+th { text-align: left; font-weight: 600; color: var(--quiet); padding: 4px 10px 4px 0; vertical-align: bottom; }
+td { border-top: 1px solid var(--line); padding: 4px 10px 4px 0; vertical-align: top; }
+.n { text-align: right; white-space: nowrap; }
+tr[data-key] { cursor: pointer; }
+.on { background: var(--mark); }
+.set { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.set button { text-align: left; padding: 0 0 6px; overflow: hidden; }
+.set .drawing { height: 120px; min-height: 0; margin-bottom: 6px; }
+.set button > span { display: block; padding: 0 8px; }
+.set button[aria-pressed=true] { background: var(--mark); color: var(--ink); border-color: var(--one); box-shadow: 0 0 0 1px var(--one); }
+.tag { display: inline-block; font-size: 12px; border-radius: 4px; padding: 0 6px; background: var(--soft); }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }
+.dev { position: relative; display: inline-block; vertical-align: -1px; width: 120px; height: 12px; background: linear-gradient(var(--edge), var(--edge)) center / 1px 100% no-repeat; }
+.dev i { position: absolute; top: 2px; bottom: 2px; background: var(--one); border-radius: 0 3px 3px 0; }
+.dev i.low { border-radius: 3px 0 0 3px; }
+.dev i.far { background: var(--two); }
+.count { display: inline-block; height: 12px; background: var(--two); border-radius: 0 3px 3px 0; margin-right: 6px; vertical-align: -1px; }
+pre { margin: 4px 0 8px; font: 12px/1.5 var(--font-mono, ui-monospace, monospace); background: var(--soft); border-radius: 6px; padding: 8px 0; overflow: auto; max-height: 300px; }
+pre span { display: block; padding: 0 10px; white-space: pre-wrap; }
+pre .new { background: var(--more); } pre .new::before { content: "+ "; }
+pre .out { background: var(--gone); text-decoration: line-through; } pre .out::before { content: "− "; }
+.grid td, .grid th { padding: 3px 6px; text-align: center; white-space: nowrap; }
+.lane { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 8px; align-items: center; margin-bottom: 4px; font-size: 13px; }
+.lane > span:last-child { position: relative; height: 18px; background: var(--soft); border-radius: 3px; }
+.lane i { position: absolute; top: 2px; bottom: 2px; min-width: 3px; border-radius: 3px; box-shadow: 0 0 0 1px light-dark(#fff, #262624); }
+ul { margin: 0 0 12px; padding-left: 20px; }
+code { font: 12px var(--font-mono, ui-monospace, monospace); overflow-wrap: anywhere; }
+</style>
+</head>
+<body class="{{place}}">
+<main>
+<p id="say" role="status">Loading the result…</p>
+<div id="all" hidden>
+<header><h1 id="title"></h1><span id="facts" class="quiet"></span><span class="fill"></span><button id="big" hidden>Full screen</button><button id="open" hidden>Open with NMRium</button></header>
+<div class="cards">
+<section class="card" aria-label="Structure">
+<div class="bar"><b id="name"></b><span class="fill"></span><button data-label="shift">¹³C shifts</button><button data-label="n">Numbers</button></div>
+<div class="drawing" id="drawing"></div>
+<p class="under quiet" id="about"></p>
+</section>
+<section class="card" aria-label="Spectra">
+<div class="bar" id="kinds"></div>
+<div id="plot"></div><div id="nmrium" hidden></div>
+<p class="under quiet" id="axis"></p>
+</section>
+</div>
+<div class="tabs" role="tablist" id="tabs"></div>
+<div id="panel" role="tabpanel"></div>
+<p class="quiet" style="margin: 12px 0 0">A proposal, not a proof: these spectra don't show stereochemistry, and the formula was taken as given. Structures drawn by the <a class="out" href="https://docs.api.naturalproducts.net" target="_blank" rel="noopener">Cheminformatics Microservice</a>. <a class="out" href="{{address}}privacy" target="_blank" rel="noopener">Privacy notice</a></p>
+</div>
+</main>
+<script>
+"use strict";
+const PLACE = "{{place}}", HOME = "{{address}}", DRAW = "{{drawings}}/latest/depict/2D_enhanced", NMRIUM = "{{nmrium}}";
+const $ = id => document.getElementById(id);
+const KINDS = {"13c": "¹³C", "1h": "¹H", dept135: "DEPT-135", dept90: "DEPT-90", apt: "APT", hsqc: "HSQC", hmbc: "HMBC", cosy: "COSY"};
+const NMRIUM_TABS = {"13c": "13C", dept135: "13C", dept90: "13C", apt: "13C", "1h": "1H", hsqc: "1H,13C", hmbc: "1H,13C", cosy: "1H,1H"};
+const TWO = ["hsqc", "hmbc", "cosy"];
+let R = null, code = "", at = 0, tab = "answers", label = "shift", kind = "", kept = null, open = null, matrix = false, viewer = PLACE === "page" ? "nmrium" : "plot", can = {}, frame = null;
+const seen = new Map();  // the spectra that were fetched
+
+// texts only ever go in as text, because they come from an assistant
+function el(name, more = {}, ...inside) {
+  const e = document.createElement(name);
+  for (const [k, v] of Object.entries(more)) if (v !== undefined && v !== null) k in e && k !== "style" ? e[k] = v : e.setAttribute(k, v);
+  e.append(...inside.flat().filter(x => x !== null && x !== undefined && x !== false));
+  return e;
+}
+const f1 = x => x.toFixed(1), one = () => R.structures[at];
+const element = n => n <= R.carbons.length ? "C" : R.others[n - R.carbons.length - 1] ?? "?", atomName = n => element(n) + n;
+const carbon = n => R.carbons.find(c => c.n === n), protonsOf = n => carbon(n)?.protons ?? [];
+const formulaOf = text => text.split(/(\d+)/).filter(Boolean).map(x => /\d/.test(x) ? el("sub", {textContent: x}) : x);
+const lasts = s => s < 60 ? (s < 1 ? "under 1 s" : Math.round(s) + " s") : `${Math.floor(s / 60)} min${Math.round(s % 60) ? ` ${Math.round(s % 60)} s` : ""}`;
+const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+// ---- structures, drawn by the Cheminformatics Microservice
+// with atoms lit up, only their labels are shown. Of two neighbours only one is coloured, because the drawing would colour their whole ring.
+function address(s, focus, labels, width, height) {
+  const atoms = focus ? s.numbers.flatMap((n, i) => (focus.glow ?? focus.ns).includes(n) ? [i] : []) : [];
+  const shift = new Map(s.shifts.map(x => [x.n, x.measured]));
+  const names = s.numbers.map(n => !n || focus && !focus.ns.includes(n) ? "" : labels === "shift" ? (shift.has(n) ? f1(shift.get(n)) : "") : labels === "n" ? String(n) : "");
+  const asked = new URLSearchParams({smiles: s.smiles + (labels ? ` |$_AV:${names.join(";")}$|` : ""), width, height, CIP: "false", ...(labels ? {annotate: "atomvalue"} : {}), ...(atoms.length ? {atomIds: atoms.join(",")} : {})});
+  return `${DRAW}?${asked}`;
+}
+function draw(place, s, focus = null, labels = "", width = 520, height = 360) {
+  const image = new Image(); const wanted = place.wanted = address(s, focus, labels, width, height);
+  image.alt = `Structure ${s.smiles}`;
+  if (!place.firstChild) place.append(el("span", {textContent: "Drawing…"}));
+  image.onload = () => { if (place.wanted === wanted) place.replaceChildren(image); };
+  image.onerror = () => { if (place.wanted === wanted && !place.querySelector("img")) place.replaceChildren(el("span", {textContent: "The drawing could not be loaded. SMILES: " + s.smiles})); };
+  image.src = wanted;
+}
+
+// ---- what is lit up: {key, ns (numbers of atoms), peaks: [[1H, 13C or 1H, kind]]}
+let timer = 0;
+function light(focus) {
+  for (const e of document.querySelectorAll("[data-key]")) e.classList.toggle("on", !!(focus && (e.dataset.key === focus.key || e.dataset.ns?.split(" ").some(n => n && focus.ns.includes(+n) && focus.key.startsWith("c")))));
+  marks(focus);
+  clearTimeout(timer);
+  timer = setTimeout(() => one() && draw($("drawing"), one(), focus, label), 120);  // not for every row that the pointer passes
+}
+function lit(e, focus) {
+  e.dataset.key = focus.key; e.tabIndex = 0;
+  e.onmouseenter = e.onfocus = () => light(focus);
+  e.onmouseleave = e.onblur = () => light(kept);
+  e.onclick = () => { kept = kept?.key === focus.key ? null : focus; light(kept ?? focus); };
+  e.onkeydown = event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); e.onclick(); } };
+  return e;
+}
+const ofCarbon = n => { const same = R.carbons.filter(c => c.ppm === carbon(n)?.ppm).map(c => c.n); return {key: "c" + n, ns: same.length ? same : [n], peaks: protonsOf(n).map(h => [h, carbon(n).ppm, "hsqc"])}; };
+function ofCorrelation(c, i) {
+  const ends = [c.from, c.to].map(ns => ns.flatMap(n => c.type === "COSY" || ns === c.from ? protonsOf(n) : [carbon(n)?.ppm]).filter(x => x !== undefined));
+  const near = one()?.bonds?.[i] === (c.type === "COSY" ? 3 : 2);
+  return {key: "r" + i, ns: [...c.from, ...c.to], glow: near ? c.to.slice(0, 1) : undefined, peaks: ends[0].flatMap(x => ends[1].map(y => [x, y, c.type.toLowerCase()]))};
+}
+
+// ---- spectra
+const get = async part => { const answer = await fetch(`${HOME}samples/${code}/${part}`); if (!answer.ok) throw Error((await answer.json().catch(() => ({}))).problem ?? "This could not be loaded."); return answer; };
+const gains = {};  // how far each spectrum is magnified, in steps of two
+async function plot() {
+  $("plot").hidden = viewer !== "plot"; $("nmrium").hidden = viewer !== "nmrium";
+  $("kinds").replaceChildren(...[...(viewer === "nmrium" ? ["", ...R.spectra] : R.spectra).map(k => el("button", {textContent: KINDS[k] ?? "All", ariaPressed: String(k === kind), onclick: () => { kind = k; plot(); }})),
+    el("span", {className: "fill"}), viewer === "plot" ? [["−", -1, "Show less of the weak signals"], ["+", 1, "Show more of the weak signals"]].map(([t, by, title]) => el("button", {textContent: t, title, ariaLabel: title, onclick: () => { gains[kind] = Math.max(-4, Math.min(8, (gains[kind] ?? 0) + by)); if (seen.has(kind)) render(seen.get(kind)); }})) : "", PLACE === "page" || framed() ? el("button", {textContent: viewer === "plot" ? "NMRium" : "Linked view", title: viewer === "plot" ? "All functions for spectra" : "Peaks linked with the structure", onclick: () => { viewer = viewer === "plot" ? "nmrium" : "plot"; if (!kind && viewer === "plot") kind = R.spectra[0]; plot(); }}) : ""].flat());
+  if (viewer === "nmrium") return nmrium();
+  const wanted = kind;
+  if (!kind) { $("axis").textContent = "This sample has no processed spectra."; return; }
+  if (!seen.has(kind)) {
+    $("plot").replaceChildren(el("p", {className: "under quiet", textContent: "Loading the spectrum…"})); $("axis").textContent = "";
+    try { seen.set(kind, await (await get(kind)).json()); } catch (e) { if (wanted === kind) $("plot").replaceChildren(el("p", {className: "under bad", textContent: e.message || "The spectrum could not be loaded."})); return; }
+    if (wanted !== kind || viewer !== "plot") return;
+  }
+  render(seen.get(kind));
+}
+const NS = "http://www.w3.org/2000/svg";
+const svg = (name, more, ...inside) => { const e = document.createElementNS(NS, name); for (const [k, v] of Object.entries(more)) e.setAttribute(k, v); e.append(...inside); return e; };
+function ticks(from, to) { const wide = Math.abs(from - to), step = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50].find(s => wide / s <= 8) ?? 50, all = []; for (let v = Math.ceil(Math.min(from, to) / step) * step; v <= Math.max(from, to) + 1e-9; v += step) all.push(+v.toFixed(2)); return all; }
+function render(s) {
+  const box = $("plot"), W = box.clientWidth, H = box.clientHeight, two = TWO.includes(s.kind);
+  if (!W) return;
+  const left = two ? 44 : 8, bottom = 24, top = two ? 8 : 22, w = W - left - 8, h = H - bottom - top, proton = [R.protons.map(p => p.ppm), R.carbons.flatMap(c => c.protons)].flat();
+  let [x0, x1] = two ? s.f2 : [s.from, s.to];
+  if (s.kind === "1h" || two) { x0 = Math.min(x0, Math.max(8, ...proton) + 0.7); x1 = Math.max(x1, -0.3); }
+  let [y0, y1] = two ? s.f1 : [0, 0];
+  if (s.kind === "cosy") { y0 = Math.min(y0, x0); y1 = Math.max(y1, x1); }
+  const x = v => left + (x0 - v) / (x0 - x1) * w;
+  const lines = svg("svg", {width: W, height: H, role: "img", "aria-label": KINDS[s.kind] + " spectrum"}), text = (tx, ty, t, anchor = "middle") => svg("text", {x: tx, y: ty, "text-anchor": anchor, "font-size": 11, fill: "var(--quiet)"}, t);
+  for (const v of ticks(x0, x1)) lines.append(svg("line", {x1: x(v), x2: x(v), y1: H - bottom, y2: H - bottom + 4, stroke: "var(--edge)"}), text(x(v), H - 8, v));
+  lines.append(svg("line", {x1: left, x2: W - 8, y1: H - bottom, y2: H - bottom, stroke: "var(--edge)"}));
+  let y;
+  const content = [];
+  if (two) {
+    y = v => top + (v - y1) / (y0 - y1) * h;  // small shifts on top, as spectroscopists draw it
+    for (const v of ticks(y0, y1)) lines.append(svg("line", {x1: left - 4, x2: left, y1: y(v), y2: y(v), stroke: "var(--edge)"}), text(left - 6, y(v) + 4, v, "end"));
+    lines.append(svg("line", {x1: left, x2: left, y1: top, y2: H - bottom, stroke: "var(--edge)"}));
+    content.push(cells(s, x, y, [left, top, w, h]));
+  } else {
+    const data = s.high, n = data.length, ppm = i => s.from + (s.to - s.from) * (i + 0.5) / n, near = v => { const i = Math.round((v - s.from) / (s.to - s.from) * n); return Math.max(...[-3, -2, -1, 0, 1, 2, 3].map(d => Math.abs(data[i + d] ?? 0)), ...[-3, -2, -1, 0, 1, 2, 3].map(d => Math.abs(s.low[i + d] ?? 0))); };
+    const known = (s.kind === "1h" ? R.protons.map(p => p.ppm) : R.carbons.map(c => c.ppm)).map(near), most = (Math.max(...known, 0) || 1e4) / 2 ** (gains[s.kind] ?? 0), low = Math.min(...s.low), under = low < -0.1 * most ? Math.min(1, -low / most) : 0.04;
+    y = v => top + h * (1 - Math.max(-under, Math.min(1.08, v / most)) / 1.08) / (1 + under / 1.08);
+    const up = [], down = [];
+    for (let i = 0; i < n; i++) { const p = ppm(i); if (p > x0 || p < x1) continue; up.push(`${x(p).toFixed(1)},${y(data[i]).toFixed(1)}`); down.push(`${x(p).toFixed(1)},${y(s.low[i]).toFixed(1)}`); }
+    lines.append(svg("path", {d: `M${up.join("L")}L${down.reverse().join("L")}Z`, fill: "var(--one)", stroke: "var(--one)", "stroke-width": 1, "stroke-linejoin": "round"}));
+  }
+  const over = svg("g", {id: "marks"}), hits = svg("g", {});
+  if (!two) {
+    const all = s.kind === "1h" ? R.carbons.flatMap(c => c.protons.map(p => [p, c])) : R.carbons.map(c => [c.ppm, c]);
+    const done = new Set();
+    for (const [v, c] of all) {
+      if (done.has(v)) continue; done.add(v);
+      const zone = lit(svg("rect", {x: x(v) - 6, y: 0, width: 12, height: H - bottom, fill: "transparent", role: "button", "aria-label": `${atomName(c.n)}, ${v} ppm`}), ofCarbon(c.n));
+      zone.dataset.tip = `${atomName(c.n)} ${v} ppm`; hits.append(zone);
+    }
+  }
+  lines.append(over, hits); content.push(lines);
+  box.replaceChildren(...content);
+  drawn = {s, x, y, two, top, H, bottom, left, w, h, inside: (a, b) => a <= x0 && a >= x1 && (!two || b <= y0 && b >= y1)};
+  hits.addEventListener("mouseover", e => { if (e.target.dataset.tip) tip(e.target.dataset.tip, +e.target.getAttribute("x") + 6, 22); });
+  hits.addEventListener("mouseout", () => $("tip")?.remove());
+  lines.onmousemove = !two ? null : e => { const r = box.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top; if (px < left || py > H - bottom) return $("tip")?.remove(); tip(`${(x0 - (px - left) / w * (x0 - x1)).toFixed(2)} / ${(y1 + (py - top) / h * (y0 - y1)).toFixed(s.kind === "cosy" ? 2 : 1)} ppm`, px, py); };
+  lines.onmouseleave = () => $("tip")?.remove();
+  $("axis").textContent = two ? (s.kind === "cosy" ? "¹H (ppm) against ¹H (ppm)" : "¹H (ppm) across, ¹³C (ppm) down") + (two && s.kind === "hsqc" ? ". CH and CH₃ blue, CH₂ orange if the spectrum is edited" : "") : (s.kind === "1h" ? "¹H (ppm)" : "¹³C (ppm)") + ". Point at a peak or a row to see its atoms";
+  marks(kept);
+}
+let drawn = null;
+function tip(text, px, py) { let t = $("tip"); if (!t) $("plot").append(t = el("div", {id: "tip"})); t.textContent = text; t.style.left = Math.min(Math.max(0, px + 8), $("plot").clientWidth - t.offsetWidth - 4) + "px"; t.style.top = Math.max(0, py - 26) + "px"; }
+function cells(s, x, y, [left, top, w, h]) {
+  const data = Uint8Array.from(atob(s.cells), c => c.charCodeAt(0)), small = el("canvas", {width: s.cols, height: s.rows}), pen = small.getContext("2d"), image = pen.createImageData(s.cols, s.rows);
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches && document.documentElement.style.colorScheme !== "light" || document.documentElement.style.colorScheme === "dark";
+  const hue = dark ? [[51, 140, 237], [231, 102, 36]] : [[37, 125, 224], [244, 114, 48]];
+  const most = data.reduce((m, v) => Math.max(m, Math.abs(v - 128)), 0), least = Math.max(6, most - 12 * (5 + (gains[s.kind] ?? 0)));  // 12 for a factor of two
+  for (let i = 0; i < data.length; i++) { const v = data[i] - 128; if (Math.abs(v) < least || s.kind !== "hsqc" && v < 0) continue; image.data.set([...hue[v > 0 ? 0 : 1], Math.min(255, 90 + 2.4 * (Math.abs(v) - least))], 4 * i); }
+  pen.putImageData(image, 0, 0);
+  const sharp = devicePixelRatio || 1, big = el("canvas", {width: w * sharp, height: h * sharp}), out = big.getContext("2d");
+  big.style.cssText = `left:${left}px;top:${top}px;width:${w}px;height:${h}px`;
+  out.scale(sharp, sharp); out.imageSmoothingEnabled = false;
+  const [ax, bx, ay, by] = [x(s.f2[0]) - left, x(s.f2[1]) - left, y(s.f1[0]) - top, y(s.f1[1]) - top];
+  out.save(); out.translate(ax, ay); out.scale((bx - ax) / s.cols, (by - ay) / s.rows); out.drawImage(small, 0, 0); out.restore();
+  return big;
+}
+function marks(focus) {
+  const g = $("marks"); if (!g || !drawn) return; g.replaceChildren();
+  if (!focus) return;
+  const {s, x, y, two, H, bottom, top, inside} = drawn, ink = {stroke: "var(--ink)", "stroke-width": 1.5, fill: "none"};
+  if (two) {
+    const wanted = focus.peaks.filter(p => p[2] === s.kind);
+    for (const [a, b] of wanted.length ? wanted : []) for (const [u, v] of s.kind === "cosy" ? [[a, b], [b, a]] : [[a, b]]) if (inside(u, v)) g.append(svg("rect", {x: x(u) - 7, y: y(v) - 7, width: 14, height: 14, rx: 3, ...ink}));
+    if (!wanted.length) for (const n of focus.ns) if (s.kind !== "cosy" && carbon(n) && inside(0, carbon(n).ppm)) g.append(svg("line", {x1: drawn.left, x2: drawn.left + drawn.w, y1: y(carbon(n).ppm), y2: y(carbon(n).ppm), ...ink, "stroke-dasharray": "3 3"}));
+  } else for (const v of new Set(focus.ns.flatMap(n => s.kind === "1h" ? protonsOf(n) : carbon(n) ? [carbon(n).ppm] : []))) if (inside(v, 0)) g.append(svg("line", {x1: x(v), x2: x(v), y1: 16, y2: H - bottom, ...ink, "stroke-dasharray": "3 3"}), svg("text", {x: x(v), y: 12, "text-anchor": "middle", "font-size": 12, fill: "var(--ink)"}, v.toFixed(s.kind === "1h" ? 2 : 1)));
+}
+
+// ---- NMRium, in a frame of its own: it takes the files from this page and sends them nowhere
+const framed = () => (can.sandbox?.csp?.frameDomains ?? []).some(d => d.replace(/\/$/, "") === NMRIUM);
+let given = null;
+async function nmrium() {
+  const wanted = kind, box = $("nmrium");
+  const tell = text => { box.querySelector("p")?.remove(); if (text) box.append(el("p", {className: "quiet", textContent: text})); };
+  $("axis").textContent = "The spectra stay in your browser: NMRium runs on this page and uploads nothing.";
+  let ready = !!frame;
+  if (!frame) { frame = el("iframe", {src: NMRIUM + "?workspace=default", title: "NMRium"}); box.append(frame); }
+  tell("Loading the spectra…");
+  try {
+    if (!seen.has("zip " + wanted)) seen.set("zip " + wanted, await (await get(wanted ? wanted + ".zip" : "spectra.zip")).blob());
+  } catch (e) { return tell(e.message); }
+  if (wanted !== kind) return;
+  given = {wanted, tries: 0, tell, send: () => {
+    if (given?.wanted !== wanted || given.done) return;
+    if (given.tries++ > 5) return tell("NMRium did not answer. The linked view shows the spectra too.");
+    frame.contentWindow.postMessage({type: "nmr-wrapper:load", data: {type: "file", data: [new File([seen.get("zip " + wanted)], (wanted || "spectra") + ".zip", {type: "application/zip"})], activeTab: NMRIUM_TABS[wanted || R.spectra[0]]}}, NMRIUM);
+    setTimeout(given.send, 9000);
+  }};
+  if (ready) given.send(); else setTimeout(() => given.tries || given.send(), 6000);
+}
+addEventListener("message", ({source, origin, data}) => {
+  if (!frame || source !== frame.contentWindow || origin !== NMRIUM || typeof data?.type !== "string") return;
+  if (data.type === "nmr-wrapper:data-change") {
+    const count = data.data?.state?.data?.spectra?.length ?? 0;
+    if (!count && given && !given.tries) given.send();  // it is there now
+    if (count && given?.tries) { given.done = true; given.tell(""); }
+  }
+});
+
+// ---- the tabs
+const MEANINGS = [[/^BOND/, "Bonds taken as certain"], [/^(DEFF|FEXP)/, "No rings of three or four atoms"], [/^ELIM/, "Correlations that may be longer than three bonds"], [/^DUPL/, "Handling of duplicate structures"], [/^MAXS/, "Maximum number of structures"]];
+const TABS = {
+  answers: ["Candidates", () => [el("p", {className: "quiet", textContent: "Ranked by how well predicted ¹³C shifts fit the measured ones. The misfit counts deviations against their usual size: less than about 3 apart is too close to decide."}),
+    el("div", {className: "set"}, R.structures.map((s, i) => {
+      const place = el("span", {className: "drawing"}); draw(place, s, null, "", 260, 160);
+      return el("button", {ariaPressed: String(i === at), onclick: () => { at = i; kept = null; show(); }}, place, el("span", {}, el("b", {textContent: s.misfit === null ? "Added by the assistant" : `${i + 1}.`}), " ", s.proposed ? el("span", {className: "tag", textContent: "Proposed"}) : ""),
+        el("span", {className: "quiet", textContent: [s.misfit !== null && `Misfit ${s.misfit}`, s.mean_error !== null && `mean deviation ${s.mean_error} ppm`].filter(Boolean).join(", ")}));
+    }))]],
+  peaks: ["Peaks", () => {
+    const shifts = new Map((one()?.shifts ?? []).map(s => [s.n, s])), most = Math.max(5, ...[...shifts.values()].map(s => Math.abs(s.predicted - s.measured)));
+    return [el("table", {}, el("thead", {}, el("tr", {}, ["Atom", "¹³C (ppm)", "Type", "¹H (ppm)", "Predicted", "Deviation"].map((t, i) => el("th", {textContent: t, className: [1, 4].includes(i) ? "n" : "", scope: "col"})))), el("tbody", {}, R.carbons.map(c => {
+      const s = shifts.get(c.n), off = s ? s.predicted - s.measured : 0, width = 50 * Math.abs(off) / most, far = s && Math.abs(off) >= Math.max(3.5, 2 * s.usual);
+      return lit(el("tr", {"data-ns": c.n}, el("td", {textContent: atomName(c.n)}), el("td", {className: "n", textContent: c.ppm.toFixed(2)}), el("td", {}, formulaOf(c.type)), el("td", {textContent: c.protons.map(p => p.toFixed(2)).join(", ") || "–"}),
+        el("td", {className: "n", textContent: s ? `${f1(s.predicted)} ± ${f1(s.usual)}` : "–"}), el("td", {}, s ? [el("span", {style: "display:inline-block;min-width:92px", textContent: (off > 0.05 ? "+" : "") + f1(off).replace("-", "−").replace("−0.0", "0.0") + (far ? " (far off)" : "")}), el("span", {className: "dev"}, el("i", {className: (off < 0 ? "low " : "") + (far ? "far" : ""), style: `width:${width}%;${off < 0 ? "right" : "left"}:50%`}))] : "–")), ofCarbon(c.n));
+    }))), el("p", {className: "quiet", style: "margin-top:8px", textContent: "Predicted from a table of measured shifts; ± is its usual error. Deviation: predicted minus measured."})];
+  }],
+  links: ["Correlations", () => {
+    if (!R.correlations.length) return [el("p", {textContent: "No HMBC or COSY correlations were found in the spectra."})];
+    const bonds = i => one()?.bonds?.[i] ?? null, far = i => bonds(i) > 3, dot = c => el("span", {className: "dot", style: `background:var(--${c.type === "HMBC" ? "one" : "two"})`});
+    const say = c => `${c.from.map(atomName).join("/")} → ${c.to.map(atomName).join(" or ")}`, state = c => c.used ? "Used" : "Not used";
+    const head = el("p", {}, el("button", {textContent: "List", ariaPressed: String(!matrix), onclick: () => { matrix = false; panel(); }}), " ", el("button", {textContent: "Matrix", ariaPressed: String(matrix), onclick: () => { matrix = true; panel(); }}), " ", el("span", {className: "quiet"}, el("span", {className: "dot", style: "background:var(--one)"}), "HMBC  ", el("span", {className: "dot", style: "background:var(--two)"}), "COSY"));
+    if (matrix) {
+      const columns = [...new Set(R.correlations.flatMap(c => c.from))].sort((a, b) => a - b), rows = R.carbons.map(c => c.n);
+      return [head, el("table", {className: "grid"}, el("thead", {}, el("tr", {}, el("th", {textContent: "¹³C / ¹H on"}), columns.map(n => el("th", {textContent: atomName(n), title: protonsOf(n).join(", ") + " ppm"})))), el("tbody", {}, rows.map(n => el("tr", {}, el("th", {textContent: `${atomName(n)}  ${f1(carbon(n).ppm)}`}), columns.map(m => {
+        const here = R.correlations.map((c, i) => [c, i]).filter(([c]) => c.from.includes(m) && c.to.includes(n) || c.type === "COSY" && c.from.includes(n) && c.to.includes(m));
+        const cell = el("td", {}, here.map(([c, i]) => el("span", {title: `${c.type} ${say(c)}, ${state(c).toLowerCase()}`}, dot(c), bonds(i) ? `${bonds(i)}J` : "", c.used ? "" : "°")));
+        return here.length ? lit(cell, ofCorrelation(...here[0])) : cell;
+      }))))), el("p", {className: "quiet", style: "margin-top:8px", textContent: "nJ: over n bonds in the structure above. ° not given to the structure generator."})];
+    }
+    return [head, el("table", {}, el("thead", {}, el("tr", {}, ["Kind", "¹H on → to", "Shifts (ppm)", "Bonds", "Height", "Structure generator"].map(t => el("th", {textContent: t, scope: "col"})))), el("tbody", {}, R.correlations.map((c, i) => {
+      const focus = ofCorrelation(c, i);
+      return lit(el("tr", {}, el("td", {}, dot(c), c.type), el("td", {textContent: say(c)}), el("td", {textContent: `${c.from.flatMap(protonsOf).filter((v, k, all) => all.indexOf(v) === k).join(", ") || "–"} / ${(c.type === "COSY" ? c.to.flatMap(protonsOf) : c.to.map(n => carbon(n)?.ppm)).filter((v, k, all) => all.indexOf(v) === k).join(", ")}`}),
+        el("td", {}, bonds(i) ?? "–", far(i) ? el("span", {className: "tag", textContent: "over 3", style: "margin-left:6px"}) : ""), el("td", {textContent: c.height ?? "–"}), el("td", {textContent: state(c)})), focus);
+    }))), el("p", {className: "quiet", style: "margin-top:8px", textContent: "Bonds: the shortest way in the structure above, from proton to carbon (HMBC) or proton to proton (COSY). Height: in percent of the strongest HMBC peak of that proton."})];
+  }],
+  given: ["Constraints", () => {
+    const run = R.steps.filter(s => s.kind === "solve" && s.last).at(-1);
+    if (!run) return [el("p", {textContent: "No calculation of structures is kept for this sample."})];
+    const lines = run.input.map(l => l.split(";")[0].trim()), count = k => lines.filter(l => l.startsWith(k + " ")).length;
+    const rows = [["MULT", "Atoms: element, hybridisation and attached hydrogens"], ["HSQC", "Carbons with their own protons"], ["HMBC", "Protons two or three bonds from a carbon"], ["COSY", "Protons on neighbouring atoms"]].filter(([k]) => count(k)).map(([k, t]) => [`${k} × ${count(k)}`, t]);
+    for (const [pattern, meaning] of MEANINGS) { const found = lines.filter(l => pattern.test(l)); if (found.length) rows.push([found.join("; "), meaning]); }
+    return [el("p", {className: "quiet", textContent: "What the structure generator LSD was given in the run with the final result."}), run.assumed ? el("p", {textContent: `Assumed: ${run.assumed}.`}) : "", el("table", {}, el("tbody", {}, rows.map(([a, b]) => el("tr", {}, el("td", {}, el("code", {textContent: a})), el("td", {textContent: b})))))];
+  }],
+  runs: ["Solver runs", () => {
+    const runs = R.steps.filter(s => s.kind === "solve"), most = Math.max(10, ...runs.map(r => r.assignments_found ?? 0));
+    if (!runs.length) return [el("p", {textContent: "No calculation of structures is kept for this sample."})];
+    const text = r => r.status === "not run" ? "not run" : r.assignments_found === undefined ? "did not finish" : `${r.assignments_found.toLocaleString("en")}${r.status === "too many" ? " or more, too many to rank" : r.different_structures ? `, ${r.different_structures} different` : ""}`;
+    return [el("p", {className: "quiet", textContent: "LSD generates every structure that fits its input. The bars have a logarithmic scale. A structure can count more than once if equivalent atoms change places."}), el("table", {}, el("thead", {}, el("tr", {}, ["Run", "Start", "HMBC", "COSY", "Structures", "Time", ""].map(t => el("th", {textContent: t, scope: "col"})))), el("tbody", {}, runs.flatMap((r, i) => {
+      const row = el("tr", {}, el("td", {}, String(i + 1), r.last ? el("span", {className: "tag", textContent: "Final result", style: "margin-left:6px"}) : ""), el("td", {textContent: clock(r.at - R.steps[0].at)}), el("td", {textContent: r.hmbc}), el("td", {textContent: r.cosy}),
+        el("td", {}, r.assignments_found ? el("span", {className: "count", style: `width:${Math.round(110 * Math.log10(r.assignments_found + 1) / Math.log10(most + 1))}px`}) : "", text(r)), el("td", {textContent: lasts(r.seconds)}),
+        el("td", {}, r.input?.length || r.problems?.length ? el("button", {className: "link", textContent: open === i ? "Hide" : r.input?.length ? "Input" : "Why", ariaExpanded: String(open === i), onclick: () => { open = open === i ? null : i; panel(); }}) : ""));
+      if (open !== i) return [row];
+      const bare = l => l.split(";")[0].trim(), before = runs.slice(0, i).findLast(p => p.input?.length)?.input, then = new Set(before?.map(bare)), now = new Set(r.input.map(bare));
+      return [row, el("tr", {}, el("td", {colSpan: 7}, r.problems?.length ? el("p", {textContent: r.problems.join("; ")}) : "", r.input.length ? el("pre", {}, r.input.map(l => el("span", {textContent: l, className: before && !then.has(bare(l)) ? "new" : ""})), (before ?? []).filter(l => !now.has(bare(l))).map(l => el("span", {textContent: l, className: "out"}))) : "", before && r.input.length ? el("p", {className: "quiet", textContent: "+ and −: changed since the run before."}) : ""))];
+    })))];
+  }],
+  time: ["Timeline", () => {
+    const S = R.steps; if (!S.length) return [el("p", {textContent: "No calls are kept for this sample."})];
+    const LONG = 300, CUT = 30, places = []; let x = 0, end = S[0].at;  // long pauses are cut short
+    const gaps = [];
+    for (const s of S) { const gap = Math.max(0, s.at - end), wide = gap > LONG ? CUT : gap; if (gap >= 1) gaps.push([x, wide, gap]); x += wide; places.push([x, Math.max(s.seconds, 0.2)]); x += Math.max(s.seconds, 0.2); end = Math.max(end, s.at + s.seconds); }
+    const lanes = [["Assistant and you", null, "--quiet"], ["Spectra", "read", "--one"], ["Structure generator", "solve", "--two"], ["Prediction and view", "check show", "--three"]];
+    const bar = (a, w, color, title) => el("i", {title, style: `left:${100 * a / x}%;width:${100 * w / x}%;background:var(${color})`});
+    const what = s => s.kind === "read" ? `Spectra read: ${s.carbons} carbon lines` : s.kind === "solve" ? `Structure generator: ${s.status === "solved" ? `${s.different_structures} different structure${s.different_structures === 1 ? "" : "s"}` : s.status} (${s.hmbc} HMBC, ${s.cosy} COSY)` : s.kind === "check" ? `Shifts predicted for ${s.smiles}` + (s.mean_error ? `, mean deviation ${s.mean_error} ppm` : "") : "Result shown";
+    return [lanes.map(([name, kinds, color]) => el("div", {className: "lane"}, el("span", {textContent: name}), el("span", {}, kinds ? S.map((s, i) => kinds.split(" ").includes(s.kind) ? bar(...places[i], color, `${what(s)}, ${lasts(s.seconds)}`) : null) : gaps.map(([a, w, g]) => bar(a, w, color, lasts(g) + (g > LONG ? ", drawn shorter" : "")))))),
+      el("p", {className: "quiet", textContent: `This server calculated for ${lasts(S.reduce((n, s) => n + s.seconds, 0))}. The time between its calculations is the assistant's work and your answers. How many tokens the assistant used is not known here.`}),
+      el("table", {}, el("tbody", {}, S.map(s => el("tr", {}, el("td", {className: "n", textContent: clock(s.at - S[0].at)}), el("td", {textContent: what(s), style: "width:100%;overflow-wrap:anywhere"}), el("td", {className: "n", textContent: lasts(s.seconds)})))))];
+  }],
+  report: ["Report", () => [el("h2", {textContent: "What the assistant says"}), R.remarks.length ? el("ul", {}, R.remarks.map(t => el("li", {textContent: t}))) : el("p", {textContent: "Nothing was noted here. Its answer is in the chat."}),
+    el("h2", {textContent: "Notes from reading the spectra"}), R.notes.length ? el("ul", {}, R.notes.map(t => el("li", {textContent: t}))) : el("p", {textContent: "None."}), el("h2", {textContent: "Proposed structure as SMILES"}), el("p", {}, el("code", {textContent: (R.structures.find(s => s.proposed) ?? R.structures[0])?.smiles ?? "–"}))]],
+};
+function panel() {
+  $("tabs").replaceChildren(...Object.entries(TABS).map(([key, [name]]) => el("button", {role: "tab", ariaSelected: String(key === tab), textContent: name, onclick: () => { tab = key; panel(); }})));
+  $("panel").replaceChildren(...TABS[tab][1]().flat().filter(Boolean)); if (kept) light(kept);
+}
+function show() {
+  const s = one();
+  $("say").hidden = !!s; $("all").hidden = false;
+  if (!s) $("say").textContent = "There is no structure for this sample yet.";
+  $("title").replaceChildren(s ? "Proposed structure for " : "Sample ", ...formulaOf(R.formula || R.sample));
+  $("facts").textContent = [R.weight && `${R.weight.toFixed(2)} g/mol`, R.solvent && `in ${R.solvent}`, `sample ${R.sample}`, R.until && `kept until ${new Date(R.until * 1000).toLocaleDateString(undefined, {day: "numeric", month: "long"})}`].filter(Boolean).join(" · ");
+  $("name").textContent = s ? (s.proposed ? "Proposed" : `Candidate ${at + 1}`) : "";
+  for (const b of document.querySelectorAll("[data-label]")) { b.ariaPressed = String(b.dataset.label === label); b.onclick = () => { label = b.dataset.label; show(); }; }
+  $("about").textContent = s ? [s.mean_error !== null && `Mean ¹³C deviation ${s.mean_error} ppm`, s.misfit !== null && `misfit ${s.misfit}`, "SMILES " + s.smiles].filter(Boolean).join(" · ") : "";
+  if (s) draw($("drawing"), s, kept, label);
+  panel();
+}
+function start(result) {
+  if (R && JSON.stringify(R) === JSON.stringify(result)) return;
+  R = result; at = Math.max(0, R.structures.findIndex(s => s.proposed)); kind = kind || (viewer === "nmrium" ? "" : R.spectra[0] ?? "");
+  show(); plot();
+}
+const load = async () => { try { start(await (await get("result")).json()); } catch (e) { if (!R) { $("say").textContent = e.message || "The result could not be loaded."; $("say").className = "bad"; } } };
+let wide = 0;
+new ResizeObserver(() => { const w = $("plot").clientWidth; if (R && w && w !== wide) { wide = w; if (viewer === "plot" && seen.has(kind)) render(seen.get(kind)); } }).observe($("plot"));
+
+if (PLACE === "page") {
+  code = decodeURIComponent(location.hash.slice(1)); addEventListener("hashchange", () => location.reload());
+  if (/^[A-Za-z0-9]{4,40}$/.test(code)) load(); else $("say").textContent = "This address has no sample code. Open the link that the assistant gave you.";
+} else {
+  // The messages between this box and the assistant's app, see the specification of MCP Apps, 2026-01-26
+  const waiting = new Map(); let last = 0, mode = "inline";
+  const post = message => parent.postMessage({jsonrpc: "2.0", ...message}, "*");
+  const call = (method, params) => new Promise((resolve, reject) => { waiting.set(++last, {resolve, reject}); post({id: last, method, params}); });
+  const look = context => {
+    if (context?.theme) document.documentElement.style.colorScheme = context.theme;
+    for (const [name, value] of Object.entries(context?.styles?.variables ?? {})) if (value) document.documentElement.style.setProperty(name, value);
+    if (context?.availableDisplayModes) $("big").hidden = !context.availableDisplayModes.includes("fullscreen");
+    if (context?.displayMode) { mode = context.displayMode; $("big").textContent = mode === "fullscreen" ? "Back to the chat" : "Full screen"; }
+    if (context?.theme && R && viewer === "plot" && seen.has(kind)) render(seen.get(kind));
+  };
+  addEventListener("message", ({source, data}) => {
+    if (source !== parent || data?.jsonrpc !== "2.0") return;
+    if (!data.method) { const call = waiting.get(data.id); waiting.delete(data.id); return data.error ? call?.reject(data.error) : call?.resolve(data.result); }
+    if (data.method === "ui/notifications/host-context-changed") look(data.params);
+    if (data.method === "ui/notifications/tool-input") code = data.params?.arguments?.sample ?? code;
+    if (data.method === "ui/notifications/tool-result") {
+      const result = data.params?._meta?.result;
+      if (data.params?.isError) { $("say").textContent = data.params.content?.[0]?.text ?? "There is no result."; $("say").className = "bad"; }
+      else if (result?.structures) { code = result.sample; start(result); } else load();  // an app may leave out _meta
+    }
+    if (data.id !== undefined) post(["ping", "ui/resource-teardown"].includes(data.method) ? {id: data.id, result: {}} : {id: data.id, error: {code: -32601, message: "unknown"}});
+  });
+  $("big").onclick = () => call("ui/request-display-mode", {mode: mode === "fullscreen" ? "inline" : "fullscreen"}).then(a => look({displayMode: a?.mode})).catch(() => {});
+  const leave = url => { if (can.openLinks) call("ui/open-link", {url}).catch(() => {}); else window.open(url, "_blank", "noopener"); };
+  $("open").hidden = false; $("open").onclick = () => leave(`${HOME}view#${code}`);
+  for (const link of document.querySelectorAll(".out")) link.onclick = e => { e.preventDefault(); leave(link.href); };
+  call("ui/initialize", {appInfo: {name: "nmr-elucidation-result", version: "1"}, appCapabilities: {availableDisplayModes: ["inline", "fullscreen"]}, protocolVersion: "2026-01-26"}).then(answer => {
+    can = answer.hostCapabilities ?? {}; look(answer.hostContext); post({method: "ui/notifications/initialized"});
+    if (R) plot();
+    const size = () => post({method: "ui/notifications/size-changed", params: {width: document.documentElement.clientWidth, height: Math.ceil(document.querySelector("main").getBoundingClientRect().height)}});
+    new ResizeObserver(size).observe(document.querySelector("main"));
+  });
+}
+</script>
+</body>
+</html>

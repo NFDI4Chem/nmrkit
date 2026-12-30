@@ -53,12 +53,12 @@ tr { break-inside: avoid; }
 <tbody>
 <tr><th>Uploaded spectra: measured data and acquisition and processing parameters, which can include the date of measurement and the type of instrument</th><td data-name="Purpose">Analysis of the spectra at your request</td><td data-name="Retention">{{days}} days after the upload, or until you delete them on the upload page</td></tr>
 <tr><th>Random sample code</th><td data-name="Purpose">Access to the uploaded spectra; applying the limits of use</td><td data-name="Retention">Deleted with the spectra; use counts until midnight UTC</td></tr>
-<tr><th>Requests from the AI assistant: molecular formula, atoms, correlations and structures</th><td data-name="Purpose">Calculating the answer</td><td data-name="Retention">Not stored after the answer</td></tr>
+<tr><th>Requests from the AI assistant: molecular formula, atoms, correlations and structures</th><td data-name="Purpose">Calculating the answer; showing you the calculations and the result of a sample</td><td data-name="Retention">With a sample code: stored with the sample, together with the time and result of each calculation and the remarks of the assistant, and deleted with it. Without a sample code: not stored after the answer</td></tr>
 <tr><th>IP address when you upload spectra, held in memory as a keyed hash</th><td data-name="Purpose">Limiting the number of uploads and preventing misuse</td><td data-name="Retention">Until midnight UTC of the same day</td></tr>
 <tr><th>Error records, which can include the sample code</th><td data-name="Purpose">Finding and correcting faults</td><td data-name="Retention">Until overwritten by newer records</td></tr>
 </tbody>
 </table>
-<p>Titles, notes, file names, and the comment and owner entries of the parameter files are removed during the upload. Anyone who has a sample code can retrieve the results of that sample and delete it. Please keep the code confidential.</p>
+<p>Titles, notes, file names, and the comment and owner entries of the parameter files are removed during the upload. Anyone who has a sample code can retrieve the results of that sample and delete it. The link to the view of a result contains the code. Please keep both confidential.</p>
 <p>If you attach a file to a chat instead of using the upload page or the upload box, the provider of your AI assistant transmits it to this service.</p>
 <p><strong>Web server.</strong> {{logs}}</p>
 
@@ -68,6 +68,8 @@ tr { break-inside: avoid; }
 <h2>4. Recipients</h2>
 <p>Uploaded spectra are not published, passed on to third parties, added to datasets, or used to train models.</p>
 <p>The results that you request, such as peak lists and proposed structures, are sent to the AI assistant through which you use the service. The provider of that assistant processes them, together with your conversation, under its own terms and privacy policy. This can involve processing outside the European Union. You choose the assistant and what you ask it to retrieve. Please do not use the service for confidential results.</p>
+
+<p><strong>View of the result.</strong> To draw the structures, your browser sends them to the Cheminformatics Microservice (api.naturalproducts.net), a service of NFDI4Chem. To show the spectra on the result page, your browser loads the program NMRium from nmrium.nmrxiv.org, a service of nmrXiv and NFDI4Chem. The spectra are opened in your browser and are not sent to that service. For technical reasons both services receive the IP address of your browser.</p>
 
 <h2>5. Voluntary use and automated decisions</h2>
 <p>You are not obliged to provide any data. Without spectra or other input, the service cannot propose a structure. No automated decision-making or profiling within the meaning of Article 22 GDPR takes place.</p>

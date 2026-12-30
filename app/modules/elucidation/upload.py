@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import logging
 import re
 import secrets
 import shutil
@@ -13,7 +14,7 @@ import zipfile
 import zlib
 from pathlib import Path, PurePosixPath
 
-from app.modules.elucidation import limits, raw, spectra
+from app.modules.elucidation import limits, raw, result, spectra
 
 KEPT = {"acqus", "acqu2s", "fid", "ser", "nuslist"}  # what the readers need of an experiment; titles and notes stay out
 KEPT_PROCESSED = {"procs", "proc2s", "1r", "1i", "2rr", "2ri", "2ir", "2ii"}
@@ -24,6 +25,7 @@ MOST_ENTRIES = 20000
 MOST_EXPERIMENTS = 60
 MOST_STORED = 20 * 2**30  # bytes of all samples
 MOST_ARRIVING = 6  # uploads at the same time
+MOST_LEAVING = 8  # downloads of spectra at the same time, and 2 for each sample
 SENDING = 1200  # seconds for one upload
 DAYS = 7
 CODE = r"[a-z0-9]{12}"
@@ -171,6 +173,8 @@ async def receive(request, file: Path, most: int | None = None) -> None:
             out.write(block)
 
 
+DRAWINGS = "https://api.naturalproducts.net"  # the Cheminformatics Microservice
+NMRIUM = "https://nmrium.nmrxiv.org"
 UPDATED = "30 December 2026"  # of the privacy notice; change it with the text
 TO_STATE = {"operator": "name and postal address of the operator", "contact": "email address", "officer": "name and email address", "logs": "whether the web server in front "
             "of this one keeps access logs, with which content and for how long", "basis": "articles of the GDPR", "authority": "name and address"}
@@ -188,22 +192,49 @@ def filled(name: str, address: str = "") -> str:
     """The page, or the box that an app shows in the chat. Both send the spectra in the same way."""
     here = Path(__file__)
     text = here.with_name(name).read_text(encoding="utf-8").replace("{{sending}}", here.with_name("sending.js").read_text(encoding="utf-8"))
-    return text.replace("{{days}}", str(DAYS)).replace("{{megabytes}}", str(MOST_ZIP // 2**20)).replace("{{address}}", html.escape(address))
+    return text.replace("{{days}}", str(DAYS)).replace("{{megabytes}}", str(MOST_ZIP // 2**20)).replace("{{address}}", html.escape(address)).replace("{{drawings}}", DRAWINGS).replace("{{nmrium}}", NMRIUM)
 
 
 ICON = Path(__file__).with_name("icon.png")  # the symbol of the nmrXiv logo, on white because its arrows are black
 
 
-def add_routes(server, samples: Samples, counted: limits.Limits, proxy: str = "", stated: dict[str, str] | None = None) -> None:
-    from anyio import CapacityLimiter, fail_after, to_thread
+def add_routes(server, samples: Samples, counted: limits.Limits, proxy: str = "", stated: dict[str, str] | None = None, known=lambda code: code) -> None:
+    from anyio import CapacityLimiter, fail_after, move_on_after, to_thread
     from starlette.responses import HTMLResponse, JSONResponse, Response
 
     page = filled("upload.html")
     privacy = notice(stated or {})
-    several = CapacityLimiter(2)
+    several, looking = CapacityLimiter(2), CapacityLimiter(4)  # views do not wait for uploads that are being processed
     arriving: set[int] = set()
+    leaving: list[str] = []
+
+    def download(folder: Path, only: str):
+        """Sends the spectra as a zip file, by way of a file without a name: it takes no memory and is gone when it is closed."""
+        async def answer(scope, receive, send):
+            who = known(folder.name)
+            if len(leaving) >= MOST_LEAVING or who != limits.EXAMPLE and leaving.count(who) >= 2:
+                return await reply({"problem": "Many spectra are being loaded right now. Please try again in a minute."}, 503, {"Retry-After": "60"})(scope, receive, send)
+            leaving.append(who)
+            try:
+                with tempfile.TemporaryFile(dir=samples.root) as file, move_on_after(SENDING):
+                    try:
+                        size = await to_thread.run_sync(result.pack, folder, only, file, limiter=looking)
+                    except OSError:  # deleted meanwhile
+                        return await reply({"problem": "These spectra cannot be loaded."}, 404)(scope, receive, send)
+                    headers = anywhere | {"Content-Type": "application/zip", "Content-Length": str(size), "Cache-Control": "no-store"}
+                    await send({"type": "http.response.start", "status": 200, "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()]})
+                    while block := await to_thread.run_sync(file.read, 2**18):
+                        await send({"type": "http.response.body", "body": block, "more_body": True})
+                    await send({"type": "http.response.body", "body": b""})
+            finally:
+                leaving.remove(who)
+
+        return answer
+
     safe = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
             "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
+    result_page = filled("view.html", "./").replace("{{place}}", "page")
+    safe_view = safe | {"Content-Security-Policy": safe["Content-Security-Policy"].replace("img-src 'self'", f"img-src 'self' {DRAWINGS}") + f"; frame-src {NMRIUM}"}
     # The box in the chat runs under an address that each app makes up, so any page may send and delete samples. There are no logins or
     # cookies that such a page could use, and to delete a sample it needs its code.
     anywhere = {"Access-Control-Allow-Origin": "*"}
@@ -224,6 +255,32 @@ def add_routes(server, samples: Samples, counted: limits.Limits, proxy: str = ""
     @server.custom_route("/privacy", methods=["GET"])
     async def show_privacy(request):
         return HTMLResponse(privacy, headers=safe)
+
+    @server.custom_route("/view", methods=["GET"])
+    async def show_result(request):
+        return HTMLResponse(result_page, headers=safe_view)
+
+    @server.custom_route("/samples/{code}/{part}", methods=["GET"])
+    async def look(request):
+        """The result, one spectrum such as hsqc, or files for NMRium: spectra.zip or one kind, such as hsqc.zip. Whoever has the code may see the sample, as with the tools."""
+        code, part = request.path_params["code"], request.path_params["part"]
+        folder = samples.folder(code)
+        if not folder or part.removesuffix(".zip") not in ("result", "spectra", *NAMES) or part == "result.zip":
+            return reply({"problem": f"There is no such sample. Uploads are deleted after {DAYS} days."}, 404)
+        try:
+            counted.take("look", known(code))
+        except limits.Reached as e:
+            return reply({"problem": str(e)}, 429, {"Retry-After": str(counted.wait())})
+        try:
+            if part.endswith(".zip"):
+                return download(folder, "" if part == "spectra.zip" else part.removesuffix(".zip"))
+            work = (lambda: result.view(folder, DAYS)) if part == "result" else (lambda: result.spectrum(folder, part))
+            if found := await to_thread.run_sync(work, limiter=looking):
+                return Response(await to_thread.run_sync(result.small, found, limiter=looking), media_type="application/json",
+                                headers=anywhere | {"Content-Encoding": "gzip", "Cache-Control": "no-store"})
+        except Exception:  # damaged files, or the sample was deleted meanwhile
+            logging.getLogger(__name__).exception("cannot show %s of %s", part, code)
+        return reply({"problem": "This spectrum cannot be shown."}, 404)
 
     @server.custom_route("/samples", methods=["OPTIONS"])
     @server.custom_route("/samples/{code}", methods=["OPTIONS"])
