@@ -257,7 +257,7 @@ class Site(unittest.TestCase):
         return self.send({**bruker("all/A/1"), "all/list.csv": f"folder,smiles\nA,{ANISOLE}\n"})
 
     def submit(self, batch, *sids, **more):
-        given = {"samples": sids or ["S001"], "licence": "CC-BY-4.0", "authors": [{"given": "Ada", "family": "Lovelace"}], "confirmed": True, **more}
+        given = {"samples": sids or ["S001"], "licence": "CC-BY-4.0", "authors": [{"given": "Ada", "family": "Lovelace", "orcid": "0000-0002-1825-0097"}], "confirmed": True, **more}
         return self.site.post(f"/api/uploads/{batch}/submit", json={k: v for k, v in given.items() if v is not None})
 
     def test_checks_what_was_uploaded(self):
@@ -375,6 +375,7 @@ class Site(unittest.TestCase):
         self.assertEqual([n for n in names if n.endswith(".mol")], ["sample/A/RDOXTESZEPMUJZ-UHFFFAOYSA-N.mol"])
         study = told["hasPart"][0]
         self.assertEqual((study["name"], study["license"]["rightsIdentifier"], study["author"][0]["familyName"]), ("A", "CC-BY-4.0", "Lovelace"))
+        self.assertEqual(study["author"][0]["identifier"], "0000-0002-1825-0097")  # nmrXiv takes no web address
         self.assertEqual(study["about"]["hasBioChemEntityPart"]["smiles"], ANISOLE)
         self.nmrxiv.status = {"status": "PUBLISHED", "identifier": "NMRXIV:S1", "doi": "10.57992/x", "url": "https://nmrxiv.org/S1"}
         self.uploads.deliver()

@@ -5,8 +5,8 @@
             <input ref="nameField" v-model="name" class="field !mt-0 min-w-0 flex-1" maxlength="120" aria-label="Name of the sample" @keydown.esc="renaming = false" />
             <button type="submit" class="chip" :disabled="saving || !name.trim()">Save</button>
         </form>
-        <h2 v-else class="min-w-0 flex-1 text-lg font-bold [overflow-wrap:anywhere]">{{ sample.name }} <button v-if="!fixed" type="button" class="act align-middle" aria-label="Rename" title="Rename" @click="startRenaming"><AppIcon name="described" /></button></h2>
-        <UploadState :sample="sample" />
+        <h2 v-else class="min-w-0 flex-1 max-sm:order-last max-sm:basis-full text-lg font-bold [overflow-wrap:anywhere]">{{ sample.name }} <button v-if="!fixed" type="button" class="act align-middle" aria-label="Rename" title="Rename" @click="startRenaming"><AppIcon name="described" /></button></h2>
+        <UploadState class="max-sm:ml-auto" :sample="sample" />
         <button type="button" class="chip" aria-label="Previous sample" :disabled="!around.before" @click="$emit('open', around.before)">‹</button>
         <button type="button" class="chip" aria-label="Next sample" :disabled="!around.after" @click="$emit('open', around.after)">›</button>
     </div>

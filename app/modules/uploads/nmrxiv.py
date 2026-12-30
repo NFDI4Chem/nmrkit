@@ -75,7 +75,8 @@ def description(sample: dict, details: dict) -> dict:
     structure, name = sample["structure"], folder_name(sample["name"])
     compound = sample.get("compound") or sample["name"]
     said = "Fits the structure" if sample["verdict"] == "fits" else f"Looked at by the submitter: {sample['reason']}"
-    authors = [{"@type": "Person", "givenName": a["given"], "familyName": a["family"], **({"identifier": f"https://orcid.org/{a['orcid']}"} if a.get("orcid") else {}),
+    # nmrXiv leaves out all authors if an ORCID iD comes as a web address.
+    authors = [{"@type": "Person", "givenName": a["given"], "familyName": a["family"], **({"identifier": a["orcid"]} if a.get("orcid") else {}),
                 **({"affiliation": {"@type": "Organization", "name": a["affiliation"]}} if a.get("affiliation") else {})} for a in details["authors"]]
     text = " ".join(filter(None, [details.get("description", "").strip(), f"Quick check of the NMR dataset browser: {said}."]))
     study = {"@type": "Study", "name": name, "description": text, "license": {"@type": "CreativeWork", "rightsIdentifier": details["licence"]}, "author": authors,
@@ -136,7 +137,7 @@ class NmrXiv:
         if status != 200:
             raise Problem(f"nmrXiv could not check the token ({status})")
         found = said.get("data") or said.get("user") or said
-        return found.get("name") or " ".join(filter(None, [found.get("first_name"), found.get("last_name")])) or found.get("username") or "your account"
+        return " ".join(filter(None, [found.get("first_name"), found.get("last_name")])) or found.get("name") or found.get("username") or "your account"
 
     def send(self, external: str, link: str, token: str) -> None:
         status, said = self._ask(f"/api/v1/{SENDER}/upload", token, {"external_id": external, "callback_url": self.callback, "zip_url": link})

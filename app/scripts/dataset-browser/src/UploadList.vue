@@ -3,7 +3,7 @@
         <button type="button" class="chip" @click="$emit('back')">‹ Uploads</button>
         <h2 class="mr-auto text-xl font-bold">{{ batch.samples.length ? count(batch.samples.length, 'sample') : 'New upload' }}</h2>
         <button v-if="batch.samples.length" type="button" class="chip" :aria-expanded="pasting" @click="pasting = !pasting">Add structures</button>
-        <button type="button" class="chip" :disabled="mine" @click="ask">Delete</button>
+        <button type="button" class="act" aria-label="Delete this upload" title="Delete this upload" :disabled="mine" @click="ask"><AppIcon name="close" /></button>
     </div>
 
     <div v-if="mine" class="rounded-lg border border-gray-200 bg-white p-3 text-sm" role="status">
@@ -41,8 +41,8 @@
         </div>
         <ul class="divide-y divide-gray-200 overflow-hidden rounded-lg border border-gray-200 bg-white">
             <li v-for="sample in rows" :key="sample.id" class="flex items-center gap-2 px-3 hover:bg-teal-50/50" :class="{ 'opacity-60': sample.left_out }">
-                <span class="w-5 shrink-0">
-                    <input v-if="isReady(sample) && limits.nmrxiv" type="checkbox" class="h-4 w-4 align-middle accent-teal-600" :checked="!chosen.out.has(sample.id)" :aria-label="`Submit ${sample.name}`" @change="toggle(sample.id)" />
+                <span v-if="limits.nmrxiv && batch.samples.some(isReady)" class="w-5 shrink-0">
+                    <input v-if="isReady(sample)" type="checkbox" class="h-4 w-4 align-middle accent-teal-600" :checked="!chosen.out.has(sample.id)" :aria-label="`Submit ${sample.name}`" @change="toggle(sample.id)" />
                 </span>
                 <button type="button" class="flex min-w-0 flex-1 items-center gap-3 py-2 text-left" @click="$emit('open', sample.id)">
                     <!-- eslint-disable-next-line vue/no-v-html -->
@@ -71,6 +71,7 @@
 /** The samples of an upload. */
 import { computed, inject, ref } from 'vue';
 import { formatFormula } from '@viewer/bag/chem.js';
+import AppIcon from './AppIcon.vue';
 import DropZone from './DropZone.vue';
 import InfoTip from './InfoTip.vue';
 import UploadState from './UploadState.vue';
