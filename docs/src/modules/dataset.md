@@ -444,7 +444,7 @@ Every change to a sample is written down in `history/<sample id>.jsonl` in the b
 | `files_added`, `files_changed`, `files_removed` | File names, with the old and the new MD5 of changed ones. A new folder has only their number |
 | `command`, `code`, `run` | The command, the commit of nmrkit, and an id that the changes of one run share |
 
-`import`, `rebuild`, `sync --upload`, `bag-bucket` and `compounds` record what they change, and so does the web app
+`import`, `rebuild`, `sync --upload`, `bag-bucket`, `compounds` and `review` (its scale corrections) record what they change, and so does the web app
 when somebody saves metadata, assignments, suggestions or reviews. Votes and checks are about compounds, so they are in
 `history/<compound id>.jsonl`. Give your name and the reason with any of the commands:
 
