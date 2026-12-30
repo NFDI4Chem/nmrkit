@@ -41,7 +41,7 @@
                         <span v-if="error && !deciding" role="alert" class="text-red-700">{{ error }}</span>
                         <span v-else-if="last" class="ml-auto">Saved: {{ VERDICTS[last.verdict] }} <button type="button" class="font-semibold text-teal-700 underline" @click="$emit('select', last.id)">Change</button></span>
                     </div>
-                    <div class="mx-auto grid max-w-3xl grid-cols-[2.75rem_1fr_1fr_1fr_2.75rem] gap-1.5 sm:gap-2">
+                    <div class="mx-auto grid max-w-3xl grid-cols-[2rem_repeat(3,minmax(0,auto))_2rem] gap-1 sm:grid-cols-[2.75rem_1fr_1fr_1fr_2.75rem] sm:gap-2">
                         <button type="button" class="big text-xl" aria-label="Previous compound" title="Previous (←)" :disabled="!previous" @click="$emit('select', previous)">‹</button>
                         <button v-for="(name, key) in VERDICTS" :key="key" type="button" class="big" :class="[LOOK[key].button, { [LOOK[key].on]: mine?.verdict === key || (key === 'wrong' && deciding) }]" :aria-pressed="mine?.verdict === key" :title="mine?.verdict === key && key !== 'wrong' ? 'Click again to withdraw it' : `${name} (${key[0].toUpperCase()})`" :disabled="saving" @click="choose(key)">
                             <span aria-hidden="true">{{ LOOK[key].sign }}</span> {{ name }}
