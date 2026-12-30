@@ -6,6 +6,7 @@
                 <InfoTip about="the review">
                     <p>The compound of this sample is not known. AILSA proposed the structure from the spectra and the molecular formula.</p>
                     <p>Compare it with the spectra, the assignments and the other candidates below. Your verdict is saved under your name. The dataset is not changed.</p>
+                    <p>A structure is confirmed when {{ NEEDED }} people find it correct and nobody finds it incorrect. If they disagree, it is disputed.</p>
                     <p>You see the names and notes of others after you have given your own verdict.</p>
                 </InfoTip>
             </div>
@@ -46,6 +47,7 @@ import InfoTip from './InfoTip.vue';
 import StructureInput from './StructureInput.vue';
 import { saveReview } from './api.js';
 import { VERDICTS } from './checking.js';
+import { NEEDED } from './reviewing.js';
 import { thumbnail } from './structure.js';
 
 const props = defineProps({

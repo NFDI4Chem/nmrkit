@@ -65,5 +65,8 @@ in one of the two lists only: with `--upload` the command refuses a name that th
 A proposed structure is marked **Awaiting confirmation** until a spectroscopist says that it is **Correct**, **Incorrect** or
 **Uncertain**, with a note and, if they like, a structure of their own. The browser keeps this in `reviews/<person>.json`. How
 many gave which verdict is always shown, who and why only after the person's own verdict. A verdict counts for the structure it
-was given for: if the run is repeated with another answer, it has to be reviewed again. Neither proposals nor verdicts change the
+was given for: if the run is repeated with another answer, it has to be reviewed again.
+
+A proposal is **Confirmed** when two people find it correct and nobody finds it incorrect. After the first it says **1 of 2
+confirmations**. If one finds it correct and another incorrect, it is **Disputed**. Neither proposals nor verdicts change the
 dataset. **Solve** mentions AILSA's proposal only to people who have proposed a structure for that sample themselves.

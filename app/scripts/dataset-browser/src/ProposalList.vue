@@ -5,7 +5,7 @@
             <InfoTip about="these runs">
                 <p>The compounds of these samples are not known. AILSA proposed the structures from the spectra and the molecular formula, so there is nothing to compare them with.</p>
                 <p v-if="found.about">{{ found.about }}</p>
-                <p>Spectroscopists confirm or reject them. Neither the proposals nor the verdicts change the dataset.</p>
+                <p>Spectroscopists confirm or reject them. A structure is confirmed when {{ NEEDED }} people find it correct and nobody finds it incorrect. Neither the proposals nor the verdicts change the dataset.</p>
             </InfoTip>
             <p class="w-full text-sm text-gray-600">Open a run, compare the structure with the spectra, and say whether it is correct. {{ found.runs.length }} of {{ found.planned }} runs finished.</p>
         </div>
@@ -32,7 +32,7 @@
 import { computed } from 'vue';
 import { formatFormula } from '@viewer/bag/chem.js';
 import InfoTip from './InfoTip.vue';
-import { chosenProposals, filtersOf, stateLabel, STATES, stateOf } from './reviewing.js';
+import { chosenProposals, filtersOf, NEEDED, stateLabel, STATES, stateOf } from './reviewing.js';
 import { thumbnail } from './structure.js';
 
 const props = defineProps({
