@@ -1,6 +1,7 @@
 """The elucidation tools, tested on made-up spectra and results, without LSD, AILSA or Java."""
 import io
 import os
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -18,7 +19,7 @@ pytest.importorskip("scipy")
 import numpy as np
 from rdkit import Chem
 
-from app.modules.elucidation import solver, spectra, upload
+from app.modules.elucidation import limits, solver, spectra, upload
 from app.modules.elucidation.solver import Problem
 
 
@@ -257,12 +258,128 @@ class UploadTest(unittest.TestCase):
         self.assertEqual(client.post("/samples", content=body.getvalue()).status_code, 415)
         answer = client.post("/samples", content=body.getvalue(), headers={"content-type": "application/zip"})
         self.assertEqual(answer.status_code, 201)
+        self.assertIn("Draft.", client.get("/privacy").text)
         with mock.patch.object(upload, "MOST_ZIP", 10):
             self.assertEqual(client.post("/samples", content=body.getvalue(), headers={"content-type": "application/zip"}).status_code, 422)
         self.assertEqual([client.delete(f"/samples/{answer.json()['code']}").status_code for _ in range(2)], [200, 404])
+        with mock.patch.dict(limits.MOST, {"upload": limits.Most(2, 2, 9)}):
+            full = client.post("/samples", content=body.getvalue(), headers={"content-type": "application/zip"})
+        self.assertEqual((full.status_code, "retry-after" in full.headers), (429, True))
+
+
+class LimitsTest(unittest.TestCase):
+    def setUp(self):
+        self.time = 86400.0 * 100 + 3600 * 20
+        self.limits = limits.Limits(now=lambda: self.time)
+        patch = mock.patch.dict(limits.MOST, {"solve": limits.Most(2, 1, 4)})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_each_sample_has_its_own_share_until_midnight(self):
+        self.limits.take("solve", "a")
+        self.limits.take("solve", "a")
+        with self.assertRaisesRegex(limits.Reached, "for this sample. Try again in about 4 hours"):
+            self.limits.take("solve", "a")
+        self.limits.take("solve")
+        with self.assertRaisesRegex(limits.Reached, "without a sample code"):
+            self.limits.take("solve")
+        self.limits.take("solve", "b")
+        with self.assertRaisesRegex(limits.Reached, "The server"):
+            self.limits.take("solve", "c")
+        self.time += 4 * 3600
+        self.limits.take("solve", "a")
+
+    def test_calls_that_did_not_run_do_not_count(self):
+        for _ in range(5):
+            self.limits.take("solve", "a")
+            self.limits.give_back("solve", "a")
+        self.limits.give_back("solve", "a")
+        self.assertFalse(any(self.limits.counts.values()))
+
+    def test_one_calculation_at_a_time_for_a_sample(self):
+        with self.limits.alone("a") as first, self.limits.alone("a") as second, self.limits.alone("b") as other:
+            self.assertEqual((first, second, other), (True, False, True))
+            with self.limits.alone("a") as third:
+                self.assertFalse(third)
+        with self.limits.alone("a") as later:
+            self.assertTrue(later)
+
+    def test_addresses_are_not_kept(self):
+        name = self.limits.visitor("192.0.2.7")
+        self.assertNotIn("192", name)
+        self.assertEqual(name, self.limits.visitor("::ffff:192.0.2.7"))
+        self.assertNotEqual(name, self.limits.visitor("192.0.2.8"))
+        self.assertEqual(self.limits.visitor("2001:db8::1"), self.limits.visitor("2001:db8::ffff"))
+        self.assertNotEqual(self.limits.visitor("2001:db8::1"), self.limits.visitor("2001:db8:0:1::1"))
+        self.time += 86400
+        self.assertNotEqual(name, self.limits.visitor("192.0.2.7"))
+
+    def test_only_our_proxy_says_who_the_visitor_is(self):
+        request = mock.Mock(headers={"x-forwarded-for": "1.1.1.1, 192.0.2.7"})
+        request.client.host = "10.0.0.1"
+        self.assertEqual(limits.address(request, "10.0.0.1"), "192.0.2.7")
+        self.assertEqual(limits.address(request, ""), "10.0.0.1")
+        self.assertEqual(limits.address(request, "10.0.0.2"), "10.0.0.1")
+
+
+class NoticeTest(unittest.TestCase):
+    def test_is_a_draft_until_everything_is_stated(self):
+        self.assertIn("Draft.", upload.notice({}))
+        self.assertIn("[to be stated", upload.notice({"operator": "A"}))
+        whole = upload.notice({k: "<A & B>" for k in upload.TO_STATE})
+        self.assertNotRegex(whole, r"Draft|to be stated|{{|<A")
+        with self.assertRaises(ValueError):
+            upload.notice({"opperator": "A"})
+
+
+class PublicTableTest(unittest.TestCase):
+    def test_leaves_out_the_listed_compounds(self):
+        duckdb = pytest.importorskip("duckdb")
+        from app.modules.elucidation import public_table
+
+        def code(first):
+            return "C-4;" + "/".join([first] * 6)
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with sqlite3.connect(root / "corpus.sqlt") as db:
+                db.execute("create table compounds (compound_id text)")
+                db.executemany("insert into compounds values (?)", [("C1",), ("C2",), ("C3",)])
+                db.execute("create table shifts (origin text, compound_id text, skeleton text, nucleus text, shift real, code_3d text, code_2d text, flag text)")
+                db.executemany("insert into shifts values (?, ?, ?, '13C', ?, ?, ?, '')", [
+                    ("author", "C1", "S1", 10.0, code("A"), code("A")), ("author", "C2", "S2", 20.0, code("A"), code("A")),
+                    ("automatic", "C1", "S1", 30.0, code("B"), code("B")), ("nmrshiftdb2", "C3", "S1", 40.0, code("B"), code("B")),
+                    ("author", "C1", "S1", 50.0, code("D"), code("D"))])
+            with sqlite3.connect(root / "cumulative.sqlt") as db:
+                db.execute("create table ranges (a, b, c, d, e, f)")
+            duckdb.execute(f"copy (select 'S9' skeleton, '{code('E')}' code, 60.0::float shift) to '{root / 'coconut-codes.parquet'}' (format parquet)")
+            result = public_table.build(root, {"C1"}, root / "public.sqlt")
+            self.assertEqual((result["shifts_left_out"], result["own_and_nmrshiftdb2_shifts"]), (3, 2))
+            with sqlite3.connect(root / "public.sqlt") as db:
+                found = {row[0][4]: row[1:] for row in db.execute("select code, measured_compounds, measured_shift, dataset_compounds from cumulative where spheres = 6 and kind = '2D'")}
+            self.assertEqual(found, {"A": (1, 20.0, 1), "B": (1, 40.0, 0), "E": (0, None, 0)})
+            self.assertEqual({f.name for f in root.iterdir()}, {"corpus.sqlt", "cumulative.sqlt", "coconut-codes.parquet", "public.sqlt"})
+            self.assertGreater(public_table.left_over(root / "corpus.sqlt", {"C2"}, root / "public.sqlt")[1], 0)  # the check sees C2, which is still there
+            with self.assertRaisesRegex(Exception, "not in corpus.sqlt"):
+                public_table.build(root, {"C9"}, root / "public.sqlt")
 
 
 class ServerTest(unittest.TestCase):
+    def test_a_sample_has_a_daily_limit(self):
+        pytest.importorskip("mcp.server.mcpserver")
+        import asyncio
+
+        from app.modules.elucidation import server
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(limits.MOST, {"check": limits.Most(1, 1, 9)}):
+            (Path(folder) / "ABC123").mkdir()
+            built = server.build(Path(folder), Predictor())
+
+            def limited(**given):
+                return "limit reached" in str(asyncio.run(built.call_tool("check_structure", {"smiles": "CCO", **given})))
+
+            self.assertEqual([limited(), limited(), limited(sample="NOTTHERE"), limited(sample="ABC123"), limited(sample="ABC123")], [False, True, True, False, True])
+
     def test_tools(self):
         pytest.importorskip("mcp.server.mcpserver")
         import asyncio

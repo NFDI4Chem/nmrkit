@@ -5,7 +5,7 @@ spectra, generates the structures and ranks them. The assistant only decides wha
 the answers it has to read stay small: about 1 to 3 kB for a small compound.
 
 ::: warning
-It answers only the computer it runs on (127.0.0.1). It has no login and no limits for each user yet.
+It answers only the computer it runs on (127.0.0.1). It has no login.
 :::
 
 | Tool | What it does |
@@ -58,8 +58,49 @@ folder or a zip file with the processed Bruker spectra of one sample. The page g
 
 It does not find stereochemistry, and it takes the molecular formula as given.
 
+## Limits
+
+There are no accounts, and assistants don't say who is asking: Claude's requests all come from the same few addresses. So the code of a
+sample stands for the person. The assistant gives it with every call; the counts start again at midnight UTC.
+
+| Per day | For each sample | Without a code, together | For everybody |
+|---------|-----------------|--------------------------|---------------|
+| Readings of spectra | 30 | not possible | 2,000 |
+| Calculations of structures | 40 | 200 | 1,500 |
+| Predictions | 200 | 2,000 | 10,000 |
+| Uploads | 10 for each internet address | | 200 |
+
+Each sample has one long calculation at a time, two run at once on the server, and ten more can wait. When a limit is reached, the
+answer says so and when to try again. Calls that did not run are not counted. The numbers are in `limits.py` and are first guesses.
+A restart of the server sets the counts to zero.
+
+The address of an upload is only held in memory, as a hash with a key that changes every day. IPv6 addresses count by their first
+64 bits. A university or company that shares one address shares the ten uploads.
+
+## Privacy notice
+
+`/privacy` shows the notice, linked from the upload page. The operator states the missing parts in a JSON file (`--notice notice.json`)
+with `operator`, `contact`, `officer` (data protection officer), `logs` (what the web server in front records), `basis` (legal basis)
+and `authority` (where to complain). Until all six are there, the page says that it is a draft. Have the data protection officer check
+the whole text before you fill them in. The folder with the samples must not go into backups, or the 7 days in the notice are wrong.
+
+## Table for a public server
+
+Some compounds in the lookup table are unpublished. This makes a table without our own shifts of the compounds in a list:
+
+```bash
+python -m app.modules.elucidation.public_table WORK --without compounds.txt --out public.sqlt
+```
+
+`WORK` is the folder of `hose cumulative` with `corpus.sqlt`, `cumulative.sqlt` and the files `*-codes.parquet`; the list has one
+compound id per line. The numbers of all codes are computed anew from what is left. Then a separate count checks every code of the
+shifts that were left out, and no table is written if one of them still counts. Shifts of the same compounds from nmrshiftdb2, NMRexp
+or COCONUT stay. It holds only <sup>13</sup>C, which is all that the connector predicts, and not the CSP5 columns.
+
 ## Before it goes online
 
-- Limits for each user, for uploads too, and a proxy with HTTPS.
-- A privacy notice, and the real address in the page and in `guide`: now it is always 127.0.0.1.
+- A web server with HTTPS in front. Start the connector with `--address https://…/`, which is then shown to the assistant and accepted
+  as host name, and with `--proxy` and the address from which that web server sends its requests. Without `--proxy` all uploads may count
+  as one visitor.
+- The privacy notice, checked and complete.
 - Free users of Claude can add it by its address. For ChatGPT's free plan it probably has to be listed in OpenAI's directory.

@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy notice</title>
+<style>
+:root { color-scheme: light dark; --ink: light-dark(#1b2430, #e8ecf1); --page: light-dark(#fff, #14181d); --box: light-dark(#fff4d6, #3a3013); --main: light-dark(#0b5cad, #7db8f5); }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.6 system-ui, sans-serif; }
+main { max-width: 42rem; margin: 0 auto; padding: 2rem 1rem 4rem; overflow-wrap: anywhere; }
+h1 { font-size: 1.6rem; line-height: 1.25; margin: 0 0 1rem; }
+h2 { font-size: 1.15rem; margin: 2rem 0 .5rem; }
+p { margin: 0 0 1rem; }
+li { margin-bottom: .5rem; }
+a { color: var(--main); }
+.draft { background: var(--box); border-radius: 8px; padding: 1rem; }
+</style>
+</head>
+<body>
+<main>
+<h1>Privacy notice for the NMR structure elucidation server</h1>
+{{draft}}
+<p>This server reads NMR spectra and proposes structures. You use it through an assistant such as Claude or ChatGPT, and through its page for uploads. It has no accounts, sets no cookies and does not track you.</p>
+
+<h2>Who is responsible</h2>
+<p>{{operator}}<br>Contact: {{contact}}<br>Data protection officer: {{officer}}</p>
+
+<h2>What the server keeps</h2>
+<ul>
+<li><strong>Your spectra.</strong> Only the measured data and the measurement settings are kept. Titles, notes, file names, and the comment and owner lines of the settings files are removed on arrival. The settings can still show when and on which kind of instrument a spectrum was measured.</li>
+<li><strong>A random code</strong> for each sample. We do not know whose sample it is. Anyone who has the code can read the spectra and delete them.</li>
+<li><strong>Counts of use.</strong> We count uploads for each internet address, and calculations for each sample, to share the server fairly. The address is held in memory only, as a scrambled value that we do not turn back. The counts start again every day at midnight UTC.</li>
+<li><strong>Error messages.</strong> If the spectra of a sample cannot be read, the error log holds its code.</li>
+</ul>
+<p>What an assistant sends for a calculation (formula, atoms, correlations, structures) is used for the answer and then discarded.</p>
+<p>{{logs}}</p>
+
+<h2>How long</h2>
+<p>Spectra are deleted {{days}} days after the upload, or at once if you press "Delete the spectra" on the upload page.</p>
+
+<h2>What we do not do</h2>
+<p>We do not publish your spectra, pass them on, add them to a dataset, or train models with them.</p>
+
+<h2>Claude, ChatGPT and other assistants</h2>
+<p>The assistant receives what the server reads from your spectra, such as peak lists and proposed structures, and it knows your conversation. The company that runs the assistant handles this under its own terms, possibly outside the European Union. Do not use the server for results that must stay secret.</p>
+
+<h2>Purpose and legal basis</h2>
+<p>We process the data to answer your requests and to protect the server from overuse. Legal basis: {{basis}}</p>
+
+<h2>Your rights</h2>
+<p>You can ask for access to your personal data, for its correction or deletion, and for limits on its use. You can object to its use. As we store no names, we can find your data only with the code of your sample. You can also complain to a data protection authority: {{authority}}</p>
+<p><a href="./">Back to the upload page</a></p>
+</main>
+</body>
+</html>

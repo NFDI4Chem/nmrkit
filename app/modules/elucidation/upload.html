@@ -12,6 +12,7 @@ main { max-width: 38rem; margin: 0 auto; padding: 2rem 1rem 4rem; }
 h1 { font-size: 1.6rem; line-height: 1.25; margin: 0 0 .5rem; }
 h2 { font-size: 1.1rem; margin: 0 0 .5rem; }
 p { margin: 0 0 1rem; }
+a { color: var(--main); }
 .quiet { color: var(--quiet); font-size: .925rem; }
 #drop, #result { background: var(--box); border: 1px solid var(--line); border-radius: 8px; padding: 1.25rem; margin: 1.5rem 0; }
 #drop.over { border-color: var(--main); }
@@ -46,7 +47,7 @@ progress { width: 100%; margin-top: 1rem; }
 <p id="found"></p>
 <div class="buttons"><button class="main" id="copy">Copy request</button><button id="remove">Delete the spectra</button></div>
 </section>
-<p class="quiet">Only the spectra are kept, without titles and file names. They are deleted after {{days}} days. Anyone who has the code can read them. What Claude or ChatGPT reads from them goes to that service.</p>
+<p class="quiet">Only the spectra are kept, without titles and file names. They are deleted after {{days}} days. Anyone who has the code can read them. What Claude or ChatGPT reads from them goes to that service. <a href="privacy">Privacy notice</a></p>
 </main>
 <script>
 "use strict";

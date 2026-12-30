@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import re
 import secrets
 import shutil
@@ -12,7 +13,7 @@ import zipfile
 import zlib
 from pathlib import Path, PurePosixPath
 
-from app.modules.elucidation import spectra
+from app.modules.elucidation import limits, spectra
 
 KEPT = {"acqus", "acqu2s", "fid", "ser"}  # what the readers need of an experiment; titles and notes stay out
 KEPT_PROCESSED = {"procs", "proc2s", "1r", "1i", "2rr", "2ri", "2ir", "2ii"}
@@ -156,11 +157,27 @@ async def receive(request, file: Path) -> None:
             out.write(block)
 
 
-def add_routes(server, samples: Samples) -> None:
+TO_STATE = {"operator": "name and postal address of the operator", "contact": "email address", "officer": "name and email address", "logs": "whether the web server in front "
+            "of this one keeps access logs, with which content and for how long", "basis": "decided with the data protection officer", "authority": "name and address"}
+
+
+def notice(stated: dict[str, str]) -> str:
+    """The privacy notice. It says that it is a draft as long as something is missing that only the operator can state."""
+    if unknown := stated.keys() - TO_STATE.keys():
+        raise ValueError(f"the privacy notice has no place for {', '.join(sorted(unknown))}")
+    missing = [k for k in TO_STATE if not stated.get(k)]
+    text = {k: html.escape(stated.get(k) or f"[to be stated: {v}]") for k, v in TO_STATE.items()}
+    text["days"] = str(DAYS)
+    text["draft"] = '<p class="draft"><strong>Draft.</strong> Not yet checked by a data protection officer. The parts in square brackets are missing.</p>' if missing else ""
+    return re.sub(r"{{(\w+)}}", lambda m: text[m[1]], Path(__file__).with_name("privacy.html").read_text(encoding="utf-8"))
+
+
+def add_routes(server, samples: Samples, counted: limits.Limits, proxy: str = "", stated: dict[str, str] | None = None) -> None:
     from anyio import CapacityLimiter, to_thread
     from starlette.responses import HTMLResponse, JSONResponse
 
     page = Path(__file__).with_name("upload.html").read_text(encoding="utf-8").replace("{{days}}", str(DAYS)).replace("{{megabytes}}", str(MOST_ZIP // 2**20))
+    privacy = notice(stated or {})
     several = CapacityLimiter(2)
     safe = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
             "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
@@ -169,11 +186,19 @@ def add_routes(server, samples: Samples) -> None:
     async def show(request):
         return HTMLResponse(page, headers=safe)
 
+    @server.custom_route("/privacy", methods=["GET"])
+    async def show_privacy(request):
+        return HTMLResponse(privacy, headers=safe)
+
     @server.custom_route("/samples", methods=["POST"])
     async def add(request):
         # a page of another site cannot send this type without asking first
         if request.headers.get("content-type") != "application/zip":
             return JSONResponse({"problem": "Please send a zip file."}, 415)
+        try:
+            counted.take("upload", counted.visitor(limits.address(request, proxy)))
+        except limits.Reached as e:
+            return JSONResponse({"problem": str(e)}, 429, headers={"Retry-After": str(counted.wait())})
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder) / "sample.zip"
             try:
