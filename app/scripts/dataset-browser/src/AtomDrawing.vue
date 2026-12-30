@@ -37,6 +37,8 @@ const props = defineProps({
     assignable: { type: Set, default: null },
     /** Atoms from this one on get no number: the hydrogens, where they are drawn. */
     numberedUpTo: { type: Number, default: Infinity },
+    /** Colours of atoms, by their number, instead of the deviation of their 13C shift. */
+    discs: { type: Map, default: null },
     width: { type: Number, required: true },
     height: { type: Number, required: true },
 });
@@ -53,7 +55,7 @@ const atoms = computed(() => {
         return {
             ...atom,
             color: COLORS[['user', 'author', 'quick check', 'ailsa', 'predicted'].find((origin) => origins.has(origin))],
-            miss: missOf(carbon.find((row) => row.atoms.includes(atom.n))?.off ?? null),
+            miss: props.discs ? props.discs.has(atom.n) && { color: props.discs.get(atom.n) } : missOf(carbon.find((row) => row.atoms.includes(atom.n))?.off ?? null),
         };
     });
 });

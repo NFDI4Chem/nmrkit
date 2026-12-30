@@ -10,7 +10,7 @@
                 <thead class="sticky top-0 z-10 bg-gray-50 text-xs text-gray-600">
                     <tr>
                         <th scope="col" class="px-3 py-1 text-left font-semibold">Atoms</th>
-                        <th scope="col" class="px-2 py-1 text-right font-semibold" :title="byAilsa ? 'From the shift table that AILSA ranks with' : 'By nmrshiftdb2, not measured'">Predicted</th>
+                        <th scope="col" class="px-2 py-1 text-right font-semibold" :title="byAilsa ? 'From the shift table that AILSA ranks with' : 'By our HOSE code table and CSP5, not measured'">Predicted</th>
                         <th v-for="{ name, color } in columns" :key="name" scope="col" class="px-2 py-1 text-right font-semibold" :style="{ color }">{{ name }}</th>
                         <th scope="col" class="px-3 py-1 text-right font-semibold" title="Between the measured and the predicted shift, in ppm">Deviation</th>
                     </tr>

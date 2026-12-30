@@ -3,9 +3,39 @@
 const LEAST = { '13C': 25, '1H': 1.5 }; // ppm on the axis
 const STEPS = { '13C': [5, 10, 20, 50], '1H': [0.5, 1, 2, 5] };
 
-/** The worst first. */
-const ORDER = ['does not fit', 'look at it', 'cannot tell', 'fits'];
-export const worstFirst = (samples) => [...samples].sort((a, b) => ORDER.indexOf(a.verdict) - ORDER.indexOf(b.verdict));
+/** The worst first, then those whose authors' assignments are doubtful. */
+const ORDER = ['does not fit', 'look at it', 'fits', 'cannot tell'];
+export const isDoubtful = ({ authors }) => ['review', 'inconsistent'].includes(authors?.result);
+export const worstFirst = (samples) => [...samples].sort((a, b) => ORDER.indexOf(a.verdict) - ORDER.indexOf(b.verdict) || isDoubtful(b) - isDoubtful(a));
+
+/** How well a signal agrees with its prediction, as the check says it. */
+export const MATCHES = {
+    match: { name: 'match', color: '#16a34a' },
+    borderline: { name: 'borderline', color: '#f59e0b' },
+    mismatch: { name: 'mismatch', color: '#dc2626' },
+    missing: { name: 'not found', color: '#6b7280' },
+    impossible: { name: 'not predicted', color: '#d1d5db' },
+};
+
+/** { match: 8, borderline: 1 } as "8 of 9 atoms match, 1 borderline", with the parts of a bar. */
+export function sharesOf(counts) {
+    const parts = Object.entries(MATCHES).flatMap(([key, look]) => (counts[key] ? [{ key, ...look, count: counts[key] }] : []));
+    const total = parts.reduce((sum, { count }) => sum + count, 0);
+
+    return {
+        parts: parts.map((part) => ({ ...part, width: `${(100 * part.count) / total}%` })),
+        text: [`${counts.match ?? 0} of ${total} atoms match`, ...parts.filter(({ key }) => key !== 'match').map(({ count, name }) => `${count} ${name}`)].join(', '),
+    };
+}
+
+const WORST = ['mismatch', 'missing', 'borderline'];
+
+/** Colours for the atoms that do not match: the worst that is said of an atom, or of its hydrogens. */
+export function discsOf(signals) {
+    const of = [...WORST].reverse().flatMap((match) => signals.filter((s) => s.match === match).flatMap(({ atoms }) => atoms.map((n) => [n, `${MATCHES[match].color}73`])));
+
+    return new Map(of);
+}
 
 /** Why the program decided so, beyond the numbers, which stand beside it: "too few peaks: 3 of 9 expected signals found, …" as "Too few peaks". */
 export function remarkOf(reason) {

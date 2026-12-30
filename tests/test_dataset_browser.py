@@ -18,7 +18,7 @@ from rdkit import Chem
 from rdkit.Chem import rdDepictor
 
 from app.modules.compound_search import CompoundSearch
-from app.modules import shift_prediction
+from app.modules import compound_assignments, shift_prediction
 from app.modules.dataset.common import UsageError
 from app.modules.dataset_browser import AT_ONCE, BucketStore, FolderStore, create_app, make_ready
 from app.modules.hose.combined import Weights
@@ -138,6 +138,21 @@ class BrowserTest(unittest.TestCase):
             client = self.serve(FolderStore(self.root))
             self.assertEqual(client.get("/api/samples").json()[0].get("added"), told)
             self.assertEqual(client.get("/api/groups").json()[0].get("identified"), told)
+
+    def test_gives_the_scores_of_the_quick_check(self):
+        signals = [{"atoms": [2, 3], "observed": 20.0, "predicted": 19.0, "status": "good", "match": "match", "hose": "C-3", "spheres": 4}]
+        carbon = {"moved": 0, "solvent": "CDCl3", "verdict": "fits", "reason": "", "mean_deviation": 1.0, "unexplained": [], "signals": signals,
+                  "score": 9, "counts": {"match": 2}}
+        authors = {"result": "review", "rows": [{"nucleus": "13C", "atoms": [2], "shift": 20.0}], "issues": [],
+                   "swaps": [{"nucleus": "13C", "atoms": [[2], [3, 4]], "gain": 5.0}]}
+        report = {"verdict": "fits", "molfile": "any", "method": {"name": "table"},
+                  "samples": [{"sample_id": SID, "verdict": "fits", "notes": [], "13C": carbon, "assignment_check": authors}]}
+        check = compound_assignments.assessment(report, {})
+        self.assertEqual((check["method"], check["samples"][0]["results"][0]["score"]), ({"name": "table"}, 9))
+        self.assertEqual(check["samples"][0]["authors"]["rows"][0]["atoms"], [1])  # counted from 0 here
+        self.assertEqual(check["samples"][0]["authors"]["swaps"][0]["atoms"], [[1], [2, 3]])
+        found = compound_assignments.assignments(report, [], {})["signals"][0]
+        self.assertEqual((found["match"], found["hose"], found["spheres"]), ("match", "C-3", 4))
 
     def test_works_without_a_compound_table(self):
         (self.root / "original" / "compounds.csv").unlink()
