@@ -230,6 +230,12 @@ class UploadTest(unittest.TestCase):
         with self.assertRaisesRegex(upload.Refused, "not processed: 13C"):
             self.samples.add(self.zip(profile))
 
+    def test_a_stopped_upload_leaves_nothing(self):
+        (self.root / ".upload-x").mkdir()
+        (self.root / ".upload-x/sample.zip").write_text("titles")
+        upload.Samples(self.root)
+        self.assertEqual(list(self.root.iterdir()), [])
+
     def test_names_cannot_lead_out_of_the_folder(self):
         self.samples.add(self.zip({**experiment("../../out"), **experiment("/etc/x")}))
         self.assertEqual({f.name for f in self.root.parent.iterdir()}, {"samples", "x.zip"})
@@ -322,7 +328,7 @@ class LimitsTest(unittest.TestCase):
 
     def test_addresses_are_not_kept(self):
         name = self.limits.visitor("192.0.2.7")
-        self.assertNotIn("192", name)
+        self.assertNotIn("192.0.2.7", str(vars(self.limits)) + name)
         self.assertEqual(name, self.limits.visitor("::ffff:192.0.2.7"))
         self.assertNotEqual(name, self.limits.visitor("192.0.2.8"))
         self.assertEqual(self.limits.visitor("2001:db8::1"), self.limits.visitor("2001:db8::ffff"))
