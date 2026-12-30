@@ -126,7 +126,7 @@ def experiments(root: Path, processed: bool = True) -> dict[str, list[Path]]:
 
 def lines_of(folder: Path) -> list:
     from ailsa.processing.peak_picker import AdaptivePeakPicker
-    from ailsa.readers.bruker import BrukerReader
+    from app.modules.elucidation.reader import BrukerReader
 
     spectrum = BrukerReader.read_1d(folder)
     negative = bool(np.min(spectrum.data) < -0.05 * np.max(np.abs(spectrum.data)))
@@ -236,7 +236,7 @@ def signed_lines(folder: Path, solvent: list[tuple]) -> tuple[list, int]:
 
 def add_hsqc(carbons: list[Carbon], folder: Path, solvent: list[tuple]) -> tuple[list[list[float]], list[list[int]]]:
     """Writes proton shifts to the carbons. Returns peaks that fit no carbon, and carbons too close for the HSQC."""
-    from ailsa.readers.bruker import BrukerReader
+    from app.modules.elucidation.reader import BrukerReader
 
     spectrum = BrukerReader.read_2d(folder)
     edited = bool(spectrum.data.min() < -0.05 * np.abs(spectrum.data).max())
@@ -322,7 +322,7 @@ def one_bond_halves(carbons: list[Carbon], peaks: list, mhz: float) -> set[int]:
 
 def hmbc_links(carbons: list[Carbon], folder: Path, signals: list[dict]) -> tuple[list[dict], list[dict], int]:
     """HMBC peaks by proton, peaks at protons that no carbon has (OH, NH), and the number of peaks left out."""
-    from ailsa.readers.bruker import BrukerReader
+    from app.modules.elucidation.reader import BrukerReader
 
     peaks = peaks_2d(BrukerReader.read_2d(folder), SNR)
     steps = np.diff(sorted({p.f1_position for p in peaks}))
@@ -390,7 +390,7 @@ def singlets(ppms: list[float], ppm: np.ndarray, data: np.ndarray, mhz: float) -
 def cosy_pairs(carbons: list[Carbon], folder: Path, proton: Path | None = None) -> tuple[list[list[int]], list[list[int]]]:
     """Pairs of carbons whose protons couple, and those left out because a proton is a singlet in the 1H spectrum.
     Only peaks that fit one pair, on both sides of the diagonal."""
-    from ailsa.readers.bruker import BrukerReader
+    from app.modules.elucidation.reader import BrukerReader
 
     peaks = peaks_2d(BrukerReader.read_2d(folder), SNR)
     top = max((p.intensity for p in peaks), default=0)
@@ -408,7 +408,7 @@ def cosy_pairs(carbons: list[Carbon], folder: Path, proton: Path | None = None) 
 
 def proton_signals(folder: Path, hydrogens: int, solvent: list[tuple]) -> list[dict]:
     """Ranges of the 1H spectrum with their integrals, which add up to the hydrogens of the formula."""
-    from ailsa.readers.bruker import BrukerReader
+    from app.modules.elucidation.reader import BrukerReader
 
     spectrum = BrukerReader.read_1d(folder)
     data, ppm = np.asarray(spectrum.data, float), np.asarray(spectrum.ppm_scale, float)

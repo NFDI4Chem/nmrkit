@@ -185,7 +185,7 @@ def view(folder: Path, days: int, shown: dict | None = None) -> dict:
 
 def spectrum(folder: Path, kind: str) -> dict | None:
     """One spectrum, small enough for a drawing: the highest and lowest value of each step of a 1D, the strongest of each cell of a 2D."""
-    from ailsa.readers.bruker import BrukerReader
+    from app.modules.elucidation.reader import BrukerReader
 
     found = spectra.experiments(folder).get(kind)
     if not found:
