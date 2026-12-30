@@ -259,8 +259,17 @@ def isomers(samples: dict[str, str], inchi: str) -> tuple[bool, str]:
     return False, ""
 
 
+def without_labels(row: dict) -> dict:
+    """The row of a journal's sample without what is only a number in the paper: '3aa' is no name, and '10-25-3' in a file name no CAS number."""
+    if not row["source"].startswith("acs-"):
+        return row
+    label = row["compound_name"] == row.get("original_name") and not re.search(r"[^\W\d_]{4}", row["compound_name"] or "")
+    return {**row, "cas": "", "compound_name": "" if label else row["compound_name"]}
+
+
 def group(index: list[dict], known: list[dict], looked_up: list[dict] = ()) -> tuple[list[dict], list[dict]]:
     """The rows of both tables. `known` is the compound table so far, which gives compounds their ids."""
+    index = [without_labels(row) for row in index]
     structures = {row["id"]: structures_of(row) for row in index}
     keys_of_cas: dict[str, set[str]] = {}
     for found in structures.values():
