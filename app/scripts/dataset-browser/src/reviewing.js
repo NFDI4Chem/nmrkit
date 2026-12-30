@@ -2,11 +2,14 @@
 
 export const PROPOSALS = 'proposals'; // their list, in the address: ailsa/proposals
 
+export const NEEDED = 2; // so many different people have to find a structure correct, and nobody incorrect
+
 export const STATES = {
     open: { label: 'Awaiting confirmation', chip: 'bg-amber-100 text-amber-900' },
+    partly: { label: 'Partly confirmed', chip: 'bg-teal-100 text-teal-900' },
     correct: { label: 'Confirmed', chip: 'bg-green-100 text-green-900' },
     wrong: { label: 'Rejected', chip: 'bg-red-100 text-red-900' },
-    split: { label: 'Opinions differ', chip: 'bg-violet-100 text-violet-900' },
+    split: { label: 'Disputed', chip: 'bg-violet-100 text-violet-900' },
     unsure: { label: 'Uncertain', chip: 'bg-gray-200 text-gray-800' },
     none: { label: 'No structure', chip: 'bg-gray-200 text-gray-800' },
 };
@@ -21,12 +24,15 @@ export function stateOf(run, review) {
         return 'split';
     }
 
-    return (correct && 'correct') || (wrong && 'wrong') || (unsure && 'unsure') || 'open';
+    return (correct >= NEEDED && 'correct') || (correct && 'partly') || (wrong && 'wrong') || (unsure && 'unsure') || 'open';
 }
 
-/** Such as 'Confirmed by 2'. */
+/** Such as '1 of 2 confirmations' or 'Confirmed by 2'. */
 export function stateLabel(run, review) {
     const state = stateOf(run, review);
+    if (state === 'partly') {
+        return `${review.counts.correct} of ${NEEDED} confirmations`;
+    }
 
     return ['correct', 'wrong'].includes(state) ? `${STATES[state].label} by ${review.counts[state]}` : STATES[state].label;
 }

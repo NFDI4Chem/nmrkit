@@ -14,6 +14,15 @@ it('says where each proposed structure stands', () => {
     expect(stateOf(runs[0], { mine: null, counts: { unsure: 1 }, theirs: {} })).toBe('unsure');
 });
 
+it('takes two people to confirm a structure, and one to dispute it', () => {
+    const at = (counts) => [stateOf(runs[0], { counts }), stateLabel(runs[0], { counts })];
+    expect(at({ correct: 1 })).toEqual(['partly', '1 of 2 confirmations']);
+    expect(at({ correct: 1, unsure: 3 })).toEqual(['partly', '1 of 2 confirmations']);
+    expect(at({ correct: 3 })).toEqual(['correct', 'Confirmed by 3']);
+    expect(at({ correct: 2, wrong: 1 })).toEqual(['split', 'Disputed']);
+    expect(at({ wrong: 1 })).toEqual(['wrong', 'Rejected by 1']);
+});
+
 it('offers those still waiting, for all and for oneself', () => {
     expect(chosenProposals(runs, reviews, 'open').map((r) => r.case)).toEqual(['A']);
     expect(chosenProposals(runs, reviews, 'todo').map((r) => r.case)).toEqual(['A', 'B']);
