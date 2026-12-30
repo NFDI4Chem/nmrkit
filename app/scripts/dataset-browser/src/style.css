@@ -9,7 +9,7 @@
 }
 
 /* Text for screen readers is placed absolutely. Without this it would leave a box that scrolls, and make the page itself as long as the list in the box. */
-:where([class*='overflow-auto'], [class*='overflow-y-auto']) {
+:where([class*='overflow-auto'], [class*='overflow-x-auto'], [class*='overflow-y-auto']) {
     position: relative;
 }
 

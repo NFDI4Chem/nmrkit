@@ -72,7 +72,7 @@
                     Show the raw signal too
                 </label>
             </div>
-            <SpectraCard :class="place" :prepared="prepared" :viewer="`${turn} ${complete}`" :message="!samples && !error ? `Opening ${count(available.length, 'sample')}…` : progress || 'No spectra to show.'" :signals="focus?.signals" :moved="moved" @pick="tab === 'assign' && assigning.pick($event)" @touch="touched = true">
+            <SpectraCard :class="place" :prepared="prepared" :viewer="`${turn} ${complete}`" :message="!samples && !error ? `Opening ${count(available.length, 'sample')}…` : progress || 'No spectra to show.'" :signals="focus?.signals" :moved="moved" @pick="tab === 'assign' && assigning.pick($event)" :wanted="expected" @want="want" @touch="touched = true">
                 <template #tools><SolventBar :solvents="solvents" choosable :chosen="solvent" @choose="chooseSolvent" /></template>
                 <p v-if="prepared && (more || progress)" role="status" class="absolute bottom-2 right-2 rounded bg-white/90 px-2 py-1 text-sm text-gray-700 shadow">
                     <button v-if="more" type="button" class="font-semibold text-teal-700 underline" @click="showAll(more)">Show all spectra</button>
@@ -234,6 +234,7 @@ const progress = ref('');
 const withRaw = ref(false);
 const turn = ref(0);
 const complete = ref(true); // false while more spectra are still coming
+const expected = ref(null); // the kind of spectrum whose button was clicked while it was loading
 const touched = ref(false); // whether the person has begun to look around in the spectra
 const more = shallowRef(null); // all spectra, when only the first ones are on screen
 const error = ref(null);
@@ -323,6 +324,7 @@ function start(text) {
     progress.value = text;
     more.value = null;
     touched.value = false;
+    expected.value = null;
     complete.value = true;
     turn.value += 1; // a slow earlier spectrum must not replace a later one
 
@@ -347,6 +349,14 @@ function chooseSolvent(name) {
     solvent.value = name;
     kept.value = null;
     void showMany(wanted.flatMap((s) => s.spectra));
+}
+
+/** A kind of spectrum that is not on the screen yet. */
+function want(kind) {
+    expected.value = kind;
+    if (more.value) {
+        showAll(more.value);
+    }
 }
 
 function showAll(everything) {
@@ -413,9 +423,9 @@ async function showMany(spectra, evenLarge = false) {
     waiting.value = later;
     progress.value = '';
     const everything = combine(found.filter((r) => r?.state));
-    if (touched.value) {
+    if (touched.value && !expected.value && prepared.value) {
         more.value = everything; // NMRium would start anew, and lose the place they are at
-        prepared.value = markRaw({ ...prepared.value, pending: [] });
+        prepared.value = markRaw({ ...prepared.value, ready: true });
     } else {
         showAll(everything);
     }

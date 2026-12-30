@@ -3,13 +3,13 @@
         <div class="bar flex-wrap">
             <div class="flex min-w-0 flex-1 items-center max-sm:basis-full">
                 <!-- SpectrumViewer puts its buttons here, so that this bar stays in place while other spectra load. -->
-                <div ref="kinds" @pointerdown="$emit('touch')" class="flex min-w-0 gap-0.5 overflow-x-auto rounded-lg bg-gray-100 p-0.5 empty:hidden" role="group" aria-label="Spectrum"></div>
+                <div ref="kinds" class="flex min-w-0 gap-0.5 overflow-x-auto rounded-lg bg-gray-100 p-0.5 empty:hidden" role="group" aria-label="Spectrum"></div>
                 <span v-if="!prepared" class="text-sm font-semibold text-gray-700">Spectra</span>
             </div>
             <slot name="tools"></slot>
         </div>
-        <div class="relative" @pointerdown.capture="$emit('touch')" @wheel.capture.passive="$emit('touch')">
-            <SpectrumViewer v-if="prepared && kinds" :key="viewer" :prepared="prepared" :bar="kinds" v-bind="{ ...$attrs, class: undefined }" />
+        <div class="relative">
+            <SpectrumViewer v-if="prepared && kinds" :key="viewer" :prepared="prepared" :bar="kinds" v-bind="{ ...$attrs, class: undefined }" @touch="$emit('touch')" />
             <div v-else class="nmrium-host flex items-center justify-center p-6 text-center text-sm text-gray-600">{{ message }}</div>
             <slot></slot>
         </div>
@@ -31,7 +31,7 @@ defineProps({
     message: { type: String, default: '' },
 });
 
-/** The person has begun to look around in the spectra, also with the buttons. */
+/** The person has zoomed or used a tool of NMRium. */
 defineEmits(['touch']);
 
 const kinds = ref(null);
