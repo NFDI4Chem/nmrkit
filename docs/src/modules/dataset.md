@@ -13,6 +13,7 @@ copies that folder to object storage.
 python -m app.cli dataset add    path/to/samples/* --source my-collection --root nmr-data
 python -m app.cli dataset run    --all --root nmr-data
 python -m app.cli dataset verify --all --root nmr-data
+python -m app.cli dataset bag    --all --root nmr-data
 ```
 
 | Command | What it does |
@@ -23,6 +24,9 @@ python -m app.cli dataset verify --all --root nmr-data
 | `verify` | Opens published copies with **nmr-cli**, the reader behind NMRium, and counts the spectra |
 | `import` | Brings the samples of a repository into an S3 bucket |
 | `rebuild` | Builds anonymised copies again from the originals in a bucket |
+| `bag` | Packages the originals as BagIt bags in `standardised/`, like nmrXiv's. Bags that are up to date are skipped |
+| `bag-bucket` | Does the same for the samples of an S3 bucket, one at a time |
+| `validate` | Checks the bags: checksums, completeness, and whether the description fits the files |
 | `sync` | Compares the folder with an S3 bucket. With `--upload` it uploads what differs. It never deletes |
 | `list` | Shows which id is which compound |
 
@@ -30,7 +34,7 @@ The exit code is 0 when everything is clean, 1 when a sample has a problem and 2
 usage error.
 
 The commands need Python only. Formula, SMILES, InChI and InChIKey are filled in when
-RDKit is installed. `verify` runs `nmr-cli`; set `NMR_CLI` if it is started another way,
+RDKit is installed. `verify` and `bag` run `nmr-cli`; set `NMR_CLI` if it is started another way,
 for example `NMR_CLI="node app/scripts/nmr-cli/build/index.js"`.
 
 ## Collections with mixed folders
@@ -101,6 +105,115 @@ Deleting an entry rebuilds the copy without it, but values it wrote to `index.cs
 - a JCAMP export comes from another spectrometer run than the Bruker data beside it;
 - copies of one raw signal have different processed spectra. Only the first is kept.
 
+## Bags
+
+`bag` makes the bags that nmrXiv would publish, so its BagIt viewer opens them. They are
+built from `original/` and **name the compound: train on `anonymised/` only.**
+
+```
+standardised/index.csv                  facts, sizes and checksums, one row per bag
+standardised/collections.json           what a person states for a whole source
+standardised/<id>/
+  bagit.txt  bag-info.txt  manifest-sha256.txt  tagmanifest-sha256.txt
+  data/<sample name>/
+    10_1h/  12_hsqc/                    one folder per experiment, the files as received
+    <InChIKey>.sdf                      the structure
+    nmrxiv-meta/<id>.nmrium             the spectra for NMRium, with peaks
+    nmrxiv-meta/bio-schema.json         compound, authors, licence, DOI and each experiment
+    nmrxiv-meta/CITATION.cff
+    nmrxiv-meta/images/                 a preview of each spectrum
+```
+
+- **nmrXiv samples** keep the bag nmrXiv published, unchanged.
+- **Facts** come from the source. What the source does not say, such as an author or a DOI,
+  is left out, never guessed. A structure that the source does not give is taken from
+  `original/compounds.csv`, where it was found by CAS number.
+- **Peaks** are picked by `nmr-cli` and stored where nmrXiv stores them: `ranges` in 1D and
+  `zones` in 2D spectra. nmrXiv's threshold follows the strongest line, which is often the
+  solvent. Here the noise decides: a 13C line must be 7 standard deviations above it, a zone 15,
+  measured for its row and column too. 13C lines below 3 % of the compound's strongest are left
+  out. 1H signals must reach 5 % of the compound's strongest, not of the solvent's or water's, and
+  0.2 hydrogens. The peaks are automatic and not reviewed. `logs` in the `.nmrium` file names each spectrum
+  they were picked for. If picking takes too long or fails, the bag has no peaks.
+- **Downward 13C lines** (APT, DEPTQ, the CH2 of a DEPT-135) are picked too, with heights below zero.
+  They must be 10 standard deviations above the noise, sharp, and not beside a strong upward line.
+  Many such spectra carry an ordinary pulse program: there, two lines of 20 standard deviations must point
+  down. The solvent alone proves nothing, because the feet of a very strong one reach below zero.
+  Lines below 3 % of the strongest are left out here too. In a DEPT-90 nothing is picked below zero.
+- **Solvent**: its signals are kept, with the kind `nmrSolvent`. In 13C they are recognised by
+  their pattern, also when the label is wrong. In 1H, water is marked too, and TMS as `reference`.
+- **Phase**: where a 13C spectrum processed from the raw signal is skewed or upside down, the angles
+  at the tops of its lines give the correction. A 1H spectrum with much signal below zero is
+  corrected the same way, or by the angles that leave the least there. `logs` names these spectra.
+- **1H integrals** of the ranges add up to the hydrogens of the compound if the sample is one known
+  compound, without the marked signals. This holds for a 1D NOESY with presaturation too. In D2O and CD3OD the hydrogens on O, N and S don't count.
+- **Shift scales** listed in `review/scales.csv` with `certain` = yes are corrected in the shift
+  filter of the spectrum (`shiftX`, `shift2DX`, `shift2DY`). The files stay as they were received,
+  and `logs` says what was added, so it can be taken back. 2D spectra of the same magnet
+  and in the same solvent move with the 1D ones. After a wrong lock they do so only if both the 1H and the 13C spectrum had it.
+  An axis of a 2D spectrum that was never calibrated is moved to the 1D spectra of the same magnet
+  as well, from 0.04 to 1 ppm for 1H and from 0.3 ppm for other nuclei. An axis with a zero of its own stays.
+  If the 1D spectrum was not calibrated either but comes from another magnet, the 2D axis gets the
+  same amount, because the default zero depends on the solvent only.
+- **Diagonal**: in a processed COSY, TOCSY or NOESY both axes have the same middle. If the second one
+  is noted elsewhere and the diagonal shows that this is wrong, it is moved (`shift2DY`).
+- **Raw 2D spectra**: the peaks lie up to one row (0.8 ppm in 13C) below where NMRium draws the signal.
+  NMRium spreads N points over the whole width, although the last point lies one step before its end.
+- **Corrections** in `corrections.json` are applied. A corrected solvent is mentioned in the
+  description.
+- **No bag** is made for samples that are `held` or `withheld`, or without a spectrum that opens.
+
+Bags are folders, not zip files, so that one experiment can be loaded alone.
+
+For data that was never published, state author and licence in `standardised/collections.json`:
+
+```json
+{
+  "my-collection": {
+    "licence": "CC0-1.0",
+    "publisher": "Unpublished",
+    "authors": [{ "given": "Ada", "family": "Example", "affiliation": "A University", "orcid": "" }]
+  }
+}
+```
+
+`not_in_viewer` in the index lists experiments that are in the bag but that NMRium does not
+open, mainly 2D Varian data. If NMRium does not open a JCAMP file, a simpler copy with the same
+points is put beside it (`-readable-1.jdx`). A processed spectrum is left out when its parameter
+files or its real part are missing, because it keeps NMRium from opening the raw signal.
+
+`doubtful_phase` lists 1H spectra for which only the raw signal exists and the automatic phase
+correction left much signal below zero. Do not rely on their peaks.
+
+`corrected_axis` lists spectra whose files say wrongly where the signals are. Their peaks and pictures are
+right, and the log of the viewer file names them: Varian signals that TopSpin converted (mirrored), processed
+JEOL spectra whose cut edges the file does not mention (too wide), 13C spectra with the frequency or the name
+of 1H, and Varian, SpinWorks and converted Bruker spectra with a displaced zero. The displaced ones carry the
+correction in their shift filter. For the others, a viewer that reads the files again draws the wrong axis.
+
+`doubtful_axis` lists 2D spectra whose files do not say how the second axis was measured (Bruker
+data from before `FnMODE`, and JEOL data with non-uniform sampling). They have no peaks, and the second axis of their picture is a guess.
+
+`moved_scale` lists the spectra whose shift scale was corrected, and `doubtful_scale` those that
+may need it but were left alone.
+
+The previews need a browser and a page that shows NMRium. `BASE_NMRIUM_URL` is the address of
+that page, and `SNAPSHOT_BROWSER=chromium` uses Chromium instead of Firefox.
+
+For a dataset that is too large to keep on one disk, build the bags against the bucket:
+
+```bash
+python -m app.cli dataset bag-bucket my-bucket --source chemotion --root work
+```
+
+`--root` is only a working folder. Bags that are up to date are skipped, so a run can be
+stopped and started again. Samples with a structure come first. An older bag is replaced only when
+the new one is valid. `--jobs` readers stay open during the run, each with a browser of its own;
+count on 1.5 GB of memory for each.
+
+Do not edit a bag: that breaks its checksums. The dataset browser keeps what people add in
+`metadata/`, which `sync` ignores.
+
 ## Importing from a repository
 
 ```bash
@@ -139,12 +252,10 @@ python -m app.cli dataset sync my-bucket --root nmr-data --upload
 `sync` compares size and MD5, and needs `boto3`. Files that exist only in the bucket are
 listed, and the exit code is then 1.
 
-`original/index.csv`, `original/evidence.csv` and `anonymised/index.csv` hold rows for
-every collection, and an upload replaces the whole file. `sync` therefore does not upload
-one of them when the bucket's copy lists samples that are not in
-the local `original/index.csv`. It cannot see
-that a row in the bucket is newer, so start from the latest tables, and let only one
-person or job upload at a time.
+The three `index.csv` files and `original/evidence.csv` hold rows for every collection.
+`sync` changes only the rows of the samples in the local copy of a table, and removes those
+of samples that were blocked or withheld. It cannot see that a row in the bucket is newer,
+so start from the latest tables.
 
 ## Compounds and their samples
 
@@ -193,6 +304,7 @@ written to `anonymised/` or `standardised/`.
 | `original/evidence.csv` | Every compound name and CAS number found, and in which files |
 | `original/<id>/source.json` | Origin and a checksum for every file |
 | `original/<id>/anonymise-report.json` | Which source experiment became which number |
+| `standardised/index.csv` | The same, with size and checksums of each bag |
 | `anonymised/index.csv` | Nuclei, pulse programs, solvent, field. No compound information |
 
 `review` lists what a person should look at before the spectra are validated: conflicting
