@@ -11,6 +11,7 @@ import pytest
 pytest.importorskip("rdkit")
 
 from app import cli
+from app.modules import history
 from app.modules.dataset.tables import table_bytes
 from app.modules.review import run
 from app.modules.review.axes import diagonal, displacement
@@ -185,7 +186,9 @@ def test_command(monkeypatch):
     assert [(r["rule"], r["id"]) for r in rows] == [("wrong-lock", "N1"), ("stray-fragment", "C1"), ("formula", "C1")]
     assert json.loads(bucket["review/summary.json"])["samples"] == 1
     assert "wrong-lock" in bucket["review/report.html"].decode()
-    assert {k: v for k, v in bucket.items() if not k.startswith("review/")} == before  # changes nothing else
+    assert {k: v for k, v in bucket.items() if not k.startswith(("review/", "history/"))} == before  # changes nothing else
+    corrected = [line for key, data in bucket.items() if key.startswith("history/") for line in history.lines_of(data)]
+    assert [(line["where"], len(line["rows_added"])) for line in corrected] == [("review/scales.csv", 1)]
 
     monkeypatch.setattr(run, "sample_facts", lambda *_: pytest.fail("read again although nothing changed"))
     assert run.review(argparse.Namespace(bucket="b", ids=[], source=None, all=True, force=False, jobs=1), None, s3) == 0

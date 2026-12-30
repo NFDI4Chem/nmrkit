@@ -9,8 +9,10 @@ import re
 import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 
+from app.modules import history
 from app.modules.dataset.common import UsageError
 from app.modules.dataset.compounds import COMPOUNDS, INDEX, LINKS
+from app.modules.dataset.scales import SCALES
 from app.modules.dataset.storage import connect
 from app.modules.dataset.tables import read_table, table_bytes
 from app.modules.review.facts import VERSION, sample_facts
@@ -137,12 +139,14 @@ def review(a, rules, s3=None) -> int:
     scales = with_measured(scales, read_table(s3, a.bucket, MEASURED)[0], facts)
     disputed = [{"id": x.id, "experiment": name, "also_in": x.detail.rsplit(" in ", 1)[1]}
                 for x in found if x.rule == "same-signal-two-compounds" for name in x.experiment.split(";")]
-    for key, body, kind in (("review/scales.csv", table_bytes(scales, SCALE_COLUMNS), "text/csv; charset=utf-8"),
+    corrected = read_table(s3, a.bucket, SCALES)[0]
+    for key, body, kind in ((SCALES, table_bytes(scales, SCALE_COLUMNS), "text/csv; charset=utf-8"),
                             ("review/disputed.csv", table_bytes(disputed, ["id", "experiment", "also_in"]), "text/csv; charset=utf-8"),
                             (FINDINGS, table_bytes(rows, COLUMNS), "text/csv; charset=utf-8"),
                             ("review/summary.json", json.dumps(totals, indent=1).encode(), "application/json"),
                             ("review/report.html", page(totals).encode(), "text/html; charset=utf-8")):
         s3.put_object(Bucket=a.bucket, Key=key, Body=body, ContentType=kind)
+    history.record_rows(s3, a.bucket, SCALES, corrected, read_table(s3, a.bucket, SCALES)[0])
     for rule in totals["rules"]:
         print(f"{rule['level']:8}{rule['ids']:6}  {rule['rule']}")
     print(f"{totals['samples']} samples reviewed, {totals['unreadable']} not readable. Results: review/ in the bucket")
