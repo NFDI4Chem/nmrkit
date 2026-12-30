@@ -1,0 +1,50 @@
+{
+  "version": "1",
+  "about": "What may appear in anonymised/. Anything not listed here is left out. Any edit changes the recorded rules version, so 'run --all' then rebuilds every sample.",
+
+  "bruker_data_files": ["fid", "ser", "1r", "1i", "2rr", "2ri", "2ir", "2ii", "3rrr", "3iii"],
+  "bruker_parameter_files": ["acqus", "acqu2s", "acqu3s", "procs", "proc2s", "proc3s"],
+  "bruker_number_lists": ["nuslist", "vdlist", "vclist", "vplist", "difflist"],
+  "skip_processed_types": ["WOBBLE_CURVE"],
+
+  "numeric_parameters": [
+    "AQ_mod", "AQSEQ", "BF1", "BF2", "BF3", "BF4", "BYTORDA", "CNST", "D", "DE", "DECIM", "DIGMOD", "DIGTYP",
+    "DR", "DS", "DSPFIRM", "DSPFVS", "DTYPA", "DW", "FIDRES", "FnMODE", "FnTYPE", "FOV", "FW", "GPX", "GPY", "GPZ",
+    "GRPDLY", "IN", "L", "MASR", "ND_010", "NS", "NusAMOUNT", "NusJSP", "NusSEED", "NusT2", "NusTD",
+    "O1", "O2", "O3", "O4", "OVERFLW", "P", "PARMODE", "PCPD", "PL", "PLW", "PR", "RG", "RO",
+    "SFO1", "SFO2", "SFO3", "SFO4", "SP", "SPW", "SW", "SW_h", "TD", "TD0", "TDav", "TE", "VD", "WBST", "WBSW", "XGAIN",
+    "ABSF1", "ABSF2", "ABSG", "ABSL", "ALPHA", "AQORDER", "AXLEFT", "AXRIGHT", "AXTYPE", "AZFE", "AZFW", "BCFW", "BC_mod",
+    "BYTORDP", "COROFFS", "DATMOD", "DC", "DTYPP", "F1P", "F2P", "FCOR", "FTSIZE", "FT_mod", "GAMMA", "GB",
+    "INTBC", "LB", "LPBIN", "MC2", "ME_mod", "NCOEF", "NC_proc", "NOISF1", "NOISF2", "NZP", "OFFSET", "PC", "PH_mod",
+    "PHC0", "PHC1", "PKNL", "PPARMOD", "PSCAL", "PSIGN", "REVERSE", "SF", "SI", "SIGF1", "SIGF2", "SINO", "SR", "SSB",
+    "STSI", "STSR", "SW_p", "SYMM", "S_DEV", "TDeff", "TDoff", "TILT", "TM1", "TM2", "WDW", "XDIM", "YMAX_p", "YMIN_p"
+  ],
+  "text_parameters": [
+    "AXNUC", "AXUNIT", "CPDPRG", "DECBNUC", "DECNUC", "GPNAM", "LOCNUC", "NUC1", "NUC2", "NUC3", "NUC4",
+    "NUCLEUS", "PROBHD", "PULPROG", "SOLVENT", "SPNAM"
+  ],
+
+  "solvents": [
+    "CDCl3", "C6D6", "D2O", "H2O+D2O", "H2O", "DMSO", "DMSO-d6", "Acetone", "Acetone-d6", "MeOD", "MeOH", "CD3OD", "CD3CN",
+    "CD2Cl2", "THF", "THF-d8", "Tol", "Toluene", "Toluene-d8", "Pyr", "Pyridine-d5", "DMF", "DMF-d7", "Dioxane",
+    "TFE", "TFA", "TFA-d", "EtOD", "C6D5Cl", "C6D5NO2", "C2D2Cl4", "Cyclohexane-d12", "oC6D4Cl2", "None"
+  ],
+
+  "jcamp_spectrum_types": ["NMR SPECTRUM", "nD NMR SPECTRUM", "NMR FID", "nD NMR FID"],
+  "jcamp_numeric_fields": [
+    "NPOINTS", "NUM DIM", "BLOCK_ID", "FIRSTX", "LASTX", "FIRSTY", "LASTY", "DELTAX", "MINX", "MAXX", "MINY", "MAXY",
+    "XFACTOR", "YFACTOR", "RESOLUTION", ".OBSERVE FREQUENCY", ".AVERAGES", ".DIGITISER RES", ".DELAY", ".ACQUISITION TIME",
+    "VAR_DIM", "FIRST", "LAST", "MIN", "MAX", "FACTOR"
+  ],
+  "jcamp_text_fields": [
+    ".OBSERVE NUCLEUS", ".NUCLEUS", ".SHIFT REFERENCE", ".SOLVENT NAME", ".PULSE SEQUENCE", ".ACQUISITION MODE", ".ACQUISITION SCHEME",
+    "XUNITS", "YUNITS", "NTUPLES", "VAR_NAME", "SYMBOL", "VAR_TYPE", "VAR_FORM", "UNITS", "PAGE", "END NTUPLES"
+  ],
+  "jcamp_data_fields": ["XYDATA", "DATA TABLE"],
+
+  "generic_words": [
+    "nmr", "proton", "carbon", "cosy", "dqfcosy", "hsqc", "hmqc", "hmbc", "noesy", "roesy", "tocsy", "dept", "dept90", "dept135",
+    "apt", "inadequate", "wobble", "1h", "13c", "15n", "19f", "31p", "data", "raw", "spectra", "spectrum", "test", "sample", "unknown",
+    "none", "unsauber", "fehlerhaft", "topspin", "bruker", "molecule", "structure"
+  ]
+}

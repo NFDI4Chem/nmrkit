@@ -21,6 +21,7 @@ Key Features:
 🔍 Validation: Verify and ensure the quality and consistency of your experimental NMR data assignments.
 📊 Depiction via nmrium: Visualize NMR spectra and offer interactivity.
 🔄 Format Conversion: Effortlessly convert NMR data between various file formats.
+🗂️ Dataset building: Give NMR samples neutral ids and build anonymised copies for training from the command line.
 
 🔗 Explore the documentation and get started: https://nfdi4chem.github.io/nmrkit
 API Reference (Scalar) - https://dev.nmrkit.nmrxiv.org/latest/docs

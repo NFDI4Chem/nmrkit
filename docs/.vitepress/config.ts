@@ -54,6 +54,7 @@ export default defineConfigWithTheme<ThemeConfig>({
                 { text: 'Converter', link: '/modules/converter' },
                 { text: 'Prediction', link: '/modules/prediction' },
                 { text: 'Registration', link: '/modules/registration' },
+                { text: 'Dataset', link: '/modules/dataset' },
                 { text: 'Search (planned)', link: '/modules/search' },
                 { text: 'Training (planned)', link: '/modules/training' },
                 { text: 'Validation (planned)', link: '/modules/validation' },
