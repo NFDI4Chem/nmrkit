@@ -46,7 +46,7 @@ from app.modules.dataset.reader import reader_command
 from app.modules.dataset.registry import ID_RE
 from app.modules.shift_prediction import ShiftPrediction
 from app.modules.slow_requests import SlowRequests
-from app.modules.uploads import batches
+from app.modules.uploads import batches, neighbours
 from app.modules.uploads import nmrxiv as submitting
 from app.modules.uploads import routes as upload_routes
 
@@ -1040,12 +1040,20 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
         own = batches.raw_checksums(folder) if rows else set()
 
-        def same(row: dict) -> bool:
+        def same(row: dict) -> bool | None:
+            """None if the dataset has no checksums of its signals, so that nobody can tell."""
             stored = json.loads(read(store, f"original/{row['sample_id']}/source.json") or "{}").get("sha256")
-            return isinstance(stored, dict) and not own.isdisjoint(stored.values())
+            stored = batches.of_signals(stored) if isinstance(stored, dict) else set()
+            if own.isdisjoint(stored):  # what came as a zip has its files listed in the bag only
+                lines = (read(store, f"standardised/{row['sample_id']}/manifest-sha256.txt") or b"").decode("utf-8", "replace").splitlines()
+                stored |= batches.of_signals({name.strip(): checksum for checksum, _, name in (line.strip().partition(" ") for line in lines)})
+            return not own.isdisjoint(stored) if stored and own else None
 
         found = [{"compound": row["compound_id"], "sample": row["sample_id"], "collection": row["source"], "same": is_same} for row, is_same in zip(rows, pool.map(same, rows))]
-        return sorted(found, key=lambda k: not k["same"])[:50]
+        return sorted(found, key=lambda k: (not k["same"], k["same"] is False))[:50]
+
+    def of_paper(doi: str) -> list:
+        return neighbours.of_dataset(doi, lambda key: read_table(store, key), lambda key: read(store, key), pool)
 
     def record(name: str, line: dict) -> None:
         with writing:
@@ -1057,7 +1065,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         return [{"path": path, "size": size} for path, size in there.list("").items()], lambda paths: together(there, pool, paths)
 
     if uploads:
-        app.state.uploads = batches.Uploads(uploads, prediction.expected, reader_command(), in_dataset, record, to, outbox)
+        app.state.uploads = batches.Uploads(uploads, prediction.expected, reader_command(), in_dataset, record, to, outbox, of_paper)
         upload_routes.add_routes(app, app.state.uploads, person, files_below)
 
     @app.get("/api/{path:path}")

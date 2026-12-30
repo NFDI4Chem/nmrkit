@@ -11,6 +11,7 @@ Everything that has to outlive a restart is in these files. The tokens for nmrXi
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import logging
 import re
@@ -25,7 +26,7 @@ from urllib.parse import quote, urlsplit
 
 from app.modules.dataset.common import sha256
 from app.modules.quickcheck.compare import FITS, LOOK, MISMATCH, UNCLEAR
-from app.modules.uploads import checking, files, nmrxiv, structures
+from app.modules.uploads import checking, files, neighbours, nmrxiv, structures
 from app.modules.uploads.files import MOST_BATCH, MOST_EXPERIMENTS, MOST_SAMPLES, Refused
 
 DAYS = 14
@@ -82,6 +83,19 @@ def obstacle(sample: dict) -> str:
     return "" if sample["verdict"] in WORTH_A_REASON | {FITS} else "Not checked yet"
 
 
+def is_waiting(sample: dict) -> bool:
+    """Whether it still has to be read or checked."""
+    return not sample["error"] and not sample["left_out"] and (not sample["has_peaks"] or bool(sample["structure"]) and not sample["verdict"])
+
+
+def comparable(batch: dict) -> str:
+    """What the comparison of the samples with each other depends on. Empty while samples wait for their check."""
+    if any(p["state"] == "waiting" for p in batch["parts"].values()) or any(map(is_waiting, batch["samples"])):
+        return ""
+    checked = [[s["id"], s["name"], s["structure"]["inchikey"], [e["name"] for e in s["experiments"]]] for s in batch["samples"] if s["structure"] and s["verdict"]]
+    return hashlib.sha256(json.dumps([batch.get("doi", ""), checked]).encode()).hexdigest()
+
+
 def new_sample(number: int, found: dict) -> dict:
     return {"id": f"S{number:03}", "folder": found["folder"], "name": found["name"], "compound": "", "experiments": found["experiments"], "structures": [], "structure": None,
             "verdict": "", "scores": {}, "notes": [], "error": "", "unreadable": "", "reason": "", "left_out": False, "tries": 0, "has_peaks": False, "in_dataset": [], "submission": None}
@@ -89,13 +103,14 @@ def new_sample(number: int, found: dict) -> dict:
 
 class Uploads:
     """`predict(smiles, solvent)` gives expected shifts, `known(sample, folder)` what the dataset has of the same compound, `record(person, line)` keeps what
-    was submitted. Without `nmrxiv` and `outbox` nothing can be submitted."""
+    was submitted, `of_paper(doi)` the checked samples that the dataset has from a paper. Without `nmrxiv` and `outbox` nothing can be submitted."""
 
     def __init__(self, root: Path, predict: Callable, command: list[str], known: Callable = lambda *_: [], record: Callable = lambda *_: None,
-                 to: nmrxiv.NmrXiv | None = None, outbox: nmrxiv.Outbox | None = None):
+                 to: nmrxiv.NmrXiv | None = None, outbox: nmrxiv.Outbox | None = None, of_paper: Callable = lambda doi: []):
+        self.of_paper = of_paper
         self.root, self.predict, self.command, self.known, self.record, self.to, self.outbox = root, predict, command, known, record, to, outbox
         self.lock = threading.RLock()  # for batch.json
-        self.wake, self.wake_sender = threading.Event(), threading.Event()
+        self.wake, self.wake_sender, self.wake_comparison = threading.Event(), threading.Event(), threading.Event()
         self.tokens: dict[str, tuple[str, str]] = {}  # by person: the token and the name in nmrXiv
         self.asked: dict[str, float] = {}  # when nmrXiv was asked about a submission
         root.mkdir(parents=True, exist_ok=True)
@@ -111,6 +126,8 @@ class Uploads:
         public = self.to and urlsplit(self.to.address).hostname in {"nmrxiv.org", "www.nmrxiv.org"}
         if public and not sample["submission"] and any(k["same"] and k["collection"] == "nmrxiv" for k in sample["in_dataset"]):
             return "This measurement is in nmrXiv already"
+        if public and not sample["submission"] and any(k["same"] is None and k["collection"] == "nmrxiv" for k in sample["in_dataset"]):
+            return "nmrXiv has this compound, and it is not known whether from the same measurement"
         return obstacle(sample)
 
     # Reading and writing
@@ -142,7 +159,11 @@ class Uploads:
 
     def get(self, person: str, batch: str) -> dict:
         found = self._load(self.folder(person, batch))
-        return {**found, "samples": [{**s, "obstacle": self._obstacle(s)} for s in found["samples"]]}
+        compared = found.pop("compared", None)
+        if not compared or compared["of"] != comparable(found):
+            compared = {"ours": None, "exchanges": {}}  # not yet, or not any more
+        return {**found, "doi": found.get("doi", ""), "ours": compared["ours"],
+                "samples": [{**s, "obstacle": self._obstacle(s), "exchanges": compared["exchanges"].get(s["id"])} for s in found["samples"]]}
 
     def all(self, person: str) -> list[dict]:
         found = [self._load(p.parent) for p in self._home(person).glob("*/batch.json")]
@@ -236,7 +257,7 @@ class Uploads:
         work = Path(tempfile.mkdtemp(prefix=".work-", dir=folder))
         error = ""
         try:
-            found, notes = files.unpack(file, work, MOST_BATCH - b["bytes"], MOST_SAMPLES - len(b["samples"]))
+            found, notes, closed = files.unpack(file, work, MOST_BATCH - b["bytes"], MOST_SAMPLES - len(b["samples"]))
             with self.lock:
                 b = self._load(folder)
                 for f in found:
@@ -248,7 +269,9 @@ class Uploads:
                     b["samples"].append(sample)
                     b["bytes"] += sum(e["bytes"] for e in sample["experiments"])
                 self._name_apart(b["samples"])
-                b["problems"] += structures.assign(b["samples"], notes)
+                b["problems"] += structures.assign(b["samples"], notes) + [f"{name}: this zip file inside the upload was left out." for name in closed[:5]]
+                if len(closed) > 5:
+                    b["problems"].append(f"{len(closed) - 5} more zip files inside the upload were left out.")
                 b["parts"][part] = {**b["parts"][part], "state": "done"}
                 self._save(folder, b)
         except Gone:  # deleted meanwhile
@@ -426,7 +449,7 @@ class Uploads:
                     return f, "unpack", part
         for f, b in batches:
             for s in b["samples"]:
-                if not s["error"] and not s["left_out"] and (not s["has_peaks"] or s["structure"] and not s["verdict"]):
+                if is_waiting(s):
                     return f, "check", s["id"]
         return None
 
@@ -439,6 +462,7 @@ class Uploads:
             self._unpack(folder, name)
         else:
             self._check(folder, name)
+        self.wake_comparison.set()
         return True
 
     def _check(self, folder: Path, sid: str) -> None:
@@ -491,6 +515,37 @@ class Uploads:
         except Exception:
             log.exception("cannot compare an upload with the dataset")
             return {"in_dataset": [], "not_compared": True}
+
+    def set_paper(self, person: str, batch: str, doi: str) -> None:
+        """The paper that the samples are from. Only the comparison of the samples with each other is made again."""
+        self._change(self.folder(person, batch), lambda b: b.update(doi=doi))
+        self.wake_comparison.set()
+
+    def compare_samples(self) -> bool:
+        """Looks for exchanged spectra in one upload. False if there was nothing to do. It has a thread of its own, so that no check waits for it."""
+        for folder in self._folders():
+            try:
+                b = self._load(folder)
+                state = comparable(b)
+                if not state or state == b.get("compared", {}).get("of"):
+                    continue
+                reports = {s["id"]: json.loads((folder / "results" / f"{s['id']}.report.json").read_text(encoding="utf-8")) for s in b["samples"] if s["structure"] and s["verdict"]}
+                uploaded = [r for s in b["samples"] if s["id"] in reports and (r := neighbours.of_upload(s, reports[s["id"]]))]
+                ours = self.of_paper(b["doi"]) if b.get("doi") and uploaded else []
+                found = {"of": state, "ours": len(ours), "exchanges": neighbours.exchanges(uploaded, ours)}
+            except (Gone, FileNotFoundError):  # deleted or changed meanwhile
+                continue
+            except Exception:
+                log.exception("cannot compare the samples of an upload")
+                continue
+
+            def change(b: dict, found: dict = found) -> None:
+                if comparable(b) == found["of"]:
+                    b["compared"] = found
+
+            self._change(folder, change)
+            return True
+        return False
 
     def compare_again(self) -> None:
         for folder in self._folders():
@@ -668,10 +723,16 @@ class Uploads:
             return False
 
         threading.Thread(target=forever, args=[tidy, self.wake, 600], daemon=True, name="uploads").start()
+        threading.Thread(target=forever, args=[self.compare_samples, self.wake_comparison, 600], daemon=True, name="comparison").start()
         if self.can_submit:
             threading.Thread(target=forever, args=[self.deliver, self.wake_sender, WAIT / 2], daemon=True, name="nmrxiv").start()
 
 
+def of_signals(checksums: dict[str, str]) -> set[str]:
+    """Those of the measured signals, by which the same measurement is recognised, and of processed spectra. Empty files are all alike."""
+    signal = re.compile(r"(^|/)(fid|ser|1r|2rr|[^/]+\.(jdf|jdx|dx|jcamp))$", re.I)
+    return {checksum.lower() for name, checksum in checksums.items() if signal.search(name)} - {hashlib.sha256().hexdigest()}
+
+
 def raw_checksums(folder: Path) -> set[str]:
-    """Of the raw signals of a sample, by which the same measurement is recognised."""
-    return {sha256(p) for p in folder.rglob("*") if p.is_file() and (p.name in {"fid", "ser"} or p.suffix.lower() in {".jdf", ".jdx", ".dx", ".jcamp"})}
+    return of_signals({p.relative_to(folder).as_posix(): sha256(p) for p in folder.rglob("*") if p.is_file()})

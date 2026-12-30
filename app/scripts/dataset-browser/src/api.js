@@ -142,6 +142,7 @@ export const sendPiece = (batch, part, at, piece) => json(`/uploads/${batch}/par
 export const finishPart = (batch, part) => json(`/uploads/${batch}/parts/${part}`, { method: 'POST' });
 export const cancelPart = (batch, part) => json(`/uploads/${batch}/parts/${part}`, { method: 'DELETE' });
 export const saveStructureTable = (batch, text) => send('PUT', `/uploads/${batch}/table`, { text });
+export const saveArticle = (batch, doi) => send('PUT', `/uploads/${batch}/doi`, { doi });
 export const saveUploaded = (batch, sample, change) => send('PUT', ofUpload(batch, sample), change);
 export const mergeUploaded = (batch, sample, samples) => send('POST', `${ofUpload(batch, sample)}/merge`, { samples });
 export const splitUploaded = (batch, sample) => json(`${ofUpload(batch, sample)}/split`, { method: 'POST' });

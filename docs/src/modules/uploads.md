@@ -32,6 +32,21 @@ for SMILES or InChI), from a pasted table, or are drawn. If the files disagree, 
 
 Only uploads can be submitted, not samples of the dataset. An upload with the same measurement as a sample from nmrXiv is refused,
 except on a test site of nmrXiv. If the measurement came from elsewhere, the page only says so.
+Signals are compared by their checksums, from `original/<id>/source.json` and, for samples that came as a zip, from the manifest of the bag.
+If a sample from nmrXiv of the same compound has neither, an upload is refused too, because nobody can tell.
+
+## Exchanged spectra
+
+When all samples of an upload are checked, they are compared with each other as in the
+[quick check](/modules/quickcheck#exchanged-spectra): do the spectra of two compounds fit better with their structures exchanged? If the
+person gives the DOI of the paper, the samples that the dataset has from this paper are compared too. The DOI can be given or changed later; only
+this comparison is made again then.
+
+The result is a hint. It changes neither the verdict nor whether a sample can be submitted, and nothing in the dataset. A sample needs
+a ¹³C spectrum for it. A single sample without a DOI, or whose paper the dataset does not have, cannot be compared.
+
+`GET /api/uploads/<id>` gives `doi`, `ours` (how many samples of the dataset were compared, `null` while the comparison is not done) and for each
+sample `exchanges` (`null` if it was not compared, an empty list if nothing was found). `PUT /api/uploads/<id>/doi` sets the DOI.
 
 ## Submitting
 
