@@ -357,6 +357,18 @@ class UploadTest(unittest.TestCase):
         self.assertIn("1H", (folder / "1/acqus").read_text())  # 2 before 10
         self.assertNotIn("secret", (folder / "1/acqus").read_text())
 
+    def test_processed_spectra_are_read_without_raw_data(self):
+        pytest.importorskip("ailsa")
+        from app.modules.elucidation.reader import BrukerReader
+
+        folder = self.root / "1"
+        (folder / "pdata" / "1").mkdir(parents=True)
+        (folder / "acqus").write_text("##$BF1= 100.0\n##$NUC1= <13C>\n##$O1= 10000\n##$SFO1= 100.01\n##$SW_h= 24000\n##$TD= 65536\n##END=\n")
+        (folder / "pdata" / "1" / "procs").write_text("##$BYTORDP= 0\n##$DTYPP= 0\n##$NC_proc= 0\n##$OFFSET= 220\n##$SF= 100.0\n##$SI= 8192\n##$SW_p= 24000\n##END=\n")
+        np.arange(8192, dtype="<i4").tofile(folder / "pdata" / "1" / "1r")
+        spectrum = BrukerReader.read_1d(folder)
+        self.assertEqual((spectrum.nucleus, len(spectrum.data), round(spectrum.ppm_scale[0])), ("13C", 8192, 220))
+
     def test_says_what_is_not_processed(self):
         def raw(folder, program):  # as TopSpin leaves it: a profile in 700, in 2D experiments maybe a projection
             files = {**experiment(folder, program, "1H"), f"{folder}/acqu2s": "x", f"{folder}/pdata/700/1r": "x" * 2048}
