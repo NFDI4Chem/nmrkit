@@ -195,7 +195,13 @@ const assigned = computed(() => {
         return error.value ? { signals: [], error: error.value } : null;
     }
     const signals = signalsOf(details.value, props.run.sample);
-    const notes = signals.length ? [] : ['AILSA’s record of this run contains no assignments.'];
+    const open = (details.value.unsettled ?? []).length;
+    const notes = [];
+    if (open) {
+        notes.push(`${open} ${open === 1 ? 'carbon has' : 'carbons have'} no shift here: more than one assignment fits AILSA’s constraints, and AILSA did not choose.`);
+    } else if (!signals.length) {
+        notes.push('AILSA’s record of this run contains no assignments.');
+    }
 
     return { molfile: details.value.molfile, signals, check: { samples: [{ notes }] } };
 });

@@ -25,8 +25,10 @@ AILSA's own programs do the work: `grade_blind.py` finds the place of the true s
 the structure with the shifts AILSA gave to the atoms beside the spectra in NMRium, with a button for each kind of spectrum. Below
 them are the candidates, the peaks and correlations, what the structure generator was given (**Constraints**) and each of its runs, a
 timeline, who said what to whom (**Steps**), and time and cost. The list of runs also shows how heavy the compounds are. AILSA's page is
-linked under **Report**. AILSA's viewer needs to know which signal belongs to which atom. Where the record does not say, the browser
-leaves out peaks and correlations and has no link to AILSA's page. A structure is correct if its constitution, or a tautomer of it, is
+linked under **Report**. All assignments shown are AILSA's own, never those of the dataset. AILSA's viewer needs to know which
+signal belongs to which atom. Where the record does not say, they are read from the solutions of LSD (`compound.sol`): from the solution
+that AILSA chose, or, if it chose only the structure, from all solutions with this structure. Atoms that these place differently get no
+shift, and the page says how many carbons that are. Such a run has no link to AILSA's page. A structure is correct if its constitution, or a tautomer of it, is
 that of the compound. Stereochemistry is not compared.
 
 AILSA's page says where the data came from (`--title`). It notes that this label was added after the run. The list of credits is left
