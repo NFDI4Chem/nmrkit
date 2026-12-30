@@ -39,7 +39,7 @@ from app.modules.quickcheck.report import page
 from app.modules.quickcheck.score import WORDS, Assigned, check_assignments, score
 from app.modules.quickcheck.structure import MAX_HEAVY_ATOMS, Structure, read_structure
 
-VERSION = "4"  # raise it when the comparison changes
+VERSION = "5"  # raise it when the comparison changes
 BAGS = "standardised/index.csv"
 RESULTS = "quickcheck/index.csv"
 SAMPLES = "quickcheck/samples.csv"
