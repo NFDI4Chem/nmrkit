@@ -5,8 +5,8 @@
                 <h3 class="text-base font-bold">Is the proposed structure correct?</h3>
                 <InfoTip about="the review">
                     <p>The compound of this sample is not known. AILSA proposed the structure from the spectra and the molecular formula.</p>
-                    <p>Compare it with the spectra, the assignments and the other candidates below. Your verdict is saved under your name. The dataset is not changed.</p>
-                    <p>A structure is confirmed when {{ NEEDED }} spectroscopists known to the maintainers find it correct and nobody finds it incorrect. If they disagree, it is disputed.</p>
+                    <p>Compare it with the spectra, the assignments and the other candidates below. Your verdict is saved under your name.</p>
+                    <p>A structure is confirmed when {{ NEEDED }} spectroscopists known to the maintainers find it correct and nobody finds it incorrect. If they disagree, it is disputed. The maintainers can then add a confirmed structure to the dataset, marked as proposed by AILSA, with the names of those who confirmed it.</p>
                     <p>You see the names and notes of others after you have given your own verdict.</p>
                 </InfoTip>
             </div>

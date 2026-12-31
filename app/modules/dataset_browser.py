@@ -393,7 +393,7 @@ class Confirmation(BaseModel, extra="forbid", str_strip_whitespace=True):
 
 
 class Review(BaseModel, extra="forbid", str_strip_whitespace=True):
-    """What a person makes of a structure that AILSA proposed for a sample without a compound. It changes nothing in the dataset."""
+    """What a person makes of a structure that AILSA proposed for a sample without a compound. Confirmed structures enter the dataset with the command `ailsa enter`."""
 
     verdict: Literal["correct", "wrong", "unsure", ""]  # empty takes it back
     proposed: Annotated[str, Field(max_length=5000)] = ""  # SMILES of the structure they saw
@@ -1001,7 +1001,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
     @app.put("/api/ailsa/{case}/review")
     def review(case: Annotated[str, PathParam(pattern=CASE)], given: Review, request: Request):
-        """Kept like the checks, in a file for each person. The sample stays without a compound."""
+        """Kept like the checks, in a file for each person. The sample gets no compound here, but from `ailsa enter`."""
         name = person(request)
         if not name:
             raise HTTPException(403, "The server does not know who you are, so it cannot save this")
