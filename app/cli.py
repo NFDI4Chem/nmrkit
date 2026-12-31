@@ -1,7 +1,7 @@
 """NMRKit command line.
 
 Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,
-                                  list,compounds,quickcheck,browse,challenge,labels,match,zenodo-structures,mnova,
+                                  list,compounds,quickcheck,browse,challenge,paper-formulas,labels,match,zenodo-structures,mnova,
                                   stats,formulas,review,history} --root ROOT ...
        python -m app.cli hose {build,cumulative,predict,diversity,nmrexp,learn} ...
        python -m app.cli ailsa publish RESULTS ...
@@ -20,7 +20,7 @@ from pathlib import Path
 from app.modules import dataset, history
 from app.modules.dataset import (
     anonymise, articles, bags, bucket_bags, compounds, drawings, formulas, grouping, importer, labels, match,
-    reader, registry, stats, stats_page, storage,
+    paper_formulas, reader, registry, stats, stats_page, storage,
 )
 from app.modules.dataset.mnova import collect
 from app.modules.dataset.common import RULES, UsageError, load_rules
@@ -257,6 +257,15 @@ def add_dataset_commands(groups) -> None:
     challenge.add_argument("--bucket", required=True)
     challenge.add_argument("--dry-run", action="store_true", help="count, and write nothing")
     challenge.set_defaults(func=publish_challenge, rules=RULES)
+
+    printed = commands.add_parser("paper-formulas", help="read the formulas that papers print for samples without a structure, for challenge",
+                                  description=paper_formulas.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    printed.add_argument("texts", type=Path, help="folder with the text of the supporting information")
+    printed.add_argument("table", type=Path, help="CSV to write, for `dataset challenge`")
+    printed.add_argument("--bucket", required=True)
+    printed.add_argument("--papers", nargs="+", metavar="DOI", help="only these papers")
+    printed.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="papers to read at the same time")
+    printed.set_defaults(func=paper_formulas.run, rules=RULES)
 
     quick = commands.add_parser("quickcheck", help="check for each compound whether its spectra fit its structure, and store reports",
                                 description=QUICKCHECK_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)

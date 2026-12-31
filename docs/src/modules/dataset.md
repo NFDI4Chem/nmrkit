@@ -525,7 +525,9 @@ Then open http://localhost:8765. `--bucket` needs the same `AWS_` variables as `
   a suggestion that does not fit is saved all the same, because the formula can be wrong. **Hint** shows the paper and
   the compound's number in it, which is noted with the suggestion. What others suggested shows once you have given
   a suggestion yourself. Suggestions go to `suggestions/<you>.json` and change no compound. The formulas come from
-  `challenge/formulas.csv`, which `python -m app.cli dataset challenge TABLE --bucket BUCKET` writes. Like `original/`,
+  `challenge/formulas.csv`, which `python -m app.cli dataset challenge TABLE --bucket BUCKET` writes. TABLE comes from
+  `dataset paper-formulas TEXTS TABLE --bucket BUCKET`, which reads the formulas from the supporting information; what
+  people read in the papers themselves goes in `challenge/checked.csv` and has the last word. Like `original/`,
   it says what the compounds are, so keep it away from training data.
 - **Prediction** at the top gives the ¹³C and ¹H shifts of a structure you draw. It uses the
   [cumulative table](./hose.md#the-cumulative-table), `hose/cumulative.sqlt.gz`, or `hose/corpus.sqlt.gz` if
