@@ -53,6 +53,8 @@ def prepare(root: Path, bucket: str, corpus: Path, nmrshiftdb2: Path, nmrexp: Pa
                   else "does not fit" if r["verdict"] == "does not fit" else "another compound" if r["sample_id"] in scales.left_out else "")
         if reason:
             counts[f"own samples left out: {reason}"] += 1
+            if reason == "licence":
+                counts[f"licence left out: {row['licence'].strip() or 'none stated'}"] += 1
         elif compound["smiles"]:
             chosen[r["sample_id"]] = (compound["smiles"], row)
     drawn = structures(smiles for smiles, _ in chosen.values())

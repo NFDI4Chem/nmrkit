@@ -25,7 +25,8 @@ NUCLEI = ("13C", "1H")
 MAX_ATOMS = 80  # heavy atoms
 VALIDATION = 0.02  # of the constitutions that are learned from
 SEED = 7
-FORBIDDEN_LICENCE = re.compile(r"no ?derivatives|\bND\b|original authors|unknown", re.IGNORECASE)
+NO_CHANGES = re.compile(r"no[ _-]?deriv|(?<![a-z])nd(?![a-z])", re.IGNORECASE)
+ALLOWED_LICENCE = re.compile(r"^cc[ _-]?(0|zero|by)(?![a-z])|^creative commons (attribution|zero)|^public domain|^community data license agreement|^cdla-", re.IGNORECASE)
 RANGE = {"13C": (-30.0, 260.0), "1H": (-3.0, 16.0)}
 
 
@@ -43,9 +44,11 @@ class Entry(NamedTuple):
 
 
 def may_be_used(row: dict, free: frozenset[str] = frozenset()) -> bool:
-    """Whether the licence of a sample allows training. `free` are sources known to be CC0 whose rows do not say so."""
+    """Whether the licence of a sample is one of those known to allow training. `free` are sources known to be CC0 whose rows do not say so."""
     licence = row["licence"].strip()
-    return row["source"] in free if not licence else not FORBIDDEN_LICENCE.search(licence)
+    if not licence:
+        return row["source"] in free
+    return bool(ALLOWED_LICENCE.search(licence)) and not NO_CHANGES.search(licence)
 
 
 def solvent_number(solvent: str | None) -> int:
