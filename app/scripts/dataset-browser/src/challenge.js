@@ -11,8 +11,8 @@ export const QUEUES = [
 
 export const VIEWS = { open: 'To solve', mine: 'My proposals', others: 'Proposed by others' };
 export const SURE = { sure: 'Certain', likely: 'Likely', guess: 'Tentative' };
-/** How often a formula of each grade was right, among 73 unnamed samples whose papers were read by hand (44 of 45, 25 of 28). */
-export const RIGHT = { A: 98, B: 89 };
+/** How often a formula of each grade was right, among 73 unnamed samples whose papers were read by hand (42 of 45, 25 of 28). */
+export const RIGHT = { A: 93, B: 89 };
 export const GOAL = 3; // samples a day: solving takes longer than checking
 
 const split = (nuclei) => String(nuclei || '').split(';');
