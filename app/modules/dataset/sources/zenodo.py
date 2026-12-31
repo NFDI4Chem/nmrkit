@@ -314,7 +314,7 @@ class Zenodo(Source):
             whole = {title: LOST_COMMA.sub(r"\1,", title) for title in titles.values()}
             matches = labels.match_paper(record["doi"], [*(home / p for p in files if p.suffix.lower() == ".pdf"), *papers],
                                          [home / p for p in files if p.suffix.lower() != ".pdf"], list(dict.fromkeys(whole.values())),
-                                         folders={whole[title]: experiments for title, experiments in folders.items()})
+                                         folders={whole[title]: experiments for title, experiments in folders.items()}, home=home)
             return {title: matches[name] for title, name in whole.items() if name in matches}
 
     def samples(self, known: set[str] = frozenset()) -> Iterator[Sample]:

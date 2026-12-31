@@ -115,7 +115,9 @@ class Angewandte(unittest.TestCase):
             files.append({"name": f"compound_{n}.zip", "size": len(archive), "computed_md5": hashlib.md5(archive).hexdigest(), "download_url": f"http://x/{n}"})
         self.look_up("10.17035_d.3", {"figshare": 9}, {angewandte.FIGSHARE + "9": {
             "modified_date": "2024", "authors": [], "license": {"name": "CC BY 4.0"}, "files": files}})
-        found = {s.path.rpartition("/")[2]: s.smiles for s in self.source.samples()}
+        temporary = tempfile.TemporaryDirectory
+        with mock.patch.object(zenodo.tempfile, "TemporaryDirectory", lambda **where: temporary(suffix="_2", **where)):  # a random name can end so
+            found = {s.path.rpartition("/")[2]: s.smiles for s in self.source.samples()}
         self.assertEqual((found["7"], found["8"]), ("CCCCCCO", "CCCCCCN"))
 
 

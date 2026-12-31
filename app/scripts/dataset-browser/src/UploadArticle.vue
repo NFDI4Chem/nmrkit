@@ -9,7 +9,8 @@
             <p>Similar compounds of one article are sometimes mixed up. When all samples are checked, each pair is tried with its structures exchanged. With the DOI, the samples that the dataset has from the same article are compared too.</p>
             <p>If both fit better exchanged, a hint is shown. It changes neither the check nor what can be submitted. A sample needs a ¹³C spectrum for this.</p>
         </InfoTip>
-        <span class="text-xs text-gray-600" :class="{ 'animate-pulse': isComparing(batch) }" role="status">{{ comparisonOf(batch) }}</span>
+        <span v-if="wanted === null" class="text-xs text-red-700" role="alert">A DOI looks like 10.1021/abc123</span>
+        <span v-else class="text-xs text-gray-600" :class="{ 'animate-pulse': isComparing(batch) }" role="status">{{ comparisonOf(batch) }}</span>
         <p v-if="error" role="alert" class="w-full text-red-700">{{ error }}</p>
     </form>
 </template>

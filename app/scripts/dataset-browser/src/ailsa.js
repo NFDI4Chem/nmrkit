@@ -120,7 +120,11 @@ export function duration(seconds) {
 }
 
 /** 185 as "3:05" */
-export const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+export function clock(seconds) {
+    const whole = Math.max(0, Math.round(seconds)); // a record can begin a moment before the run
+
+    return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+}
 
 /** The agents, side by side as on AILSA's own pages. */
 export const LANES = ['NMR chemist', 'LSD engineer', 'Coordinator', "Devil's advocate", 'Solution analyst'];
@@ -168,7 +172,10 @@ export function rulesOf({ searches, assumptions, answerFrom }) {
 const LIMITS = { limit_reached: 'or more, stopped at the limit', timeout: 'stopped at the time limit', failed: 'failed' };
 
 /** How many structures a run or a round found. */
-export function foundBy({ count, outcome }) {
+export function foundBy({ count, outcome, seconds }) {
+    if (seconds === null) {
+        return 'unknown, stopped before it finished';
+    }
     if (outcome === 'failed' || (outcome === 'timeout' && !count)) {
         return `unknown, ${LIMITS[outcome]}`;
     }

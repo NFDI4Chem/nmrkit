@@ -29,8 +29,13 @@
         </div>
         <p v-if="open && other" class="text-sm text-amber-800">The proposed structure is {{ formatFormula(other) }}, but the formula given to AILSA, as read from the paper, is {{ formatFormula(run.formula) }}. One of the two is wrong.</p>
         <ProposalReview v-if="open && run.proposed" :run="run" :review="review" @reviewed="$emit('reviewed', $event)" />
-        <section v-if="open && details?.confidence" class="space-y-1 text-sm text-gray-700" aria-label="What AILSA says itself">
-            <p>AILSA’s confidence in the proposed structure: <b>{{ details.confidence }}</b></p>
+        <section v-if="details?.none" class="max-w-5xl space-y-1 text-sm text-gray-700" aria-label="Why there is no structure">
+            <h3 class="font-bold">Why AILSA proposed no structure</h3>
+            <p class="[overflow-wrap:anywhere]">{{ details.none }}</p>
+            <p v-if="details.candidates.length">The candidates below were ranked, but AILSA proposed none of them.</p>
+        </section>
+        <section v-if="open && (details?.confidence || details?.caveats.length)" class="space-y-1 text-sm text-gray-700" aria-label="What AILSA says itself">
+            <p v-if="run.proposed">AILSA’s confidence in the proposed structure: <b>{{ details.confidence }}</b></p>
             <details v-if="details.caveats.length" open>
                 <summary class="cursor-pointer font-semibold">Its own caveats ({{ details.caveats.length }})</summary>
                 <ul class="mt-1 max-w-5xl list-disc space-y-1 pl-5"><li v-for="text in details.caveats" :key="text">{{ text }}</li></ul>
@@ -117,7 +122,7 @@
             <RunTimeline v-else-if="tab === 'timeline'" :run="details" />
             <RunSteps v-else-if="tab === 'steps'" :story="details.story" :work="details.work" :seconds="details.seconds" />
             <div v-else-if="tab === 'report'" class="max-h-80 space-y-3 overflow-auto p-4 text-sm">
-                <p v-if="details.confidence">AILSA’s confidence in the proposed structure: <b>{{ details.confidence }}</b></p>
+                <p v-if="run.proposed && details.confidence">AILSA’s confidence in the proposed structure: <b>{{ details.confidence }}</b></p>
                 <section v-for="part in remarks" :key="part.name">
                     <h3 class="font-bold">{{ part.name }}</h3>
                     <ul class="list-disc space-y-1 pl-5"><li v-for="text in part.texts" :key="text">{{ text }}</li></ul>
@@ -211,7 +216,7 @@ const found = computed(() => correlationsOf(details.value, assigned.value.signal
 const panel = computed(() => ({ found: found.value, rows: peakRows(assigned.value.signals), picked: true, focus: focus.value, byAilsa: true }));
 const arrows = computed(() => (tab.value === 'correlations' ? arrowsOf(chosen(found.value, filter.value), focus.value) : []));
 const tabs = computed(() => [
-    { key: 'answers', name: 'Candidates' },
+    ...(answers.value.length ? [{ key: 'answers', name: 'Candidates' }] : []),
     ...(details.value.signals.length ? [{ key: 'peaks', name: 'Peaks' }] : []),
     ...(details.value.correlations.length ? [{ key: 'correlations', name: 'Correlations' }] : []),
     { key: 'constraints', name: 'Constraints' },
@@ -300,7 +305,13 @@ async function loadSpectra() {
 }
 
 onMounted(() => {
-    loadAilsaRun(props.run.case).then((value) => (details.value = value), (e) => (error.value = e.message));
+    loadAilsaRun(props.run.case).then(
+        (value) => {
+            details.value = value;
+            tab.value = tabs.value[0].key;
+        },
+        (e) => (error.value = e.message),
+    );
 });
 watch(
     () => props.loading,

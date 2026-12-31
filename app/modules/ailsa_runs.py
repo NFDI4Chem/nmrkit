@@ -126,6 +126,11 @@ def without_credits(page: str, ailsa: Path) -> str:
     return page + (f"\n<!-- This page was made with AILSA's run viewer.\n\n{licence.read_text('utf-8')}-->\n" if licence.exists() else "")
 
 
+def timed(events: Path) -> None:
+    """The viewer stops at a solver run that was brought in from outside and has no time."""
+    events.write_text(re.sub(r'"elapsed_s":\s*null', '"elapsed_s":0', events.read_text("utf-8")), "utf-8")
+
+
 def with_atom_map(run: Path, work: Path) -> tuple[Path, dict | None]:
     """A copy of the run whose ranking says which atom is which. AILSA's viewer needs that to read the rest of the record.
 
@@ -158,9 +163,28 @@ def with_atom_map(run: Path, work: Path) -> tuple[Path, dict | None]:
             places.append((match[0], index))
     chosen["atom_map"] = [{"lsd_atom": n, "depiction_index": index, "element": atoms[index]} for n, index in places]
     ranking.write_text(json.dumps(content))
-    events = copy / "events.jsonl"  # the viewer stops at a solver run that was brought in from outside and has no time
-    events.write_text(re.sub(r'"elapsed_s":\s*null', '"elapsed_s":0', events.read_text("utf-8")), "utf-8")
+    timed(copy / "events.jsonl")
     return copy, {"atoms": ailsa_solutions.settled(found, alike), "shifts": ailsa_solutions.carbon_shifts(text)} if found else None
+
+
+def with_stand_in(run: Path, work: Path) -> Path | None:
+    """A copy of a run without a structure that names a single carbon as its answer. AILSA's viewer reads no record without an answer.
+    What rests on it must be left out afterwards. None if the structure generator got no input."""
+    events = ailsa_record.lines(run / "events.jsonl")
+    inputs = [e["payload"]["iteration"] for e in events if e["type"] == "lsd.input.registered"]
+    if not inputs:
+        return None
+    copy = work / "run"
+    shutil.copytree(run, copy, ignore=shutil.ignore_patterns("transcript", "compound.sol"))
+    ranking = {"candidates": [{"smiles": "C", "mae": 0, "atom_map": [{"lsd_atom": 1, "depiction_index": 0, "element": "C"}]}]}
+    for name, content in (("rankings/stand-in.json", ranking), ("final/declaration.9.json", {"ranking_id": "stand-in", "candidate": 1, "iterations": inputs[-1:]})):
+        (copy / name).parent.mkdir(exist_ok=True)
+        (copy / name).write_text(json.dumps(content))
+    timed(copy / "events.jsonl")
+    if not any(e["type"] == "final.declared" for e in events):
+        with (copy / "events.jsonl").open("a", encoding="utf-8") as record:
+            record.write(json.dumps({**events[-1], "type": "final.declared", "payload": {}}) + "\n")
+    return copy
 
 
 def without_atoms(view: dict) -> dict:
@@ -184,20 +208,32 @@ def write_run(a, folder: Path) -> tuple[dict, str]:
         raise UsageError(f"{folder.name} has no run record")
     run = runs[-1]
     view = {}
+    declared = ailsa_record.newest(run / "final", "declaration.*.json")
     with tempfile.TemporaryDirectory() as work:
         made = Path(work, "index.html")
         said = ("-o", made, "--label", folder.name, "--data-note", f"{a.title} (label added when this page was made, after the run; AILSA did not see it)")
-        done = run_ailsa(a, VIEWER, run, a.data / folder.name, *said)
-        problem = "" if not done.returncode and made.exists() else (done.stderr.strip() or "no reason given").splitlines()[-1]
-        if not problem:
-            write(a.out / page_key(folder.name), without_credits(without_person(made.read_text("utf-8"), run), a.ailsa))
-            view = json.loads((made.parent / "data.json").read_text("utf-8"))
-        elif "atom map" in problem and ailsa_record.chosen_of(run, ailsa_record.newest(run / "final", "declaration.*.json")):
-            copy, known = with_atom_map(run, Path(work))
-            again = run_ailsa(a, VIEWER, copy, a.data / folder.name, *said)
-            if not again.returncode:
+        if ailsa_record.chosen_of(run, declared):
+            done = run_ailsa(a, VIEWER, run, a.data / folder.name, *said)
+            problem = "" if not done.returncode and made.exists() else (done.stderr.strip() or "no reason given").splitlines()[-1]
+            if not problem:
+                write(a.out / page_key(folder.name), without_credits(without_person(made.read_text("utf-8"), run), a.ailsa))
                 view = json.loads((made.parent / "data.json").read_text("utf-8"))
-                view = with_solutions(view, known) if known else without_atoms(view)
+            elif "atom map" in problem:
+                copy, known = with_atom_map(run, Path(work))
+                again = run_ailsa(a, VIEWER, copy, a.data / folder.name, *said)
+                if not again.returncode:
+                    view = json.loads((made.parent / "data.json").read_text("utf-8"))
+                    view = with_solutions(view, known) if known else without_atoms(view)
+        else:  # its page would present the best ranked candidate as the answer
+            problem = "it proposed no structure"
+            copy = with_stand_in(run, Path(work))
+            done = copy and run_ailsa(a, VIEWER, copy, a.data / folder.name, *said)
+            if done and not done.returncode:
+                view = without_atoms(json.loads((made.parent / "data.json").read_text("utf-8")))
+                if not declared:
+                    view["story"] = [s for s in view["story"] if s.get("kind") != "declare"]
+            elif done:
+                problem += f", and its record could not be read: {(done.stderr.strip() or 'no reason given').splitlines()[-1]}"
     total = json.loads((folder / "meta.json").read_text()).get("runtime_s") or 0
     text = without_person(json.dumps(ailsa_record.details(folder, run, total, view), ensure_ascii=False), run)
     write(a.out / details_key(folder.name), text)
