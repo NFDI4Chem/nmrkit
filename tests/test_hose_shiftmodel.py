@@ -90,3 +90,34 @@ def test_training_goes_on_where_it_stopped(small, tmp_path, monkeypatch):
     model, kept = training.load(tmp_path / "model.pt", "cpu")
     assert kept == plan
     assert Counter(len(v) for v in training.predict(model, training.Data(table, shapes, "13C"), np.arange(3), plan, "cpu").values())
+
+
+def test_structures_with_atoms_on_top_of_each_other_are_left_out(tmp_path):
+    from app.modules.hose.shiftmodel.geometry import Shapes, save
+
+    def made(distance):
+        return np.array([53, 6], np.uint8), np.array([[0, 0, 0], [0, 0, distance]], np.float32), np.array([-1, -1], np.int16)
+
+    save(tmp_path / "00000.npz", ["CI", "IC", "[I]C"], [made(2.1), made(0.3), made(2.2)])
+    shapes = Shapes(tmp_path)
+    assert list(shapes.place) == ["CI", "[I]C"] and shapes.range(shapes.place["[I]C"]) == (4, 6)
+
+
+def test_a_molecule_without_numbers_does_not_stop_or_spoil_the_training(small, tmp_path, monkeypatch, capsys):
+    from app.modules.hose.shiftmodel import training
+
+    _, table, shapes = small
+    bad = shapes.place["CCO"]
+    monkeypatch.setattr(training, "watched", lambda skeletons: set())
+    positions = shapes.positions.copy()
+    first, last = shapes.range(bad)
+    positions[first + 1] = positions[first] + 1e-30  # the same place, as the 3D program does it
+    monkeypatch.setattr(shapes, "positions", positions)
+    plan = training.Plan("13C", "csp5", 0, 1, 1e-4)
+    data = training.Data(table, shapes, "13C")
+    broken = [n for n, s in training.predict(training.network(plan), data, np.arange(len(data)), plan, "cpu").items() if not np.isfinite(s).all()]
+    assert [data.smiles[n] for n in broken] == ["CCO"]
+    assert training.train(plan, table, shapes, tmp_path, "cpu", 1.0)
+    model, _ = training.load(tmp_path / "model.pt", "cpu")
+    assert all(p.isfinite().all() for p in model.parameters())
+    assert "no number for ['CCO']" in capsys.readouterr().out
