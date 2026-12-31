@@ -1,0 +1,82 @@
+from collections import Counter
+
+import numpy as np
+import pytest
+
+from app.modules.hose.shiftmodel.entries import Entry, from_paper, list_entry, may_be_used, structures
+from app.modules.hose.shiftmodel.lists import CAP, distances
+
+
+def row(licence, source="zenodo"):
+    return {"licence": licence, "source": source}
+
+
+def test_licences():
+    assert may_be_used(row("CC BY 4.0")) and may_be_used(row("CC BY-NC 4.0")) and may_be_used(row("", "own"), frozenset({"own"}))
+    assert not any(may_be_used(row(x)) for x in ("", "CC BY-ND 4.0", "CC BY-NC-ND 4.0", "Unknown", "All rights: original authors"))
+
+
+def test_distances_do_not_depend_on_impurities_or_a_missing_peak():
+    off = sorted(distances([10.0, 50.0, 120.0], [120.5, 10.0, 77.0], "13C"))
+    assert off == pytest.approx([0.0, 0.5, CAP["13C"]])
+
+
+def test_lists_of_papers():
+    ethyl_acetate = "CCOC(C)=O"
+    lists = [("a", "13C", "CDCl3", "10.1/x", "x")]
+    found, counts = from_paper([(ethyl_acetate, lists)], frozenset())
+    assert not found and sum(counts.values()) == 1
+    structure = structures([ethyl_acetate])[ethyl_acetate]
+    entry = list_entry("nmrexp", "a", "CC BY 4.0", structure, "13C", "CDCl3", [171.1, 60.4, 21.0, 14.2])
+    assert not entry.assigned and len(entry.atoms) == 4 and entry.solvent == 1
+    assert list_entry("nmrexp", "a", "CC BY 4.0", structure, "13C", "CDCl3", [171.1]) is None
+
+
+@pytest.fixture(scope="module")
+def small(tmp_path_factory):
+    pytest.importorskip("csp5")
+    pytest.importorskip("torch")
+    pd = pytest.importorskip("pandas")
+    from app.modules.hose.shiftmodel.entries import signals
+    from app.modules.hose.shiftmodel.geometry import Shapes, save, shape
+
+    drawn = list(structures(["CCO", "CC(=O)Nc1ccc(O)cc1", "C=C1C2CCC(C2)C1(C)C"]).values())
+    folder = tmp_path_factory.mktemp("shapes")
+    save(folder / "00000.npz", [s.smiles for s in drawn], [shape(s.smiles) for s in drawn])
+    table = pd.DataFrame([Entry("own", s.smiles, "CC0", s.smiles, s.skeleton, n, 1, False, signals(s, n), [20.0 * (k + 1) for k in range(len(signals(s, n)))])
+                          for s in drawn for n in ("13C", "1H")], columns=Entry._fields)
+    return drawn, table, Shapes(folder)
+
+
+@pytest.mark.parametrize("nucleus", ("13C", "1H"))
+def test_start_gives_the_shifts_of_csp5(small, nucleus):
+    import csp5
+
+    from app.modules.hose.csp5 import _with_geometry
+    from app.modules.hose.shiftmodel.training import Data, Plan, network, predict
+
+    drawn, table, shapes = small
+    plan = Plan(nucleus, "csp5", 0, 1, 0.0)
+    data = Data(table, shapes, nucleus)
+    found = predict(network(plan), data, np.arange(len(data)), plan, "cpu")
+    frame = csp5.predict_mols([_with_geometry(s.smiles) for s in drawn], smiles=[s.smiles for s in drawn], nucleus=nucleus,
+                              model_name=f"CSP5-{nucleus}", solvent="cdcl3").predictions
+    for n, structure in enumerate(drawn):
+        theirs = {r.atom_index: r.shift_ppm for r in frame[frame.smiles == structure.smiles].itertuples()}
+        first, last = shapes.range(shapes.place[structure.smiles])
+        for group, shift in zip(data.atoms[n], found[n]):
+            members = group if nucleus == "13C" else np.flatnonzero(np.isin(shapes.parents[first:last], group))
+            assert shift == pytest.approx(np.mean([theirs[a] for a in members]), abs=0.1)
+
+
+def test_training_goes_on_where_it_stopped(small, tmp_path, monkeypatch):
+    from app.modules.hose.shiftmodel import training
+
+    _, table, shapes = small
+    monkeypatch.setattr(training, "watched", lambda skeletons: {table.skeleton[0]})
+    plan = training.Plan("13C", "csp5", 0, 2, 1e-4)
+    assert not training.train(plan, table, shapes, tmp_path, "cpu", 0.0)
+    assert training.train(plan, table, shapes, tmp_path, "cpu", 1.0)
+    model, kept = training.load(tmp_path / "model.pt", "cpu")
+    assert kept == plan
+    assert Counter(len(v) for v in training.predict(model, training.Data(table, shapes, "13C"), np.arange(3), plan, "cpu").values())

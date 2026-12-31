@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Runs the training of the shift network on a SLURM cluster. On the login node:
+#   export WORK=/work/$USER/shift-model     holds entries.parquet, test.parquet and reports/ (from `prepare`)
+#   slurm.sh setup                          Python with the few packages this needs
+#   slurm.sh shapes                         3D structures, processors only
+#   slurm.sh speed                          half an hour on one card, to measure how fast it is
+#   slurm.sh train NAME NUCLEUS START SEED EPOCHS RATE HOURS [ORIGIN...]
+#   slurm.sh test                           afterwards, on processors
+#   slurm.sh hours                          card hours used and reserved
+# No job is submitted that could take the total above CAP card hours: what finished jobs used and the full time limit of the others.
+set -euo pipefail
+: "${WORK:?}" "${CAP:=40}"
+CODE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+PYTHON=$WORK/env/bin/python
+JOB=shiftmodel
+mkdir -p "$WORK/logs"
+
+reserved() { # card hours of all jobs of this name: time used by ended jobs, time limit of waiting and running ones
+  sacct -X -n -P -S 2026-12-01 --name="$JOB-gpu" --format=State,ElapsedRaw,TimelimitRaw |
+    awk -F'|' '{ sum += ($1 ~ /PENDING|RUNNING|REQUEUED|SUSPENDED/) ? $3 / 60 : $2 / 3600 } END { printf "%.2f\n", sum }'
+}
+
+card() { # PARTITION MINUTES ARGUMENTS...
+  local partition=$1 minutes=$2; shift 2
+  local used; used=$(reserved)
+  awk -v a="$used" -v b="$minutes" -v cap="$CAP" 'BEGIN { exit !(a + b / 60 <= cap) }' || { echo "Refused: $used card hours used or reserved, $minutes more minutes would pass $CAP hours." >&2; exit 1; }
+  sbatch --job-name="$JOB-gpu" --partition="$partition" --gres=gpu:1 --cpus-per-task=8 --mem=60G --time="$minutes" --no-requeue \
+    --chdir="$CODE" --output="$WORK/logs/%j.log" --wrap="OMP_NUM_THREADS=4 $PYTHON -u -m app.modules.hose.shiftmodel train --root $WORK $*"
+}
+
+case ${1:-} in
+setup)
+  python3 -m venv "$WORK/env"
+  "$WORK/env/bin/pip" install -q --upgrade pip
+  "$WORK/env/bin/pip" install -q torch --index-url https://download.pytorch.org/whl/cu126
+  "$WORK/env/bin/pip" install -q csp5==0.3.3 rdkit scipy pandas pyarrow
+  "$PYTHON" -c 'import torch, csp5; print(torch.__version__, torch.version.cuda)' ;;
+shapes)
+  sbatch --job-name="$JOB-shapes" --partition=short --array=0-3 --cpus-per-task=48 --mem=100G --time=120 --chdir="$CODE" --output="$WORK/logs/%A-%a.log" \
+    --wrap="OMP_NUM_THREADS=1 $PYTHON -u -m app.modules.hose.shiftmodel shapes --root $WORK --jobs 48 --part \$SLURM_ARRAY_TASK_ID --parts 4" ;;
+speed) card gpu-test 30 --name speed --nucleus 13C --start csp5 --epochs 100 --rate 1e-5 --hours 0.4 ;;
+train)
+  shift; name=$1 nucleus=$2 start=$3 seed=$4 epochs=$5 rate=$6 hours=$7; shift 7
+  minutes=$(awk -v h="$hours" 'BEGIN { print int(h * 60 + 10) }')
+  card gpu "$minutes" --name "$name" --nucleus "$nucleus" --start "$start" --seed "$seed" --epochs "$epochs" --rate "$rate" --hours "$hours" ${1:+--origins "$@"} ;;
+test)
+  sbatch --job-name="$JOB-test" --partition=short --cpus-per-task=32 --mem=60G --time=120 --chdir="$CODE" --output="$WORK/logs/%j.log" \
+    --wrap="$PYTHON -u -m app.modules.hose.shiftmodel test --root $WORK --jobs 32" ;;
+hours) reserved ;;
+*) sed -n '2,11p' "$0"; exit 1 ;;
+esac
