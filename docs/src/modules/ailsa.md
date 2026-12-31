@@ -50,6 +50,9 @@ Time and cost come from the record of each run:
 - **Agents**: the time Claude took to answer, and the time commands ran. Agents work side by side, so their times add up to more than the run.
 - **Tokens and cost** are what Claude Code counted, at the list prices of the Claude API. With a subscription this is not what was paid.
 
+Runs that proposed no structure are listed too, with the reason in AILSA's own words, what the structure generator was given and found,
+the messages, and the candidates if there were any. AILSA's viewer makes no page for them.
+
 ::: warning The results name the compounds
 Runs that have not ended are left out. While a test is going, make sure that its agents can read neither
 the bucket nor the browser.

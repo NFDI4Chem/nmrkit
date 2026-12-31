@@ -72,6 +72,7 @@ it('says what the structure generator was told besides correlations', () => {
 it('compares an input with the one before', () => {
     expect(compareInputs(['; about', 'A 1 ; new note', 'B 2'], ['A 1', 'C 3'])).toEqual([{ text: 'A 1 ; new note', change: '' }, { text: 'B 2', change: '+' }, { text: 'C 3', change: '-' }]);
     expect(foundBy({ count: 1, outcome: 'solutions' })).toBe('1 structure');
+    expect(foundBy({ count: 0, outcome: 'failed', seconds: null })).toBe('unknown, stopped before it finished');
     expect(foundBy({ count: 20000, outcome: 'limit_reached' })).toBe('20,000 or more, stopped at the limit');
     expect(foundBy({ count: 0, outcome: 'no_solution' })).toBe('no structures');
     expect(compareInputs(['A 1'], null)).toEqual([{ text: 'A 1', change: '' }]);

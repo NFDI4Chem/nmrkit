@@ -34,7 +34,7 @@
                                     <td class="py-1 pl-3 text-right">{{ s.hmbc ?? '–' }}</td>
                                     <td class="py-1 pl-3 text-right">{{ s.cosy ?? '–' }}</td>
                                     <td class="py-1 pl-6"><span class="flex items-center gap-2"><span v-if="s.count" class="hidden h-3.5 shrink-0 rounded-r-sm bg-[#f47230] lg:block" :style="{ width: `${50 * bar(s.count)}%` }"></span><span class="whitespace-nowrap">{{ foundBy(s) }}</span></span></td>
-                                    <td class="whitespace-nowrap py-1 pl-3 text-right">{{ duration(s.seconds) }}</td>
+                                    <td class="whitespace-nowrap py-1 pl-3 text-right">{{ s.seconds === null ? '–' : duration(s.seconds) }}</td>
                                     <td class="py-1 pl-3 text-right"><button v-if="s.input.length" type="button" class="whitespace-nowrap font-semibold text-teal-700 hover:underline" :aria-expanded="open === index" @click="open = open === index ? null : index">{{ open === index ? 'Hide input' : 'Input' }}</button></td>
                                 </tr>
                                 <tr v-if="open === index">

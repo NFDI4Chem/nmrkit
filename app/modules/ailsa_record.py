@@ -114,32 +114,45 @@ def newest(folder: Path, pattern: str) -> dict:
 
 
 def ranked(run: Path, declared: dict) -> list[dict]:
-    path = run / "rankings" / f"{declared.get('ranking_id')}.json"
-    return json.loads(path.read_text("utf-8")).get("candidates", []) if path.exists() else []
+    """The candidates of the ranking that the result names, or else of the last one."""
+    named = declared.get("ranking_id")
+    return newest(run / "rankings", f"{named}.json" if named else "*.json").get("candidates", [])
 
 
 def chosen_of(run: Path, declared: dict) -> dict:
-    """The candidate that AILSA proposed, or nothing."""
-    return next(iter(ranked(run, declared)[(declared.get("candidate") or 1) - 1:]), {})
+    """The candidate that AILSA proposed, or nothing. A result can name a ranking and none of its candidates: then AILSA rejected them all."""
+    place = declared.get("candidate", 1) if declared.get("ranking_id") else None
+    return next(iter(ranked(run, declared)[place - 1:]), {}) if place else {}
 
 
 def candidates(run: Path, declared: dict) -> list[dict]:
+    proposed = declared.get("candidate", 1) if declared.get("ranking_id") else None
     return [{"smiles": c.get("smiles") or "", "mae": c.get("mae"), "probability": c.get("posterior"), "within": c.get("within_tolerance"),
-             "compared": c.get("compared"), "proposed": i == (declared.get("candidate") or 1)} for i, c in enumerate(ranked(run, declared), 1)]
+             "compared": c.get("compared"), "proposed": i == proposed} for i, c in enumerate(ranked(run, declared), 1)]
+
+
+def why_none(declared: dict, events: list[dict]) -> str:
+    """Why AILSA proposed no structure, in its own words."""
+    closed = [e["payload"].get("reason") for e in events if e["type"] == "run.finished"]
+    return declared.get("termination_reason") or next((reason for reason in reversed(closed) if reason), "") or "AILSA gave no reason."
 
 
 def searches(run: Path, events: list[dict], view: dict) -> list[dict]:
     """Each run of the structure generator with its input. AILSA's viewer knows which round it belongs to."""
     known = {i["id"]: i for i in view.get("iterations", [])}
     begun = seconds(events[0]["utc"])
+    ended = {e["payload"].get("iteration") for e in events if e["type"] == "solver.finished"}
     found = []
     for e in events:
-        if e["type"] != "solver.finished":
+        if e["type"] == "solver.started" and e["payload"].get("iteration") not in ended:  # it was stopped from outside, and nobody noted when
+            e = {**e, "payload": {**e["payload"], "outcome": "failed", "stopped": True}}
+        elif e["type"] != "solver.finished":
             continue
         name = e["payload"].get("iteration")
         more = known.get(name, {})
         path = run / "iterations" / str(name) / "compound.lsd"
-        found.append({"name": name, "outcome": e["payload"].get("outcome"), "count": e["payload"].get("count") or 0, "seconds": e["payload"].get("elapsed_s") or 0,
+        found.append({"name": name, "outcome": e["payload"].get("outcome"), "count": e["payload"].get("count") or 0,
+                      "seconds": None if e["payload"].get("stopped") else e["payload"].get("elapsed_s") or 0,
                       "at": round(seconds(e["utc"]) - begun), "round": more.get("round"), "hmbc": more.get("hmbc"), "cosy": more.get("cosy"),
                       "input": path.read_text("utf-8", "replace").splitlines() if path.exists() else []})
     return found
@@ -238,8 +251,9 @@ def details(folder: Path, run: Path, total: float, view: dict) -> dict:
     events = lines(run / "events.jsonl")
     logs = sessions(run)
     declared = newest(run / "final", "declaration.*.json")
-    report = folder / "analysis/final_results.md"
-    answer_from = solution_of(declared, chosen_of(run, declared))[0]
+    chosen = chosen_of(run, declared)
+    reports = [path for path in (folder / "analysis/final_results.md", folder / "run.log") if path.exists()]  # the second is the coordinator's last account
+    answer_from = solution_of(declared, chosen)[0] if chosen else ""
     source = run / "iterations" / answer_from / "compound.lsd"
     noted = hydrogen_shifts(source.read_text("utf-8", "replace")) if source.exists() else {}
     team = defaultdict(lambda: {"model": 0.0, "commands": 0.0, "output": 0})
@@ -249,6 +263,10 @@ def details(folder: Path, run: Path, total: float, view: dict) -> dict:
     if "Coordinator" in team:
         team["Coordinator"]["commands"] = None  # its commands wait for the others
     told = story(view, events)
+    if not chosen:  # a declared result without a structure is no proposal
+        view = {key: value for key, value in view.items() if key not in ("structures", "atoms", "unsettled")}
+        view["ledger"] = [{**c, "njA": None, "njB": None} for c in view.get("ledger", [])]
+        told = [{**s, "kind": "end", "text": "Result declared: no structure proposed."} if s["kind"] == "declare" else s for s in told]
     return {
         "cost": cost(logs),
         "seconds": round(total, 1),
@@ -260,6 +278,7 @@ def details(folder: Path, run: Path, total: float, view: dict) -> dict:
         "assumptions": [{"what": a["what"], "basis": a.get("basis") or ""} for a in view.get("assumptions", [])],
         "confidence": declared.get("confidence") or "",
         "candidates": candidates(run, declared),
+        "none": "" if chosen else why_none(declared, events),
         "caveats": declared.get("caveats") or [],
         "open": declared.get("open_questions") or [],
         "next": declared.get("next_steps") or [],
@@ -270,5 +289,5 @@ def details(folder: Path, run: Path, total: float, view: dict) -> dict:
         "story": told,
         "work": shifts_of_work(told, total),
         "phases": phases(events),
-        "report": report.read_text("utf-8", "replace") if report.exists() else "",
+        "report": reports[0].read_text("utf-8", "replace") if reports else "",
     }

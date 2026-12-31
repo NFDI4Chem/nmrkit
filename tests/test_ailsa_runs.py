@@ -255,14 +255,37 @@ class PublishTest(unittest.TestCase):
         text += "HSQC 2 2\nHSQC 4 4 ; 1.76\nHSQC 5 5 ; declares the OH proton 4.40\nHMBC 1 4 ; H 1.76\n"
         self.assertEqual(ailsa_record.hydrogen_shifts(text), {2: [7.416], 3: [2.065, 1.38], 4: [1.76]})
 
-    def test_shows_a_run_that_proposed_nothing_after_all(self):
+    def without_structure(self, declared, *events):
+        """The details of CASE002 if AILSA proposed no structure for it."""
         run = "results/CASE002/ailsa-runs/run"
-        self.write(f"{run}/no-map", "")
-        self.write(f"{run}/final/declaration.1.json", json.dumps({"ranking_id": None, "candidate": None, "iterations": [], "outcome": "insufficient_data"}))
+        (self.work / run / "final/declaration.1.json").unlink()
+        if declared:
+            self.write(f"{run}/final/declaration.1.json", json.dumps(declared))
+        self.write(f"{run}/events.jsonl", EVENTS.replace("final.declared", "final.declared" if declared else "agent.stopped")
+                   + lines(event(18, "lsd.input.registered", iteration="it01"), *events))
+        self.write(f"{run}/view.json", json.dumps({**VIEW, "story": [*VIEW["story"], {"t": at(85), "from": "coordinator", "kind": "declare", "expert": "Declared: candidate 1."}]}))
+        self.write("results/CASE002/run.log", "No structure, says the coordinator.")
         code, said = self.publish()
-        self.assertEqual(code, 0)
-        self.assertIn("CASE002: AILSA made no page, ValueError: atom map", said)
-        self.assertEqual(self.details("CASE002")["signals"], [])
+        self.assertEqual(code, 0, said)
+        self.assertIn("CASE002: AILSA made no page, it proposed no structure\n", said)
+        self.assertFalse((self.work / "out/ailsa/runs/CASE002.html.gz").exists())
+        found = self.details("CASE002")
+        self.assertEqual((found["molfile"], found["signals"], found["correlations"], found["answerFrom"]), ("", [], [], ""))
+        self.assertEqual([(c["line"], c["bonds"], c["other"]) for c in found["constraints"]], [("HMBC (2 3) 1", None, None), ("HMBC 2 2", None, None)])
+        self.assertEqual((found["searches"][0]["name"], found["searches"][0]["hmbc"]), ("it01", 2))
+        self.assertEqual(found["report"], "No structure, says the coordinator.")
+        return found
+
+    def test_shows_a_run_that_ended_without_a_result(self):
+        found = self.without_structure(None, event(88, "solver.started", iteration="it02"), event(90, "run.finished", state="running", reason="time budget reached"))
+        self.assertEqual((found["none"], [c["proposed"] for c in found["candidates"]]), ("time budget reached", [False]))
+        self.assertEqual([(s["name"], s["outcome"], s["seconds"]) for s in found["searches"]], [("it01", "solutions", 0.5), ("it02", "failed", None)])
+        self.assertEqual([s["text"] for s in found["story"]], ["Wait.", "Begin.", "Done."])
+
+    def test_shows_a_run_that_rejected_all_its_candidates(self):
+        found = self.without_structure({"ranking_id": "rk01", "candidate": None, "iterations": ["it01"], "outcome": "inconclusive", "termination_reason": "the formula does not fit"})
+        self.assertEqual((found["none"], [c["proposed"] for c in found["candidates"]]), ("the formula does not fit", [False]))
+        self.assertEqual((found["story"][-1]["kind"], found["story"][-1]["text"]), ("end", "Result declared: no structure proposed."))
 
     def test_shows_the_rest_where_the_viewer_fails(self):
         shutil.rmtree(self.work / "cases/CASE002")

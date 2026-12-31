@@ -168,7 +168,10 @@ export function rulesOf({ searches, assumptions, answerFrom }) {
 const LIMITS = { limit_reached: 'or more, stopped at the limit', timeout: 'stopped at the time limit', failed: 'failed' };
 
 /** How many structures a run or a round found. */
-export function foundBy({ count, outcome }) {
+export function foundBy({ count, outcome, seconds }) {
+    if (seconds === null) {
+        return 'unknown, stopped before it finished';
+    }
     if (outcome === 'failed' || (outcome === 'timeout' && !count)) {
         return `unknown, ${LIMITS[outcome]}`;
     }
