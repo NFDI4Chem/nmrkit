@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { allTokens, bySize, byWeight, chosen, compareInputs, correlationsOf, countResults, dollars, duration, foundBy, meanStages, median, rulesOf, share, short, signalsOf } from '../src/ailsa.js';
+import { allTokens, bySize, byWeight, chosen, clock, compareInputs, correlationsOf, countResults, dollars, duration, foundBy, meanStages, median, rulesOf, share, short, signalsOf } from '../src/ailsa.js';
 
 const runs = [
     { case: 'CASE010', atoms: 7, minutes: 12, result: 'first' },
@@ -76,4 +76,8 @@ it('compares an input with the one before', () => {
     expect(foundBy({ count: 20000, outcome: 'limit_reached' })).toBe('20,000 or more, stopped at the limit');
     expect(foundBy({ count: 0, outcome: 'no_solution' })).toBe('no structures');
     expect(compareInputs(['A 1'], null)).toEqual([{ text: 'A 1', change: '' }]);
+});
+
+it('begins the time of a run at zero', () => {
+    expect([-0.4, -1, 0, 59.6, 185].map(clock)).toEqual(['0:00', '0:00', '0:00', '1:00', '3:05']);
 });
