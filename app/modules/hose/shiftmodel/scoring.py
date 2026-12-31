@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from app.modules.hose.shiftmodel.lists import distances
-from app.modules.hose.shiftmodel.training import Data, Shapes, load, predict
+from app.modules.hose.shiftmodel.training import Data, Plan, Shapes, load, network, predict
 
 DRAWS = 4000
 REPORTED = {"lookup table": "table", "CSP5 (quick check)": "csp5", "table and CSP5": "predicted"}
@@ -21,16 +21,16 @@ CSP5 = "CSP5"
 
 
 def from_reports(folder: Path, test) -> dict[str, dict[int, list[float]]]:
-    """By method and row of the test: a shift for each signal, in the order of the test's signals."""
+    """By method and row of the test: the shifts of all signals, if all have one."""
     found: dict[str, dict[int, list[float]]] = defaultdict(dict)
     for row in test.itertuples():
         file = folder / f"{row.compound_id}.json"
         sample = next((s for s in json.loads(file.read_text(encoding="utf-8"))["samples"] if s["sample_id"] == row.reference), {}) if file.exists() else {}
         signals = (sample.get(row.nucleus) or {}).get("signals") or []
-        for method, key in REPORTED.items():
-            by_atom = {a: s[key] for s in signals if s.get(key) is not None for a in s["atoms"]}
-            if all(any(a in by_atom for a in group) for group in row.atoms):
-                found[method][row.Index] = [next(by_atom[a] for a in group if a in by_atom) for group in row.atoms]
+        if len(signals) == len(row.atoms):  # the test compares lists, so the order does not matter
+            for method, key in REPORTED.items():
+                if all(s.get(key) is not None for s in signals):
+                    found[method][row.Index] = [s[key] for s in signals]
     return found
 
 
@@ -56,8 +56,6 @@ def test(root: Path, jobs: int, device: str | None = None) -> dict:
         rows = part.index.to_numpy()
         data = Data(table, shapes, nucleus)
         methods = from_reports(root / "reports", part)
-        from app.modules.hose.shiftmodel.training import Plan, network
-
         published = Plan(nucleus, "csp5", 0, 0, 0.0)
         models = {CSP5: (network(published).to(device), published)}
         models |= {f.parent.name: load(f, device) for f in sorted((root / "runs").glob(f"*-{nucleus}-*/model.pt"))}

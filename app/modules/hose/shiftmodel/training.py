@@ -27,6 +27,7 @@ NEIGHBOURS = 20  # the nearest of an atom, as in CSP5
 TOKENS = {6: 2, 8: 3, 1: 4, 7: 5, 17: 6, 16: 7, 35: 8, 9: 9, 53: 10, 14: 11, 15: 12}  # numbers of the elements in CSP5; others are 1
 SCALE = {"13C": 50.0, "1H": 2.5}  # ppm; a network that starts from zero predicts in these units, around the middle
 MIDDLE = {"13C": 95.0, "1H": 4.5}
+ADAPTER = 64  # hidden units of the part that knows the solvent, as in CSP5
 LIST_WEIGHT = 0.2  # as CSP5's authors chose for 13C
 
 
@@ -44,7 +45,17 @@ def network(plan: Plan) -> torch.nn.Module:
     from csp5._runtime.Predict_SMILES_FF.torch_model import PaiNNConfig, PaiNNModel
 
     if plan.start == "zero":
-        return PaiNNModel(PaiNNConfig(solvent_vocab_size=len(VOCABULARY), solvent_emb_dim=16, solvent_use_bias=True, solvent_adapter_hidden_dim=128))
+        model = PaiNNModel(PaiNNConfig(solvent_vocab_size=len(VOCABULARY), solvent_emb_dim=16, solvent_use_bias=True, solvent_adapter_hidden_dim=ADAPTER))
+        for name, weights in model.named_parameters():  # PyTorch's own first weights make the numbers explode over the layers
+            if name.startswith("solvent"):
+                continue
+            if name == "embedding.weight":
+                torch.nn.init.uniform_(weights, -0.05, 0.05)
+            elif name.endswith("bias"):
+                torch.nn.init.zeros_(weights)
+            elif weights.ndim == 2:
+                torch.nn.init.xavier_uniform_(weights)
+        return model
     from csp5._runtime.cascade_core import _infer_painn_config_overrides, _unwrap_state_dict
     from csp5.model_registry import get_model_spec
 
@@ -212,6 +223,8 @@ def train(plan: Plan, entries, shapes: Shapes, folder: Path, device: str, hours:
             weights = torch.as_tensor(weights, device=device)
             off = (predicted[torch.as_tensor(places, device=device)] - torch.as_tensor(wanted, device=device)).abs() / unit
             value = (off * weights).sum() / weights.sum()
+            if not torch.isfinite(value):
+                raise FloatingPointError(f"{folder.name}: the loss is not a number in pass {epoch}, step {n}")
             optimiser.zero_grad(set_to_none=True)
             value.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
