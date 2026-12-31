@@ -13,8 +13,10 @@ from multiprocessing import get_context
 from pathlib import Path
 
 import numpy as np
+from scipy.spatial.distance import pdist
 
 PART = 2000  # structures
+CLOSEST = 0.9  # Å; RDKit puts atoms of some iodine compounds on top of each other, and CSP5 then gives no numbers
 
 
 def shape(smiles: str) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
@@ -66,7 +68,13 @@ class Shapes:
         self.elements, self.positions, self.parents = (np.concatenate([p[k] for p in parts]) for k in ("elements", "positions", "parents"))
         sizes = np.concatenate([np.diff(p["ends"], prepend=0) for p in parts])
         self.ends = np.cumsum(sizes)
-        self.place = {s: n for n, s in enumerate(np.concatenate([p["smiles"] for p in parts]).tolist())}
+        self.place = {s: n for n, s in enumerate(np.concatenate([p["smiles"] for p in parts]).tolist()) if self.sound(n)}
+        if len(self.place) < len(sizes):
+            print(f"3D structures: {len(sizes) - len(self.place)} of {len(sizes)} left out, two atoms closer than {CLOSEST} Å", flush=True)
+
+    def sound(self, n: int) -> bool:
+        first, last = self.range(n)
+        return pdist(self.positions[first:last]).min(initial=np.inf) >= CLOSEST
 
     def range(self, n: int) -> tuple[int, int]:
         return (int(self.ends[n - 1]) if n else 0), int(self.ends[n])
