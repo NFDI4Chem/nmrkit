@@ -50,6 +50,7 @@ services:
   signin:
     image: nmr-dataset-browser-browser  # built above
     entrypoint: ["python", "-m", "app.modules.signin", "--people", "/etc/signin/people", "--users", "/etc/signin/users"]
+    user: ${FILES_OWNER:?id -u and id -g of the owner of the files users and people, such as 1000:1000}
     network_mode: service:browser
     environment:
       SITE: ${SITE}

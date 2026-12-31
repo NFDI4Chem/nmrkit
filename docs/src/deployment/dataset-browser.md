@@ -24,6 +24,7 @@ After changing `users`, run `docker compose restart login signin`. Whoever has l
 `signin` shows the sign-in page and keeps people signed in for 14 days, with a cookie. Fill in in `.env`:
 
 - `SESSION_SECRET_KEY`, always: `openssl rand -hex 32`
+- `FILES_OWNER`, always: `echo $(id -u):$(id -g)`, for the owner of `users` and `people`
 - `ORCID_CLIENT_ID` and `ORCID_CLIENT_SECRET`, from ORCID's Developer Tools. The client needs the redirect address
   `<SITE>/auth/login/orcid/callback`. A client that has one for another site can take this one too. While these are empty,
   people sign in with name and password only.

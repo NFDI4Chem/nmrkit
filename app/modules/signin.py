@@ -274,6 +274,9 @@ def main() -> int:
     parser.add_argument("--people", type=Path, help="file with ORCID iDs and the names they stand for")
     parser.add_argument("--users", type=Path, help="file with names and hashes of passwords, which the web server in front checks")
     a = parser.parse_args()
+    for file in filter(None, [a.people, a.users]):
+        if not (file.is_file() and os.access(file, os.R_OK)):
+            sys.exit(f"{file} is not a file that user {os.getuid()} can read")
     site, key, issuer = os.environ.get("SITE", ""), os.environ.get("SESSION_SECRET_KEY", ""), os.environ.get("ORCID_ISSUER") or ISSUERS[0]
     if not site.startswith(("https://", "http://localhost")):
         sys.exit("SITE must be the address that people open")
