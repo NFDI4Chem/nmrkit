@@ -4,7 +4,7 @@ Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,ver
                                   list,compounds,quickcheck,browse,challenge,paper-formulas,labels,match,zenodo-structures,mnova,
                                   stats,formulas,review,history} --root ROOT ...
        python -m app.cli hose {build,cumulative,predict,diversity,nmrexp,learn} ...
-       python -m app.cli ailsa publish RESULTS ...
+       python -m app.cli ailsa {publish,enter} ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
@@ -238,6 +238,8 @@ def add_dataset_commands(groups) -> None:
     browse.add_argument("--user-header", default=os.environ.get("DATASET_USER_HEADER", ""), metavar="NAME",
                         help="request header in which a server with a login passes on who it is, instead of --author; "
                              "that server must replace what visitors send in it (or set DATASET_USER_HEADER)")
+    browse.add_argument("--signin", action="store_true", default=bool(os.environ.get("DATASET_SIGNIN")),
+                        help="people sign in with app/modules/signin.py, so show who is signed in, and a way out (or set DATASET_SIGNIN)")
     browse.add_argument("--statistics-url", default=os.environ.get("DATASET_STATISTICS_URL", ""),
                         help="page with statistics, to link at the top while the dataset has no statistics/page.html (or set DATASET_STATISTICS_URL)")
     browse.add_argument("--nutmeg-url", default=os.environ.get("DATASET_NUTMEG_URL", "https://nutmeg.nmrxiv.org"),
@@ -453,6 +455,15 @@ def publish_ailsa(a, rules) -> int:
     return ailsa_runs.publish(a, rules)
 
 
+ENTER_HELP = "Give samples without a compound the structures that AILSA proposed, once two named people have confirmed them, nobody disagrees and the paper " \
+             "does not contradict them. Only shows what it would do, unless --apply is given. See docs/src/modules/ailsa.md."
+
+
+def enter_ailsa(a, rules) -> int:
+    from app.modules import ailsa_confirmed
+    return ailsa_confirmed.enter(a, rules)
+
+
 def add_ailsa_commands(groups) -> None:
     group = groups.add_parser("ailsa", help="blind runs of AILSA, which finds structures from NMR spectra")
     commands = group.add_subparsers(dest="command", required=True)
@@ -472,6 +483,14 @@ def add_ailsa_commands(groups) -> None:
     publish.add_argument("--bucket")
     publish.add_argument("--upload", action="store_true", help="store the result in ailsa/ in the bucket")
     publish.set_defaults(func=publish_ailsa, rules=RULES)
+
+    enter = commands.add_parser("enter", help="give samples without a compound the proposed structures that two people have confirmed", description=ENTER_HELP)
+    enter.add_argument("--bucket", required=True)
+    enter.add_argument("--papers", type=Path, required=True, metavar="CSV", help="comparison of the proposals with the papers: case, verdict, note, ailsa_proposal")
+    enter.add_argument("--apply", action="store_true", help="enter the structures; without it nothing is changed")
+    enter.add_argument("--by", default="", help="your name, for the history of the samples (or set DATASET_AUTHOR; else your name in git)")
+    enter.add_argument("--why", default="", help="the reason for the change, for the history of the samples")
+    enter.set_defaults(func=enter_ailsa, rules=RULES)
 
 
 def add_hmbc_commands(groups) -> None:

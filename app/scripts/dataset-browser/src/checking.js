@@ -1,5 +1,6 @@
 /** The compounds that a person should compare with their spectra, and what people found. */
 
+import { isNewcomer } from './account.js';
 import { VERDICT_NAMES } from './filters.js';
 
 /** The lists to work through: [name, label, whether a compound's status belongs to it]. */
@@ -35,10 +36,10 @@ export function queueOf(groups, status, name) {
 /** Whether a check was made for another structure than the compound has now. */
 export const isOutdated = (check, inchikey) => Boolean(check.inchikey && inchikey && check.inchikey !== inchikey);
 
-/** The verdict on a compound: your own, or else what others found; 'open' if nobody has checked its present structure. */
+/** The verdict on a compound: your own, or else what others found, without newcomers; 'open' if nobody has checked its present structure. */
 export function verdictOn(checks, me, id, inchikey) {
     const { [me]: mine, ...others } = checks[id] ?? {};
-    const valid = [mine, ...Object.values(others)].filter((check) => check && !isOutdated(check, inchikey));
+    const valid = [mine, ...Object.entries(others).flatMap(([person, check]) => (isNewcomer(person) ? [] : [check]))].filter((check) => check && !isOutdated(check, inchikey));
 
     return valid[0]?.verdict ?? 'open';
 }

@@ -7,6 +7,28 @@
 		request>client_ip delete
 		resp_headers delete
 		user_id delete
+		# What ORCID sends back with a visitor
+		request>uri query {
+			delete code
+			delete state
+		}
+	}
+}
+
+# The app, told who is asking. Votes, assignments and metadata are saved under this name
+(browser) {
+	reverse_proxy 127.0.0.1:8765 {
+		header_up Host localhost:8765
+		header_up Origin http://localhost:8765
+		header_up -Authorization
+		header_up -Cookie
+		header_up X-Dataset-User {args[0]}
+		# While the app starts, requests wait instead of failing
+		lb_try_duration 30s
+		transport http {
+			# The app closes a connection after 5 s without a request. One used at that moment gave a 502.
+			keepalive 2s
+		}
 	}
 }
 
@@ -32,10 +54,6 @@
 		@outside not remote_ip {$ALLOWED_FROM}
 		abort @outside
 
-		basic_auth {
-			import /etc/caddy/users
-		}
-
 		# Other web pages open in the same browser must not be able to write here. The app checks
 		# this too, but only sees the local address that is set below.
 		@foreign {
@@ -44,19 +62,43 @@
 		}
 		respond @foreign "request from another site" 403
 
+		# Only what is set below counts as the visitor's name, never what they send
+		request_header -X-Dataset-User
 		encode gzip
-		reverse_proxy 127.0.0.1:8765 {
-			header_up Host localhost:8765
-			header_up Origin http://localhost:8765
-			header_up -Authorization
-			# Votes, assignments and metadata are saved under this name; it replaces what a visitor sends
-			header_up X-Dataset-User {http.auth.user.id}
-			# While the app starts, requests wait instead of failing
-			lb_try_duration 30s
-			transport http {
-				# The app closes a connection after 5 s without a request. One used at that moment gave a 502.
-				keepalive 2s
+
+		# A right password gives the same cookie as ORCID does
+		handle /auth/password {
+			basic_auth {
+				import /etc/caddy/users
 			}
+			reverse_proxy 127.0.0.1:8766 {
+				header_up -Authorization
+				header_up X-Dataset-User {http.auth.user.id}
+			}
+		}
+		handle /auth/* {
+			reverse_proxy 127.0.0.1:8766 {
+				header_up -Authorization
+			}
+		}
+		# Scripts can send name and password with each request
+		@password {
+			header Authorization Basic*
+			not header Cookie *__Host-nmr-session=*
+		}
+		handle @password {
+			basic_auth {
+				import /etc/caddy/users
+			}
+			import browser {http.auth.user.id}
+		}
+		handle {
+			forward_auth 127.0.0.1:8766 {
+				uri /auth/check
+				header_up -Authorization
+				copy_headers X-Dataset-User
+			}
+			import browser {http.request.header.X-Dataset-User}
 		}
 	}
 }

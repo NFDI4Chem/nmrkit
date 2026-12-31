@@ -44,6 +44,8 @@ from app.modules.dataset import storage
 from app.modules.dataset.common import CAS_RE, UsageError, is_junk, valid_cas
 from app.modules.dataset.reader import reader_command
 from app.modules.dataset.registry import ID_RE
+from app.modules.newcomer_turns import NewcomerTurns
+from app.modules.people import is_newcomer
 from app.modules.shift_prediction import ShiftPrediction
 from app.modules.slow_requests import SlowRequests
 from app.modules.uploads import batches, neighbours
@@ -391,7 +393,7 @@ class Confirmation(BaseModel, extra="forbid", str_strip_whitespace=True):
 
 
 class Review(BaseModel, extra="forbid", str_strip_whitespace=True):
-    """What a person makes of a structure that AILSA proposed for a sample without a compound. It changes nothing in the dataset."""
+    """What a person makes of a structure that AILSA proposed for a sample without a compound. Confirmed structures enter the dataset with the command `ailsa enter`."""
 
     verdict: Literal["correct", "wrong", "unsure", ""]  # empty takes it back
     proposed: Annotated[str, Field(max_length=5000)] = ""  # SMILES of the structure they saw
@@ -438,7 +440,7 @@ class Assignments(BaseModel, extra="forbid"):
 
 
 def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", user_header: str = "", nutmeg: str = "",
-               uploads: Path | None = None, to: submitting.NmrXiv | None = None, outbox: submitting.Outbox | None = None) -> FastAPI:
+               uploads: Path | None = None, to: submitting.NmrXiv | None = None, outbox: submitting.Outbox | None = None, signin: bool = False) -> FastAPI:
     """People can check their own spectra if there is a folder for `uploads`, and submit them if there are also `to` and `outbox`."""
     app = FastAPI(title="NMR dataset browser", docs_url=None, redoc_url=None, openapi_url=None)
     writing = threading.Lock()
@@ -466,6 +468,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             response.headers["Cache-Control"] = "no-cache"
         return response
 
+    app.add_middleware(NewcomerTurns, header=user_header, paths={"/api/predict", "/api/search"})
     app.add_middleware(SlowRequests, pools={"files": pool, "versions": versions})
     # Added last, so it runs first: a foreign host name that resolves to 127.0.0.1 gets nothing.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOSTS)
@@ -476,6 +479,10 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
     def person(request: Request) -> str:
         return request.headers.get(user_header, "").strip() if user_header else author
+
+    def named_only(request: Request) -> None:
+        if is_newcomer(person(request)):
+            raise HTTPException(403, "Only people whom the maintainers of the dataset know can change this")
 
     def note(name: str, who: str, what: str, where: str, old: dict, new: dict) -> None:
         """Add a line to the history of a sample or compound. What was saved is saved, so a failure here is only reported."""
@@ -504,12 +511,13 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
     calculated = nutmeg_links.Finished(nutmeg if nutmeg.startswith("https://") else "")
 
     @app.get("/api/settings")
-    def settings():
+    def settings(request: Request):
         """Which pages there are. Those about the whole dataset come with their version, so that an open one can be renewed."""
         found = versions.map(store.version, [LOOKUP, STATISTICS, INTERACTIVE, DIVERSITY, PREDICTION, ailsa_runs.RUNS, ailsa_runs.PROPOSALS])
         lookup, figures, interactive, diversity, prediction, ailsa, proposals = (str(version or "") for version in found)
         link = "" if figures or not statistics.startswith("https://") else statistics
-        return {"lookup": lookup, "statistics": figures, "statisticsLink": link, "diversity": interactive or diversity, "prediction": bool(prediction), "ailsa": bool(ailsa or proposals), "proposals": bool(proposals), "nutmeg": calculated.url, "uploads": bool(uploads)}
+        return {"lookup": lookup, "statistics": figures, "statisticsLink": link, "diversity": interactive or diversity, "prediction": bool(prediction), "ailsa": bool(ailsa or proposals), "proposals": bool(proposals), "nutmeg": calculated.url, "uploads": bool(uploads),
+                "newcomer": is_newcomer(person(request)), "signin": signin}
 
     def interactive_page(key: str, request: Request, policy: str = INTERACTIVE_CSP) -> Optional[Response]:
         def make() -> Optional[bytes]:
@@ -775,6 +783,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
     @app.put("/api/samples/{sid}/metadata")
     def save(sid: SampleId, edit: Edit, request: Request):
+        named_only(request)
         cas = edit.fields.cas
         m = CAS_RE.fullmatch(cas)
         if cas and not (m and "_" not in cas and valid_cas(m)):
@@ -856,6 +865,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
     @app.put("/api/issues/{issue}")
     def settle(issue: Annotated[str, PathParam(pattern=r"^[0-9a-f]{12}$")], given: Settled, request: Request):
+        named_only(request)
         name = person(request)
         if not name:
             raise HTTPException(403, "The server does not know who you are, so it cannot save this")
@@ -973,7 +983,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         return proposals()
 
     def reviewed(name: str) -> dict[str, dict]:
-        """What people made of each proposed structure. Who gave which verdict, and why, is told once the person has given their own. Verdicts on an earlier structure do not count."""
+        """What people made of each proposed structure. Who gave which verdict, and why, is told once the person has given their own. Verdicts on an earlier structure do not count, and those of newcomers are not among the counts."""
         now = {run["case"]: run["proposed"] for run in proposals()["runs"]}
         found: dict[str, dict] = {}
         for data in pool.map(lambda key: read(store, key), store.list("reviews/")):
@@ -981,7 +991,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             for case, review in theirs.get("reviews", {}).items():
                 if now.get(case) == review["proposed"]:
                     found.setdefault(case, {})[theirs["person"]] = review
-        return {case: {"mine": given.get(name), "counts": Counter(review["verdict"] for review in given.values()),
+        return {case: {"mine": given.get(name), "counts": Counter(review["verdict"] for person, review in given.items() if not is_newcomer(person)),
                        "theirs": {person: review for person, review in given.items() if person != name} if name in given else {}} for case, given in found.items()}
 
     @app.get("/api/ailsa/reviews")
@@ -991,7 +1001,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
     @app.put("/api/ailsa/{case}/review")
     def review(case: Annotated[str, PathParam(pattern=CASE)], given: Review, request: Request):
-        """Kept like the checks, in a file for each person. The sample stays without a compound."""
+        """Kept like the checks, in a file for each person. The sample gets no compound here, but from `ailsa enter`."""
         name = person(request)
         if not name:
             raise HTTPException(403, "The server does not know who you are, so it cannot save this")
@@ -1109,7 +1119,7 @@ def browse(a, rules) -> int:
     print(f"Open http://localhost:{a.port} in your browser. Press Ctrl+C to stop.")
     outbox = submitting.BucketOutbox(storage.connect(), a.transfer_bucket) if a.transfer_bucket else None
     to = submitting.NmrXiv(a.nmrxiv_url, a.site_url) if a.nmrxiv_url else None
-    app = create_app(store, a.author, statistics=a.statistics_url, user_header=a.user_header, nutmeg=a.nutmeg_url, uploads=a.uploads, to=to, outbox=outbox)
+    app = create_app(store, a.author, statistics=a.statistics_url, user_header=a.user_header, nutmeg=a.nutmeg_url, uploads=a.uploads, to=to, outbox=outbox, signin=a.signin)
     if a.uploads:
         app.state.uploads.start()
     threading.Thread(target=keep_ready, args=[app.state.prepare, app.state.renew], daemon=True).start()
