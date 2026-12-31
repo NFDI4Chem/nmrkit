@@ -103,21 +103,30 @@ def test_structures_with_atoms_on_top_of_each_other_are_left_out(tmp_path):
     assert list(shapes.place) == ["CI", "[I]C"] and shapes.range(shapes.place["[I]C"]) == (4, 6)
 
 
-def test_a_molecule_without_numbers_does_not_stop_or_spoil_the_training(small, tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("given", (float("nan"), 1e6))
+def test_a_molecule_without_possible_shifts_does_not_stop_or_spoil_the_training(small, tmp_path, monkeypatch, capsys, given):
     from app.modules.hose.shiftmodel import training
 
     _, table, shapes = small
-    bad = shapes.place["CCO"]
     monkeypatch.setattr(training, "watched", lambda skeletons: set())
-    positions = shapes.positions.copy()
-    first, last = shapes.range(bad)
-    positions[first + 1] = positions[first] + 1e-30  # the same place, as the 3D program does it
-    monkeypatch.setattr(shapes, "positions", positions)
     plan = training.Plan("13C", "csp5", 0, 1, 1e-4)
-    data = training.Data(table, shapes, "13C")
-    broken = [n for n, s in training.predict(training.network(plan), data, np.arange(len(data)), plan, "cpu").items() if not np.isfinite(s).all()]
-    assert [data.smiles[n] for n in broken] == ["CCO"]
+    if given == 1e6:
+        whole, honest = sum(len(a) for a in table[table.nucleus == "13C"].atoms), training.in_ppm
+
+        def far_off(raw, plan):
+            shifts = honest(raw, plan)
+            return shifts + given * (torch.arange(len(raw)) < 2) if len(raw) == whole else shifts  # ethanol comes first, as the smallest
+
+        torch = training.torch
+        monkeypatch.setattr(training, "in_ppm", far_off)
+    else:
+        positions, (first, _) = shapes.positions.copy(), shapes.range(shapes.place["CCO"])
+        positions[first + 1] = positions[first] + 1e-30  # the same place, as the 3D program does it
+        monkeypatch.setattr(shapes, "positions", positions)
+        data = training.Data(table, shapes, "13C")
+        found = training.predict(training.network(plan), data, np.arange(len(data)), plan, "cpu")
+        assert [data.smiles[n] for n, s in found.items() if not np.isfinite(s).all()] == ["CCO"]
     assert training.train(plan, table, shapes, tmp_path, "cpu", 1.0)
     model, _ = training.load(tmp_path / "model.pt", "cpu")
     assert all(p.isfinite().all() for p in model.parameters())
-    assert "no number for ['CCO']" in capsys.readouterr().out
+    assert "no possible shifts for ['CCO']" in capsys.readouterr().out

@@ -27,6 +27,7 @@ NEIGHBOURS = 20  # the nearest of an atom, as in CSP5
 TOKENS = {6: 2, 8: 3, 1: 4, 7: 5, 17: 6, 16: 7, 35: 8, 9: 9, 53: 10, 14: 11, 15: 12}  # numbers of the elements in CSP5; others are 1
 SCALE = {"13C": 50.0, "1H": 2.5}  # ppm; a network that starts from zero predicts in these units, around the middle
 MIDDLE = {"13C": 95.0, "1H": 4.5}
+POSSIBLE = {"13C": 400.0, "1H": 40.0}  # ppm from the middle; a prediction further away comes from a broken 3D structure
 ADAPTER = 64  # hidden units of the part that knows the solvent, as in CSP5
 LIST_WEIGHT = 0.2  # as CSP5's authors chose for 13C
 MOST_SKIPPED = 20  # steps of a pass; with more, the network itself is broken
@@ -234,11 +235,11 @@ def train(plan: Plan, entries, shapes: Shapes, folder: Path, device: str, hours:
             inputs, solvents, counts = data.batch(group, device)
             predicted = in_ppm(model(inputs, solvent_ids=solvents), plan)
             shifts = predicted.detach().float().cpu().numpy()
-            sound = np.array([np.isfinite(s).all() for s in np.split(shifts, np.cumsum(counts)[:-1])])
+            sound = np.array([(np.abs(s - MIDDLE[plan.nucleus]) < POSSIBLE[plan.nucleus]).all() for s in np.split(shifts, np.cumsum(counts)[:-1])])
             if not sound.all():  # again without them: left out of the loss alone, they would still spoil the gradient
-                print(f"{folder.name}: no number for {[data.smiles[e] for e in group[~sound][:5]]}, pass {epoch}, step {n}", flush=True)
+                print(f"{folder.name}: no possible shifts for {[data.smiles[e] for e in group[~sound][:5]]}, pass {epoch}, step {n}", flush=True)
                 if sound.mean() < 0.5:
-                    raise FloatingPointError(f"{folder.name}: the network gives no numbers in pass {epoch}, step {n}")
+                    raise FloatingPointError(f"{folder.name}: the network gives no possible shifts in pass {epoch}, step {n}")
                 group = group[sound]
                 inputs, solvents, counts = data.batch(group, device)
                 predicted = in_ppm(model(inputs, solvent_ids=solvents), plan)
