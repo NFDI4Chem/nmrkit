@@ -5,6 +5,7 @@
 #   slurm.sh shapes                         3D structures, processors only
 #   slurm.sh speed                          half an hour on one card, to measure how fast it is
 #   slurm.sh train NAME NUCLEUS START SEED EPOCHS RATE HOURS [ORIGIN...]
+#                                           on PARTITION (gpu if not set); the same command again goes on where it stopped
 #   slurm.sh test                           afterwards, on processors
 #   slurm.sh hours                          card hours used and reserved
 # No job is submitted that could take the total above CAP card hours: what finished jobs used and the full time limit of the others.
@@ -42,10 +43,10 @@ speed) card gpu-test 30 --name speed --nucleus 13C --start csp5 --epochs 100 --r
 train)
   shift; name=$1 nucleus=$2 start=$3 seed=$4 epochs=$5 rate=$6 hours=$7; shift 7
   minutes=$(awk -v h="$hours" 'BEGIN { print int(h * 60 + 10) }')
-  card gpu "$minutes" --name "$name" --nucleus "$nucleus" --start "$start" --seed "$seed" --epochs "$epochs" --rate "$rate" --hours "$hours" ${1:+--origins "$@"} ;;
+  card "${PARTITION:-gpu}" "$minutes" --name "$name" --nucleus "$nucleus" --start "$start" --seed "$seed" --epochs "$epochs" --rate "$rate" --hours "$hours" ${1:+--origins "$@"} ;;
 test)
   sbatch --job-name="$JOB-test" --partition=short --cpus-per-task=32 --mem=60G --time=120 --chdir="$CODE" --output="$WORK/logs/%j.log" \
     --wrap="$PYTHON -u -m app.modules.hose.shiftmodel test --root $WORK --jobs 32" ;;
 hours) reserved ;;
-*) sed -n '2,11p' "$0"; exit 1 ;;
+*) sed -n '2,12p' "$0"; exit 1 ;;
 esac
