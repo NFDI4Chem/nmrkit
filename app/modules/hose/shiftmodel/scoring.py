@@ -76,8 +76,12 @@ def test(root: Path, jobs: int, device: str | None = None) -> dict:
         results[nucleus] = {"lists": len(common), "compounds": len(set(skeletons)), "signals": sum(map(len, off[CSP5])), "methods": {}}
         for name, many in sorted(off.items(), key=lambda x: np.concatenate(x[1]).mean()):
             every = np.concatenate(many)
-            results[nucleus]["methods"][name] = {"mean": round(float(every.mean()), 4), "median": round(float(np.median(every)), 4),
-                                                    "share far off": round(float((every > LARGE[nucleus]).mean()), 4), "minus CSP5": interval(many, off[CSP5], skeletons)}
+            results[nucleus]["methods"][name] = {
+                "mean": round(float(every.mean()), 4),
+                "median": round(float(np.median(every)), 4),
+                "share far off": round(float((every > LARGE[nucleus]).mean()), 4),
+                "minus CSP5": interval(many, off[CSP5], skeletons),
+            }
             by_solvent = {}
             for solvent in sorted({int(part.solvent[r]) for r in common}):
                 these = [n for n, r in enumerate(common) if part.solvent[r] == solvent]
