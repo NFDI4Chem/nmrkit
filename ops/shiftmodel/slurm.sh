@@ -18,8 +18,11 @@ JOB=shiftmodel
 mkdir -p "$WORK/logs"
 
 reserved() { # card hours of all jobs of this name: time used by ended jobs, time limit of waiting and running ones
-  sacct -X -n -P -S 2026-12-01 --name="$JOB-gpu" --format=State,ElapsedRaw,TimelimitRaw |
-    awk -F'|' '{ sum += ($1 ~ /PENDING|RUNNING|REQUEUED|SUSPENDED/) ? $3 / 60 : $2 / 3600 } END { printf "%.2f\n", sum }'
+  { sacct -X -n -P -S 2026-12-01 --name="$JOB-gpu" --format=State,ElapsedRaw | awk -F'|' '$1 !~ /PENDING|RUNNING|REQUEUED|SUSPENDED/ { print $2 / 3600 }'
+    # sacct does not list jobs that wait for another job. Limits are written [days-][hours:]minutes:seconds.
+    squeue -h -u "$USER" --name="$JOB-gpu" -o '%l' |
+      awk '{ days = 0; if (split($1, d, "-") == 2) { days = d[1]; $1 = d[2] } n = split($1, t, ":"); print days * 24 + (n == 3 ? t[1] + t[2] / 60 + t[3] / 3600 : t[1] / 60 + t[2] / 3600) }'
+  } | awk '{ sum += $1 } END { printf "%.2f\n", sum }'
 }
 
 card() { # PARTITION MINUTES ARGUMENTS...
@@ -33,7 +36,6 @@ OMP_NUM_THREADS=4 $PYTHON -u -m app.modules.hose.shiftmodel train --root $WORK $
 code=\$?; nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv
 [ \$code -eq 3 ] && echo 'Stored, not complete: submit it again to go on.' && exit 0
 exit \$code"
-  sleep 20  # until the accounting knows the job, or the next call would not count it
 }
 
 case ${1:-} in
