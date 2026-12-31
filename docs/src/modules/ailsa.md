@@ -72,7 +72,8 @@ was given for: if the run is repeated with another answer, it has to be reviewed
 
 A proposal is **Confirmed** when two people find it correct and nobody finds it incorrect. After the first it says **1 of 2
 confirmations**. If one finds it correct and another incorrect, it is **Disputed**. Neither proposals nor verdicts change the
-dataset by themselves; a maintainer enters confirmed structures with the command below.
+dataset by themselves; a maintainer enters confirmed structures with the command below. **Solve** mentions
+AILSA's proposal only to people who have proposed a structure for that sample themselves.
 
 ## Entering confirmed structures
 
