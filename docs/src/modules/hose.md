@@ -437,3 +437,23 @@ networks two trainings were averaged:
 - The solvent helps ¹H outside CDCl₃ (0.225 to 0.190 ppm), and not ¹³C. Most nmrshiftdb2 entries do not state it.
 - With 4 spheres or more the table has mostly the smaller error; with fewer, the network is far better.
 - Averaging the predictions over up to 10 conformers changed nothing clearly.
+
+## Training a shift network on a cluster
+
+`python -m app.modules.hose.shiftmodel` trains the network of [CSP5](https://github.com/Goodman-lab/CSP5) further on the dataset's own spectra,
+or the same network from zero. One 3D structure for each compound, made as CSP5 makes it.
+
+| Command | What it does |
+|---|---|
+| `prepare` | writes `entries.parquet` (what is learned from) and `test.parquet`; reads the bucket and writes nothing there |
+| `shapes` | 3D structures, on processors, can be shared by several jobs |
+| `train` | one training on a graphics card; stores its state after every pass and goes on from there |
+| `test` | errors of all trainings, CSP5 and the lookup table on the same lists, with 95% ranges over compounds |
+
+- **Learned from:** shifts assigned by people (authors, nmrshiftdb2), and peak lists without atoms: the dataset's own and those of NMRexp.
+  A list is paired with the prediction of the moment and counts 0.2. Matches made by the program are left out, because they lean on CSP5.
+- **Left out:** the constitutions and papers of the fixed test group, samples that do not fit their structure or have several compounds,
+  and licences that are missing or do not allow changed copies.
+- **Test:** compounds of the fixed test group that are neither in nmrshiftdb2 nor in NMRexp, so CSP5 has not seen them. The test compares lists:
+  each signal takes the peak that makes the whole pairing cheapest; one without a peak counts 10 ppm (¹³C) or 1 ppm (¹H).
+- `ops/shiftmodel/slurm.sh` submits the jobs on a SLURM cluster. It refuses a job that could take the total above `CAP` card hours (40).
