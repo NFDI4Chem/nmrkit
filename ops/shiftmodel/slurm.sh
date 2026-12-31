@@ -27,6 +27,7 @@ card() { # PARTITION MINUTES ARGUMENTS...
   awk -v a="$used" -v b="$minutes" -v cap="$CAP" 'BEGIN { exit !(a + b / 60 <= cap) }' || { echo "Refused: $used card hours used or reserved, $minutes more minutes would pass $CAP hours." >&2; exit 1; }
   sbatch --job-name="$JOB-gpu" --partition="$partition" --gres=gpu:1 --cpus-per-task=8 --mem=60G --time="$minutes" --no-requeue \
     --chdir="$CODE" --output="$WORK/logs/%j.log" --wrap="OMP_NUM_THREADS=4 $PYTHON -u -m app.modules.hose.shiftmodel train --root $WORK $*"
+  sleep 20  # until the accounting knows the job, or the next call would not count it
 }
 
 case ${1:-} in
