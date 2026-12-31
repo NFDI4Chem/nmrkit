@@ -12,12 +12,14 @@ from pathlib import Path
 
 import numpy as np
 
+from app.modules.hose.shiftmodel.entries import VOCABULARY
 from app.modules.hose.shiftmodel.lists import distances
 from app.modules.hose.shiftmodel.training import Data, Plan, Shapes, load, network, predict
 
 DRAWS = 4000
 REPORTED = {"lookup table": "table", "CSP5 (quick check)": "csp5", "table and CSP5": "predicted"}
 CSP5 = "CSP5"
+LARGE = {"13C": 3.0, "1H": 0.5}  # ppm
 
 
 def from_reports(folder: Path, test) -> dict[str, dict[int, list[float]]]:
@@ -74,6 +76,13 @@ def test(root: Path, jobs: int, device: str | None = None) -> dict:
         results[nucleus] = {"lists": len(common), "compounds": len(set(skeletons)), "signals": sum(map(len, off[CSP5])), "methods": {}}
         for name, many in sorted(off.items(), key=lambda x: np.concatenate(x[1]).mean()):
             every = np.concatenate(many)
-            results[nucleus]["methods"][name] = {"mean": round(float(every.mean()), 4), "median": round(float(np.median(every)), 4), "minus CSP5": interval(many, off[CSP5], skeletons)}
+            results[nucleus]["methods"][name] = {"mean": round(float(every.mean()), 4), "median": round(float(np.median(every)), 4),
+                                                    "share far off": round(float((every > LARGE[nucleus]).mean()), 4), "minus CSP5": interval(many, off[CSP5], skeletons)}
+            by_solvent = {}
+            for solvent in sorted({int(part.solvent[r]) for r in common}):
+                these = [n for n, r in enumerate(common) if part.solvent[r] == solvent]
+                if len(these) >= 20:
+                    by_solvent[VOCABULARY[solvent]] = {"lists": len(these), "mean": round(float(np.concatenate([many[n] for n in these]).mean()), 4)}
+            results[nucleus]["methods"][name]["by solvent"] = by_solvent
             print(f"{nucleus} {name:34} mean {every.mean():.4f}, median {np.median(every):.4f} ppm; against CSP5 {results[nucleus]['methods'][name]['minus CSP5']}", flush=True)
     return results
