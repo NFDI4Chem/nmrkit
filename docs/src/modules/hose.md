@@ -447,7 +447,7 @@ or the same network from zero. One 3D structure for each compound, made as CSP5 
 |---|---|
 | `prepare` | writes `entries.parquet` (what is learned from) and `test.parquet`; reads the bucket and writes nothing there |
 | `shapes` | 3D structures, on processors, can be shared by several jobs |
-| `train` | one training on a graphics card; stores its state after every pass and goes on from there |
+| `train` | one training on a graphics card; stores its state after every pass and when its time is up, and goes on from there |
 | `test` | errors of all trainings, CSP5 and the lookup table on the same lists, with 95% ranges over compounds |
 
 - **Learned from:** shifts assigned by people (authors, nmrshiftdb2), and peak lists without atoms: the dataset's own and those of NMRexp.

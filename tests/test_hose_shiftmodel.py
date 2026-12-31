@@ -13,7 +13,11 @@ def row(licence, source="zenodo"):
 
 def test_licences():
     assert may_be_used(row("CC BY 4.0")) and may_be_used(row("CC BY-NC 4.0")) and may_be_used(row("", "own"), frozenset({"own"}))
-    assert not any(may_be_used(row(x)) for x in ("", "CC BY-ND 4.0", "CC BY-NC-ND 4.0", "Unknown", "All rights: original authors"))
+    for used in ("CC0-1.0", "cc-by-sa-4.0", "Creative Commons Attribution Non Commercial Share Alike 4.0 International (CC BY-NC-SA 4.0)", "public domain (bmrb.io)"):
+        assert may_be_used(row(used)), used
+    for left_out in ("", "CC BY-ND 4.0", "CC_BY_NC_ND", "Attribution-NonCommercial-NoDerivs 3.0", "Creative Commons Attribution No-Derivatives", "Unknown",
+                     "All rights reserved", "In Copyright", "not stated", "none", "Original Authors"):
+        assert not may_be_used(row(left_out)), left_out
 
 
 def test_distances_do_not_depend_on_impurities_or_a_missing_peak():
@@ -75,7 +79,13 @@ def test_training_goes_on_where_it_stopped(small, tmp_path, monkeypatch):
     _, table, shapes = small
     monkeypatch.setattr(training, "watched", lambda skeletons: {table.skeleton[0]})
     plan = training.Plan("13C", "csp5", 0, 2, 1e-4)
-    assert not training.train(plan, table, shapes, tmp_path, "cpu", 0.0)
+    monkeypatch.setattr(training.Data, "batches", lambda self, chosen, atoms, rng=None: [chosen[n:n + 1] for n in range(len(chosen))])
+    clock = iter(range(0, 10**6, 100))
+    with monkeypatch.context() as slow:
+        slow.setattr(training.time, "monotonic", lambda: next(clock))
+        assert not training.train(plan, table, shapes, tmp_path, "cpu", 0.06)
+    state = training.torch.load(tmp_path / "state.pt", weights_only=False)
+    assert (state["epoch"], state["steps"]) == (0, 1)
     assert training.train(plan, table, shapes, tmp_path, "cpu", 1.0)
     model, kept = training.load(tmp_path / "model.pt", "cpu")
     assert kept == plan
