@@ -10,6 +10,7 @@ cd ops/dataset-browser
 cp .env.example .env && chmod 600 .env    # fill in the address and the storage key
 docker run --rm -it caddy:2-alpine caddy hash-password    # once per person
 echo 'alice $2a$14$...' >> users          # name and hash, one person per line
+touch people                              # see below; Docker makes a folder of it if it is missing
 docker compose up -d --build
 ```
 
@@ -17,6 +18,29 @@ Use a storage key that reaches the dataset's bucket only. The browser reads `sta
 `quickcheck/` and `hose/`, and writes `metadata/`, `votes/` and `assignments/`. With a read-only key everything works except saving.
 
 After changing `users`, run `docker compose restart login`.
+
+## Sign in with ORCID
+
+`signin` shows the sign-in page and keeps people signed in for 14 days, with a cookie. Fill in in `.env`:
+
+- `SESSION_SECRET_KEY`, always: `openssl rand -hex 32`
+- `ORCID_CLIENT_ID` and `ORCID_CLIENT_SECRET`, from ORCID's Developer Tools. The client needs the redirect address
+  `<SITE>/auth/login/orcid/callback`. A client that has one for another site can take this one too. While these are empty,
+  people sign in with name and password only.
+
+Everybody with an ORCID iD can sign in then, see the dataset and upload spectra. They are newcomers: their votes, checks, assignments and
+suggestions are saved under their iD, but their verdicts do not count as confirmations, they cannot change metadata, and their
+uploads take at most 2 GB each and 10 GB together. The file `people` makes them named persons, or shuts them out:
+
+```text
+0000-0002-1825-0097 alice
+0000-0001-5109-3700 -
+```
+
+Give a person the name that they have in `users`. Otherwise they are two people to the browser, and their saved work stays with the
+other name. Run `docker compose restart signin` after a change.
+
+Scripts can still send name and password with each request.
 
 At its first start the browser downloads the table of shifts from the bucket (over 2 GB unpacked). Predictions wait for it.
 The first one also downloads two programs from SourceForge and

@@ -55,6 +55,22 @@ class ChallengeTest(unittest.TestCase):
     def reviews(self, person):
         return self.app.get("/api/ailsa/reviews", headers={"X-User": person}).json()["reviews"]
 
+    def test_newcomers_do_not_confirm(self):
+        """Anybody can sign in with ORCID, so two of them are not enough."""
+        self.propose()
+        new = "0000-0002-1825-0097"
+        self.assertEqual(self.review(new, "correct").status_code, 200)
+        self.assertEqual(self.reviews(new)["CASE301"]["counts"], {})
+        self.assertEqual(self.reviews(new)["CASE301"]["mine"]["verdict"], "correct")
+        self.review("bob", "correct")
+        self.assertEqual(self.reviews("eve")["CASE301"]["counts"], {"correct": 1})
+        self.assertIn(new, self.reviews("bob")["CASE301"]["theirs"])
+        for who, status in ((new, 403), ("bob", 404)):
+            head = {**HERE, "X-User": who}
+            self.assertEqual(self.app.put(f"/api/samples/{NO_BAG}/metadata", json={"revision": 0, "fields": {}}, headers=head).status_code, status)
+            self.assertEqual(self.app.put(f"/api/issues/{'a' * 12}", json={"person": "bob", "done": True}, headers=head).status_code, status)
+            self.assertEqual(self.app.get("/api/settings", headers=head).json()["newcomer"], who == new)
+
     def test_people_confirm_what_ailsa_proposed(self):
         self.propose()
         self.assertTrue(self.app.get("/api/settings").json()["proposals"])

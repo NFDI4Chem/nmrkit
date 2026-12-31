@@ -238,6 +238,8 @@ def add_dataset_commands(groups) -> None:
     browse.add_argument("--user-header", default=os.environ.get("DATASET_USER_HEADER", ""), metavar="NAME",
                         help="request header in which a server with a login passes on who it is, instead of --author; "
                              "that server must replace what visitors send in it (or set DATASET_USER_HEADER)")
+    browse.add_argument("--signin", action="store_true", default=bool(os.environ.get("DATASET_SIGNIN")),
+                        help="people sign in with app/modules/signin.py, so show who is signed in, and a way out (or set DATASET_SIGNIN)")
     browse.add_argument("--statistics-url", default=os.environ.get("DATASET_STATISTICS_URL", ""),
                         help="page with statistics, to link at the top while the dataset has no statistics/page.html (or set DATASET_STATISTICS_URL)")
     browse.add_argument("--nutmeg-url", default=os.environ.get("DATASET_NUTMEG_URL", "https://nutmeg.nmrxiv.org"),

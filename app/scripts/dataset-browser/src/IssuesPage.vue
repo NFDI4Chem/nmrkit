@@ -16,7 +16,7 @@
                     <a :href="`#${issue.page}`" class="font-mono font-semibold text-teal-700 hover:underline">{{ issue.page || 'Start page' }}</a>
                     <span>{{ issue.person }}, {{ when(issue.at) }}</span>
                     <span v-if="issue.done">Resolved by {{ issue.done.by }}, {{ when(issue.done.at) }}</span>
-                    <button type="button" class="chip ml-auto" :disabled="saving === issue.id" @click="settle(issue)">{{ issue.done ? 'Reopen' : 'Mark as resolved' }}</button>
+                    <button v-if="!account.newcomer" type="button" class="chip ml-auto" :disabled="saving === issue.id" @click="settle(issue)">{{ issue.done ? 'Reopen' : 'Mark as resolved' }}</button>
                 </div>
             </article>
         </div>
@@ -26,6 +26,7 @@
 <script setup>
 /** What people reported with the button on every page. */
 import { computed, onMounted, ref, shallowRef } from 'vue';
+import { account } from './account.js';
 import { loadIssues, settleIssue } from './api.js';
 import { listed } from './issues.js';
 

@@ -16,6 +16,7 @@
                 <a v-if="settings.nutmeg || asking" :href="settings.nutmeg" target="_blank" rel="noopener noreferrer" class="hover:text-teal-700" title="Calculates NMR spectra with density functional theory. Opens in a new tab">Nutmeg<span aria-hidden="true" class="ml-0.5 text-gray-400">↗</span></a>
                 <HeaderMenu v-if="about.length" id="about" title="About the data" :pages="about" :current="framed" at-end />
             </nav>
+            <AccountMenu v-if="settings.signin" />
         </header>
 
         <p v-if="error" role="alert" class="border-b border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800">
@@ -87,6 +88,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import AppLogo from '@viewer/components/AppLogo.vue';
+import AccountMenu from './AccountMenu.vue';
 import AilsaPage from './AilsaPage.vue';
 import ChallengePage from './ChallengePage.vue';
 import CheckPage from './CheckPage.vue';
@@ -100,6 +102,7 @@ import PredictionPage from './PredictionPage.vue';
 import ReportIssue from './ReportIssue.vue';
 import StartPage from './StartPage.vue';
 import UploadPage from './UploadPage.vue';
+import { account, loadAccount } from './account.js';
 import { loadAnswers, loadGroups, loadNutmeg, loadSamples, loadSettings, loadStatus, loadVotes } from './api.js';
 import { groupByCompound } from './filters.js';
 import { ISSUES } from './issues.js';
@@ -274,7 +277,13 @@ function onUnload(event) {
 /** Which pages there are, and in which version. */
 const renew = () =>
     loadSettings().then(
-        (found) => (settings.value = found),
+        (found) => {
+            if (found.signin && !settings.value.signin) {
+                void loadAccount().catch(() => {}); // only for the header
+            }
+            settings.value = found;
+            account.value = { ...account.value, newcomer: Boolean(found.newcomer) };
+        },
         () => {}, // the page works without the links
     ).finally(() => (asking.value = false));
 let timer = null;

@@ -23,6 +23,9 @@ it('counts your own verdict first, and none for an earlier structure', () => {
     expect(verdictOn(checks, 'eve', 'A', 'K2')).toBe('wrong');
     expect(verdictOn(checks, 'ada', 'A', 'K3')).toBe('open');
     expect(verdictOn(checks, 'ada', 'B', 'K1')).toBe('open');
+    const newcomer = { A: { '0000-0002-1825-0097': { verdict: 'wrong' } } };
+    expect(verdictOn(newcomer, 'ada', 'A', 'K1')).toBe('open');
+    expect(verdictOn(newcomer, '0000-0002-1825-0097', 'A', 'K1')).toBe('wrong');
 });
 
 it('goes on with the next compound that is open, and starts over at the end', () => {

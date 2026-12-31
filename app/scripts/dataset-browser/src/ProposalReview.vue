@@ -6,7 +6,7 @@
                 <InfoTip about="the review">
                     <p>The compound of this sample is not known. AILSA proposed the structure from the spectra and the molecular formula.</p>
                     <p>Compare it with the spectra, the assignments and the other candidates below. Your verdict is saved under your name. The dataset is not changed.</p>
-                    <p>A structure is confirmed when {{ NEEDED }} people find it correct and nobody finds it incorrect. If they disagree, it is disputed.</p>
+                    <p>A structure is confirmed when {{ NEEDED }} spectroscopists known to the maintainers find it correct and nobody finds it incorrect. If they disagree, it is disputed.</p>
                     <p>You see the names and notes of others after you have given your own verdict.</p>
                 </InfoTip>
             </div>
@@ -16,6 +16,7 @@
             <p v-if="saved" role="status" class="font-semibold text-green-700">Saved</p>
             <p class="ml-auto text-xs text-gray-600">{{ summary }}</p>
         </div>
+        <p v-if="account.newcomer" class="mt-1 text-xs text-gray-600">Your verdict is kept as a suggestion and is not counted.</p>
 
         <form v-if="editing" class="mt-3 max-w-3xl space-y-3" @submit.prevent="save(verdict)">
             <template v-if="verdict !== 'correct'">
@@ -45,6 +46,7 @@
 import { computed, ref } from 'vue';
 import InfoTip from './InfoTip.vue';
 import StructureInput from './StructureInput.vue';
+import { account } from './account.js';
 import { saveReview } from './api.js';
 import { VERDICTS } from './checking.js';
 import { NEEDED } from './reviewing.js';

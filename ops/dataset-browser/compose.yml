@@ -14,6 +14,7 @@ services:
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?}
       AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
       DATASET_USER_HEADER: X-Dataset-User  # the login name, set by the Caddyfile
+      DATASET_SIGNIN: "1"
       DATASET_STATISTICS_URL: ${STATISTICS_URL:-}
       DATASET_UPLOADS: /uploads  # people can check their own spectra
       # Submitting to nmrXiv is off unless both are set
@@ -44,6 +45,35 @@ services:
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
+  # Who is asking: people sign in with ORCID, or with a name and password from the file `users`
+  signin:
+    image: nmr-dataset-browser-browser  # built above
+    entrypoint: ["python", "-m", "app.modules.signin", "--people", "/etc/signin/people"]
+    network_mode: service:browser
+    environment:
+      SITE: ${SITE}
+      SESSION_SECRET_KEY: ${SESSION_SECRET_KEY:?at least 32 characters, from openssl rand -hex 32}
+      # The same names as in Nutmeg. Without them there is only the password
+      ORCID_CLIENT_ID: ${ORCID_CLIENT_ID:-}
+      ORCID_CLIENT_SECRET: ${ORCID_CLIENT_SECRET:-}
+      ORCID_ISSUER: ${ORCID_ISSUER:-https://orcid.org}
+      HTTPS_PROXY: ${STORAGE_PROXY:-}
+      https_proxy: ${STORAGE_PROXY:-}
+      NO_PROXY: localhost,127.0.0.1
+      no_proxy: localhost,127.0.0.1
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8766/auth/login', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+    mem_limit: 256m
+    read_only: true
+    volumes:
+      - ./people:/etc/signin/people:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
   login:
     image: caddy:2-alpine
     network_mode: service:browser
@@ -55,6 +85,8 @@ services:
       - ./users:/etc/caddy/users:ro
     depends_on:
       browser:
+        condition: service_healthy
+      signin:
         condition: service_healthy
     restart: unless-stopped
     logging:  # one line for each request, so old ones have to go
