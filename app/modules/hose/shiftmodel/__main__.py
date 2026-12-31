@@ -1,0 +1,99 @@
+"""python -m app.modules.hose.shiftmodel {prepare,shapes,train,test} --root WORK
+
+prepare  entries.parquet (what is learned from) and test.parquet, from nmr-data and NMRexp. Needs the keys of the bucket.
+shapes   3D structures of all compounds in both files. Processors only; can be split into cluster jobs.
+train    one training on a graphics card. Goes on where it stopped.
+test     mean errors of the trainings, the lookup table and CSP5 on the test lists.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+
+
+def prepare(a) -> None:
+    from app.modules.hose.shiftmodel.prepare import prepare as run
+
+    run(Path(a.root), a.bucket, a.corpus, a.nmrshiftdb2, a.nmrexp, a.papers, a.jobs, frozenset(a.free))
+
+
+def shapes(a) -> None:
+    import pandas as pd
+
+    from app.modules.hose.csp5 import fast_memory
+    from app.modules.hose.shiftmodel.geometry import fill
+
+    root = Path(a.root)
+    smiles = {s for name in ("entries", "test") for s in pd.read_parquet(root / f"{name}.parquet", columns=["smiles"]).smiles}
+    with fast_memory():
+        done = fill(smiles, root / "shapes", a.jobs, a.part, a.parts, a.seconds)
+    print("complete" if done else "not complete, run it again", flush=True)
+
+
+def train(a) -> None:
+    import pandas as pd
+    import torch
+
+    from app.modules.hose.shiftmodel.training import Plan, Shapes, train as run
+
+    root, device = Path(a.root), "cuda" if torch.cuda.is_available() else "cpu"
+    entries = pd.read_parquet(root / "entries.parquet")
+    if a.origins:
+        entries = entries[entries.origin.isin(a.origins)]
+    entries = entries.reset_index(drop=True)
+    plan = Plan(a.nucleus, a.start, a.seed, a.epochs, a.rate, a.atoms)
+    name = f"{a.name}-{a.nucleus}-{a.seed}"
+    print(name, torch.cuda.get_device_name() if device == "cuda" else "no graphics card", flush=True)
+    done = run(plan, entries, Shapes(root / "shapes"), root / "runs" / name, device, a.hours)
+    raise SystemExit(0 if done else 3)
+
+
+def test(a) -> None:
+    from app.modules.hose.shiftmodel.scoring import test as run
+
+    results = run(Path(a.root), a.jobs)
+    (Path(a.root) / "test.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="python -m app.modules.hose.shiftmodel", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(required=True)
+
+    def command(name: str, function) -> argparse.ArgumentParser:
+        found = commands.add_parser(name)
+        found.add_argument("--root", required=True)
+        found.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+        found.set_defaults(function=function)
+        return found
+
+    p = command("prepare", prepare)
+    p.add_argument("--bucket", default="nmr-data")
+    p.add_argument("--corpus", type=Path, required=True, help="corpus.sqlt, unpacked from hose/ in the bucket")
+    p.add_argument("--nmrshiftdb2", type=Path, required=True, help="nmrshiftdb2.json with the structures of its entries, as hose learn writes it")
+    p.add_argument("--nmrexp", type=Path, required=True, help="NMRexp_with_ids.parquet, doi 10.5281/zenodo.23668018")
+    p.add_argument("--papers", type=int, default=150_000, metavar="N", help="structures of NMRexp to take")
+    p.add_argument("--free", nargs="*", default=[], metavar="SOURCE", help="sources that are CC0 though their rows in the index have no licence")
+    p = command("shapes", shapes)
+    p.add_argument("--part", type=int, default=0)
+    p.add_argument("--parts", type=int, default=1)
+    p.add_argument("--seconds", type=float, default=float("inf"))
+    p = command("train", train)
+    p.add_argument("--name", required=True)
+    p.add_argument("--nucleus", choices=("13C", "1H"), required=True)
+    p.add_argument("--start", choices=("csp5", "zero"), required=True)
+    p.add_argument("--origins", nargs="+", help="author, nmrshiftdb2, own, nmrexp; all if not given")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--epochs", type=int, required=True)
+    p.add_argument("--rate", type=float, required=True)
+    p.add_argument("--atoms", type=int, default=6000)
+    p.add_argument("--hours", type=float, required=True, help="stop after this time")
+    command("test", test)
+    a = parser.parse_args()
+    a.function(a)
+
+
+if __name__ == "__main__":
+    main()
