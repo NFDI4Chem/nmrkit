@@ -17,10 +17,10 @@ import os
 import sys
 from pathlib import Path
 
-from app.modules import dataset, history
+from app.modules import dataset, history, paper_formulas
 from app.modules.dataset import (
     anonymise, articles, bags, bucket_bags, compounds, drawings, formulas, grouping, importer, labels, match,
-    paper_formulas, reader, registry, stats, stats_page, storage,
+    reader, registry, stats, stats_page, storage,
 )
 from app.modules.dataset.mnova import collect
 from app.modules.dataset.common import RULES, UsageError, load_rules

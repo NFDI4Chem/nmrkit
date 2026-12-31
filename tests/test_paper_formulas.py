@@ -3,7 +3,7 @@ import csv
 
 import pytest
 
-from app.modules.dataset import paper_formulas as formulas
+from app.modules import paper_formulas as formulas
 
 DOI = "10.1021/acs.joc.0c00001"
 SYNTHESIS = """
