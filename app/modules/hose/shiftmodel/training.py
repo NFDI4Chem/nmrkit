@@ -2,7 +2,7 @@
 
 Assigned shifts are compared atom by atom. A list without atoms is paired with the prediction of the moment, by the same
 cheapest pairing as in the test (lists.py), and counts LIST_WEIGHT as much. Trainings store their state after every pass and
-go on from there, so a job may be stopped at any time. A job ends after --hours.
+when their time is up, and go on from there. A job ends after --hours.
 """
 
 from __future__ import annotations
@@ -194,7 +194,7 @@ def train(plan: Plan, entries, shapes: Shapes, folder: Path, device: str, hours:
     steps = len(data.batches(learned, plan.atoms))
     warm, total = min(1000, steps), steps * plan.epochs
     schedule = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda n: min((n + 1) / warm, 0.5 * (1 + math.cos(math.pi * min(1, n / total))) + 1e-3))
-    log, first, spent = [], 0, 0.0
+    log, first, spent, skip = [], 0, 0.0, 0
     if state_file.exists():
         state = torch.load(state_file, map_location=device, weights_only=False)
         if state["plan"] != asdict(plan):
@@ -204,16 +204,27 @@ def train(plan: Plan, entries, shapes: Shapes, folder: Path, device: str, hours:
         optimiser.load_state_dict(state["optimiser"])
         schedule.load_state_dict(state["schedule"])
         log, first, spent = state["log"], state["epoch"], state["seconds"]
+        skip = state["steps"]  # of the pass that was not finished
     else:
         log.append({"epoch": 0, **error(data, predict(model, data, checked, plan, device))})
         print(f"{folder.name}: {len(learned)} entries, {steps} steps a pass; before training {log[-1]}", flush=True)
     unit = SCALE[plan.nucleus]
+
+    def store(epoch: int, steps: int) -> None:
+        unfinished = state_file.with_suffix(".unfinished")
+        torch.save({"plan": asdict(plan), "epoch": epoch, "steps": steps, "model": model.state_dict(), "average": average.state_dict(),
+                    "optimiser": optimiser.state_dict(), "schedule": schedule.state_dict(), "log": log, "seconds": spent + time.monotonic() - began}, unfinished)
+        os.replace(unfinished, state_file)
+
     for epoch in range(first + 1, plan.epochs + 1):
         model.train()
-        started, seen, sum_ = time.monotonic(), 0, 0.0
+        started, seen, sum_, done = time.monotonic(), 0, 0.0, 0
         for n, group in enumerate(data.batches(learned, plan.atoms, np.random.default_rng([plan.seed, epoch])), 1):
+            if n <= skip:
+                continue
             if time.monotonic() - began > hours * 3600:
-                print(f"{folder.name}: the time given is used up in pass {epoch}", flush=True)
+                store(epoch - 1, n - 1)
+                print(f"{folder.name}: the time given is used up in pass {epoch}, step {n} of {steps}", flush=True)
                 return False
             inputs, solvents, counts = data.batch(group, device)
             predicted = in_ppm(model(inputs, solvent_ids=solvents), plan)
@@ -231,16 +242,14 @@ def train(plan: Plan, entries, shapes: Shapes, folder: Path, device: str, hours:
             optimiser.step()
             schedule.step()
             average.update_parameters(model)
-            seen, sum_ = seen + len(group), sum_ + float(value.detach())
+            seen, sum_, done = seen + len(group), sum_ + float(value.detach()), done + 1
             if n % 200 == 0:
                 print(f"{folder.name}: pass {epoch}, step {n} of {steps}, {seen / (time.monotonic() - started):.0f} structures a second", flush=True)
+        skip = 0
         rate = seen / (time.monotonic() - started)
-        log.append({"epoch": epoch, "loss_ppm": round(sum_ / n * unit, 4), "structures_a_second": round(rate), **error(data, predict(average, data, checked, plan, device))})
+        log.append({"epoch": epoch, "loss_ppm": round(sum_ / max(1, done) * unit, 4), "structures_a_second": round(rate), **error(data, predict(average, data, checked, plan, device))})
         print(f"{folder.name}: {log[-1]}", flush=True)
-        unfinished = state_file.with_suffix(".unfinished")
-        torch.save({"plan": asdict(plan), "epoch": epoch, "model": model.state_dict(), "average": average.state_dict(), "optimiser": optimiser.state_dict(),
-                    "schedule": schedule.state_dict(), "log": log, "seconds": spent + time.monotonic() - began}, unfinished)
-        os.replace(unfinished, state_file)
+        store(epoch, 0)
         (folder / "log.json").write_text(json.dumps({"plan": asdict(plan), "hours": round((spent + time.monotonic() - began) / 3600, 3), "passes": log}, indent=1))
     torch.save({"plan": asdict(plan), "state": {k.removeprefix("module."): v.cpu() for k, v in average.state_dict().items() if k != "n_averaged"}}, folder / "model.pt")
     return True
