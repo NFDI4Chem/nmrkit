@@ -36,6 +36,7 @@ services:
       timeout: 10s
       start_period: 20s
     mem_limit: ${MEMORY:-4g}
+    cpus: ${CPUS:-2}  # not more than the server has
     read_only: true
     tmpfs: [/tmp]
     volumes:
@@ -48,7 +49,7 @@ services:
   # Who is asking: people sign in with ORCID, or with a name and password from the file `users`
   signin:
     image: nmr-dataset-browser-browser  # built above
-    entrypoint: ["python", "-m", "app.modules.signin", "--people", "/etc/signin/people"]
+    entrypoint: ["python", "-m", "app.modules.signin", "--people", "/etc/signin/people", "--users", "/etc/signin/users"]
     network_mode: service:browser
     environment:
       SITE: ${SITE}
@@ -67,15 +68,17 @@ services:
       timeout: 10s
       start_period: 20s
     mem_limit: 256m
+    cpus: 0.5
     read_only: true
     volumes:
       - ./people:/etc/signin/people:ro
+      - ./users:/etc/signin/users:ro
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
   login:
-    image: caddy:2-alpine
+    image: caddy:2.11.9-alpine
     network_mode: service:browser
     environment:
       SITE: ${SITE:?the address people open, e.g. https://dataset.example.org}

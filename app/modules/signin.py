@@ -74,16 +74,16 @@ class Signer:
     def __init__(self, key: str) -> None:
         self.key = key.encode()
 
-    def _mark(self, kind: str, text: str) -> str:
+    def mark(self, kind: str, text: str) -> str:
         return hmac.new(self.key, f"{kind}.{text}".encode(), hashlib.sha256).hexdigest()
 
     def seal(self, kind: str, note: dict, seconds: int) -> str:
         text = base64.urlsafe_b64encode(json.dumps({**note, "until": int(time.time()) + seconds}).encode()).decode()
-        return f"{text}.{self._mark(kind, text)}"
+        return f"{text}.{self.mark(kind, text)}"
 
     def read(self, kind: str, sealed: str) -> Optional[dict]:
         text, _, mark = sealed.partition(".")
-        if not hmac.compare_digest(mark.encode(), self._mark(kind, text).encode()):
+        if not hmac.compare_digest(mark.encode(), self.mark(kind, text).encode()):
             return None
         note = json.loads(base64.urlsafe_b64decode(text))
         return note if note["until"] > time.time() else None
@@ -131,6 +131,22 @@ class People:
         return "" if name == SHUT_OUT else name
 
 
+class Passwords:
+    """The names that have a password, from the file that the web server in front uses. A session ends when its line is changed or taken out."""
+
+    def __init__(self, path: Optional[Path], signer: Signer) -> None:
+        self.path, self.signer = path, signer
+
+    def mark(self, name: str) -> str:
+        """What is noted in a session about the password; empty if there is none for this name."""
+        try:
+            lines = self.path.read_text(encoding="utf-8").splitlines() if self.path else []
+        except OSError:
+            return ""
+        line = next((words for words in map(str.split, lines) if words[:1] == [name]), None)
+        return self.signer.mark("password", " ".join(line))[:32] if line else ""
+
+
 def ask_orcid(issuer: str, form: dict[str, str]) -> dict:
     """Exchange the code that a visitor came back with. The answer names the person, and comes from ORCID itself."""
     request = urllib.request.Request(f"{issuer}/oauth/token", urllib.parse.urlencode(form).encode(), {"Accept": "application/json"})
@@ -138,10 +154,11 @@ def ask_orcid(issuer: str, form: dict[str, str]) -> dict:
         return json.loads(response.read(100_000))
 
 
-def create_app(site: str, key: str, client: str = "", secret: str = "", issuer: str = ISSUERS[0], people: Optional[Path] = None,
+def create_app(site: str, key: str, client: str = "", secret: str = "", issuer: str = ISSUERS[0], people: Optional[Path] = None, users: Optional[Path] = None,
                ask: Callable[[str, dict[str, str]], dict] = ask_orcid) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     signer, names, callback = Signer(key), People(people), site + CALLBACK
+    passwords = Passwords(users, signer)
     with_orcid = bool(client and secret)
 
     def keep(response: Response, cookie: str, value: str, seconds: int) -> None:
@@ -171,7 +188,8 @@ def create_app(site: str, key: str, client: str = "", secret: str = "", issuer: 
         if "orcid" in note:  # looked up each time, so that a change of the file holds for those who are signed in too
             name = names.name(note["orcid"])
             return {"name": name, "shown": note["shown"], "orcid": note["orcid"]} if name else None
-        return {"name": note["name"], "shown": note["name"], "orcid": ""}
+        mark = passwords.mark(note["name"])
+        return {"name": note["name"], "shown": note["name"], "orcid": ""} if mark and mark == note["password"] else None
 
     @app.middleware("http")
     async def careful(request: Request, call_next):
@@ -236,7 +254,8 @@ def create_app(site: str, key: str, client: str = "", secret: str = "", issuer: 
     def password(request: Request, next: str = ""):
         """Reached only with the right password: the web server in front has checked it, and sets the header."""
         name = request.headers.get(USER_HEADER, "")
-        return enter({"name": name}, next) if NAME.fullmatch(name) else page("The name or password is not right.", 403)
+        mark = passwords.mark(name)
+        return enter({"name": name, "password": mark}, next) if mark and NAME.fullmatch(name) else page("The name or password is not right.", 403)
 
     @app.post("/auth/logout")
     def logout():
@@ -253,6 +272,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--people", type=Path, help="file with ORCID iDs and the names they stand for")
+    parser.add_argument("--users", type=Path, help="file with names and hashes of passwords, which the web server in front checks")
     a = parser.parse_args()
     site, key, issuer = os.environ.get("SITE", ""), os.environ.get("SESSION_SECRET_KEY", ""), os.environ.get("ORCID_ISSUER") or ISSUERS[0]
     if not site.startswith(("https://", "http://localhost")):
@@ -262,7 +282,7 @@ def main() -> int:
     if issuer not in ISSUERS:
         sys.exit(f"ORCID_ISSUER must be one of {', '.join(ISSUERS)}")
     try:
-        app = create_app(site.rstrip("/"), key, os.environ.get("ORCID_CLIENT_ID", ""), os.environ.get("ORCID_CLIENT_SECRET", ""), issuer, a.people)
+        app = create_app(site.rstrip("/"), key, os.environ.get("ORCID_CLIENT_ID", ""), os.environ.get("ORCID_CLIENT_SECRET", ""), issuer, a.people, a.users)
     except ValueError as error:
         sys.exit(str(error))
     uvicorn.run(app, host="127.0.0.1", port=a.port, access_log=False)  # its lines would hold ORCID's codes

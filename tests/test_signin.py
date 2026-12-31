@@ -1,4 +1,5 @@
 """Signing in to the dataset browser, with a pretended ORCID."""
+import asyncio
 import tempfile
 import unittest
 import urllib.error
@@ -7,6 +8,7 @@ from urllib.parse import parse_qs, urlparse
 
 from fastapi.testclient import TestClient
 
+from app.modules.newcomer_turns import NewcomerTurns
 from app.modules.people import is_newcomer, is_orcid
 from app.modules.signin import CALLBACK, SESSION, USER_HEADER, Signer, create_app, read_people
 
@@ -21,8 +23,10 @@ class Signin(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.people = Path(folder.name) / "people"
         self.people.write_text(f"# known\n{ALICE} alice\n{SHUT_OUT} -  # asked to leave\n")
+        self.users = Path(folder.name) / "users"
+        self.users.write_text("bob $2a$14$one\n\ncarol $2a$14$two\n")
         self.answer, self.asked = {"orcid": ALICE, "name": "Alice Example"}, []
-        self.app = create_app(SITE, KEY, "APP-1", "s3cret", people=self.people, ask=self.ask)
+        self.app = create_app(SITE, KEY, "APP-1", "s3cret", people=self.people, users=self.users, ask=self.ask)
         self.web = self.visitor()
 
     def visitor(self):
@@ -87,10 +91,10 @@ class Signin(unittest.TestCase):
         self.assertEqual(self.sign_in(self.web, "https://evil.example/\r\nx: y").headers["location"], "/#https%3A//evil.example/%0D%0Ax%3A%20y")
 
     def test_forged_cookies(self):
-        good = Signer(KEY).seal("session", {"name": "alice"}, 60)
+        good = Signer(KEY).seal("session", {"orcid": ALICE, "shown": "A"}, 60)
         text, _, mark = good.partition(".")
-        bad = ["x", "", ".", f"{text}.", f"{text}x.{mark}", Signer("other" * 8).seal("session", {"name": "alice"}, 60),
-               Signer(KEY).seal("attempt", {"name": "alice"}, 60), Signer(KEY).seal("session", {"name": "alice"}, -1)]
+        bad = ["x", "", ".", f"{text}.", f"{text}x.{mark}", Signer("other" * 8).seal("session", {"orcid": ALICE, "shown": "A"}, 60),
+               Signer(KEY).seal("attempt", {"orcid": ALICE, "shown": "A"}, 60), Signer(KEY).seal("session", {"orcid": ALICE, "shown": "A"}, -1)]
         for cookie, status in [(good, 200), *((b, 401) for b in bad)]:
             self.assertEqual(self.visitor().get("/auth/check", headers={"cookie": f"{SESSION}={cookie}"}).status_code, status, cookie)
 
@@ -99,6 +103,10 @@ class Signin(unittest.TestCase):
         self.assertEqual(back.headers["location"], "/#check")
         self.assertEqual(self.web.get("/auth/check").headers[USER_HEADER], "bob")
         self.assertEqual(self.visitor().get("/auth/password").status_code, 403)
+        self.assertEqual(self.visitor().get("/auth/password", headers={USER_HEADER: "mallory"}).status_code, 403)
+        for line, status in (("bob $2a$14$one", 200), ("bob $2a$14$new", 401), ("carol $2a$14$two", 401)):
+            self.users.write_text(line)
+            self.assertEqual(self.web.get("/auth/check").status_code, status, line)
 
     def test_pages_lead_to_the_sign_in(self):
         self.assertEqual(self.web.get("/auth/check", headers=PAGE).headers["location"], "/auth/login")
@@ -115,6 +123,38 @@ class Signin(unittest.TestCase):
                 read_people(self.people)
         self.assertTrue(is_orcid(NEW) and is_newcomer(NEW))
         self.assertFalse(is_newcomer("alice") or is_newcomer(""))
+
+
+class Turns(unittest.IsolatedAsyncioTestCase):
+    async def test_newcomers_wait_for_their_turn(self):
+        running, most, go = [], [], asyncio.Event()
+
+        async def work(scope, receive, send):
+            running.append(1)
+            most.append(len(running))
+            await go.wait()
+            running.pop()
+
+        said = []
+
+        async def send(message):
+            said.append(message.get("status"))
+
+        turns = NewcomerTurns(work, "X-User", {"/api/predict"})
+
+        def ask(who, path="/api/predict"):
+            return asyncio.create_task(turns({"type": "http", "path": path, "headers": [(b"x-user", who.encode())]}, None, send))
+
+        tasks = [ask(NEW) for _ in range(5)] + [ask(ALICE)]
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        self.assertEqual((len(running), [s for s in said if s]), (2, [429]))
+        tasks += [ask("bob"), ask(NEW, "/api/votes")]
+        await asyncio.sleep(0)
+        self.assertEqual(len(running), 4)
+        go.set()
+        await asyncio.gather(*tasks)
+        self.assertEqual((len(most), turns.asked), (7, {}))
 
 
 if __name__ == "__main__":

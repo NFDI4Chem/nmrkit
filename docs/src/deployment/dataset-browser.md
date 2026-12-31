@@ -17,7 +17,7 @@ docker compose up -d --build
 Use a storage key that reaches the dataset's bucket only. The browser reads `standardised/`, `metadata/`, `original/`,
 `quickcheck/` and `hose/`, and writes `metadata/`, `votes/` and `assignments/`. With a read-only key everything works except saving.
 
-After changing `users`, run `docker compose restart login`.
+After changing `users`, run `docker compose restart login signin`. Whoever has lost or changed their password is signed out then.
 
 ## Sign in with ORCID
 
@@ -30,7 +30,7 @@ After changing `users`, run `docker compose restart login`.
 
 Everybody with an ORCID iD can sign in then, see the dataset and upload spectra. They are newcomers: their votes, checks, assignments and
 suggestions are saved under their iD, but their verdicts do not count as confirmations, they cannot change metadata, and their
-uploads take at most 2 GB each and 10 GB together. The file `people` makes them named persons, or shuts them out:
+uploads take at most 2 GB each and 10 GB together. Their predictions and structure searches wait for each other, two at a time. The file `people` makes them named persons, or shuts them out:
 
 ```text
 0000-0002-1825-0097 alice

@@ -44,6 +44,7 @@ from app.modules.dataset import storage
 from app.modules.dataset.common import CAS_RE, UsageError, is_junk, valid_cas
 from app.modules.dataset.reader import reader_command
 from app.modules.dataset.registry import ID_RE
+from app.modules.newcomer_turns import NewcomerTurns
 from app.modules.people import is_newcomer
 from app.modules.shift_prediction import ShiftPrediction
 from app.modules.slow_requests import SlowRequests
@@ -467,6 +468,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             response.headers["Cache-Control"] = "no-cache"
         return response
 
+    app.add_middleware(NewcomerTurns, header=user_header, paths={"/api/predict", "/api/search"})
     app.add_middleware(SlowRequests, pools={"files": pool, "versions": versions})
     # Added last, so it runs first: a foreign host name that resolves to 127.0.0.1 gets nothing.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOSTS)
