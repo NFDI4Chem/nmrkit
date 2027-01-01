@@ -7,7 +7,7 @@
 #   slurm.sh speed                          half an hour on one card, to measure how fast it is
 #   slurm.sh train NAME NUCLEUS START SEED EPOCHS RATE HOURS [ORIGIN...]
 #                                           on PARTITION (gpu if not set); the same command again goes on where it stopped
-#   slurm.sh test                           afterwards, on processors
+#   slurm.sh test [--names NAME...] [--nuclei NUCLEUS]   afterwards, on processors
 #   slurm.sh hours                          card hours used and reserved
 # SHAPES=FOLDER CONFORMERS=10 makes and uses several conformers of each compound; OUT names the result of `test`.
 # EXCLUDE=NODES leaves out nodes; AFTER=JOB starts only once that job has ended well.
@@ -76,8 +76,9 @@ train)
   minutes=$(awk -v h="$hours" 'BEGIN { print int(h * 60 + 10) }')
   card "${PARTITION:-gpu}" "$minutes" --name "$name" --nucleus "$nucleus" --start "$start" --seed "$seed" --epochs "$epochs" --rate "$rate" --hours "$hours" ${1:+--origins "$@"} ;;
 test)
+  shift
   sbatch --job-name="$JOB-test" --partition=short --cpus-per-task=32 --mem=60G --time=120 --chdir="$CODE" --output="$WORK/logs/%j.log" \
-    --wrap="$PYTHON -u -m app.modules.hose.shiftmodel test --root $WORK --shapes $SHAPES --out ${OUT:-test.json} --jobs 32" ;;
+    --wrap="$PYTHON -u -m app.modules.hose.shiftmodel test --root $WORK --shapes $SHAPES --out ${OUT:-test.json} --jobs 32 $*" ;;
 hours) reserved ;;
-*) sed -n '2,13p' "$0"; exit 1 ;;
+*) sed -n '2,/^set /{/^#/p}' "$0"; exit 1 ;;
 esac

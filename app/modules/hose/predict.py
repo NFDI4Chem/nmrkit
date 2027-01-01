@@ -16,6 +16,7 @@ from rdkit import Chem
 
 from app.modules.dataset.common import UsageError
 from app.modules.hose import combined
+from app.modules.hose.averaged import networks
 from app.modules.hose.codes import KINDS, MAX_ATOMS, cut, hybridisation, make_codes
 from app.modules.hose.cumulative import CUMULATIVE, CumulativeTable
 from app.modules.hose.structures import number
@@ -28,7 +29,9 @@ ROUGH = 3  # with this many spheres or fewer, a shift is only a rough guide
 def spectrum(smiles: str, table: StoredTable | CumulativeTable, weights: combined.Weights | None = None, solvent: str = "") -> dict:
     """The predicted signals, one for each group of equivalent carbons.
 
-    With `weights` the shift joins that of the table and that of CSP5. Both are given too, and `far` where they disagree.
+    With `weights` the shift is that of the networks (averaged.py), and its range is learned from how far the table is away. The shift
+    of the table is given too, and `far` where they disagree. The table is not mixed in: on compounds that are new to both, this made
+    the error 7% larger.
     """
     mol = Chem.MolFromSmiles(smiles)
     numbered = number(mol) if mol is not None else None
@@ -55,11 +58,12 @@ def spectrum(smiles: str, table: StoredTable | CumulativeTable, weights: combine
                     **({"multiplicity": MULTIPLICITY[min(hydrogens, 3)], "hybridisation": hybridisation(codes[atoms[0]][KINDS.index("2D")])} if nucleus == "13C" else {"hydrogens": hydrogens * len(atoms)})})
                 if nucleus == "1H" and isinstance(table, CumulativeTable) and (split := table.multiplet(codes[atoms[0]])):
                     signals[nucleus][-1]["multiplet"] = split._asdict()
-                if values := [network[nucleus][a].shift for a in atoms if a in network.get(nucleus, {})]:
+                if values := [network[nucleus][a] for a in atoms if a in network.get(nucleus, {})]:
                     expected = mean(values)
-                    signals[nucleus][-1].update(shift=round(weights.shift(nucleus, p, expected), 3), within=weights.within(nucleus, p, expected), table_shift=p.shift,
+                    signals[nucleus][-1].update(shift=round(expected, 3), within=weights.within(nucleus, p, expected), table_shift=p.shift,
                                                 csp5_shift=round(expected, 3), far=abs(p.shift - expected) > combined.FAR[nucleus])
-    return {"predicted": True, "method": "HOSE code lookup" + (" and CSP5" if network else ""), "table": table.basis, "smiles": structure.smiles,
+    return {"predicted": True, "method": "neural network and HOSE code lookup" if network else "HOSE code lookup", "table": table.basis,
+            "networks": networks() if network else {}, "smiles": structure.smiles,
             "signals": {n: sorted(s, key=lambda x: -x["shift"]) for n, s in signals.items()}}
 
 
@@ -81,7 +85,7 @@ def predict(a, rules, s3=None) -> int:
     print(f"PREDICTED, not measured. Atoms count from 0 in {result['smiles']}")
     for nucleus, signals in result["signals"].items():
         for s in signals:
-            both = f"; table {s['table_shift']:.2f}, CSP5 {s['csp5_shift']:.2f}{', FAR APART' if s['far'] else ''}" if "csp5_shift" in s else ""
+            both = f"; table {s['table_shift']:.2f}, network {s['csp5_shift']:.2f}{', FAR APART' if s['far'] else ''}" if "csp5_shift" in s else ""
             give = f" ± {s['within']:.2f}" if s["within"] is not None else ""
             print(f"{nucleus:4}{s['shift']:9.2f}{give}  {s['low']:.2f} to {s['high']:.2f}, {s['compounds']} compounds, {s['spheres']} spheres {s['code']}"
                   f"{', rough' if s['rough'] else ''}{', from predicted COCONUT shifts' if s['origin'] == 'coconut' else ''}; atoms {', '.join(map(str, s['atoms']))}{both}"

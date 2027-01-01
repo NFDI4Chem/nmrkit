@@ -1,12 +1,16 @@
 import { expect, it } from 'vitest';
 import { Molecule } from 'openchemlib';
-import { isJoined, predictedRows, reportedBy, splittingOf, supportOf, tellingSignal } from '../src/prediction.js';
+import { isJoined, networkNames, predictedRows, reportedBy, splittingOf, supportOf, tellingSignal } from '../src/prediction.js';
 import { predictedSignals, predictedState } from '../src/predictedSpectra.js';
 
-it('takes the signal on which the table and CSP5 differ most as the example', () => {
+it('takes the signal on which the table and the network differ most as the example', () => {
     const signal = (table, csp5) => ({ table_shift: table, csp5_shift: csp5 });
     expect(tellingSignal({ signals: { '13C': [signal(20, 20.5), signal(138, 137), { shift: 5 }] } }).table_shift).toBe(138);
     expect(tellingSignal({ signals: { '13C': [{ shift: 5 }] } })).toBeUndefined();
+});
+
+it('names the network of each nucleus', () => {
+    expect(networkNames({ '13C': 'CSP5', '1H': 'our own' })).toBe('CSP5 for ¹³C and our own for ¹H');
 });
 
 it('marks predicted shifts as predicted and tells what they rest on', () => {
@@ -43,9 +47,24 @@ it('splits a hydrogen signal by the hydrogens next to it, with assumed couplings
     expect(state.data.spectra.map(({ info, ranges, data }) => [info.nucleus, ranges.values.length, data.x.length])).toEqual([['1H', 3, 131072], ['13C', 1, 131072]]);
     expect([state, predictedState(found, 400, '13C').state].map((s) => s.view.spectra.activeTab)).toEqual(['1H', '13C']);
     expect([...owners.values()].every((o) => o.sample === 'prediction')).toBe(true);
+    const { ranges } = state.data.spectra[0];
+    const area = ranges.values.reduce((sum, r) => sum + r.absolute, 0);
+    const integrals = ranges.values.map((r) => [r.signals[0].delta, Math.round((r.absolute / area) * ranges.options.sum * 20) / 20]);
+    expect(integrals.sort((a, b) => a[0] - b[0])).toEqual([[1.4, 3], [4, 2], [7.27, 2]]);
 });
 
-it('offers a solvent only where CSP5 took part', () => {
+it('draws each hydrogen with the same area, however its signal is split', () => {
+    const shifts = [[0.9, [0, 2], 6], [1.86, [1], 1], [2.45, [3], 2], [3.7, [10], 1], [1.5, [11], 3]];
+    const found = { molfile: Molecule.fromSmiles('CC(C)Cc1ccc(cc1)C(C)C(=O)O').toMolfile(), signals: { '1H': shifts.map(([shift, atoms, hydrogens]) => ({ shift, atoms, hydrogens })), '13C': [] } };
+    const { ranges } = predictedState(found, 400).state.data.spectra[0];
+    const area = ranges.values.reduce((sum, r) => sum + r.absolute, 0);
+    for (const range of ranges.values) {
+        const hydrogens = range.signals[0].nbAtoms;
+        expect(Math.abs((range.absolute / area) * ranges.options.sum - hydrogens)).toBeLessThan(0.03 * hydrogens);
+    }
+});
+
+it('offers a solvent only where a network took part', () => {
     const signal = { shift: 20.1, atoms: [0] };
     expect(isJoined({ signals: { '13C': [signal], '1H': [] } })).toBe(false);
     expect(isJoined({ signals: { '13C': [signal, { ...signal, csp5_shift: 21 }], '1H': [] } })).toBe(true);

@@ -11,8 +11,8 @@
                     <p v-if="busy" class="text-sm text-gray-500">Predicting… The first time takes a minute.</p>
                     <a v-if="lookup" :href="lookup" class="ml-auto text-sm font-semibold text-teal-700 hover:underline">About the lookup table</a>
                     <InfoTip :class="{ 'ml-auto': !lookup }" about="the prediction">
-                        <p>The shifts come from measured shifts of similar atoms, in our dataset, in nmrshiftdb2 and in NMRexp, which holds peak lists from papers. Where those know the surroundings of an atom too little, they come from calculated or predicted shifts, which are marked.</p>
-                        <p v-if="joined">They are joined with those of CSP5, a neural network that learned from measured spectra.</p>
+                        <p v-if="joined">The shifts come from neural networks that learned from measured spectra: {{ networkNames(found.networks) }}. They are averaged over several 3D shapes of the molecule.</p>
+                        <p>{{ joined ? 'The lookup table gives a second opinion, from' : 'The shifts come from' }} measured shifts of similar atoms, in our dataset, in nmrshiftdb2 and in NMRexp, which holds peak lists from papers. Where those know the surroundings of an atom too little, they come from calculated or predicted shifts, which are marked.</p>
                         <p>Nothing is saved, and the structure is not sent to any other service.</p>
                     </InfoTip>
                 </div>
@@ -43,11 +43,11 @@
                 <h3 class="font-bold">Shifts</h3>
                 <span class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">predicted</span>
                 <InfoTip class="ml-auto" about="the shifts">
-                    <p><b>±</b>: 9 of 10 such predictions are closer than this to the measured shift.</p>
+                    <p><b>±</b>: at least 9 of 10 such predictions are closer than this to the measured shift.</p>
                     <template v-if="joined">
-                        <p><b>ppm</b>: the mean of the table and CSP5. The fewer spheres the table knows, the more CSP5 counts.</p>
-                        <p><b>Table</b>: from known shifts of similar atoms. <b>CSP5</b>: from a neural network, for the chosen solvent.</p>
-                        <p><b>differ</b>: the two are more than 2 ppm (¹³C) or 0.2 ppm (¹H) apart, so the shift is doubtful.</p>
+                        <p><b>δ</b>: from a neural network, for the chosen solvent, averaged over the 3D shapes of the molecule that are lowest in energy.</p>
+                        <p><b>Table</b>: from known shifts of similar atoms, as a second opinion. If the compound itself has been measured, this is the better value.</p>
+                        <p><b>differ</b>: the two are more than 2 ppm (¹³C) or 0.2 ppm (¹H) apart, so the shift is less certain.</p>
                     </template>
                     <p v-if="split"><b>Multiplicity, J</b>: the pattern that papers report most often for the same surroundings, and its median couplings. The drawn spectrum does not use them.</p>
                     <p><b>Spheres</b>: how many bonds around the atom are the same in the compounds it rests on, 6 at most. With 3 or fewer the shift is only a rough guide.</p>
@@ -68,30 +68,27 @@
                                 <th scope="col" class="px-2 py-1 text-right font-semibold">±</th>
                                 <template v-if="joined">
                                     <th scope="col" class="px-2 py-1 text-right font-semibold">Table</th>
-                                    <th scope="col" class="px-2 py-1 text-right font-semibold">CSP5</th>
                                 </template>
                                 <th v-if="split" scope="col" class="px-2 py-1 font-semibold">Multiplicity, J (Hz)</th>
                                 <th scope="col" class="px-2 py-1 font-semibold">Spheres</th>
                                 <th scope="col" class="px-2 py-1 text-right font-semibold">Compounds</th>
-                                <th scope="col" class="px-3 py-1 font-semibold">HOSE code</th>
                             </tr>
                         </thead>
-                        <tbody>
-                            <tr
-                                v-for="row in rows"
-                                :key="row.key"
-                                class="cursor-pointer border-t border-gray-100"
-                                :class="{ 'bg-teal-50': isLit(row) }"
-                                @pointerenter="pointed = drawn(row)"
-                                @click="choose(row)"
-                            >
+                        <tbody
+                            v-for="row in rows"
+                            :key="row.key"
+                            class="cursor-pointer border-t border-gray-100"
+                            :class="{ 'bg-teal-50': isLit(row) }"
+                            @pointerenter="pointed = drawn(row)"
+                            @click="choose(row)"
+                        >
+                            <tr>
                                 <td class="px-3 py-1">{{ row.nucleus === '1H' ? 'H on' : 'C' }} {{ row.atoms.map((n) => n + 1).join(', ') }}</td>
                                 <td class="px-2 py-1 text-right font-semibold">{{ ppm(row.shift, row) }}</td>
                                 <td class="whitespace-nowrap px-2 py-1 text-right text-gray-500" :title="`Known values: ${ppm(row.low, row)} to ${ppm(row.high, row)} ppm`">{{ row.within == null ? '' : ppm(row.within, row) }}</td>
                                 <template v-if="joined">
-                                    <td class="px-2 py-1 text-right text-gray-600">{{ ppm(row.table_shift ?? row.shift, row) }}</td>
                                     <td class="whitespace-nowrap px-2 py-1 text-right text-gray-600">
-                                        <span v-if="row.far" class="mr-1 rounded bg-red-100 px-1 text-xs text-red-800">differ</span>{{ row.csp5_shift == null ? '–' : ppm(row.csp5_shift, row) }}
+                                        <span v-if="row.far" class="mr-1 rounded bg-red-100 px-1 text-xs text-red-800">differ</span>{{ ppm(row.table_shift ?? row.shift, row) }}
                                     </td>
                                 </template>
                                 <td v-if="split" class="whitespace-nowrap px-2 py-1" :title="reportedBy(row.multiplet)">{{ splittingOf(row.multiplet) }}</td>
@@ -103,7 +100,9 @@
                                     <span v-if="row.origin === 'coconut'" class="mr-1 rounded bg-violet-100 px-1 text-xs text-violet-900">COCONUT</span>
                                     <span v-if="row.origin === 'dft8k'" class="mr-1 rounded bg-violet-100 px-1 text-xs text-violet-900">DFT8K, calculated</span>{{ row.compounds }}
                                 </td>
-                                <td class="min-w-72 px-3 py-1 font-mono text-xs text-gray-700 [overflow-wrap:anywhere]">{{ row.hose }}</td>
+                            </tr>
+                            <tr>
+                                <td :colspan="5 + (joined ? 1 : 0) + (split ? 1 : 0)" class="px-3 pb-1 font-mono text-xs text-gray-600 [overflow-wrap:anywhere]"><span class="mr-2 font-sans">HOSE code</span>{{ row.hose }}</td>
                             </tr>
                         </tbody>
                     </table>
@@ -122,7 +121,7 @@ import StructureInput from './StructureInput.vue';
 import SpectrumViewer from './SpectrumViewer.vue';
 import { predictShifts } from './api.js';
 import { COUPLINGS, predictedState } from './predictedSpectra.js';
-import { isJoined, predictedRows, reportedBy, SOLVENTS, splittingOf, supportOf } from './prediction.js';
+import { isJoined, networkNames, predictedRows, reportedBy, SOLVENTS, splittingOf, supportOf } from './prediction.js';
 import { isotopes } from './spectra.js';
 
 defineProps({

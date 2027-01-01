@@ -123,6 +123,30 @@ def more(root: Path, full: Path, known: Path, test_group: Path, jobs: int) -> No
     print(json.dumps(counts, indent=1))
 
 
+def _skeleton(smiles: str) -> str:
+    from rdkit import Chem, RDLogger
+
+    RDLogger.DisableLog("rdApp.*")
+    mol = Chem.MolFromSmiles(smiles)
+    return Chem.MolToInchiKey(mol)[:14] if mol else ""
+
+
+def constitutions(files: list[Path], asked: set[str], jobs: int) -> set[str]:
+    """Which of the constitutions asked for are in these files."""
+    import pandas as pd
+    from pyarrow.parquet import read_schema
+
+    found, smiles = set(), set()
+    for file in files:
+        if "skeleton" in read_schema(file).names:
+            found |= set(pd.read_parquet(file, columns=["skeleton"]).skeleton)
+        else:
+            smiles |= set(pd.read_parquet(file, columns=["SMILES"]).SMILES.dropna())
+    with get_context("spawn").Pool(jobs) as pool:
+        found |= set(pool.imap_unordered(_skeleton, sorted(smiles), chunksize=1000))
+    return asked & found
+
+
 def _skeletons(smiles: list[str], wanted: frozenset[tuple[int, ...]]) -> set[str]:
     from rdkit import Chem, RDLogger
 

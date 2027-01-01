@@ -5,7 +5,7 @@ export const PREDICTION = 'prediction'; // where a measured signal names its sam
 /** The solvents that CSP5 knows. Without a name it predicts for an unknown one. */
 export const SOLVENTS = ['CDCl3', 'DMSO-d6', 'CD3OD', 'D2O', 'Acetone-d6', 'CD3CN', 'CD2Cl2', 'C6D6', 'THF-d8', 'Toluene-d8', 'DMF-d7'];
 
-/** Whether the shifts join those of the table with those of CSP5. The server may lack the network. */
+/** Whether the shifts are those of a neural network, with those of the table beside them. The server may lack the network. */
 export const isJoined = (found) => Object.values(found.signals).some((signals) => signals.some((s) => s.csp5_shift != null));
 
 /**
@@ -28,7 +28,10 @@ export function predictedRows(found) {
 /** A known molecule, to show how a shift is predicted. */
 export const EXAMPLE = { name: 'ibuprofen', smiles: 'CC(C)Cc1ccc(cc1)C(C)C(=O)O', solvent: 'CDCl3' };
 
-/** The carbon signal that shows the joining best: the table and CSP5 are farthest apart. Undefined without CSP5. */
+/** Which network predicts which nucleus, such as "CSP5 for ¹³C and our own for ¹H". */
+export const networkNames = (networks) => Object.entries(networks).map(([nucleus, name]) => `${name} for ${{ '13C': '¹³C', '1H': '¹H' }[nucleus]}`).join(' and ');
+
+/** The carbon signal that is the best example: the table and the network are farthest apart. Undefined without the network. */
 export const tellingSignal = (found) =>
     found.signals['13C'].filter((s) => s.csp5_shift != null).sort((a, b) => Math.abs(b.table_shift - b.csp5_shift) - Math.abs(a.table_shift - a.csp5_shift))[0];
 

@@ -166,3 +166,51 @@ def test_only_lists_that_fit_are_taken_from_the_full_nmrexp(small):
     good["shifts"] = [(found[n] + 0.1).tolist() for n in range(len(own))]
     every = pd.concat([own, good, bad], ignore_index=True)
     assert training.fitting(training.Data(every, shapes, "13C"), plan, "cpu").tolist() == [True] * 6 + [False] * 3
+
+
+def test_a_compound_is_read_from_a_paper(tmp_path, monkeypatch):
+    import json
+    import sys
+    from types import SimpleNamespace
+
+    from app.modules.hose.shiftmodel import papers
+
+    text = ("<title>Ethyl 4\u2010methoxybenzoate (3a)</title><p>Colourless oil (91%). <sup>1</sup>H NMR (400 MHz, CDCl<sub>3</sub>) \u03b4 8.00 (d, <italic>J</italic> = 8.9 Hz, 2H), 6.91 (d, J = 8.9 Hz, 2H), "
+            "4.35 (q, J = 7.1 Hz, 2H), 3.85 (s, 3H), 1.38 (t, J = 7.1 Hz, 3H). <sup>13</sup>C NMR (101 MHz, CDCl<sub>3</sub>) \u03b4 166.4, 163.3, 131.5 (2C), 122.9, 113.5 (d, J = 2.0 Hz), 60.6, 55.4, 14.4. "
+            "HRMS (ESI) m/z: [M + H]<sup>+</sup> calcd for C<sub>10</sub>H<sub>13</sub>O<sub>3</sub> 181.0859, found 181.0861.</p>")
+    (tmp_path / "xml").mkdir()
+    (tmp_path / "xml" / "PMC1.xml").write_text(f"<body>{text}{text.replace('3a', '3b').replace('O<sub>3</sub> 181', 'O<sub>4</sub> 181')}</body>", encoding="utf-8")
+    (tmp_path / "articles.json").write_text(json.dumps([{"pmcid": "PMC1", "doi": "10.1/x"}]))
+    monkeypatch.setitem(sys.modules, "py2opsin", SimpleNamespace(py2opsin=lambda names: ["CCOC(=O)c1ccc(OC)cc1" if n == "Ethyl 4-methoxybenzoate" else "" for n in names]))
+    reports = list(papers.reports(tmp_path))
+    structures = papers.structures_of(reports)
+    assert structures == ["CCOC(=O)c1ccc(OC)cc1", None]  # the second has another formula
+    rows, _ = papers.entries(reports, structures, frozenset())
+    assert [(r["nucleus"], r["solvent"], r["reference"]) for r in rows] == [("13C", 1, "10.1/x#0"), ("1H", 1, "10.1/x#1")]
+    assert rows[0]["shifts"] == [166.4, 163.3, 131.5, 122.9, 113.5, 60.6, 55.4, 14.4]
+    assert papers.entries(reports, structures, frozenset({rows[0]["skeleton"]}))[0] == []
+
+
+def test_our_network_for_1h_takes_the_place_of_csp5_where_its_file_is(small, tmp_path, monkeypatch):
+    from dataclasses import asdict
+
+    import torch
+    from rdkit import Chem
+
+    from app.modules.hose import averaged
+    from app.modules.hose.shiftmodel import training
+
+    smiles = small[0][1].smiles
+    monkeypatch.setenv("NMRKIT_CACHE", str(tmp_path))
+    monkeypatch.delenv("SHIFT_MODEL_1H", raising=False)
+    before = averaged.expected(smiles, "CDCl3")
+    assert averaged.networks() == {"13C": "CSP5", "1H": "CSP5"}
+    assert set(before["13C"]) == {a.GetIdx() for a in Chem.MolFromSmiles(smiles).GetAtoms() if a.GetSymbol() == "C"}
+    assert all(0 < shift < 220 for shift in before["13C"].values())
+
+    plan = training.Plan("1H", "csp5", 0, 1, 0.0)
+    state = {k: v * 1.001 if v.is_floating_point() else v for k, v in training.network(plan).state_dict().items()}
+    torch.save({"plan": asdict(plan), "state": state}, tmp_path / "shift-model-1H.pt")
+    after = averaged.expected(smiles, "CDCl3")
+    assert averaged.networks() == {"13C": "CSP5", "1H": "our own"}
+    assert after["13C"] == before["13C"] and after["1H"].keys() == before["1H"].keys() and after["1H"] != before["1H"]

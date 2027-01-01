@@ -287,31 +287,40 @@ Each build judges the patterns again on 4,000 constitutions left out of the coun
 In a test that ranked 954 compounds against about 24 isomers each, patterns and couplings put the right one first in 70% of cases, instead of 62%
 with ¹H shifts alone. With ¹³C shifts too it was 89% instead of 88%, no better than with the n+1 rule. Couplings depend on the 3D shape, which 2D codes do not show.
 
-## Joined with CSP5
+## Predicted by neural networks
 
-`hose predict --csp5` also asks the neural network [CSP5](https://github.com/Goodman-lab/CSP5) and gives a weighted mean of both shifts:
+`hose predict --csp5` and the prediction page take the shifts from the neural network [CSP5](https://github.com/Goodman-lab/CSP5), and show that of
+the table beside them:
 
 ```bash
 python -m app.cli hose predict "CC(=O)Oc1ccccc1C(O)=O" --database work/cumulative.sqlt --csp5 --solvent CDCl3
 ```
 
-The output shows the joined shift, the shift of the table and that of CSP5. `FAR APART` marks atoms where the two differ by more than
-2 ppm (¹³C) or 0.2 ppm (¹H). It needs the `csp5` package, runs on your computer, and works without a graphics card.
+Ten 3D structures of the molecule are made. The network predicts the five lowest in energy, and their shifts are averaged by their Boltzmann shares at
+25 °C. `FAR APART` marks atoms where network and table differ by more than 2 ppm (¹³C) or 0.2 ppm (¹H). It needs the `csp5` package, runs on
+your computer, and works without a graphics card. Most molecules take less than 4 seconds.
 
-`hose cumulative` learns how much CSP5 counts, and stores it in the tables `csp5_weights` and `csp5_ranges` of `cumulative.sqlt`. For
-that it needs `csp5.sqlt` in the `--root` folder, which `hose build --csp5` writes. It learns from the shifts that authors assigned, without the
-test group. CSP5 decides nearly alone where the table knows up to 4 spheres; with 5 or 6 the table counts at least as much for ¹³C.
+For ¹H our own network is used if its file is there: CSP5 trained further with `hose shiftmodel`. Put the `model.pt` of a ¹H run
+into the cache of nmrkit (`NMRKIT_CACHE`, else `~/.cache/nmrkit`) as `shift-model-1H.pt`, or name it in `SHIFT_MODEL_1H`.
 
-Mean and median errors in ppm on the authors' assignments in the test group:
+Mean errors in ppm on compounds from papers of July 2025 to December 2026, which neither the networks nor the table had seen:
 
 | | ¹³C | ¹H |
 |---|---|---|
-| Table | 2.13, 0.82 | 0.178, 0.089 |
-| CSP5 | 1.81, 0.73 | 0.140, 0.065 |
-| Joined | 1.71, 0.62 | 0.131, 0.059 |
+| Table | 1.24 | 0.146 |
+| CSP5, one 3D structure | 0.739 | 0.0891 |
+| CSP5, averaged | **0.718** | 0.0865 |
+| Our network, averaged | | **0.0846** |
 
-The gain over CSP5 is certain for ¹³C only. CSP5 may have seen some of these compounds when it was trained; the table never has them. The ranges
-are made for 90%, but held only 83% of the ¹³C and 84% of the ¹H shifts of the test group.
+The networks were tested on 8,397 compounds, the table on 2,500 of them drawn by lot. The papers do not say which peak belongs to which atom, so each shift was compared with the
+peak that fits it best; true errors are somewhat larger.
+
+Until January 2027 the shift was a weighted mean of network and table. On about 600 of these compounds, that made the averaged network worse: 0.748 instead of 0.702 ppm for
+¹³C and 0.0924 instead of 0.0866 ppm for ¹H (both with CSP5). The table is the better source only for a compound that it has itself.
+
+The quick check of the dataset still joins both. `hose cumulative` learns how much CSP5 counts there, and the ranges, and stores them in the tables `csp5_weights` and
+`csp5_ranges` of `cumulative.sqlt`. For that it needs `csp5.sqlt` in the `--root` folder, which `hose build --csp5` writes. It learns from the
+shifts that authors assigned, without the test group. The ranges were learned with CSP5 and one 3D structure, so they are rather too wide for the averaged shifts.
 
 ## Peak lists from papers (NMRexp)
 
@@ -447,6 +456,7 @@ or the same network from zero. 3D structures are made as CSP5 makes them, one fo
 |---|---|
 | `prepare` | writes `entries.parquet` (what is learned from) and `test.parquet`; reads the bucket and writes nothing there |
 | `more` | writes `entries-more.parquet`: peak lists of the full [NMRexp](https://zenodo.org/records/17296666) for structures that CSP5's copy lacks, nearly all with two or more stereocentres |
+| `papers` | a second test, in a folder of its own: peak lists from open papers (CC BY) newer than all training data. Names are read by OPSIN and must give the formula that the paper states. Needs `py2opsin` and Java |
 | `shapes` | 3D structures, on processors, can be shared by several jobs; with `--conformers 10` the 5 lowest in energy are kept |
 | `train` | one training on a graphics card; stores its state after every pass and when its time is up, and goes on from there |
 | `test` | errors of all trainings, CSP5 and the lookup table on the same lists, with 95% ranges over compounds |
