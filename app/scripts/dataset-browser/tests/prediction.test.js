@@ -1,12 +1,16 @@
 import { expect, it } from 'vitest';
 import { Molecule } from 'openchemlib';
-import { isJoined, predictedRows, reportedBy, splittingOf, supportOf, tellingSignal } from '../src/prediction.js';
+import { isJoined, networkNames, predictedRows, reportedBy, splittingOf, supportOf, tellingSignal } from '../src/prediction.js';
 import { predictedSignals, predictedState } from '../src/predictedSpectra.js';
 
-it('takes the signal on which the table and CSP5 differ most as the example', () => {
+it('takes the signal on which the table and the network differ most as the example', () => {
     const signal = (table, csp5) => ({ table_shift: table, csp5_shift: csp5 });
     expect(tellingSignal({ signals: { '13C': [signal(20, 20.5), signal(138, 137), { shift: 5 }] } }).table_shift).toBe(138);
     expect(tellingSignal({ signals: { '13C': [{ shift: 5 }] } })).toBeUndefined();
+});
+
+it('names the network of each nucleus', () => {
+    expect(networkNames({ '13C': 'CSP5', '1H': 'our own' })).toBe('CSP5 for ¹³C and our own for ¹H');
 });
 
 it('marks predicted shifts as predicted and tells what they rest on', () => {
@@ -45,7 +49,7 @@ it('splits a hydrogen signal by the hydrogens next to it, with assumed couplings
     expect([...owners.values()].every((o) => o.sample === 'prediction')).toBe(true);
 });
 
-it('offers a solvent only where CSP5 took part', () => {
+it('offers a solvent only where a network took part', () => {
     const signal = { shift: 20.1, atoms: [0] };
     expect(isJoined({ signals: { '13C': [signal], '1H': [] } })).toBe(false);
     expect(isJoined({ signals: { '13C': [signal, { ...signal, csp5_shift: 21 }], '1H': [] } })).toBe(true);

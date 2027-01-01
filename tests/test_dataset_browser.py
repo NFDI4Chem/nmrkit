@@ -3,6 +3,7 @@ import gzip
 import hashlib
 import io
 import json
+import os
 import sqlite3
 import tempfile
 import threading
@@ -684,7 +685,7 @@ class Prediction(unittest.TestCase):
             self.assertFalse(prediction.shifts(db, None, "CN", "CDCl3")["joined"])
         self.assertEqual(asked, [(False, ""), (False, ""), (True, "CDCl3"), (True, "CDCl3"), (False, ""), (True, "CDCl3"), (False, "")])
 
-    def test_tells_how_much_csp5_counts(self):
+    def test_tells_which_networks_predict(self):
         with tempfile.TemporaryDirectory() as work, mock.patch.object(shift_prediction, "find_spec", return_value="here") as installed:
             root = Path(work) / "root"
             (root / "hose").mkdir(parents=True)
@@ -694,12 +695,12 @@ class Prediction(unittest.TestCase):
             db.close()
             (root / "hose/cumulative.sqlt.gz").write_bytes(gzip.compress((Path(work) / "table").read_bytes()))
             prediction = ShiftPrediction(FolderStore(root), Path(work) / "cache")
-            self.assertEqual(prediction.about()["errors"], {})
-            tested = {"tested_on": shift_prediction.TESTED_ON, "nucleus": "13C", "signals": 9}
-            (root / "hose/cumulative.json").write_text(json.dumps({"prediction": [{**tested, "table": "cumulative", "mean_error": 2.1}, {**tested, "table": "cumulative with CSP5", "mean_error": 1.7}]}))
-            about = prediction.about()
-            self.assertEqual(about["weights"], {"13C": [1, 1, 1, 1, 1, 0.3], "1H": [1] * 6})  # without a learned weight CSP5 decides alone
-            self.assertEqual(about["errors"], {"13C": {"table": 2.1, "joined": 1.7, "signals": 9}})
+            with mock.patch.dict(os.environ, {"SHIFT_MODEL_1H": str(Path(work) / "table")}):  # any file that is there
+                self.assertEqual(prediction.about()["networks"], {"13C": "CSP5", "1H": "our own"})
+                better = prediction.about()["errors"]["1H"]["network"]
+            with mock.patch.dict(os.environ, {"SHIFT_MODEL_1H": str(Path(work) / "none")}):
+                self.assertEqual(prediction.about()["networks"], {"13C": "CSP5", "1H": "CSP5"})
+                self.assertGreater(prediction.about()["errors"]["1H"]["network"], better)
             installed.return_value = None
             self.assertEqual(prediction.about(), {})
 

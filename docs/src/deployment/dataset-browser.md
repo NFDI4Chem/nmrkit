@@ -22,6 +22,9 @@ At its first start the browser downloads the table of shifts from the bucket (ov
 The first one also downloads two programs from SourceForge and
 GitHub. All are kept in the `cache` volume.
 
+The ¹H shifts come from our own network if its file is at `/cache/nmrkit/shift-model-1H.pt` in that volume, otherwise from CSP5. Copy it there with
+`docker compose cp`, no restart is needed. It is neither in this repository nor in the image. Remove the file to go back to CSP5.
+
 ## Uploads
 
 People can upload their own spectra and check them. The files stay in the `uploads` volume, visible only to the login that sent

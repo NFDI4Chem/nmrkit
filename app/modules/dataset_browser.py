@@ -603,7 +603,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
     @app.get("/api/prediction")
     def about_prediction():
-        """How the shifts of the lookup table are joined with those of CSP5; empty where the server predicts with the table alone."""
+        """Which neural networks predict, and how well; empty where the server predicts with the table alone."""
         try:
             return prediction.about()
         except KeyError:

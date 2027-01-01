@@ -1,4 +1,6 @@
-"""Predictions from the lookup table joined with those of the neural network CSP5.
+"""Predictions from the lookup table joined with those of the neural network CSP5, for the quick check of the dataset.
+
+`hose predict` and the prediction page take the shift of the network alone and only the range from here, see predict.py.
 
 The table knows measured compounds with the same surroundings; CSP5 has an opinion on all others. Their errors differ, so
 a weighted mean of both is closer to the true shift than either. How much CSP5 counts depends on how many spheres the
@@ -24,7 +26,7 @@ from app.modules.dataset.common import UsageError
 from app.modules.hose import csp5
 from app.modules.hose.codes import SPHERES
 from app.modules.hose.ranges import SHARE
-from app.modules.hose.table import NUCLEI, Prediction
+from app.modules.hose.table import Prediction
 
 FAR = {"13C": 2.0, "1H": 0.2}  # ppm between table and CSP5, from where the shift is doubtful
 GAPS = {"13C": (0.5, 1.0, 2.0, 5.0), "1H": (0.05, 0.1, 0.2, 0.5)}  # where the next class of ranges starts
@@ -97,10 +99,11 @@ def stored(corpus: sqlite3.Connection, path: Path, nucleus: str) -> dict[tuple[s
     return found
 
 
-def expected(smiles: str, solvent: str = "") -> dict[str, dict[int, csp5.Expected]]:
-    """What CSP5 expects for a structure, by nucleus and atom; empty if it cannot read it."""
+def expected(smiles: str, solvent: str = "") -> dict[str, dict[int, float]]:
+    """What the networks expect for a structure, by nucleus and atom; empty if they cannot read it."""
     try:
-        found = csp5.expect([(smiles, csp5.solvent_name(solvent), n) for n in NUCLEI])
+        from app.modules.hose.averaged import expected as ask
+
+        return ask(smiles, solvent)
     except ImportError as e:
         raise UsageError(f"CSP5 needs the package {e.name}: pip install csp5") from e
-    return {nucleus: values for (_, _, nucleus), values in found.items()}

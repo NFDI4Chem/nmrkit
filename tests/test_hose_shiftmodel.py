@@ -189,3 +189,28 @@ def test_a_compound_is_read_from_a_paper(tmp_path, monkeypatch):
     assert [(r["nucleus"], r["solvent"], r["reference"]) for r in rows] == [("13C", 1, "10.1/x#0"), ("1H", 1, "10.1/x#1")]
     assert rows[0]["shifts"] == [166.4, 163.3, 131.5, 122.9, 113.5, 60.6, 55.4, 14.4]
     assert papers.entries(reports, structures, frozenset({rows[0]["skeleton"]}))[0] == []
+
+
+def test_our_network_for_1h_takes_the_place_of_csp5_where_its_file_is(small, tmp_path, monkeypatch):
+    from dataclasses import asdict
+
+    import torch
+    from rdkit import Chem
+
+    from app.modules.hose import averaged
+    from app.modules.hose.shiftmodel import training
+
+    smiles = small[0][1].smiles
+    monkeypatch.setenv("NMRKIT_CACHE", str(tmp_path))
+    monkeypatch.delenv("SHIFT_MODEL_1H", raising=False)
+    before = averaged.expected(smiles, "CDCl3")
+    assert averaged.networks() == {"13C": "CSP5", "1H": "CSP5"}
+    assert set(before["13C"]) == {a.GetIdx() for a in Chem.MolFromSmiles(smiles).GetAtoms() if a.GetSymbol() == "C"}
+    assert all(0 < shift < 220 for shift in before["13C"].values())
+
+    plan = training.Plan("1H", "csp5", 0, 1, 0.0)
+    state = {k: v * 1.001 if v.is_floating_point() else v for k, v in training.network(plan).state_dict().items()}
+    torch.save({"plan": asdict(plan), "state": state}, tmp_path / "shift-model-1H.pt")
+    after = averaged.expected(smiles, "CDCl3")
+    assert averaged.networks() == {"13C": "CSP5", "1H": "our own"}
+    assert after["13C"] == before["13C"] and after["1H"].keys() == before["1H"].keys() and after["1H"] != before["1H"]
