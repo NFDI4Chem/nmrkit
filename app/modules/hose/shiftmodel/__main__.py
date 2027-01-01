@@ -108,6 +108,7 @@ def find_faults(a) -> None:
     entries, doubtful = every_entry(root).set_index("row"), pd.read_parquet(root / "doubts.parquet")
     asked = sorted(set(doubtful.smiles[doubtful.signals.str.len() > 0]))
     codes, table = dict(make_codes([(s, s) for s in asked], a.jobs)), CumulativeTable(sqlite3.connect(f"file:{a.table}?mode=ro", uri=True))
+
     def under(entry):
         return solvent_ranges(VOCABULARY[entry.solvent])[1][entry.nucleus] if entry.origin == "own" else []
 
