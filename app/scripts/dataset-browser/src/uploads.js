@@ -146,7 +146,7 @@ const waitsForNmrXiv = ({ submission }) => ['queued', 'sent'].includes(submissio
 
 /** What a sample is waiting for on our side: null if nothing. */
 export function working(sample) {
-    if (sample.left_out || sample.error) {
+    if (sample.left_out || sample.error || !sample.experiments.length) {
         return null;
     }
     if (!sample.has_peaks) {
@@ -188,6 +188,15 @@ export const LISTS = [
     ['open', 'To do', (s) => Boolean(s.obstacle) && !isSubmitted(s) && !s.left_out && !working(s)],
     ['submitted', 'Submitted', isSubmitted],
 ];
+
+/** Which atoms have an assigned peak, for example "Assigned: ¹³C 5 of 7 carbon atoms". */
+export const assignedOf = ({ assigned = {} }) => {
+    const parts = Object.entries(assigned).map(([nucleus, [have, could]]) => `${isotopes(nucleus)} ${have} of ${could}`);
+
+    return parts.length ? `Assigned: ${parts.join(', ')} carbon atoms` : '';
+};
+/** Whether to ask for assignments: there is a 1D spectrum, and nothing is assigned in any. */
+export const asksForPeaks = ({ verdict, assigned = {} }) => Boolean(verdict) && Object.keys(assigned).length > 0 && Object.values(assigned).every(([have]) => !have);
 
 const nucleiOf = ({ nuclei }) => nuclei.join('-');
 /** What an experiment is called, for example HSQC or ¹³C DEPT. */

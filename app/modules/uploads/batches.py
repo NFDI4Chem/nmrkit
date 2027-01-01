@@ -27,8 +27,10 @@ from urllib.parse import quote, urlsplit
 from app.modules.dataset.common import sha256
 from app.modules.people import is_newcomer
 from app.modules.quickcheck.compare import FITS, LOOK, MISMATCH, UNCLEAR
-from app.modules.uploads import checking, files, neighbours, nmrxiv, structures
-from app.modules.uploads.files import MOST_BATCH, MOST_EXPERIMENTS, MOST_SAMPLES, Refused
+from app.modules.uploads import assigned, checking, files, neighbours, nmrxiv, structures
+from app.modules.uploads.common import Changed, Gone, new_sample, now
+from app.modules.uploads.files import MOST_BATCH, MOST_SAMPLES, Refused
+from app.modules.uploads.folders import Folders, check_room, in_order
 
 DAYS = 14
 MOST_STORED = 20 * 2**30  # bytes of all uploads
@@ -47,20 +49,8 @@ WORTH_A_REASON = {LOOK, UNCLEAR}
 log = logging.getLogger(__name__)
 
 
-def now() -> str:
-    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-
-
 def since(at: str) -> float:
     return (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(at)).total_seconds()
-
-
-class Gone(KeyError):
-    """There is no such upload, or not of this person."""
-
-
-class Changed(ValueError):
-    """The step does not fit to the state of the sample; the text is for the person."""
 
 
 def obstacle(sample: dict) -> str:
@@ -69,6 +59,8 @@ def obstacle(sample: dict) -> str:
         return "Left out"
     if sample.get("submission") and sample["submission"]["state"] != FAILED:
         return "Submitted already"
+    if not sample["experiments"]:
+        return "No spectra in this folder"
     if sample["error"]:
         return sample["error"]
     if not sample["structure"]:
@@ -88,7 +80,7 @@ def obstacle(sample: dict) -> str:
 
 def is_waiting(sample: dict) -> bool:
     """Whether it still has to be read or checked."""
-    return not sample["error"] and not sample["left_out"] and (not sample["has_peaks"] or bool(sample["structure"]) and not sample["verdict"])
+    return bool(sample["experiments"]) and not sample["error"] and not sample["left_out"] and (not sample["has_peaks"] or bool(sample["structure"]) and not sample["verdict"])
 
 
 def comparable(batch: dict) -> str:
@@ -99,12 +91,7 @@ def comparable(batch: dict) -> str:
     return hashlib.sha256(json.dumps([batch.get("doi", ""), checked]).encode()).hexdigest()
 
 
-def new_sample(number: int, found: dict) -> dict:
-    return {"id": f"S{number:03}", "folder": found["folder"], "name": found["name"], "compound": "", "experiments": found["experiments"], "structures": [], "structure": None,
-            "verdict": "", "scores": {}, "notes": [], "error": "", "unreadable": "", "reason": "", "left_out": False, "tries": 0, "has_peaks": False, "in_dataset": [], "submission": None}
-
-
-class Uploads:
+class Uploads(Folders, assigned.Assigning):
     """`predict(smiles, solvent)` gives expected shifts, `known(sample, folder)` what the dataset has of the same compound, `record(person, line)` keeps what
     was submitted, `of_paper(doi)` the checked samples that the dataset has from a paper. Without `nmrxiv` and `outbox` nothing can be submitted."""
 
@@ -166,7 +153,8 @@ class Uploads:
         if not compared or compared["of"] != comparable(found):
             compared = {"ours": None, "exchanges": {}}  # not yet, or not any more
         return {**found, "doi": found.get("doi", ""), "ours": compared["ours"], "not_compared": compared.get("failed", False),
-                "samples": [{**s, "obstacle": self._obstacle(s), "exchanges": compared["exchanges"].get(s["id"])} for s in found["samples"]]}
+                "removed": [{k: r[k] for k in ("id", "at", "sample", "in", "experiment")} for r in found.get("removed", [])], "not_kept": found.get("not_kept", []),
+                "samples": [{"extras": [], "assigned": {}, **s, "experiments": [{k: v for k, v in e.items() if k != "peaks"} for e in s["experiments"]], "obstacle": self._obstacle(s), "exchanges": compared["exchanges"].get(s["id"])} for s in found["samples"]]}
 
     def all(self, person: str) -> list[dict]:
         found = [self._load(p.parent) for p in self._home(person).glob("*/batch.json")]
@@ -265,7 +253,8 @@ class Uploads:
         work = Path(tempfile.mkdtemp(prefix=".work-", dir=folder))
         error = ""
         try:
-            found, notes, closed = files.unpack(file, work, MOST_BATCH - b["bytes"], MOST_SAMPLES - len(b["samples"]))
+            found, notes, closed, not_kept = files.unpack(file, work, MOST_BATCH - b["bytes"], MOST_SAMPLES - len(b["samples"]))
+            given = {f["place"]: assigned.in_files(work / f"{f['place']}.extras", f["extras"]) for f in found}
             with self.lock:
                 b = self._load(folder)
                 for f in found:
@@ -274,12 +263,19 @@ class Uploads:
                     target = folder / "samples" / sample["id"]
                     target.parent.mkdir(exist_ok=True)
                     shutil.move(work / f["place"], target)
+                    if f["extras"]:
+                        (folder / "extras").mkdir(exist_ok=True)
+                        shutil.move(work / f"{f['place']}.extras", folder / "extras" / sample["id"])
                     b["samples"].append(sample)
-                    b["bytes"] += sum(e["bytes"] for e in sample["experiments"])
+                    b["bytes"] += sum(e["bytes"] for e in [*sample["experiments"], *sample["extras"]])
                 self._name_apart(b["samples"])
+                b["not_kept"] = [*b.get("not_kept", []), *not_kept][:100]
                 b["problems"] += structures.assign(b["samples"], notes) + [f"{name}: this zip file inside the upload was left out." for name in closed[:5]]
                 if len(closed) > 5:
                     b["problems"].append(f"{len(closed) - 5} more zip files inside the upload were left out.")
+                for f, s in zip(found, b["samples"][len(b["samples"]) - len(found):]):
+                    any(assigned.take_in(folder, s, name, those) for name, those in given[f["place"]])  # the first that fits
+                    s["assigned"] = assigned.summary(folder, s)
                 b["parts"][part] = {**b["parts"][part], "state": "done"}
                 self._save(folder, b)
         except Gone:  # deleted meanwhile
@@ -380,21 +376,23 @@ class Uploads:
         with self.lock:
             b = self._load(folder)
             target, rest = self._open(b, into), [self._open(b, sid) for sid in dict.fromkeys(others) if sid != into]
-            if not rest or sum(len(s["experiments"]) for s in [target, *rest]) > MOST_EXPERIMENTS:
-                raise Changed(f"At most {MOST_EXPERIMENTS} experiments can be in one sample")
-            if sum(e["bytes"] for s in [target, *rest] for e in s["experiments"]) > files.MOST_SAMPLE:
-                raise Changed(f"At most {files.MOST_SAMPLE // 2**20} MB can be in one sample")
+            if not rest:
+                raise Changed("Choose another sample")
+            check_room(target, [e for s in rest for e in s["experiments"]])
             for s in rest:
                 source = folder / "samples" / s["id"]
-                for e in s["experiments"]:
-                    name = files.move(e["name"], source, folder / "samples" / into)
-                    target["experiments"].append({**e, "name": name})
                 for made in s["structures"]:
                     structures.add(target, made)
+                for e in s["experiments"]:
+                    self._carry(folder, s, e, target)
                 target["compound"] = target["compound"] or s["compound"]
+                for x in s.get("extras", []):
+                    name = files.move(x["name"], folder / "extras" / s["id"], folder / "extras" / into)
+                    target.setdefault("extras", []).append({**x, "name": name})
                 shutil.rmtree(source, ignore_errors=True)
                 b["samples"].remove(s)
                 self._unchecked(folder, s, peaks=True)
+            target["experiments"] = in_order(target["experiments"])
             self._unchecked(folder, target, peaks=True)
             self._save(folder, b)
         self.wake.set()
@@ -414,7 +412,8 @@ class Uploads:
                 stem = Path(e["name"]).stem
                 new = new_sample(b["next"], {"folder": f"{s['folder']}/{stem}".strip("/"), "name": f"{s['name']} {stem}" if stem.isdigit() else stem, "experiments": [e]})
                 b["next"] += 1
-                e["name"] = files.move(e["name"], folder / "samples" / sid, folder / "samples" / new["id"])
+                new["experiments"] = []
+                self._carry(folder, s, e, new)
                 b["samples"].insert(at + n, new)
             s["experiments"] = s["experiments"][:1]
             first = Path(s["experiments"][0]["name"]).stem
@@ -444,6 +443,7 @@ class Uploads:
         if peaks:
             s["has_peaks"] = False
             (folder / "results" / f"{s['id']}.peaks.json").unlink(missing_ok=True)
+        s["assigned"] = assigned.summary(folder, s)
 
     # Checking
 
@@ -665,7 +665,7 @@ class Uploads:
         name = sub["file"] or nmrxiv.new_name()
         packed = folder / f".work-{s['id']}.zip"
         try:
-            nmrxiv.pack(folder / "samples" / s["id"], s, sub["details"], packed)
+            nmrxiv.pack(folder / "samples" / s["id"], s, sub["details"], packed, assigned.current(folder, s), folder / "extras" / s["id"])
             self._change(folder, lambda b: self._sample(b, s["id"])["submission"].update(file=name))
             sub["file"] = name
             link = self.outbox.put(name, packed)

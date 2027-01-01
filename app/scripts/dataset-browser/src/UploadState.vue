@@ -3,6 +3,7 @@
     <a v-else-if="submission?.state === 'published' && webLink(submission.url)" :href="webLink(submission.url)" target="_blank" rel="noopener noreferrer" class="text-xs font-semibold text-teal-700 hover:underline" @click.stop>{{ submission.doi || submission.identifier || 'In nmrXiv' }} ↗</a>
     <span v-else-if="submission?.state === 'published'" class="text-xs font-semibold text-teal-700">{{ submission.doi || 'Published in nmrXiv' }}</span>
     <span v-else-if="isSubmitted(sample)" class="text-xs font-semibold text-gray-700">{{ submission.state === 'queued' ? 'Waiting to be sent' : 'Being published…' }}</span>
+    <span v-else-if="!sample.experiments.length" class="text-xs text-gray-500">Empty</span>
     <span v-else-if="working(sample)" class="animate-pulse text-xs text-gray-600">{{ working(sample) }}</span>
     <span v-else-if="submission?.state === 'failed'" class="text-xs font-semibold text-red-700">Not published</span>
     <span v-else-if="sample.error" class="text-xs font-semibold text-red-700">Not readable</span>

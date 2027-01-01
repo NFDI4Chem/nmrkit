@@ -146,7 +146,22 @@ export const saveArticle = (batch, doi) => send('PUT', `/uploads/${batch}/doi`, 
 export const saveUploaded = (batch, sample, change) => send('PUT', ofUpload(batch, sample), change);
 export const mergeUploaded = (batch, sample, samples) => send('POST', `${ofUpload(batch, sample)}/merge`, { samples });
 export const splitUploaded = (batch, sample) => json(`${ofUpload(batch, sample)}/split`, { method: 'POST' });
-export const loadUploadedCheck = (batch, sample) => json(`${ofUpload(batch, sample)}/check`);
+export async function loadUploadedCheck(batch, sample) {
+    const found = await json(`${ofUpload(batch, sample)}/check`);
+
+    return { ...found, users: found.users.map((u) => ({ ...u, assignments: u.assignments.map((a) => ({ ...a, spectrum: `${sample}/${a.spectrum}` })) })) };
+}
+/** The assignments name their experiment, which the page knows by its path <sample>/<experiment>. */
+export const saveUploadedAssignments = (batch, sample, edit) => send('PUT', `${ofUpload(batch, sample)}/assignments`, { ...edit, assignments: edit.assignments.map((a) => ({ ...a, spectrum: a.spectrum.slice(sample.length + 1) })) });
+export const addFolder = (batch, name) => send('POST', `/uploads/${batch}/folders`, { name });
+/** Each item is { sample, experiment }. Without an experiment it is the whole sample. */
+export const moveUploaded = (batch, items, to) => send('POST', `/uploads/${batch}/move`, { items, to });
+export const removeUploaded = (batch, items) => send('POST', `/uploads/${batch}/remove`, { items });
+export const restoreUploaded = (batch, ids) => send('POST', `/uploads/${batch}/restore`, { ids });
+export const emptyRemoved = (batch) => json(`/uploads/${batch}/removed`, { method: 'DELETE' });
+export const renameExperiment = (batch, sample, experiment, name) => send('PUT', `${ofUpload(batch, sample)}/experiments`, { experiment, name });
+export const zipOf = (batch, items) => `/api/uploads/${batch}/zip?${new URLSearchParams(items.map(({ sample, experiment }) => ['item', experiment ? `${sample}/${experiment}` : sample]))}`;
+export const extraOf = (batch, sample, name) => `/api${ofUpload(batch, sample)}/extras/${encodePath(name)}`;
 export const uploadedFiles = (batch, sample) => `${ofUpload(batch, sample)}/files`;
 export const loadUploadedFiles = (batch, sample) => json(uploadedFiles(batch, sample));
 /** The token is for nmrXiv. The server keeps it in its memory only and never sends it back. */
