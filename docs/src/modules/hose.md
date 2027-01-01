@@ -441,17 +441,21 @@ networks two trainings were averaged:
 ## Training a shift network on a cluster
 
 `python -m app.modules.hose.shiftmodel` trains the network of [CSP5](https://github.com/Goodman-lab/CSP5) further on the dataset's own spectra,
-or the same network from zero. One 3D structure for each compound, made as CSP5 makes it.
+or the same network from zero. 3D structures are made as CSP5 makes them, one for each compound or several conformers.
 
 | Command | What it does |
 |---|---|
 | `prepare` | writes `entries.parquet` (what is learned from) and `test.parquet`; reads the bucket and writes nothing there |
-| `shapes` | 3D structures, on processors, can be shared by several jobs |
+| `more` | writes `entries-more.parquet`: peak lists of the full [NMRexp](https://zenodo.org/records/17296666) for structures that CSP5's copy lacks, nearly all with two or more stereocentres |
+| `shapes` | 3D structures, on processors, can be shared by several jobs; with `--conformers 10` the 5 lowest in energy are kept |
 | `train` | one training on a graphics card; stores its state after every pass and when its time is up, and goes on from there |
 | `test` | errors of all trainings, CSP5 and the lookup table on the same lists, with 95% ranges over compounds |
 
 - **Learned from:** shifts assigned by people (authors, nmrshiftdb2), and peak lists without atoms: the dataset's own and those of NMRexp.
   A list is paired with the prediction of the moment and counts 0.2. Matches made by the program are left out, because they lean on CSP5.
+- **Conformers:** the test averages the shifts over them by Boltzmann shares at 25 °C, from force field energies. In training, each pass takes one conformer, drawn by its share.
+  With 10 conformers instead of one, the published CSP5 is 5.6% better for ¹³C and 1.6% for ¹H on the test.
+- **Structures read from drawings** can be wrong, so lists from `more` are learned from only if they fit CSP5 as well as 95% of the dataset's own do.
 - **Left out:** the constitutions and papers of the fixed test group, samples that do not fit their structure or have several compounds,
   and licences that are missing or do not allow changed copies.
 - **Test:** compounds of the fixed test group that are neither in nmrshiftdb2 nor in NMRexp, so CSP5 has not seen them. The test compares lists:

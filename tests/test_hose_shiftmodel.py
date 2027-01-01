@@ -130,3 +130,39 @@ def test_a_molecule_without_possible_shifts_does_not_stop_or_spoil_the_training(
     model, _ = training.load(tmp_path / "model.pt", "cpu")
     assert all(p.isfinite().all() for p in model.parameters())
     assert "no possible shifts for ['CCO']" in capsys.readouterr().out
+
+
+def test_conformers_are_averaged_by_energy(small, tmp_path):
+    from app.modules.hose.shiftmodel import training
+    from app.modules.hose.shiftmodel.geometry import KEPT, Shapes, save, shape
+
+    drawn, table, _ = small
+    made = [shape(s.smiles, 10) for s in drawn]
+    assert all(m[1].shape == (len(m[0]), KEPT, 3) and m[3].sum() == pytest.approx(1) and (np.diff(m[3]) <= 0).all() for m in made)
+    save(tmp_path / "00000.npz", [s.smiles for s in drawn], made)
+    plan = training.Plan("13C", "csp5", 0, 1, 0.0)
+    data, model = training.Data(table, Shapes(tmp_path), "13C"), training.network(plan)
+    every = np.arange(len(data))
+    wanted = 0
+    for k in range(KEPT):
+        data.pose = np.full(len(data), k)
+        wanted = wanted + made[1][3][k] * training.predict(model, data, every, plan, "cpu")[1]
+    assert training.average_over_conformers(model, data, every, plan, "cpu")[1] == pytest.approx(wanted, abs=0.01)
+    data.draw(np.random.default_rng(0))
+    assert all(data.shapes.shares[data.shape[n], data.pose[n]] > 0 for n in every)
+
+
+def test_only_lists_that_fit_are_taken_from_the_full_nmrexp(small):
+    import pandas as pd
+
+    from app.modules.hose.shiftmodel import training
+
+    _, table, shapes = small
+    plan = training.Plan("13C", "csp5", 0, 1, 0.0)
+    own = table[table.nucleus == "13C"].reset_index(drop=True)
+    found = training.predict(training.network(plan), training.Data(own, shapes, "13C"), np.arange(len(own)), plan, "cpu")
+    own["shifts"] = [(found[n] + 0.5).tolist() for n in range(len(own))]
+    good, bad = own.assign(origin=training.CHECKED), own.assign(origin=training.CHECKED, shifts=[[s + 7 for s in x] for x in own.shifts])
+    good["shifts"] = [(found[n] + 0.1).tolist() for n in range(len(own))]
+    every = pd.concat([own, good, bad], ignore_index=True)
+    assert training.fitting(training.Data(every, shapes, "13C"), plan, "cpu").tolist() == [True] * 6 + [False] * 3

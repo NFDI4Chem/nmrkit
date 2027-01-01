@@ -14,7 +14,7 @@ import numpy as np
 
 from app.modules.hose.shiftmodel.entries import VOCABULARY
 from app.modules.hose.shiftmodel.lists import distances
-from app.modules.hose.shiftmodel.training import Data, Plan, Shapes, load, network, predict
+from app.modules.hose.shiftmodel.training import Data, Plan, Shapes, average_over_conformers, load, network
 
 DRAWS = 4000
 REPORTED = {"lookup table": "table", "CSP5 (quick check)": "csp5", "table and CSP5": "predicted"}
@@ -46,13 +46,13 @@ def interval(better: list[np.ndarray], other: list[np.ndarray], skeletons: list[
     return [round(float(v), 4) for v in (sums.sum() / sizes.sum(), *np.quantile(means, (0.025, 0.975)))]
 
 
-def test(root: Path, jobs: int, device: str | None = None) -> dict:
+def test(root: Path, jobs: int, device: str | None = None, folder: str = "shapes") -> dict:
     import pandas as pd
     import torch
 
     torch.set_num_threads(jobs)
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-    table, shapes, results = pd.read_parquet(root / "test.parquet"), Shapes(root / "shapes"), {}
+    table, shapes, results = pd.read_parquet(root / "test.parquet"), Shapes(root / folder), {}
     table = table[table.smiles.isin(shapes.place)].reset_index(drop=True)
     for nucleus, part in table.groupby("nucleus"):
         rows = part.index.to_numpy()
@@ -62,7 +62,7 @@ def test(root: Path, jobs: int, device: str | None = None) -> dict:
         models = {CSP5: (network(published).to(device), published)}
         models |= {f.parent.name: load(f, device) for f in sorted((root / "runs").glob(f"*-{nucleus}-*/model.pt"))}
         for name, (model, plan) in models.items():
-            found = predict(model, data, np.arange(len(data)), plan, device)
+            found = average_over_conformers(model, data, np.arange(len(data)), plan, device)
             methods[name] = {int(rows[n]): shifts.tolist() for n, shifts in found.items()}
         seeds = defaultdict(list)
         for name in methods:
