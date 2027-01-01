@@ -2,6 +2,10 @@
     <div class="flex flex-wrap items-center gap-2">
         <button type="button" class="chip" @click="$emit('back')">‹ Uploads</button>
         <h2 class="mr-auto text-xl font-bold">{{ batch.samples.length ? count(batch.samples.length, 'sample') : 'New upload' }}</h2>
+        <div v-if="batch.samples.length || batch.removed.length" class="flex gap-1 rounded-lg bg-gray-100 p-1" role="group" aria-label="View">
+            <button type="button" class="segment segment-on" aria-pressed="true">Samples</button>
+            <button type="button" class="segment" aria-pressed="false" @click="$emit('open', 'files')">Files</button>
+        </div>
         <button v-if="batch.samples.length" type="button" class="chip" :aria-expanded="pasting" @click="pasting = !pasting">Add structures</button>
         <button type="button" class="act" aria-label="Delete this upload" title="Delete this upload" :disabled="mine" @click="ask"><AppIcon name="close" /></button>
     </div>
@@ -55,6 +59,8 @@
                         <span class="block text-sm font-semibold [overflow-wrap:anywhere]">{{ sample.name }}</span>
                         <span class="block text-xs text-gray-600">{{ [sample.structure && formatFormula(sample.structure.formula), ...kindsOf(sample)].filter(Boolean).join(' · ') }}</span>
                         <span v-if="hint(sample)" class="block text-xs text-amber-800">{{ hint(sample) }}</span>
+                        <span v-if="!isSubmitted(sample) && asksForPeaks(sample)" class="block text-xs text-sky-800">No peaks assigned yet</span>
+                        <span v-else-if="assignedOf(sample)" class="block text-xs text-gray-600">{{ assignedOf(sample) }}</span>
                         <span v-for="other in sample.exchanges ?? []" :key="other.with" class="block text-xs text-sky-800 [overflow-wrap:anywhere]">{{ other.label }}</span>
                     </span>
                 </button>
@@ -63,7 +69,7 @@
             <li v-if="!rows.length" class="p-8 text-center text-sm text-gray-600">No samples here</li>
         </ul>
         <DropZone v-if="batch.samples.length < limits.mostSamples" class="flex flex-wrap items-center justify-center gap-3 p-3 text-sm text-gray-600" :disabled="isSending" @files="$emit('files', $event)">Add more samples</DropZone>
-        <div v-if="limits.nmrxiv && (ready.length || list === 'ready')" class="sticky bottom-0 -mx-3 flex items-center gap-3 border-t border-gray-200 bg-white/95 px-3 py-2.5 sm:mx-0 sm:rounded-lg sm:border sm:shadow-lg">
+        <div v-if="limits.nmrxiv && (ready.length || list === 'ready')" class="sticky bottom-0 -mx-3 flex max-lg:pr-16 lg:max-2xl:pr-36 items-center gap-3 border-t border-gray-200 bg-white px-3 py-2.5 sm:mx-0 sm:rounded-lg sm:border sm:shadow-lg">
             <span class="flex-1 text-sm">{{ ready.length }} of {{ count(batch.samples.filter(isReady).length, 'sample') }} selected</span>
             <button type="button" class="rounded-md bg-teal-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" :disabled="!ready.length" @click="$emit('submit')">Submit to nmrXiv…</button>
         </div>
@@ -83,7 +89,7 @@ import UploadState from './UploadState.vue';
 import { saveStructureTable } from './api.js';
 import { isSending, sending, share, stop } from './sending.js';
 import { thumbnail } from './structure.js';
-import { LISTS, count, isReady, isSubmitted, kindsOf, needsReason, working } from './uploads.js';
+import { LISTS, asksForPeaks, assignedOf, count, isReady, isSubmitted, kindsOf, needsReason, working } from './uploads.js';
 
 const props = defineProps({
     batch: { type: Object, required: true },

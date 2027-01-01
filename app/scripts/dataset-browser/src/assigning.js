@@ -17,8 +17,9 @@ const rounded = (shift) => Number(shift.toFixed(4)); // as it is saved, so that 
  * @param {import('vue').Ref} page.spectrum the one on the screen, if it is alone
  * @param {import('vue').Ref} page.prepared what NMRium shows of it
  * @param {(users: boolean) => void} page.onSaved whether anybody has assigned something now
+ * @param {(compound: string) => Promise} [page.load] and page.storeIn: where the assignments are kept, if not with the compounds of the dataset
  */
-export function useAssigning({ compound, me, assigned, samples, spectrum, prepared, onSaved }) {
+export function useAssigning({ compound, me, assigned, samples, spectrum, prepared, onSaved, load = loadAssignments, storeIn = saveAssignments }) {
     const error = ref(null);
     const saving = ref(0);
     const activeShift = ref(null); // the peak whose atoms are being chosen
@@ -34,6 +35,7 @@ export function useAssigning({ compound, me, assigned, samples, spectrum, prepar
     const others = computed(() => assigned.value.users.filter((u) => u.sample === current.value?.sample && u.person !== me()));
     const lost = computed(() => (current.value && fileOf(current.value.sample)?.lost) || 0);
     const rows = computed(() => (onScreen.value ? peaksToAssign(current.value, [...picked.value, ...pointedAt.value], mine.value, assigned.value.signals) : []));
+    const unconfirmed = computed(() => rows.value.filter((row) => !row.mine && row.automatic.length));
     const active = computed(() => rows.value.find((row) => row.shift === activeShift.value) ?? null);
     const assignable = computed(() => (current.value && assigned.value?.molfile ? assignableIn(assigned.value.molfile, current.value.nuclei) : null));
     /** What a row lights up in the structure and in the spectrum. */
@@ -68,7 +70,7 @@ export function useAssigning({ compound, me, assigned, samples, spectrum, prepar
                     return; // the save before this one failed, and the page shows what is stored
                 }
                 const { updated, assignments: now } = fileOf(sample);
-                const saved = await saveAssignments(compound, sample, {
+                const saved = await storeIn(compound, sample, {
                     updated,
                     molfile: assigned.value.molfile,
                     assignments: now.map((a) => Object.fromEntries(FIELDS.map((name) => [name, a[name]]))),
@@ -77,7 +79,7 @@ export function useAssigning({ compound, me, assigned, samples, spectrum, prepar
                 onSaved(assigned.value.users.some((u) => u.assignments.length));
             } catch (e) {
                 error.value = `Not saved. ${e.message}`;
-                assigned.value = await loadAssignments(compound).catch(() => assigned.value);
+                assigned.value = await load(compound).catch(() => assigned.value);
             } finally {
                 saving.value -= 1;
             }
@@ -124,6 +126,12 @@ export function useAssigning({ compound, me, assigned, samples, spectrum, prepar
             set(active.value, atoms.length ? atoms : null);
         },
         confirm: (row) => set(row, row.automatic, 'automatic'),
+        /** All that the program found and the person has said nothing about. */
+        confirmAll() {
+            const { path, nuclei: nucleus } = current.value;
+            save([...mine.value, ...unconfirmed.value.map((row) => ({ spectrum: path, nucleus, shift: row.shift, atoms: row.automatic, confirms: 'automatic' }))]);
+        },
+        unconfirmed,
         /** Nobody's atoms: says that the automatic assignment is wrong. */
         reject: (row) => set(row, []),
         remove: (row) => set(row, null),
