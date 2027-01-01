@@ -210,11 +210,13 @@ class Case(unittest.TestCase):
         code, text, _, _ = self.add_and_run()
         self.assertEqual(code, 0, text)
 
-    def test_noah_and_selective_noe_are_experiments(self):
+    def test_noah_selective_noe_and_crapt_are_experiments(self):
         self.experiment("2", pulprog="noah2_BScqcqse", data=b"5678")
         (self.src / "2/pdata/1/title").write_text("Code menthol\nNOAH-2 BS - 2D HMBC & HSQC\n")
         self.experiment("3", pulprog="selnogp", data=b"91011")
         (self.src / "3/pdata/1/title").write_text("Code menthol\nSELNOGP\n")
+        self.experiment("4", pulprog="crapt", data=b"1213")
+        (self.src / "4/pdata/1/title").write_text("Code menthol\n100 mg CRAPT AQ 3 s D1 0.5 s\n")
         code, text, _, _ = self.add_and_run()
         self.assertEqual(code, 0, text)
 
