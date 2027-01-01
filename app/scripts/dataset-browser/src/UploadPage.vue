@@ -1,11 +1,12 @@
 <template>
-    <main class="flex-1 overflow-y-auto p-3 sm:p-4">
+    <main class="flex-1 lg:overflow-y-auto p-3 sm:p-4">
         <div class="mx-auto space-y-3 pb-14" :class="sample ? 'max-w-[100rem]' : 'max-w-5xl'">
             <p v-if="error" role="alert" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{{ error }}</p>
             <p v-if="!limits && !error" class="text-sm text-gray-600" role="status">Loading…</p>
             <UploadStart v-else-if="limits && !id" :limits="limits" :uploads="limits.uploads" @files="send($event)" @open="$emit('go', $event)" @remove="remove" />
             <template v-else-if="limits && batch">
-                <UploadSubmit v-if="open === SUBMIT" :key="id" :batch="batch" :limits="limits" @changed="take" @account="setAccount" @back="$emit('go', id)" />
+                <UploadSubmit v-if="open === SUBMIT" :key="id" :batch="batch" :limits="limits" @changed="take" @account="setAccount" @open="$emit('go', `${id}/${$event}`)" @back="$emit('go', id)" />
+                <UploadFiles v-else-if="open === FILES" :key="`${id} files`" :batch="batch" :limits="limits" @changed="take" @files="send($event, id)" @back="$emit('go', id)" @open="$emit('go', `${id}/${$event}`)" />
                 <UploadSample v-else-if="sample" :key="sample.id" :batch="batch" :sample="sample" @changed="take" @back="$emit('go', id)" @open="$emit('go', `${id}/${$event}`)" />
                 <UploadList v-else :key="id" :batch="batch" :limits="limits" :chosen="chosen" @choose="chosen = $event" @changed="take" @files="send($event, id)" @open="$emit('go', `${id}/${$event}`)" @submit="$emit('go', `${id}/${SUBMIT}`)" @back="$emit('go', '')" @remove="remove(id)" />
             </template>
@@ -17,6 +18,7 @@
 <script setup>
 /** Own spectra: upload, check, and publish in nmrXiv. The address says which upload is open, and which sample of it. */
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue';
+import UploadFiles from './UploadFiles.vue';
 import UploadList from './UploadList.vue';
 import UploadSample from './UploadSample.vue';
 import UploadStart from './UploadStart.vue';
@@ -26,11 +28,12 @@ import { begin, isSending, sending } from './sending.js';
 import { isBusy, isComparing, isReady } from './uploads.js';
 
 const SUBMIT = 'submit';
+const FILES = 'files';
 const OFTEN = 2000; // milliseconds between questions to the server while it works
 const SELDOM = 8000; // while files are arriving, or nmrXiv is at work
 
 const props = defineProps({
-    /** '', '<upload>', '<upload>/<sample>' or '<upload>/submit'. */
+    /** '', '<upload>', '<upload>/<sample>', '<upload>/files' or '<upload>/submit'. */
     address: { type: String, required: true },
 });
 const emit = defineEmits(['go']);

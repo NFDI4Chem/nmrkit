@@ -32,9 +32,14 @@
         <button type="button" class="chip font-semibold" :disabled="saving || reason.trim() === sample.reason" @click="save({ reason })">{{ reason.trim() === sample.reason && reason ? 'Saved' : 'Save comment' }}</button>
     </section>
 
+    <p v-if="!fixed && tab !== 'assign' && asksForPeaks(sample) && spectra.length" class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-950">
+        <span class="flex-1 basis-60">Please say which peak belongs to which atom. Most can be confirmed in one step.</span>
+        <button type="button" class="chip font-semibold" @click="startAssigning">Assign peaks</button>
+    </p>
+
     <div class="grid gap-3 lg:grid-cols-[25rem_minmax(0,1fr)]">
         <div class="flex min-w-0 flex-col gap-3">
-            <StructureMap v-if="sample.structure" fill class="lg:min-h-[20rem] lg:flex-1" :smiles="sample.structure.smiles" :assigned="assigned" :focus="focus" @point="pointed = $event" @keep="keep" />
+            <StructureMap v-if="sample.structure" fill class="lg:min-h-[20rem] lg:flex-1" :smiles="sample.structure.smiles" :assigned="assigned && { ...assigned, signals }" :focus="focus" :assignable="tab === 'assign' ? assigning.assignable.value : null" @point="pointed = $event" @keep="keep" />
             <div v-else-if="!drawing" class="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-gray-300 bg-white p-6 text-sm text-gray-600">
                 {{ sample.structures.length ? 'Your files give different structures. Choose the right one.' : 'No structure yet' }}
             </div>
@@ -55,13 +60,17 @@
                 </form>
             </div>
         </div>
-        <SpectraCard class="min-w-0" :prepared="prepared" :viewer="String(turn)" :message="message" :signals="focus?.signals ?? []" :moved="moved" />
+        <SpectraCard class="min-w-0" :prepared="prepared" :viewer="String(turn)" :message="message" :signals="focus?.signals ?? []" :moved="moved" v-on="tab === 'assign' ? { pick: assigning.pick } : {}" />
     </div>
     <p v-if="missing" class="text-xs text-gray-600">Not shown: {{ missing }}</p>
 
-    <section v-if="assigned?.check" class="rounded-lg border border-gray-200 bg-white" aria-label="Quick check">
-        <div class="bar text-sm font-semibold text-gray-700">Quick check</div>
-        <QuickCheck :check="assigned.check" :structure="assigned.molfile" :focus="focus" :signals="assigned.signals" @point="pointed = $event" @keep="keep" />
+    <section v-if="tabs.length" ref="results" class="rounded-lg border border-gray-200 bg-white">
+        <div class="flex flex-wrap items-center gap-1 border-b border-gray-200 px-2 pt-1.5">
+            <button v-for="[key, title] in tabs" :key="key" type="button" class="tab" :class="{ 'tab-on': tab === key }" :aria-pressed="tab === key" @click="tab = key">{{ title }}</button>
+            <span class="ml-auto pb-1 text-xs text-gray-600">{{ assignedOf(sample) }}</span>
+        </div>
+        <AssignPanel v-if="tab === 'assign'" class="h-80" bulk :work="assigning" @point="pointed = $event" @choose="showOne" />
+        <QuickCheck v-else :check="assigned.check" :structure="assigned.molfile" :focus="focus" :signals="signals" @point="pointed = $event" @keep="keep" />
     </section>
 
     <details v-if="!fixed" class="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm">
@@ -71,6 +80,7 @@
         </ul>
         <div class="mt-3 flex flex-wrap items-center gap-2 border-t border-gray-200 pt-3">
             <button type="button" class="chip" :disabled="saving" @click="save({ left_out: !sample.left_out })">{{ sample.left_out ? 'Take in again' : 'Leave out' }}</button>
+            <button type="button" class="chip" @click="$emit('open', 'files')">Move, rename or remove files</button>
             <button v-if="sample.experiments.length > 1" type="button" class="chip" :disabled="saving" title="If the folder holds one spectrum each of several samples" @click="split">One sample per experiment</button>
             <label v-if="others.length" class="flex items-center gap-1.5">
                 <span>Merge with</span>
@@ -87,16 +97,20 @@
 /** One uploaded sample: its structure, its spectra and how they agree. */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import AppIcon from './AppIcon.vue';
+import AssignPanel from './AssignPanel.vue';
 import QuickCheck from './QuickCheck.vue';
 import SpectraCard from './SpectraCard.vue';
 import StructureInput from './StructureInput.vue';
 import StructureMap from './StructureMap.vue';
 import UploadState from './UploadState.vue';
-import { loadUploadedCheck, mergeUploaded, saveUploaded, splitUploaded } from './api.js';
+import { assignableSpectra } from './ahead.js';
+import { loadUpload, loadUploadedCheck, mergeUploaded, saveUploaded, saveUploadedAssignments, splitUploaded } from './api.js';
+import { useAssigning } from './assigning.js';
 import { formulaOf } from './challenge.js';
 import { combine, eachOf, inOrder, loadSpectrum, withinBudget } from './spectra.js';
 import { thumbnail } from './structure.js';
-import { count, isSubmitted, nameOf, needsReason, spectraOf } from './uploads.js';
+import { asksForPeaks, assignedOf, count, isSubmitted, nameOf, needsReason, spectraOf } from './uploads.js';
+import { withUsers } from './users.js';
 
 const props = defineProps({
     batch: { type: Object, required: true },
@@ -177,24 +191,51 @@ function merge({ target }) {
 const assigned = shallowRef(null);
 const pointed = shallowRef(null);
 const kept = shallowRef(null);
-const focus = computed(() => pointed.value ?? kept.value);
-const keep = (choice) => (kept.value = choice && choice.key !== kept.value?.key ? choice : null);
+const focus = computed(() => pointed.value ?? (tab.value === 'assign' ? assigning.focus.value : kept.value));
+function keep(choice, alone = false) {
+    if (tab.value === 'assign') {
+        if (choice?.key.startsWith('atom')) {
+            assigning.clickAtom(Number(choice.key.slice(5)), alone);
+            pointed.value = null; // so that the peak being assigned is lit up, with its new atoms
+        }
+
+        return;
+    }
+    kept.value = choice && choice.key !== kept.value?.key ? choice : null;
+}
+const signals = computed(() => (assigned.value ? withUsers(assigned.value) : []));
 const moved = (_, nucleus) => assigned.value?.check?.samples[0].results.find((r) => r.nucleus === nucleus)?.moved ?? 0;
 watch(
     () => `${props.sample.structure?.inchikey} ${props.sample.verdict}`,
-    async (wanted) => {
-        kept.value = pointed.value = null;
-        assigned.value = null;
-        if (!props.sample.structure) {
-            return;
+    async (wanted, before = '') => {
+        // While only the check is new, what the person is assigning stays on the screen.
+        if (wanted.split(' ')[0] !== before.split(' ')[0]) {
+            kept.value = pointed.value = null;
+            assigned.value = null;
         }
-        const found = await loadUploadedCheck(props.batch.id, props.sample.id).catch((e) => ({ molfile: '', signals: [], check: null, error: e.message }));
-        if (wanted === `${props.sample.structure?.inchikey} ${props.sample.verdict}`) {
-            assigned.value = found;
-        }
+        await loadCheck(wanted);
     },
     { immediate: true },
 );
+async function loadCheck(wanted) {
+    if (!props.sample.structure) {
+        return;
+    }
+    const found = await loadUploadedCheck(props.batch.id, props.sample.id).catch((e) => ({ molfile: '', signals: [], check: null, users: [], error: e.message }));
+    if (left || wanted !== `${props.sample.structure?.inchikey} ${props.sample.verdict}`) {
+        return;
+    }
+    if (assigned.value && assigning.saving.value) { // the answer may be older than what is being saved
+        const stop = watch(assigning.saving, (now) => {
+            if (!now) {
+                stop();
+                void loadCheck(wanted);
+            }
+        });
+    } else {
+        assigned.value = found;
+    }
+}
 
 // The spectra. NMRium's objects have private fields, so Vue must not wrap them.
 const prepared = shallowRef(null);
@@ -202,14 +243,67 @@ const turn = ref(0);
 const message = ref('Loading spectra…');
 const missing = ref('');
 let left = false;
+
+// Assigning peaks, which needs one spectrum at a time on the screen.
+const opened = shallowRef([]); // all spectra of the sample
+const alone = shallowRef(null); // the one that is shown alone
+const inside = computed(() => [{ id: props.sample.id, spectra: opened.value }]);
+const spectra = computed(() => (assigned.value?.molfile ? assignableSpectra(inside.value) : []));
+const chosen = ref('check');
+const tabs = computed(() => [...(assigned.value?.check ? [['check', 'Quick check']] : []), ...(spectra.value.length && !fixed.value ? [['assign', 'Assign peaks']] : [])]);
+const tab = computed({ get: () => (tabs.value.some(([key]) => key === chosen.value) ? chosen.value : null), set: (key) => (chosen.value = key) });
+const assigning = useAssigning({
+    compound: props.sample.id,
+    me: () => 'you',
+    assigned,
+    samples: inside,
+    spectrum: alone,
+    prepared,
+    load: () => loadUploadedCheck(props.batch.id, props.sample.id),
+    storeIn: (_, sample, edit) => saveUploadedAssignments(props.batch.id, sample, edit),
+    onSaved: () => loadUpload(props.batch.id).then((news) => !left && emit('changed', news), () => {}), // for the counts
+});
+watch(tab, (now, before) => {
+    kept.value = pointed.value = null;
+    if (now === 'assign') {
+        void showOne(spectra.value[0]);
+    } else if (before === 'assign') {
+        void show();
+    }
+});
+const results = ref(null);
+async function startAssigning() {
+    tab.value = 'assign';
+    await nextTick();
+    results.value.scrollIntoView({ block: 'end' });
+}
+async function showOne(spectrum) {
+    const mine = (turn.value += 1);
+    alone.value = spectrum;
+    prepared.value = null;
+    missing.value = '';
+    message.value = 'Loading spectrum…';
+    const result = await loadSpectrum(spectrum).catch((e) => ({ problem: e.message }));
+    if (!left && mine === turn.value) {
+        message.value = result.problem ?? 'NMRium cannot show this spectrum.';
+        prepared.value = result.state ? combine([result]) : null;
+    }
+}
+
 async function show() {
+    alone.value = null;
     const mine = (turn.value += 1);
     const stale = () => left || mine !== turn.value;
     prepared.value = null;
     missing.value = '';
     message.value = 'Loading spectra…';
     try {
-        const [now, later] = withinBudget(inOrder(await spectraOf(props.batch.id, props.sample)));
+        const all = await spectraOf(props.batch.id, props.sample);
+        if (stale()) {
+            return;
+        }
+        opened.value = all;
+        const [now, later] = withinBudget(inOrder(all));
         const found = [];
         const closed = later.map((s) => s.label);
         let done = 0;
@@ -240,6 +334,9 @@ async function show() {
     }
 }
 onMounted(show);
-watch(() => props.sample.experiments.map((e) => e.name).join('\n'), show); // after a merge or a split
+watch(() => props.sample.experiments.map((e) => e.name).join('\n'), () => {
+    chosen.value = 'check';
+    void show();
+}); // after a merge or a split
 onBeforeUnmount(() => (left = true));
 </script>

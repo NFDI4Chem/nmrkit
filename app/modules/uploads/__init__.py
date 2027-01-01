@@ -3,6 +3,8 @@
     files.py       what arrives: a bundle of files or a zip, sorted into samples and experiments
     structures.py  which structure belongs to which sample
     checking.py    peaks, predicted shifts and the quick check of one sample
+    assigned.py    which peak belongs to which atom: from NMReDATA and MestReNova files, or given in the browser
+    folders.py     new folders, moving, renaming and removing
     batches.py     what is kept of each upload, and the queue of samples to check
     nmrxiv.py      the zip file and the description that nmrXiv takes, and its answers
     routes.py      the addresses under /api/uploads

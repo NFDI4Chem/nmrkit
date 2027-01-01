@@ -58,10 +58,16 @@
                     <span class="min-w-0 flex-1 basis-48 font-semibold [overflow-wrap:anywhere]">{{ sample.name }}</span>
                     <span class="text-xs text-gray-600">{{ formatFormula(sample.structure.formula) }}, {{ count(sample.experiments.length, 'experiment') }}</span>
                     <Verdict :verdict="sample.verdict" />
+                    <span v-if="asksForPeaks(sample)" class="w-full text-xs text-sky-800">No peaks assigned yet. <button type="button" class="font-semibold underline" @click="$emit('open', sample.id)">Assign peaks</button></span>
+                    <span v-else-if="assignedOf(sample)" class="w-full text-xs text-gray-600">{{ assignedOf(sample) }}</span>
                     <span v-if="sample.in_dataset.some((k) => k.same)" class="w-full text-xs text-amber-800">This measurement is in the dataset already</span>
                 </li>
             </ul>
-            <p class="mt-2 text-xs text-gray-600">All original files of these samples are published, with the names of files and folders in them.</p>
+            <p class="mt-2 text-xs text-gray-600">All original files of the experiments are published, with the names of files and folders in them.</p>
+            <label v-if="extras.length" class="mt-2 flex items-start gap-2">
+                <input v-model="withExtras" type="checkbox" class="mt-0.5 h-4 w-4 shrink-0 accent-teal-600" />
+                <span class="[overflow-wrap:anywhere]">Publish the other files of these samples too: {{ extras.slice(0, 8).join(', ') }}<template v-if="extras.length > 8"> and {{ extras.length - 8 }} more</template></span>
+            </label>
         </section>
 
         <label class="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
@@ -82,13 +88,13 @@ import AppIcon from './AppIcon.vue';
 import InfoTip from './InfoTip.vue';
 import Verdict from './Verdict.vue';
 import { connectNmrXiv, disconnectNmrXiv, submitUploaded } from './api.js';
-import { count, doiOf, nameParts, orcidOf, siteName } from './uploads.js';
+import { asksForPeaks, assignedOf, count, doiOf, nameParts, orcidOf, siteName } from './uploads.js';
 
 const props = defineProps({
     batch: { type: Object, required: true },
     limits: { type: Object, required: true },
 });
-const emit = defineEmits(['changed', 'account', 'back']);
+const emit = defineEmits(['changed', 'account', 'back', 'open']);
 
 const blank = () => ({ given: '', family: '', orcid: '', affiliation: '' });
 const before = props.batch.details; // of an earlier submission of this upload
@@ -103,6 +109,10 @@ const connecting = ref(false);
 const saving = ref(false);
 const error = ref(null);
 const samples = inject('chosen');
+/** What came with the spectra. Structure files are not sent: nmrXiv gets the structure from the browser. */
+const extras = computed(() => samples.value.flatMap((s) => s.extras.map(({ name }) => name)).filter((name) => !/\.(mol|sdf?)$/i.test(name)));
+const withExtras = ref(false);
+watch(withExtras, () => (confirmed.value = false));
 watch(() => props.batch.account, (now) => (account.value = now)); // the server forgets it when it restarts
 watch(() => samples.value.map((s) => s.id).join(), () => (confirmed.value = false)); // it was given for other samples
 
@@ -159,6 +169,7 @@ async function submit() {
             authors: authors.value.map((a) => ({ ...a, orcid: orcidOf(a.orcid) })),
             description: description.value,
             doi: doiOf(doi.value),
+            extras: withExtras.value,
             confirmed: true,
         });
         emit('changed', news);

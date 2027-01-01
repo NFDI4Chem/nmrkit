@@ -22,6 +22,33 @@ A sample is a folder with experiments in it: Bruker or Varian folders, or JEOL a
 Structures come from `.mol` or `.sdf` files in the folder, from a table (`.csv` or `.tsv`, with a column for the folder and one
 for SMILES or InChI), from a pasted table, or are drawn. If the files disagree, the person chooses.
 
+Other files in the folder of a sample, such as a report, are kept with it, up to 50 MB and 200 files per sample. They are published only if the
+submitter ticks the box for it. Structure files among them are never sent.
+
+## Files and folders
+
+**Files** shows each sample as a folder with its experiments, and the files in them. People can
+
+- search, sort, and look into text files such as `acqus`
+- select experiments and move them to another or a new folder, also by drag and drop
+- rename folders and experiments
+- download a selection as a zip
+- remove folders and experiments. What was moved or removed can be undone. Removed files count for the size of the upload until **Delete for good**.
+
+The measured files are never changed. A sample whose experiments change is checked again, and a comment on its structure is then asked for again.
+Samples that are submitted cannot be changed.
+
+## Assigned peaks
+
+Which peak belongs to which atom is read from files in the folder of the sample: NMReDATA (`.sdf`), the SDF export of MestReNova, and `.mnova`. The file
+must have the structure of the sample. A peak goes to the 1D spectrum of its nucleus.
+
+Otherwise the page asks for it. **Assign peaks** on the page of a sample works as for the compounds of the dataset, and can confirm all automatic
+assignments of a spectrum at once. Assignments are not needed to submit a sample. They move along with an experiment to a sample with the same structure.
+
+They stay in the upload (`assigned/<sample>.json`) and do not go into the dataset. nmrXiv gets them as `assignments.nmredata.sdf`, and in `publication-metadata.json` for its own table of assignments.
+Atoms are named by their number in the structure file: `C3`, or `H3` for the hydrogens there.
+
 ## Which samples can be submitted
 
 | Quick check | |

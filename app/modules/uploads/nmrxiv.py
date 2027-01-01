@@ -17,6 +17,8 @@ from typing import Protocol
 
 from app.modules.dataset.bags import folder_name
 from app.modules.dataset.common import is_junk
+from app.modules.uploads import assigned
+from app.modules.uploads.files import STRUCTURES
 from app.modules.uploads.structures import molfile
 
 SENDER = "nmr-data"
@@ -72,7 +74,7 @@ def names_there(experiments: list[dict]) -> dict[str, str]:
     return {e["name"]: f"{e['name']}_{e['kind']}" if e["name"].isdigit() and e["kind"] else e["name"] for e in experiments}
 
 
-def description(sample: dict, details: dict) -> dict:
+def description(sample: dict, details: dict, assigned_rows: list[dict] = ()) -> dict:
     """Like the publication-metadata.json of the electronic lab notebook NOBS, which nmrXiv reads."""
     structure, name = sample["structure"], folder_name(sample["name"])
     compound = sample.get("compound") or sample["name"]
@@ -85,17 +87,27 @@ def description(sample: dict, details: dict) -> dict:
              "keywords": [], "about": {"@type": "ChemicalSubstance", "name": compound, "hasBioChemEntityPart": {
                  "@type": "MolecularEntity", "name": compound, "molecularFormula": structure["formula"], "inChI": structure["inchi"],
                  "inChIKey": structure["inchikey"], "smiles": structure["smiles"]}}}
+    datasets = [{"@type": "Dataset", "name": name, "assignments": {"atom_peaks": peaks}} for e, name in names_there(sample["experiments"]).items()
+                if (peaks := assigned.peaks_of(assigned_rows, e))]
+    if datasets:
+        study["about"]["hasPart"] = datasets
     if details.get("doi"):
         study["citation"] = [{"@type": "CreativeWork", "@id": f"https://doi.org/{details['doi']}", "url": f"https://doi.org/{details['doi']}"}]
     return {"@context": "https://schema.org", "@type": "Study", "name": name, "description": text, "license": study["license"], "author": authors, "hasPart": [study]}
 
 
-def pack(folder: Path, sample: dict, details: dict, target: Path) -> list[str]:
-    """Writes the zip and gives the files in it."""
+def pack(folder: Path, sample: dict, details: dict, target: Path, assigned_rows: list[dict] = (), extras: Path | None = None) -> list[str]:
+    """Writes the zip and gives the files in it. Other files that came with the spectra go along only if the person said so, and structure files among them
+    never: nmrXiv could take one for the structure of the sample."""
     name, there = folder_name(sample["name"]), names_there(sample["experiments"])
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
-        z.writestr("sample/publication-metadata.json", json.dumps(description(sample, details), ensure_ascii=False, indent=1))
+        z.writestr("sample/publication-metadata.json", json.dumps(description(sample, details, assigned_rows), ensure_ascii=False, indent=1))
         z.writestr(f"sample/{name}/{sample['structure']['inchikey']}.mol", molfile(sample["structure"]["smiles"]))
+        if assigned_rows:
+            z.writestr(f"sample/{name}/assignments.nmredata.sdf", assigned.nmredata(sample, assigned_rows, there))
+        for x in sample.get("extras", []) if extras and details.get("extras") else []:
+            if PurePosixPath(x["name"]).suffix.lower() not in STRUCTURES:
+                z.write(extras / x["name"], f"sample/{name}/{x['name']}")
         for e in sample["experiments"]:
             place = folder / e["name"]
             for file in sorted(place.rglob("*")) if place.is_dir() else [place]:
