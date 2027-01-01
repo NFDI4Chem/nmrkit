@@ -320,7 +320,16 @@ Until January 2027 the shift was a weighted mean of network and table. On about 
 
 The quick check of the dataset still joins both. `hose cumulative` learns how much CSP5 counts there, and the ranges, and stores them in the tables `csp5_weights` and
 `csp5_ranges` of `cumulative.sqlt`. For that it needs `csp5.sqlt` in the `--root` folder, which `hose build --csp5` writes. It learns from the
-shifts that authors assigned, without the test group. The ranges were learned with CSP5 and one 3D structure, so they are rather too wide for the averaged shifts.
+shifts that authors assigned, without the test group. The ranges were learned with CSP5 and one 3D structure, and are made for 90%.
+
+They held 83% of the ¹³C and 84% of the ¹H shifts that authors assigned in the test group, with the joined shift of then. With the shifts of the prediction page:
+
+| Within ± | ¹³C | ¹H |
+|---|---|---|
+| Compounds from recent papers (1,600 of them) | 96% | 95% |
+| Our own compounds in no training data | 97% | 86% |
+
+Both compare with the best fitting peak of a list, which makes the shares look a little too good. Part of the misses are lists that lack peaks, above all for ¹H.
 
 ## Peak lists from papers (NMRexp)
 
