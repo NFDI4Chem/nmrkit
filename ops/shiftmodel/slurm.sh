@@ -8,6 +8,7 @@
 #                                           on PARTITION (gpu if not set); the same command again goes on where it stopped
 #   slurm.sh test                           afterwards, on processors
 #   slurm.sh hours                          card hours used and reserved
+# EXCLUDE=NODES leaves out nodes; AFTER=JOB starts only once that job has ended well.
 # No job is submitted that could take the total above CAP card hours: what finished jobs used and the full time limit of the others.
 set -euo pipefail
 : "${WORK:?}" "${CAP:=40}"
@@ -17,17 +18,24 @@ JOB=shiftmodel
 mkdir -p "$WORK/logs"
 
 reserved() { # card hours of all jobs of this name: time used by ended jobs, time limit of waiting and running ones
-  sacct -X -n -P -S 2026-12-01 --name="$JOB-gpu" --format=State,ElapsedRaw,TimelimitRaw |
-    awk -F'|' '{ sum += ($1 ~ /PENDING|RUNNING|REQUEUED|SUSPENDED/) ? $3 / 60 : $2 / 3600 } END { printf "%.2f\n", sum }'
+  { sacct -X -n -P -S 2026-12-01 --name="$JOB-gpu" --format=State,ElapsedRaw | awk -F'|' '$1 !~ /PENDING|RUNNING|REQUEUED|SUSPENDED/ { print $2 / 3600 }' || exit 1  # else a failing sacct would count as nothing used
+    # sacct does not list jobs that wait for another job. Limits are written [days-][hours:]minutes:seconds.
+    squeue -h -u "$USER" --name="$JOB-gpu" -o '%l' |
+      awk '{ days = 0; if (split($1, d, "-") == 2) { days = d[1]; $1 = d[2] } n = split($1, t, ":"); print days * 24 + (n == 3 ? t[1] + t[2] / 60 + t[3] / 3600 : t[1] / 60 + t[2] / 3600) }'
+  } | awk '{ sum += $1 } END { printf "%.2f\n", sum }'
 }
 
 card() { # PARTITION MINUTES ARGUMENTS...
   local partition=$1 minutes=$2; shift 2
   local used; used=$(reserved)
   awk -v a="$used" -v b="$minutes" -v cap="$CAP" 'BEGIN { exit !(a + b / 60 <= cap) }' || { echo "Refused: $used card hours used or reserved, $minutes more minutes would pass $CAP hours." >&2; exit 1; }
-  sbatch --job-name="$JOB-gpu" --partition="$partition" --gres=gpu:1 --cpus-per-task=8 --mem=60G --time="$minutes" --no-requeue \
-    --chdir="$CODE" --output="$WORK/logs/%j.log" --wrap="OMP_NUM_THREADS=4 $PYTHON -u -m app.modules.hose.shiftmodel train --root $WORK $*"
-  sleep 20  # until the accounting knows the job, or the next call would not count it
+  sbatch --job-name="$JOB-gpu" --partition="$partition" --gres=gpu:1 --cpus-per-task=8 --mem=60G --time="$minutes" --no-requeue ${EXCLUDE:+--exclude="$EXCLUDE"} ${AFTER:+--dependency="afterok:$AFTER" --kill-on-invalid-dep=yes} \
+    --chdir="$CODE" --output="$WORK/logs/%j.log" --wrap="hostname; nvidia-smi
+$PYTHON -c 'import torch; print(torch.ones(9, device=\"cuda\").sum())' || exit 1
+OMP_NUM_THREADS=4 $PYTHON -u -m app.modules.hose.shiftmodel train --root $WORK $*
+code=\$?; nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv
+[ \$code -eq 3 ] && echo 'Stored, not complete: submit it again to go on.' && exit 0
+exit \$code"
 }
 
 case ${1:-} in
@@ -49,5 +57,5 @@ test)
   sbatch --job-name="$JOB-test" --partition=short --cpus-per-task=32 --mem=60G --time=120 --chdir="$CODE" --output="$WORK/logs/%j.log" \
     --wrap="$PYTHON -u -m app.modules.hose.shiftmodel test --root $WORK --jobs 32" ;;
 hours) reserved ;;
-*) sed -n '2,12p' "$0"; exit 1 ;;
+*) sed -n '2,13p' "$0"; exit 1 ;;
 esac
