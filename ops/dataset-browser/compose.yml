@@ -55,7 +55,7 @@ services:
     environment:
       SITE: ${SITE}
       SESSION_SECRET_KEY: ${SESSION_SECRET_KEY:?at least 32 characters, from openssl rand -hex 32}
-      # The same names as in Nutmeg. Without them there is only the password
+      # From the ORCID client, which can be one that another site uses too, such as nmrXiv. Without them there is only the password
       ORCID_CLIENT_ID: ${ORCID_CLIENT_ID:-}
       ORCID_CLIENT_SECRET: ${ORCID_CLIENT_SECRET:-}
       ORCID_ISSUER: ${ORCID_ISSUER:-https://orcid.org}
