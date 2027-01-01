@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import gzip
 import hashlib
-import json
 import logging
 import os
 import shutil
@@ -21,15 +20,16 @@ from rdkit import Chem
 from rdkit.Chem import rdDepictor
 
 from app.modules.dataset.common import UsageError
-from app.modules.hose.codes import SPHERES
+from app.modules.hose.averaged import CSP5, OWN, networks
 from app.modules.hose.combined import FAR, Weights
-from app.modules.hose.cumulative import CUMULATIVE, WITH_CSP5, CumulativeTable
+from app.modules.hose.cumulative import CUMULATIVE, CumulativeTable
 from app.modules.hose.predict import spectrum
 from app.modules.hose.table import NUCLEI, StoredTable
 
 DATABASES = ("hose/cumulative.sqlt.gz", "hose/corpus.sqlt.gz")  # the first one that is there
-SUMMARY = "hose/cumulative.json"  # with the errors on the test group
-TESTED_ON = "dataset, assigned by authors"
+# Mean errors in ppm on compounds of papers newer than all training data, see docs/src/modules/hose.md
+TESTED = {("13C", CSP5): 0.718, ("1H", CSP5): 0.087, ("1H", OWN): 0.085}
+TABLE_TESTED = {"13C": 1.24, "1H": 0.146}
 CACHE = Path(os.environ.get("NMRKIT_CACHE") or Path.home() / ".cache" / "nmrkit")
 
 
@@ -82,7 +82,7 @@ class ShiftPrediction:
             return path
 
     def shifts(self, db: sqlite3.Connection, table: StoredTable | CumulativeTable, smiles: str, solvent: str) -> dict:
-        """Joined with CSP5 if the package is installed and the table says how much it counts. Otherwise from the table alone."""
+        """From the neural networks if csp5 is installed and the table has their ranges. Otherwise from the table alone."""
         weights = Weights.read(db) if find_spec("csp5") else None
         if weights:
             try:
@@ -95,7 +95,7 @@ class ShiftPrediction:
         return spectrum(smiles, table)
 
     def about(self) -> dict:
-        """How much CSP5 counts by the spheres that the table knows, and the mean errors with and without it. Empty without CSP5."""
+        """Which networks predict, and the mean errors of them and of the table. Empty without CSP5."""
         path = self.database()
         db = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
         try:
@@ -104,15 +104,8 @@ class ShiftPrediction:
             db.close()
         if not weights:
             return {}
-        try:
-            tests = json.loads(b"".join(self.store.open(SUMMARY)[1]))["prediction"]
-        except KeyError:
-            tests = []
-        errors = {(t["nucleus"], t["table"]): t for t in tests if t["tested_on"] == TESTED_ON}
-        return {"weights": {n: [weights.weights.get((n, spheres), 1.0) for spheres in range(1, SPHERES + 1)] for n in NUCLEI},
-                "far": FAR,
-                "errors": {n: {"table": errors[n, CUMULATIVE]["mean_error"], "joined": errors[n, WITH_CSP5]["mean_error"], "signals": errors[n, WITH_CSP5]["signals"]}
-                           for n in NUCLEI if (n, CUMULATIVE) in errors and (n, WITH_CSP5) in errors}}
+        used = networks()
+        return {"networks": used, "far": FAR, "errors": {n: {"network": TESTED[n, used[n]], "table": TABLE_TESTED[n]} for n in NUCLEI}}
 
     def expected(self, smiles: str, solvent: str = "") -> dict:
         """The signals as hose.predict.spectrum gives them."""

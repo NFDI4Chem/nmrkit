@@ -1,7 +1,8 @@
-"""python -m app.modules.hose.shiftmodel {prepare,more,shapes,train,test} --root WORK
+"""python -m app.modules.hose.shiftmodel {prepare,more,papers,shapes,train,test} --root WORK
 
 prepare  entries.parquet (what is learned from) and test.parquet, from nmr-data and NMRexp. Needs the keys of the bucket.
 more     entries-more.parquet: lists of the full NMRexp that CSP5's copy lacks, mostly of structures with several stereocentres.
+papers   a test.parquet of its own: compounds of open papers newer than all training data. Needs py2opsin and Java.
 shapes   3D structures of all compounds in these files, one or several conformers. Processors only; can be split into cluster jobs.
 train    one training on a graphics card. Goes on where it stopped.
 test     mean errors of the trainings, the lookup table and CSP5 on the test lists.
@@ -25,6 +26,24 @@ def more(a) -> None:
     from app.modules.hose.shiftmodel.prepare import more as run
 
     run(Path(a.root), a.full, a.known, a.without, a.jobs)
+
+
+def papers(a) -> None:
+    import pandas as pd
+    from rdkit import RDLogger
+
+    from app.modules.hose.shiftmodel import papers as new
+    from app.modules.hose.shiftmodel.prepare import constitutions
+
+    RDLogger.DisableLog("rdApp.*")
+    root = Path(a.root)
+    new.fetch(root, a.since, a.until)
+    reports = list(new.reports(root))
+    rows, counts = new.entries(reports, new.structures_of(reports), frozenset())
+    table = pd.DataFrame(rows)
+    table = table[~table.skeleton.isin(constitutions(a.known, set(table.skeleton), a.jobs))]
+    table.to_parquet(root / "test.parquet", index=False)
+    print(json.dumps({**counts, "not in the training data": len(table), "compounds": table.skeleton.nunique(), "papers": table.reference.str.split("#").str[0].nunique()}, indent=1))
 
 
 def files(root: Path) -> list[Path]:
@@ -65,7 +84,7 @@ def train(a) -> None:
 def test(a) -> None:
     from app.modules.hose.shiftmodel.scoring import test as run
 
-    results = run(Path(a.root), a.jobs, folder=a.shapes)
+    results = run(Path(a.root), a.jobs, folder=a.shapes, names=a.names, nuclei=tuple(a.nuclei))
     (Path(a.root) / a.out).write_text(json.dumps(results, indent=1), encoding="utf-8")
 
 
@@ -92,6 +111,10 @@ def main() -> None:
     p.add_argument("--full", type=Path, required=True, help="NMRexp_10to24_1_1004.parquet, doi 10.5281/zenodo.17296666")
     p.add_argument("--known", type=Path, required=True, help="NMRexp_with_ids.parquet, CSP5's copy")
     p.add_argument("--without", type=Path, required=True, help="hose/test-group.csv")
+    p = command("papers", papers)
+    p.add_argument("--known", type=Path, nargs="+", required=True, help="parquet files of all training data, with a column skeleton or SMILES")
+    p.add_argument("--since", default="2025-07-01")
+    p.add_argument("--until", default="2026-12-31")
     p = command("shapes", shapes)
     p.add_argument("--conformers", type=int, default=1, help="how many to make; the 5 lowest in energy are kept")
     p.add_argument("--part", type=int, default=0)
@@ -107,7 +130,10 @@ def main() -> None:
     p.add_argument("--rate", type=float, required=True)
     p.add_argument("--atoms", type=int, default=6000)
     p.add_argument("--hours", type=float, required=True, help="stop after this time")
-    command("test", test).add_argument("--out", default="test.json")
+    p = command("test", test)
+    p.add_argument("--out", default="test.json")
+    p.add_argument("--names", nargs="+", help="names of the trainings to test; all if not given")
+    p.add_argument("--nuclei", nargs="+", choices=("13C", "1H"), default=("13C", "1H"))
     a = parser.parse_args()
     a.function(a)
 

@@ -52,13 +52,18 @@ def shape(smiles: str, conformers: int = 1) -> tuple[np.ndarray, ...] | None:
     return elements, np.stack([places[n] for n in usable], 1), parents, shares / shares.sum()
 
 
-def save(file: Path, smiles: list[str], shapes: list) -> None:
+def packed(smiles: list[str], shapes: list) -> dict[str, np.ndarray]:
+    """The structures that could be made, one after the other."""
     kept = [(s, x) for s, x in zip(smiles, shapes) if x]
     sizes = [len(x[0]) for _, x in kept]
+    return dict(smiles=np.array([s for s, _ in kept], dtype=str), ends=np.cumsum(sizes, dtype=np.int64),
+                elements=np.concatenate([x[0] for _, x in kept]), positions=np.concatenate([x[1] for _, x in kept]),
+                parents=np.concatenate([x[2] for _, x in kept]), **({"shares": np.stack([x[3] for _, x in kept])} if kept and len(kept[0][1]) > 3 else {}))
+
+
+def save(file: Path, smiles: list[str], shapes: list) -> None:
     unfinished = file.with_suffix(".unfinished.npz")
-    np.savez(unfinished, smiles=np.array([s for s, _ in kept], dtype=str), ends=np.cumsum(sizes, dtype=np.int64),
-             elements=np.concatenate([x[0] for _, x in kept]), positions=np.concatenate([x[1] for _, x in kept]),
-             parents=np.concatenate([x[2] for _, x in kept]), **({"shares": np.stack([x[3] for _, x in kept])} if kept and len(kept[0][1]) > 3 else {}))
+    np.savez(unfinished, **packed(smiles, shapes))
     os.replace(unfinished, file)
 
 
@@ -80,8 +85,9 @@ def fill(structures: Iterable[str], folder: Path, jobs: int, part: int = 0, part
 
 
 class Shapes:
-    def __init__(self, folder: Path) -> None:
-        parts = [np.load(f) for f in sorted(folder.glob("[0-9]*.npz")) if "unfinished" not in f.name]
+    def __init__(self, source: Path | dict) -> None:
+        """From a folder, or from what `packed` gives."""
+        parts = [source] if isinstance(source, dict) else [np.load(f) for f in sorted(source.glob("[0-9]*.npz")) if "unfinished" not in f.name]
         self.elements, self.positions, self.parents = (np.concatenate([p[k] for p in parts]) for k in ("elements", "positions", "parents"))
         self.shares = np.concatenate([p["shares"] if "shares" in p else np.ones((len(p["ends"]), 1), np.float32) for p in parts])
         if self.positions.ndim == 2:
