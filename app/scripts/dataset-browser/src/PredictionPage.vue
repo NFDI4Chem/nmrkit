@@ -101,7 +101,7 @@
                                     <span v-if="row.origin === 'coconut'" class="mr-1 rounded bg-violet-100 px-1 text-xs text-violet-900">COCONUT</span>
                                     <span v-if="row.origin === 'dft8k'" class="mr-1 rounded bg-violet-100 px-1 text-xs text-violet-900">DFT8K, calculated</span>{{ row.compounds }}
                                 </td>
-                                <td class="min-w-72 px-3 py-1 font-mono text-xs text-gray-700 [overflow-wrap:anywhere]">{{ row.hose }}</td>
+                                <td class="min-w-40 px-3 py-1 font-mono text-xs text-gray-700 [overflow-wrap:anywhere]">{{ row.hose }}</td>
                             </tr>
                         </tbody>
                     </table>
