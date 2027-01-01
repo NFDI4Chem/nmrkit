@@ -9,10 +9,11 @@
 #                                           on PARTITION (gpu if not set); the same command again goes on where it stopped
 #   slurm.sh test                           afterwards, on processors
 #   slurm.sh hours                          card hours used and reserved
+# SHAPES=FOLDER CONFORMERS=10 makes and uses several conformers of each compound; OUT names the result of `test`.
 # EXCLUDE=NODES leaves out nodes; AFTER=JOB starts only once that job has ended well.
 # No job is submitted that could take the total above CAP card hours: what finished jobs used and the full time limit of the others.
 set -euo pipefail
-: "${WORK:?}" "${CAP:=40}" "${ENV:=env-cu121}"
+: "${WORK:?}" "${CAP:=40}" "${ENV:=env-cu121}" "${SHAPES:=shapes}" "${CONFORMERS:=1}"
 CODE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 PYTHON=$WORK/$ENV/bin/python
 JOB=shiftmodel
@@ -50,7 +51,7 @@ END
   cat <<END
 hostname; nvidia-smi
 $PYTHON -c 'import torch; print(torch.ones(9, device="cuda").sum())' || exit 1
-OMP_NUM_THREADS=4 $PYTHON -u -m app.modules.hose.shiftmodel train --root $WORK $*
+OMP_NUM_THREADS=4 $PYTHON -u -m app.modules.hose.shiftmodel train --root $WORK --shapes $SHAPES $*
 code=\$?; nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv
 [ \$code -eq 3 ] && echo 'Stored, not complete: submit it again to go on.' && exit 0
 exit \$code
@@ -67,7 +68,7 @@ setup)
   "$PYTHON" -c 'import torch, csp5; print(torch.__version__, torch.version.cuda)' ;;
 shapes)
   sbatch --job-name="$JOB-shapes" --partition=short --array=0-3 --cpus-per-task=48 --mem=100G --time=120 --chdir="$CODE" --output="$WORK/logs/%A-%a.log" \
-    --wrap="OMP_NUM_THREADS=1 $PYTHON -u -m app.modules.hose.shiftmodel shapes --root $WORK --jobs 48 --part \$SLURM_ARRAY_TASK_ID --parts 4" ;;
+    --wrap="OMP_NUM_THREADS=1 $PYTHON -u -m app.modules.hose.shiftmodel shapes --root $WORK --shapes $SHAPES --conformers $CONFORMERS --jobs 48 --part \$SLURM_ARRAY_TASK_ID --parts 4" ;;
 check) card "${PARTITION:-gpu-test}" 5 check ;; # which environments can use a card
 speed) card gpu-test 30 --name speed --nucleus 13C --start csp5 --epochs 100 --rate 1e-5 --hours 0.4 ;;
 train)
@@ -76,7 +77,7 @@ train)
   card "${PARTITION:-gpu}" "$minutes" --name "$name" --nucleus "$nucleus" --start "$start" --seed "$seed" --epochs "$epochs" --rate "$rate" --hours "$hours" ${1:+--origins "$@"} ;;
 test)
   sbatch --job-name="$JOB-test" --partition=short --cpus-per-task=32 --mem=60G --time=120 --chdir="$CODE" --output="$WORK/logs/%j.log" \
-    --wrap="$PYTHON -u -m app.modules.hose.shiftmodel test --root $WORK --jobs 32" ;;
+    --wrap="$PYTHON -u -m app.modules.hose.shiftmodel test --root $WORK --shapes $SHAPES --out ${OUT:-test.json} --jobs 32" ;;
 hours) reserved ;;
 *) sed -n '2,13p' "$0"; exit 1 ;;
 esac

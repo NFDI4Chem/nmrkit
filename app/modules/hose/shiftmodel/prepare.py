@@ -101,6 +101,28 @@ def prepare(root: Path, bucket: str, corpus: Path, nmrshiftdb2: Path, nmrexp: Pa
     print(json.dumps(summary, indent=1))
 
 
+MORE = "nmrexp-more"
+
+
+def more(root: Path, full: Path, known: Path, test_group: Path, jobs: int) -> None:
+    """entries-more.parquet: lists of the full NMRexp for structures that CSP5's copy lacks. Its authors left out those with several stereocentres."""
+    import pandas as pd
+
+    from app.modules.hose.nmrexp import BLOCK, compounds, left_out
+
+    with open(test_group, encoding="utf-8-sig") as f:
+        constitutions, papers = left_out(csv.DictReader(f))
+    seen = set(pd.read_parquet(known, columns=["SMILES"]).SMILES.dropna())
+    listed = [x for x in compounds(full, papers) if x[0] not in seen]
+    counts, entries = Counter({"structures": len(listed)}), []
+    with get_context("spawn").Pool(jobs) as pool:
+        for found, what in pool.imap(partial(from_paper, without=frozenset(constitutions), origin=MORE), (listed[n:n + BLOCK] for n in range(0, len(listed), BLOCK)), chunksize=8):
+            entries += found
+            counts.update(what)
+    pd.DataFrame(entries, columns=COLUMNS).to_parquet(root / "entries-more.parquet", index=False)
+    print(json.dumps(counts, indent=1))
+
+
 def _skeletons(smiles: list[str], wanted: frozenset[tuple[int, ...]]) -> set[str]:
     from rdkit import Chem, RDLogger
 

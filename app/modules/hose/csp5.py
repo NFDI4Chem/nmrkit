@@ -47,13 +47,15 @@ def solvent_name(solvent: str) -> str:
     return SOLVENTS.get(standard(solvent).lower(), UNKNOWN)
 
 
-def _with_geometry(smiles: str):
+def _with_geometry(smiles: str, conformers: int = 1):
+    """The molecule with one conformer; with more than one, CSP5's records of them (`mol`, `energy`)."""
     from csp5._runtime import cascade_core
     from rdkit import Chem
 
     mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
-    return cascade_core.embed_mol_conformers_canonical(mol, max_embed_tries=6, num_conformers=1, prune_rms_thresh=0.0,
-                                                       ff_max_iters=200, time_budget_s=SECONDS)[0]["mol"]
+    found = cascade_core.embed_mol_conformers_canonical(mol, max_embed_tries=6, num_conformers=conformers, prune_rms_thresh=0.0,
+                                                        ff_max_iters=200, time_budget_s=SECONDS)
+    return found[0]["mol"] if conformers == 1 else found
 
 
 def _signals(frame, mols: dict, nucleus: str) -> Iterator[tuple[str, int, float, float]]:

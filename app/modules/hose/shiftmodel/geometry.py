@@ -9,6 +9,7 @@ import os
 import time
 from collections.abc import Iterable
 from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from multiprocessing import get_context
 from pathlib import Path
 
@@ -16,23 +17,39 @@ import numpy as np
 from scipy.spatial.distance import pdist
 
 PART = 2000  # structures
+KEPT = 5  # conformers of lowest energy, if more than one is made
+WARMTH = 0.593  # kcal/mol; RT at 25 °C
 CLOSEST = 0.9  # Å; RDKit puts atoms of some iodine compounds on top of each other, and CSP5 then gives no numbers
 
 
-def shape(smiles: str) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
-    """Elements, positions in Å, and the atom that carries each hydrogen (-1 for others)."""
+def shape(smiles: str, conformers: int = 1) -> tuple[np.ndarray, ...] | None:
+    """Elements, positions in Å, and the atom that carries each hydrogen (-1 for others).
+
+    With more than one conformer: positions of the KEPT lowest ones (atoms, conformers, 3), and their shares by the energy of the force field.
+    """
     from rdkit import RDLogger
 
     from app.modules.hose.csp5 import _with_geometry
 
     RDLogger.DisableLog("rdApp.*")
     try:
-        mol = _with_geometry(smiles)
+        found = [{"mol": _with_geometry(smiles)}] if conformers == 1 else _with_geometry(smiles, conformers)
     except Exception:  # RDKit and CSP5 raise many kinds; one bad structure must not stop the others
         return None
+    mol = found[0]["mol"]
     parents = [a.GetNeighbors()[0].GetIdx() if a.GetAtomicNum() == 1 and a.GetNeighbors() else -1 for a in mol.GetAtoms()]
-    return (np.array([a.GetAtomicNum() for a in mol.GetAtoms()], np.uint8), mol.GetConformer().GetPositions().astype(np.float32),
-            np.array(parents, np.int16))
+    elements, parents = np.array([a.GetAtomicNum() for a in mol.GetAtoms()], np.uint8), np.array(parents, np.int16)
+    places = [f["mol"].GetConformer().GetPositions().astype(np.float32) for f in found]
+    if conformers == 1:
+        return elements, places[0], parents
+    energies = np.array([f["energy"] if f["energy"] is not None else 0.0 for f in found])
+    usable = [n for n in np.argsort(energies, kind="stable") if pdist(places[n]).min(initial=np.inf) >= CLOSEST][:KEPT]
+    if not usable:
+        return None
+    shares = np.zeros(KEPT, np.float32)
+    shares[:len(usable)] = np.exp((energies[usable[0]] - energies[usable]) / WARMTH)
+    usable += usable[:1] * (KEPT - len(usable))
+    return elements, np.stack([places[n] for n in usable], 1), parents, shares / shares.sum()
 
 
 def save(file: Path, smiles: list[str], shapes: list) -> None:
@@ -41,11 +58,11 @@ def save(file: Path, smiles: list[str], shapes: list) -> None:
     unfinished = file.with_suffix(".unfinished.npz")
     np.savez(unfinished, smiles=np.array([s for s, _ in kept], dtype=str), ends=np.cumsum(sizes, dtype=np.int64),
              elements=np.concatenate([x[0] for _, x in kept]), positions=np.concatenate([x[1] for _, x in kept]),
-             parents=np.concatenate([x[2] for _, x in kept]))
+             parents=np.concatenate([x[2] for _, x in kept]), **({"shares": np.stack([x[3] for _, x in kept])} if kept and len(kept[0][1]) > 3 else {}))
     os.replace(unfinished, file)
 
 
-def fill(structures: Iterable[str], folder: Path, jobs: int, part: int = 0, parts: int = 1, seconds: float = float("inf")) -> bool:
+def fill(structures: Iterable[str], folder: Path, jobs: int, part: int = 0, parts: int = 1, seconds: float = float("inf"), conformers: int = 1) -> bool:
     """Make what is missing, at most for `seconds`. True once all is there. `part` of `parts` is what this job is to make."""
     folder.mkdir(parents=True, exist_ok=True)
     wanted = sorted(set(structures))
@@ -55,7 +72,7 @@ def fill(structures: Iterable[str], folder: Path, jobs: int, part: int = 0, part
     started = time.monotonic()
     with ProcessPoolExecutor(jobs, mp_context=get_context("spawn")) as pool:
         for n, (file, many) in enumerate(todo.items(), 1):
-            save(file, many, list(pool.map(shape, many, chunksize=16)))
+            save(file, many, list(pool.map(partial(shape, conformers=conformers), many, chunksize=16)))
             print(f"3D structures: part {n} of {len(todo)}, {time.monotonic() - started:.0f} s", flush=True)
             if time.monotonic() - started > seconds:
                 return n == len(todo)
@@ -66,6 +83,9 @@ class Shapes:
     def __init__(self, folder: Path) -> None:
         parts = [np.load(f) for f in sorted(folder.glob("[0-9]*.npz")) if "unfinished" not in f.name]
         self.elements, self.positions, self.parents = (np.concatenate([p[k] for p in parts]) for k in ("elements", "positions", "parents"))
+        self.shares = np.concatenate([p["shares"] if "shares" in p else np.ones((len(p["ends"]), 1), np.float32) for p in parts])
+        if self.positions.ndim == 2:
+            self.positions = self.positions[:, None]
         sizes = np.concatenate([np.diff(p["ends"], prepend=0) for p in parts])
         self.ends = np.cumsum(sizes)
         self.place = {s: n for n, s in enumerate(np.concatenate([p["smiles"] for p in parts]).tolist()) if self.sound(n)}
@@ -74,7 +94,7 @@ class Shapes:
 
     def sound(self, n: int) -> bool:
         first, last = self.range(n)
-        return pdist(self.positions[first:last]).min(initial=np.inf) >= CLOSEST
+        return pdist(self.positions[first:last, 0]).min(initial=np.inf) >= CLOSEST
 
     def range(self, n: int) -> tuple[int, int]:
         return (int(self.ends[n - 1]) if n else 0), int(self.ends[n])

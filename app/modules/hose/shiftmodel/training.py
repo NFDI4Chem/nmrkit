@@ -20,7 +20,7 @@ from scipy.optimize import linear_sum_assignment
 
 from app.modules.hose.shiftmodel.entries import NUCLEI, VOCABULARY, watched
 from app.modules.hose.shiftmodel.geometry import Shapes
-from app.modules.hose.shiftmodel.lists import AGAIN, CAP
+from app.modules.hose.shiftmodel.lists import AGAIN, CAP, distances
 
 REACH = 5.0  # Å
 NEIGHBOURS = 20  # the nearest of an atom, as in CSP5
@@ -30,6 +30,7 @@ MIDDLE = {"13C": 95.0, "1H": 4.5}
 POSSIBLE = {"13C": 400.0, "1H": 40.0}  # ppm from the middle; a prediction further away comes from a broken 3D structure
 ADAPTER = 64  # hidden units of the part that knows the solvent, as in CSP5
 LIST_WEIGHT = 0.2  # as CSP5's authors chose for 13C
+CHECKED, GOOD = "nmrexp-more", 0.95  # of this origin only lists that fit CSP5 as well as this share of our own: structures read from drawings can be wrong
 MOST_SKIPPED = 20  # steps of a pass; with more, the network itself is broken
 
 
@@ -78,7 +79,13 @@ class Data:
         self.solvent, self.assigned = table.solvent.to_numpy(np.int64), table.assigned.to_numpy(bool)
         self.shifts = [np.asarray(s, np.float32) for s in table.shifts]
         self.atoms = [[np.asarray(g, np.int64) for g in groups] for groups in table.atoms]
+        self.origins = table.origin.to_numpy()
+        self.pose = np.zeros(len(table), np.int64)  # the conformer that is used
         self.sizes = np.array([b - a for a, b in map(shapes.range, self.shape)])
+
+    def draw(self, rng: np.random.Generator) -> None:
+        """A conformer for each entry, by their shares."""
+        self.pose = (rng.random(len(self))[:, None] > self.shapes.shares[self.shape].cumsum(1)).sum(1).clip(max=self.shapes.shares.shape[1] - 1)
 
     def __len__(self) -> int:
         return len(self.shape)
@@ -107,7 +114,7 @@ class Data:
         counts, signals = [], 0
         for n, entry in enumerate(chosen):
             a, b = self.shapes.range(self.shape[entry])
-            positions[n, :b - a], elements[n, :b - a] = self.shapes.positions[a:b], self.shapes.elements[a:b]
+            positions[n, :b - a], elements[n, :b - a] = self.shapes.positions[a:b, self.pose[entry]], self.shapes.elements[a:b]
             parents = self.shapes.parents[a:b]
             for group in self.atoms[entry]:
                 members = group if self.nucleus == "13C" else np.flatnonzero(np.isin(parents, group))
@@ -170,6 +177,34 @@ def predict(model: torch.nn.Module, data: Data, chosen: np.ndarray, plan: Plan, 
     return found
 
 
+def average_over_conformers(model: torch.nn.Module, data: Data, chosen: np.ndarray, plan: Plan, device: str) -> dict[int, np.ndarray]:
+    """Shifts averaged over the conformers by their shares. One that gives no numbers is left out if another does."""
+    shares, sums, weights = data.shapes.shares[data.shape], {}, {}
+    for k in range(shares.shape[1]):
+        data.pose = np.full(len(data), k)
+        for entry, shifts in predict(model, data, chosen[shares[chosen, k] > 0], plan, device).items():
+            if np.isfinite(shifts).all():
+                sums[entry] = sums.get(entry, 0.0) + shares[entry, k] * shifts
+                weights[entry] = weights.get(entry, 0.0) + shares[entry, k]
+    data.pose = np.zeros(len(data), np.int64)
+    return {entry: total / weights[entry] for entry, total in sums.items()}
+
+
+def fitting(data: Data, plan: Plan, device: str) -> np.ndarray:
+    """Which entries may be learned from, see CHECKED."""
+    published = Plan(plan.nucleus, "csp5", 0, 0, 0.0, plan.atoms)
+    asked = np.flatnonzero((data.origins == "own") | (data.origins == CHECKED))
+    found = predict(network(published).to(device), data, asked, published, device)
+    off = np.full(len(data), np.inf)
+    for entry, shifts in found.items():
+        if np.isfinite(shifts).all():
+            off[entry] = distances(shifts, data.shifts[entry], plan.nucleus).mean()
+    limit = np.quantile(off[data.origins == "own"], GOOD)
+    fits = (data.origins != CHECKED) | (off <= limit)
+    print(f"{CHECKED}: {int((fits & (data.origins == CHECKED)).sum())} of {int((data.origins == CHECKED).sum())} lists are within {limit:.3f} ppm of CSP5", flush=True)
+    return fits
+
+
 def error(data: Data, found: dict[int, np.ndarray]) -> dict[str, float]:
     """Mean error on assigned shifts and on lists."""
     off, broken = {True: [], False: []}, 0
@@ -193,7 +228,12 @@ def train(plan: Plan, entries, shapes: Shapes, folder: Path, device: str, hours:
     data = Data(entries, shapes, plan.nucleus)
     kept_out = watched(entries.skeleton)
     is_watched = np.isin(data.skeletons, sorted(kept_out))
-    learned, checked = np.flatnonzero(~is_watched), np.flatnonzero(is_watched)
+    may = np.ones(len(data), bool)
+    if CHECKED in data.origins:
+        if not (kept := folder / "fits.npy").exists():
+            np.save(kept, fitting(data, plan, device))
+        may = np.load(kept)
+    learned, checked = np.flatnonzero(~is_watched & may), np.flatnonzero(is_watched & may)
     model = network(plan).to(device)
     average = torch.optim.swa_utils.AveragedModel(model, multi_avg_fn=torch.optim.swa_utils.get_ema_multi_avg_fn(0.999))
     optimiser = torch.optim.AdamW(model.parameters(), lr=plan.rate, weight_decay=1e-4)
@@ -224,6 +264,7 @@ def train(plan: Plan, entries, shapes: Shapes, folder: Path, device: str, hours:
 
     for epoch in range(first + 1, plan.epochs + 1):
         model.train()
+        data.draw(np.random.default_rng([plan.seed, epoch, 1]))
         started, seen, sum_, done, skipped = time.monotonic(), 0, 0.0, 0, 0
         for n, group in enumerate(data.batches(learned, plan.atoms, np.random.default_rng([plan.seed, epoch])), 1):
             if n <= skip:
@@ -266,7 +307,7 @@ def train(plan: Plan, entries, shapes: Shapes, folder: Path, device: str, hours:
             seen, sum_, done = seen + len(group), sum_ + float(value.detach()), done + 1
             if n % 200 == 0:
                 print(f"{folder.name}: pass {epoch}, step {n} of {steps}, {seen / (time.monotonic() - started):.0f} structures a second", flush=True)
-        skip = 0
+        skip, data.pose = 0, np.zeros(len(data), np.int64)
         rate = seen / (time.monotonic() - started)
         log.append({"epoch": epoch, "loss_ppm": round(sum_ / max(1, done) * unit, 4), "structures_a_second": round(rate), **error(data, predict(average, data, checked, plan, device))})
         print(f"{folder.name}: {log[-1]}", flush=True)
@@ -284,4 +325,4 @@ def load(file: Path, device: str) -> tuple[torch.nn.Module, Plan]:
     return model.to(device), plan
 
 
-__all__ = ["NUCLEI", "Data", "Plan", "Shapes", "load", "predict", "train"]
+__all__ = ["NUCLEI", "Data", "Plan", "Shapes", "average_over_conformers", "load", "predict", "train"]
