@@ -26,7 +26,8 @@ After changing `users`, run `docker compose restart login signin`. Whoever has l
 - `SESSION_SECRET_KEY`, always: `openssl rand -hex 32`
 - `FILES_OWNER`, always: `echo $(id -u):$(id -g)`, for the owner of `users` and `people`
 - `ORCID_CLIENT_ID` and `ORCID_CLIENT_SECRET`, from ORCID's Developer Tools. The client needs the redirect address
-  `<SITE>/auth/login/orcid/callback`. A client that has one for another site can take this one too. While these are empty,
+  `<SITE>/auth/login/orcid/callback`. A client that has one for another site, such as nmrXiv, can take this one too; take the
+  client of the production site, as one for ORCID's sandbox does not work with `https://orcid.org`. While these are empty,
   people sign in with name and password only.
 
 Everybody with an ORCID iD can sign in then, see the dataset and upload spectra. They are newcomers: their votes, checks, assignments and
@@ -39,7 +40,8 @@ uploads take at most 2 GB each and 10 GB together. Their predictions and structu
 ```
 
 Give a person the name that they have in `users`. Otherwise they are two people to the browser, and their saved work stays with the
-other name. Run `docker compose restart signin` after a change.
+other name. Run `docker compose restart signin` after a change, and look at
+`docker compose logs signin`: with a mistake in the file it does not start, and the log names the line. Restart `login` after a change of `users`.
 
 Scripts can still send name and password with each request.
 
