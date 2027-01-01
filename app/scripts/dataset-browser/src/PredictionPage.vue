@@ -72,18 +72,17 @@
                                 <th v-if="split" scope="col" class="px-2 py-1 font-semibold">Multiplicity, J (Hz)</th>
                                 <th scope="col" class="px-2 py-1 font-semibold">Spheres</th>
                                 <th scope="col" class="px-2 py-1 text-right font-semibold">Compounds</th>
-                                <th scope="col" class="px-3 py-1 font-semibold">HOSE code</th>
                             </tr>
                         </thead>
-                        <tbody>
-                            <tr
-                                v-for="row in rows"
-                                :key="row.key"
-                                class="cursor-pointer border-t border-gray-100"
-                                :class="{ 'bg-teal-50': isLit(row) }"
-                                @pointerenter="pointed = drawn(row)"
-                                @click="choose(row)"
-                            >
+                        <tbody
+                            v-for="row in rows"
+                            :key="row.key"
+                            class="cursor-pointer border-t border-gray-100"
+                            :class="{ 'bg-teal-50': isLit(row) }"
+                            @pointerenter="pointed = drawn(row)"
+                            @click="choose(row)"
+                        >
+                            <tr>
                                 <td class="px-3 py-1">{{ row.nucleus === '1H' ? 'H on' : 'C' }} {{ row.atoms.map((n) => n + 1).join(', ') }}</td>
                                 <td class="px-2 py-1 text-right font-semibold">{{ ppm(row.shift, row) }}</td>
                                 <td class="whitespace-nowrap px-2 py-1 text-right text-gray-500" :title="`Known values: ${ppm(row.low, row)} to ${ppm(row.high, row)} ppm`">{{ row.within == null ? '' : ppm(row.within, row) }}</td>
@@ -101,7 +100,9 @@
                                     <span v-if="row.origin === 'coconut'" class="mr-1 rounded bg-violet-100 px-1 text-xs text-violet-900">COCONUT</span>
                                     <span v-if="row.origin === 'dft8k'" class="mr-1 rounded bg-violet-100 px-1 text-xs text-violet-900">DFT8K, calculated</span>{{ row.compounds }}
                                 </td>
-                                <td class="min-w-40 px-3 py-1 font-mono text-xs text-gray-700 [overflow-wrap:anywhere]">{{ row.hose }}</td>
+                            </tr>
+                            <tr>
+                                <td :colspan="5 + (joined ? 1 : 0) + (split ? 1 : 0)" class="px-3 pb-1 font-mono text-xs text-gray-600 [overflow-wrap:anywhere]"><span class="mr-2 font-sans">HOSE code</span>{{ row.hose }}</td>
                             </tr>
                         </tbody>
                     </table>
