@@ -205,9 +205,15 @@ def match_block(block: list[tuple[str, list[tuple]]], without: frozenset[str] = 
 def compounds(source: Path, without_papers: set[str]) -> list[tuple[str, list[tuple]]]:
     """The peak lists of each structure, in a random but fixed order. Lists of one of several isomers are left out."""
     import pandas as pd
+    from pyarrow.parquet import read_schema
 
-    table = pd.read_parquet(source, columns=["SMILES", "nmrexp_id", "NMR_type", "NMR_solvent", "Filename", "NMR_processed", "NMR_note"])
-    table = table[table.NMR_type.isin(NUCLEI) & (table.NMR_note.isna() | (table.NMR_note == "none"))]
+    columns = ["SMILES", "NMR_type", "NMR_solvent", "Filename", "NMR_processed", "NMR_note"]
+    if "nmrexp_id" in read_schema(source).names:  # CSP5's copy
+        table = pd.read_parquet(source, columns=["nmrexp_id", *columns])
+    else:  # the full NMRexp, doi 10.5281/zenodo.17296666: its rows have no id
+        table = pd.read_parquet(source, columns=columns).rename_axis("nmrexp_id").reset_index()
+    table = table[["SMILES", "nmrexp_id", *columns[1:]]]
+    table = table[table.SMILES.notna() & table.NMR_type.isin(NUCLEI) & (table.NMR_note.isna() | (table.NMR_note == "none"))]
     found = defaultdict(list)
     for smiles, entry, kind, solvent, paper, text, _ in table.itertuples(index=False):
         doi = paper.replace("_", "/", 1)

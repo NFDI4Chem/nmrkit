@@ -20,15 +20,18 @@ from scipy.optimize import linear_sum_assignment
 
 from app.modules.hose.shiftmodel.entries import NUCLEI, VOCABULARY, watched
 from app.modules.hose.shiftmodel.geometry import Shapes
-from app.modules.hose.shiftmodel.lists import AGAIN, CAP
+from app.modules.hose.shiftmodel.lists import AGAIN, CAP, distances
 
 REACH = 5.0  # Å
 NEIGHBOURS = 20  # the nearest of an atom, as in CSP5
 TOKENS = {6: 2, 8: 3, 1: 4, 7: 5, 17: 6, 16: 7, 35: 8, 9: 9, 53: 10, 14: 11, 15: 12}  # numbers of the elements in CSP5; others are 1
 SCALE = {"13C": 50.0, "1H": 2.5}  # ppm; a network that starts from zero predicts in these units, around the middle
 MIDDLE = {"13C": 95.0, "1H": 4.5}
+POSSIBLE = {"13C": 400.0, "1H": 40.0}  # ppm from the middle; a prediction further away comes from a broken 3D structure
 ADAPTER = 64  # hidden units of the part that knows the solvent, as in CSP5
 LIST_WEIGHT = 0.2  # as CSP5's authors chose for 13C
+CHECKED, GOOD = "nmrexp-more", 0.95  # of this origin only lists that fit CSP5 as well as this share of our own: structures read from drawings can be wrong
+MOST_SKIPPED = 20  # steps of a pass; with more, the network itself is broken
 
 
 @dataclass(frozen=True)
@@ -71,12 +74,18 @@ class Data:
     def __init__(self, table, shapes: Shapes, nucleus: str) -> None:
         self.shapes, self.nucleus = shapes, nucleus
         table = table[(table.nucleus == nucleus) & table.smiles.isin(shapes.place)].reset_index(drop=True)
-        self.skeletons = table.skeleton.to_numpy()
+        self.skeletons, self.smiles = table.skeleton.to_numpy(), table.smiles.to_numpy()
         self.shape = np.array([shapes.place[s] for s in table.smiles], dtype=np.int64)
         self.solvent, self.assigned = table.solvent.to_numpy(np.int64), table.assigned.to_numpy(bool)
         self.shifts = [np.asarray(s, np.float32) for s in table.shifts]
         self.atoms = [[np.asarray(g, np.int64) for g in groups] for groups in table.atoms]
+        self.origins = table.origin.to_numpy()
+        self.pose = np.zeros(len(table), np.int64)  # the conformer that is used
         self.sizes = np.array([b - a for a, b in map(shapes.range, self.shape)])
+
+    def draw(self, rng: np.random.Generator) -> None:
+        """A conformer for each entry, by their shares."""
+        self.pose = (rng.random(len(self))[:, None] > self.shapes.shares[self.shape].cumsum(1)).sum(1).clip(max=self.shapes.shares.shape[1] - 1)
 
     def __len__(self) -> int:
         return len(self.shape)
@@ -105,7 +114,7 @@ class Data:
         counts, signals = [], 0
         for n, entry in enumerate(chosen):
             a, b = self.shapes.range(self.shape[entry])
-            positions[n, :b - a], elements[n, :b - a] = self.shapes.positions[a:b], self.shapes.elements[a:b]
+            positions[n, :b - a], elements[n, :b - a] = self.shapes.positions[a:b, self.pose[entry]], self.shapes.elements[a:b]
             parents = self.shapes.parents[a:b]
             for group in self.atoms[entry]:
                 members = group if self.nucleus == "13C" else np.flatnonzero(np.isin(parents, group))
@@ -168,15 +177,47 @@ def predict(model: torch.nn.Module, data: Data, chosen: np.ndarray, plan: Plan, 
     return found
 
 
+def average_over_conformers(model: torch.nn.Module, data: Data, chosen: np.ndarray, plan: Plan, device: str) -> dict[int, np.ndarray]:
+    """Shifts averaged over the conformers by their shares. One that gives no numbers is left out if another does."""
+    shares, sums, weights = data.shapes.shares[data.shape], {}, {}
+    for k in range(shares.shape[1]):
+        data.pose = np.full(len(data), k)
+        for entry, shifts in predict(model, data, chosen[shares[chosen, k] > 0], plan, device).items():
+            if np.isfinite(shifts).all():
+                sums[entry] = sums.get(entry, 0.0) + shares[entry, k] * shifts
+                weights[entry] = weights.get(entry, 0.0) + shares[entry, k]
+    data.pose = np.zeros(len(data), np.int64)
+    return {entry: total / weights[entry] for entry, total in sums.items()}
+
+
+def fitting(data: Data, plan: Plan, device: str) -> np.ndarray:
+    """Which entries may be learned from, see CHECKED."""
+    published = Plan(plan.nucleus, "csp5", 0, 0, 0.0, plan.atoms)
+    asked = np.flatnonzero((data.origins == "own") | (data.origins == CHECKED))
+    found = predict(network(published).to(device), data, asked, published, device)
+    off = np.full(len(data), np.inf)
+    for entry, shifts in found.items():
+        if np.isfinite(shifts).all():
+            off[entry] = distances(shifts, data.shifts[entry], plan.nucleus).mean()
+    limit = np.quantile(off[data.origins == "own"], GOOD)
+    fits = (data.origins != CHECKED) | (off <= limit)
+    print(f"{CHECKED}: {int((fits & (data.origins == CHECKED)).sum())} of {int((data.origins == CHECKED).sum())} lists are within {limit:.3f} ppm of CSP5", flush=True)
+    return fits
+
+
 def error(data: Data, found: dict[int, np.ndarray]) -> dict[str, float]:
     """Mean error on assigned shifts and on lists."""
-    off = {True: [], False: []}
+    off, broken = {True: [], False: []}, 0
     for entry, shifts in found.items():
+        if not np.isfinite(shifts).all():
+            broken += 1
+            continue
         places, wanted, _ = goals(data, np.array([entry]), [len(shifts)], shifts)
         off[bool(data.assigned[entry])].append(np.abs(shifts[places] - wanted))
         if not data.assigned[entry]:
             off[False].append(np.full(len(shifts) - len(places), CAP[data.nucleus]))
-    return {name: round(float(np.concatenate(off[kind]).mean()), 4) for kind, name in ((True, "assigned"), (False, "lists")) if off[kind]}
+    return {**{name: round(float(np.concatenate(off[kind]).mean()), 4) for kind, name in ((True, "assigned"), (False, "lists")) if off[kind]},
+            **({"no_number": broken} if broken else {})}
 
 
 def train(plan: Plan, entries, shapes: Shapes, folder: Path, device: str, hours: float) -> bool:
@@ -187,11 +228,16 @@ def train(plan: Plan, entries, shapes: Shapes, folder: Path, device: str, hours:
     data = Data(entries, shapes, plan.nucleus)
     kept_out = watched(entries.skeleton)
     is_watched = np.isin(data.skeletons, sorted(kept_out))
-    learned, checked = np.flatnonzero(~is_watched), np.flatnonzero(is_watched)
+    may = np.ones(len(data), bool)
+    if CHECKED in data.origins:
+        if not (kept := folder / "fits.npy").exists():
+            np.save(kept, fitting(data, plan, device))
+        may = np.load(kept)
+    learned, checked = np.flatnonzero(~is_watched & may), np.flatnonzero(is_watched & may)
     model = network(plan).to(device)
     average = torch.optim.swa_utils.AveragedModel(model, multi_avg_fn=torch.optim.swa_utils.get_ema_multi_avg_fn(0.999))
     optimiser = torch.optim.AdamW(model.parameters(), lr=plan.rate, weight_decay=1e-4)
-    steps = len(data.batches(learned, plan.atoms))
+    steps = len(data.batches(learned, plan.atoms, np.random.default_rng([plan.seed, 1])))  # nearly the same in every pass
     warm, total = min(1000, steps), steps * plan.epochs
     schedule = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda n: min((n + 1) / warm, 0.5 * (1 + math.cos(math.pi * min(1, n / total))) + 1e-3))
     log, first, spent, skip = [], 0, 0.0, 0
@@ -218,7 +264,8 @@ def train(plan: Plan, entries, shapes: Shapes, folder: Path, device: str, hours:
 
     for epoch in range(first + 1, plan.epochs + 1):
         model.train()
-        started, seen, sum_, done = time.monotonic(), 0, 0.0, 0
+        data.draw(np.random.default_rng([plan.seed, epoch, 1]))
+        started, seen, sum_, done, skipped = time.monotonic(), 0, 0.0, 0, 0
         for n, group in enumerate(data.batches(learned, plan.atoms, np.random.default_rng([plan.seed, epoch])), 1):
             if n <= skip:
                 continue
@@ -228,7 +275,17 @@ def train(plan: Plan, entries, shapes: Shapes, folder: Path, device: str, hours:
                 return False
             inputs, solvents, counts = data.batch(group, device)
             predicted = in_ppm(model(inputs, solvent_ids=solvents), plan)
-            places, wanted, weights = goals(data, group, counts, predicted.detach().float().cpu().numpy())
+            shifts = predicted.detach().float().cpu().numpy()
+            sound = np.array([(np.abs(s - MIDDLE[plan.nucleus]) < POSSIBLE[plan.nucleus]).all() for s in np.split(shifts, np.cumsum(counts)[:-1])])
+            if not sound.all():  # again without them: left out of the loss alone, they would still spoil the gradient
+                print(f"{folder.name}: no possible shifts for {[data.smiles[e] for e in group[~sound][:5]]}, pass {epoch}, step {n}", flush=True)
+                if sound.mean() < 0.5:
+                    raise FloatingPointError(f"{folder.name}: the network gives no possible shifts in pass {epoch}, step {n}")
+                group = group[sound]
+                inputs, solvents, counts = data.batch(group, device)
+                predicted = in_ppm(model(inputs, solvent_ids=solvents), plan)
+                shifts = predicted.detach().float().cpu().numpy()
+            places, wanted, weights = goals(data, group, counts, shifts)
             if not len(places):
                 continue
             weights = torch.as_tensor(weights, device=device)
@@ -238,14 +295,19 @@ def train(plan: Plan, entries, shapes: Shapes, folder: Path, device: str, hours:
                 raise FloatingPointError(f"{folder.name}: the loss is not a number in pass {epoch}, step {n}")
             optimiser.zero_grad(set_to_none=True)
             value.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            if not torch.isfinite(torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)):
+                skipped += 1
+                print(f"{folder.name}: step {n} of pass {epoch} left out, its gradient is not a number", flush=True)
+                if skipped > MOST_SKIPPED:
+                    raise FloatingPointError(f"{folder.name}: more than {MOST_SKIPPED} such steps in pass {epoch}")
+                continue
             optimiser.step()
             schedule.step()
             average.update_parameters(model)
             seen, sum_, done = seen + len(group), sum_ + float(value.detach()), done + 1
             if n % 200 == 0:
                 print(f"{folder.name}: pass {epoch}, step {n} of {steps}, {seen / (time.monotonic() - started):.0f} structures a second", flush=True)
-        skip = 0
+        skip, data.pose = 0, np.zeros(len(data), np.int64)
         rate = seen / (time.monotonic() - started)
         log.append({"epoch": epoch, "loss_ppm": round(sum_ / max(1, done) * unit, 4), "structures_a_second": round(rate), **error(data, predict(average, data, checked, plan, device))})
         print(f"{folder.name}: {log[-1]}", flush=True)
@@ -263,4 +325,4 @@ def load(file: Path, device: str) -> tuple[torch.nn.Module, Plan]:
     return model.to(device), plan
 
 
-__all__ = ["NUCLEI", "Data", "Plan", "Shapes", "load", "predict", "train"]
+__all__ = ["NUCLEI", "Data", "Plan", "Shapes", "average_over_conformers", "load", "predict", "train"]

@@ -108,7 +108,7 @@ def list_entry(origin: str, reference: str, licence: str, structure: Numbered, n
     return Entry(origin, reference, licence, structure.smiles, structure.skeleton, nucleus, solvent_number(solvent), False, own, shifts)
 
 
-def from_paper(block: list[tuple[str, list[tuple]]], without: frozenset[str]) -> tuple[list[Entry], Counter]:
+def from_paper(block: list[tuple[str, list[tuple]]], without: frozenset[str], origin: str = "nmrexp") -> tuple[list[Entry], Counter]:
     """The lists of NMRexp for some structures. The number of hydrogens has to add up, CSP5 is not asked."""
     from app.modules.hose.nmrexp import read_list
     from app.modules.hose.nmrexp import suited as readable
@@ -126,7 +126,7 @@ def from_paper(block: list[tuple[str, list[tuple]]], without: frozenset[str]) ->
             peaks = read_list(text, nucleus)
             if not peaks or nucleus == "1H" and not hydrogens <= sum(p.hydrogens for p in peaks) <= hydrogens + others:
                 counts[f"nmrexp {nucleus}: unreadable, or hydrogens do not add up"] += 1
-            elif made := list_entry("nmrexp", entry, "CC BY 4.0", structure, nucleus, solvent, [p.middle for p in peaks]):
+            elif made := list_entry(origin, str(entry), "CC BY 4.0", structure, nucleus, solvent, [p.middle for p in peaks]):
                 found.append(made)
                 counts[f"nmrexp {nucleus}: used"] += 1
             else:
