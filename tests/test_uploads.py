@@ -7,7 +7,7 @@ import tempfile
 import time
 import unittest
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from unittest import mock
 
 import pytest
@@ -22,7 +22,7 @@ from app.modules.dataset_browser import FolderStore, create_app
 from app.modules.hose.assignments import read_sdf
 from app.modules.quickcheck.compare import FITS, MISMATCH, UNCLEAR
 from app.modules.quickcheck.structure import read_structure
-from app.modules.uploads import assigned, batches, checking, files, nmrxiv, structures
+from app.modules.uploads import assigned, batches, checking, files, folders, nmrxiv, structures
 
 ANISOLE = "COc1ccccc1"
 ACQUS = "##TITLE= x\n##$NUC1= <{}>\n##$PULPROG= <zg30>\n##$SOLVENT= <CDCl3>\n##$SFO1= 100.1\n##$BF1= 100\n##END=\n"
@@ -557,6 +557,42 @@ class Site(unittest.TestCase):
         self.assertLess(self.uploads.get("ada", batch)["bytes"], size)
         self.assertEqual([p.name for p in (self.root / "uploads").glob("*/*/samples/*")], ["S001"])
         self.assertEqual(list((self.root / "uploads").glob("*/*/extras/*")), [])
+
+    def test_what_is_removed_follows_a_merged_sample(self):
+        batch = self.send({**bruker("all/A/1"), **bruker("all/A/2"), **bruker("all/B/1"), **bruker("all/C/7")})
+        ids = self.post(batch, "remove", items=[{"sample": "S001", "experiment": "1"}])["put_away"]
+        for into, other in (("S002", "S001"), ("S003", "S002")):
+            self.assertEqual(self.site.post(f"/api/uploads/{batch}/samples/{into}/merge", json={"samples": [other]}).status_code, 200)
+        news = self.site.get(f"/api/uploads/{batch}").json()
+        self.assertEqual((self.tree(news), news["removed"][0]["in"]), ({"C": ["1", "2", "7"]}, "C"))
+        self.assertEqual(self.tree(self.post(batch, "restore", ids=ids)), {"C": ["1", "1_2", "2", "7"]})
+        self.assertEqual(len(list((self.root / "uploads").glob("*/*/samples/S003/*/fid"))), 4)
+
+    def test_what_came_back_before_a_problem_stays(self):
+        batch = self.send({**bruker("all/A/1"), **bruker("all/A/2"), **bruker("all/A/3")})
+        ids = self.post(batch, "remove", items=[{"sample": "S001", "experiment": "1"}, {"sample": "S001", "experiment": "2"}])["put_away"]
+        with mock.patch("app.modules.uploads.folders.MOST_EXPERIMENTS", 2):
+            self.post(batch, "restore", 409, ids=ids)
+        news = self.site.get(f"/api/uploads/{batch}").json()
+        self.assertEqual((self.tree(news), [r["experiment"] for r in news["removed"]]), ({"A": ["1", "3"]}, ["2"]))
+        self.assertEqual(self.tree(self.post(batch, "restore", ids=ids[1:])), {"A": ["1", "2", "3"]})
+
+    def test_folders_stay_apart_in_a_download(self):
+        batch = self.send({**bruker("all/A/1"), **bruker("all/B/1"), **bruker("all/C/1")})
+        for sid, name in (("S001", "x:y"), ("S002", "x_y"), ("S003", "X_Y.")):
+            self.assertEqual(self.site.put(f"/api/uploads/{batch}/samples/{sid}", json={"name": name}).status_code, 200)
+        got = self.site.get(f"/api/uploads/{batch}/zip", params={"item": ["S001", "S002", "S003"]})
+        names = zipfile.ZipFile(io.BytesIO(got.content)).namelist()
+        self.assertEqual((len(names), sorted({n.split("/")[0] for n in names})), (len(set(names)), ["X_Y (3)", "x_y", "x_y (2)"]))
+        for name in (".", "..", ". ."):
+            self.assertEqual(self.site.put(f"/api/uploads/{batch}/samples/S001", json={"name": name}).status_code, 422)
+            self.post(batch, "folders", 422, name=name)
+        self.assertEqual(folders.apart([{"id": "a", "name": ".."}, {"id": "b", "name": "."}]), {"a": "_", "b": "_ (2)"})
+
+    def test_other_files_belong_to_the_closest_sample(self):
+        found = [files.Found(PurePosixPath(p), "", {}) for p in ("all", "all/A")]
+        others = {p: PurePosixPath(p) for p in ("all/x.pdf", "all/A/y.pdf", "all/A/deep/z.pdf", "all/B/w.pdf", "other/v.pdf")}
+        self.assertEqual(list(files.by_folder(found, others).values()), [["all/x.pdf", "all/B/w.pdf"], ["all/A/y.pdf", "all/A/deep/z.pdf"]])
 
     def test_downloads_samples_and_experiments(self):
         batch = self.send({**bruker("all/A/1"), **bruker("all/A/2"), **bruker("all/B/1"), "all/A/notes.pdf": "pdf"})

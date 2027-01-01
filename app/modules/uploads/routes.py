@@ -11,7 +11,7 @@ from urllib.parse import quote
 from anyio import CapacityLimiter, to_thread
 from fastapi import FastAPI, HTTPException, Path as PathParam, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from app.modules import compound_assignments
 from app.modules.uploads import batches, neighbours, nmrxiv
@@ -26,13 +26,22 @@ SampleId = Annotated[str, PathParam(pattern=f"^{batches.SAMPLE}$")]
 Line = Annotated[str, Field(max_length=300)]
 
 
+def no_path(name: str) -> str:
+    if not name.strip(". "):
+        raise ValueError("A name needs more than dots")
+    return name
+
+
+SampleName = Annotated[str, Field(min_length=1, max_length=120, pattern=r"^[^/\\\x00-\x1f]+$"), AfterValidator(no_path)]
+
+
 class Announced(BaseModel, extra="forbid"):
     name: Line
     size: Annotated[int, Field(gt=0)]
 
 
 class Change(BaseModel, extra="forbid", str_strip_whitespace=True):
-    name: Annotated[Optional[str], Field(min_length=1, max_length=120, pattern=r"^[^/\\\x00-\x1f]+$")] = None
+    name: Optional[SampleName] = None
     compound: Annotated[Optional[str], Field(max_length=300)] = None
     structure: Annotated[Optional[str], Field(max_length=5000)] = None  # SMILES or InChI
     reason: Annotated[Optional[str], Field(max_length=1000)] = None
@@ -64,7 +73,7 @@ FileName = Annotated[str, Field(min_length=1, max_length=120, pattern=r'^[^/\\\x
 
 
 class NewFolder(BaseModel, extra="forbid", str_strip_whitespace=True):
-    name: Annotated[str, Field(min_length=1, max_length=120, pattern=r"^[^/\\\x00-\x1f]+$")]
+    name: SampleName
 
 
 class Relocation(BaseModel, extra="forbid"):
