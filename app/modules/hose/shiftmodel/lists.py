@@ -45,3 +45,12 @@ def distances(predicted: list[float], peaks: list[float], nucleus: str) -> np.nd
     cost = np.concatenate([off, off + AGAIN[nucleus], np.full((len(predicted), len(predicted)), CAP[nucleus])], 1)
     rows, columns = linear_sum_assignment(cost)
     return np.minimum(cost[rows, columns], CAP[nucleus])
+
+
+def paired(predicted: np.ndarray, peaks: np.ndarray, nucleus: str) -> tuple[np.ndarray, np.ndarray]:
+    """Signals and their peaks; signals that have none are left out."""
+    off = np.abs(predicted[:, None] - peaks[None])
+    n, m = off.shape
+    rows, columns = linear_sum_assignment(np.concatenate([off, off + AGAIN[nucleus], np.full((n, n), CAP[nucleus])], 1))
+    kept = columns < 2 * m
+    return rows[kept], peaks[columns[kept] % m]
