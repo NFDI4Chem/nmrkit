@@ -1,9 +1,11 @@
-"""python -m app.modules.hose.shiftmodel {prepare,more,papers,shapes,train,test} --root WORK
+"""python -m app.modules.hose.shiftmodel {prepare,more,papers,shapes,doubts,faults,train,test} --root WORK
 
 prepare  entries.parquet (what is learned from) and test.parquet, from nmr-data and NMRexp. Needs the keys of the bucket.
 more     entries-more.parquet: lists of the full NMRexp that CSP5's copy lacks, mostly of structures with several stereocentres.
 papers   a test.parquet of its own: compounds of open papers newer than all training data. Needs py2opsin and Java.
 shapes   3D structures of all compounds in these files, one or several conformers. Processors only; can be split into cluster jobs.
+doubts   training lists with peaks that CSP5 misses, on a graphics card.
+faults   which of them are faults of the list, by the lookup table. Needs Java. `train --cleaned` leaves them out.
 train    one training on a graphics card. Goes on where it stopped.
 test     mean errors of the trainings, the lookup table and CSP5 on the test lists.
 """
@@ -63,18 +65,84 @@ def shapes(a) -> None:
     print("complete" if done else "not complete, run it again", flush=True)
 
 
+def every_entry(root: Path):
+    """All training entries, numbered in `row`."""
+    import pandas as pd
+
+    return pd.concat([pd.read_parquet(f) for f in files(root)], ignore_index=True).rename_axis("row").reset_index()
+
+
+def doubts(a) -> None:
+    import numpy as np
+    import pandas as pd
+    import torch
+
+    from app.modules.hose.shiftmodel import faults
+    from app.modules.hose.shiftmodel.training import Data, Plan, Shapes, network, predict
+
+    root, device = Path(a.root), "cuda" if torch.cuda.is_available() else "cpu"
+    entries, shapes, found = every_entry(root), Shapes(root / a.shapes), []
+    for nucleus in ("13C", "1H"):
+        plan = Plan(nucleus, "csp5", 0, 0, 0.0)
+        part = entries[~entries.assigned & (entries.nucleus == nucleus) & entries.smiles.isin(shapes.place)].reset_index(drop=True)
+        data = Data(part, shapes, nucleus)
+        shifts = predict(network(plan).to(device), data, np.arange(len(data)), plan, device)
+        found += faults.doubts((int(part.row[n]), part.smiles[n], nucleus, np.asarray(part.shifts[n], float), s.astype(float)) for n, s in shifts.items())
+        print(f"{nucleus}: {len(shifts)} lists, {len(found)} with doubts so far", flush=True)
+    pd.DataFrame(found).to_parquet(root / "doubts.parquet", index=False)
+
+
+def find_faults(a) -> None:
+    import sqlite3
+
+    import numpy as np
+    import pandas as pd
+
+    from app.modules.hose.codes import make_codes
+    from app.modules.hose.cumulative import CumulativeTable
+    from app.modules.hose.shiftmodel import faults
+    from app.modules.hose.shiftmodel.entries import VOCABULARY
+    from app.modules.quickcheck.peaks import solvent_ranges
+
+    root = Path(a.root)
+    entries, doubtful = every_entry(root).set_index("row"), pd.read_parquet(root / "doubts.parquet")
+    asked = sorted(set(doubtful.smiles[doubtful.signals.str.len() > 0]))
+    codes, table = dict(make_codes([(s, s) for s in asked], a.jobs)), CumulativeTable(sqlite3.connect(f"file:{a.table}?mode=ro", uri=True))
+    def under(entry):
+        return solvent_ranges(VOCABULARY[entry.solvent])[1][entry.nucleus] if entry.origin == "own" else []
+
+    found = []
+    for doubt in doubtful.to_dict("records"):
+        entry, own = entries.loc[doubt["row"]], codes.get(doubt["smiles"])
+
+        def known(nucleus: str, atom: int):
+            told = table.longest("measured", nucleus, own[atom]) if own and own[atom] else None
+            return (told.shift, told.spheres, told.compounds) if told else None
+
+        found.append(faults.judged(doubt, entry.atoms, np.asarray(entry.shifts, float), known, under(entry)))
+    result = pd.DataFrame(found)
+    result = result[(result.offset != 0) | (result.missing.str.len() > 0)]
+    result.to_parquet(root / "faults.parquet", index=False)
+    for nucleus, part in result.groupby("nucleus"):
+        print(nucleus, json.dumps({"lists": int((entries.nucleus == nucleus).sum()), "moved back": int((part.offset != 0).sum()),
+                                   "missing signals": int(part.missing.str.len().sum()), "in lists": int((part.missing.str.len() > 0).sum()), "lists left out": int(part.left_out.sum())}))
+
+
 def train(a) -> None:
     import pandas as pd
     import torch
 
+    from app.modules.hose.shiftmodel.faults import without_faults
     from app.modules.hose.shiftmodel.training import Plan, Shapes, train as run
 
     root, device = Path(a.root), "cuda" if torch.cuda.is_available() else "cpu"
-    entries = pd.concat([pd.read_parquet(f) for f in files(root)])
+    entries = every_entry(root)
+    if a.cleaned:
+        entries = without_faults(entries, pd.read_parquet(root / "faults.parquet"))
     if a.origins:
         entries = entries[entries.origin.isin(a.origins)]
     entries = entries.reset_index(drop=True)
-    plan = Plan(a.nucleus, a.start, a.seed, a.epochs, a.rate, a.atoms)
+    plan = Plan(a.nucleus, a.start, a.seed, a.epochs, a.rate, a.atoms, a.weak, a.cleaned)
     name = f"{a.name}-{a.nucleus}-{a.seed}"
     print(name, torch.cuda.get_device_name() if device == "cuda" else "no graphics card", flush=True)
     done = run(plan, entries, Shapes(root / a.shapes), root / "runs" / name, device, a.hours)
@@ -120,7 +188,12 @@ def main() -> None:
     p.add_argument("--part", type=int, default=0)
     p.add_argument("--parts", type=int, default=1)
     p.add_argument("--seconds", type=float, default=float("inf"))
+    command("doubts", doubts)
+    p = command("faults", find_faults)
+    p.add_argument("--table", type=Path, required=True, help="cumulative.sqlt, unpacked from hose/ in the bucket")
     p = command("train", train)
+    p.add_argument("--cleaned", action="store_true", help="without what `faults` found")
+    p.add_argument("--weak", type=float, default=1.0, metavar="N", help="kinds of atoms with many large errors count N times as much")
     p.add_argument("--name", required=True)
     p.add_argument("--nucleus", choices=("13C", "1H"), required=True)
     p.add_argument("--start", choices=("csp5", "zero"), required=True)

@@ -11,16 +11,18 @@ import json
 import math
 import os
 import time
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
+from multiprocessing import get_context
 from pathlib import Path
 
 import numpy as np
 import torch
-from scipy.optimize import linear_sum_assignment
 
 from app.modules.hose.shiftmodel.entries import NUCLEI, VOCABULARY, watched
 from app.modules.hose.shiftmodel.geometry import Shapes
-from app.modules.hose.shiftmodel.lists import AGAIN, CAP, distances
+from app.modules.hose.shiftmodel.faults import weak
+from app.modules.hose.shiftmodel.lists import CAP, distances, paired
 
 REACH = 5.0  # Å
 NEIGHBOURS = 20  # the nearest of an atom, as in CSP5
@@ -42,6 +44,8 @@ class Plan:
     epochs: int
     rate: float
     atoms: int = 6000  # in a batch, hydrogens included
+    weak: float = 1.0  # how many times as much an atom of the kinds in faults.WEAK counts
+    cleaned: bool = False  # without the faults that faults.py finds
 
 
 def network(plan: Plan) -> torch.nn.Module:
@@ -71,7 +75,7 @@ def network(plan: Plan) -> torch.nn.Module:
 class Data:
     """Entries of one nucleus with their 3D structures, as arrays."""
 
-    def __init__(self, table, shapes: Shapes, nucleus: str) -> None:
+    def __init__(self, table, shapes: Shapes, nucleus: str, weak_counts: float = 1.0) -> None:
         self.shapes, self.nucleus = shapes, nucleus
         table = table[(table.nucleus == nucleus) & table.smiles.isin(shapes.place)].reset_index(drop=True)
         self.skeletons, self.smiles = table.skeleton.to_numpy(), table.smiles.to_numpy()
@@ -79,9 +83,20 @@ class Data:
         self.solvent, self.assigned = table.solvent.to_numpy(np.int64), table.assigned.to_numpy(bool)
         self.shifts = [np.asarray(s, np.float32) for s in table.shifts]
         self.atoms = [[np.asarray(g, np.int64) for g in groups] for groups in table.atoms]
+        self.counts = None if weak_counts == 1.0 else self.weigh(weak_counts)
         self.origins = table.origin.to_numpy()
         self.pose = np.zeros(len(table), np.int64)  # the conformer that is used
         self.sizes = np.array([b - a for a, b in map(shapes.range, self.shape)])
+
+    def weigh(self, weak_counts: float) -> list[np.ndarray]:
+        """What each signal counts."""
+        every = sorted(set(self.smiles))
+        if len(every) < 1000:
+            found = dict(zip(every, map(weak, every)))
+        else:
+            with ProcessPoolExecutor(min(8, os.cpu_count() or 1), mp_context=get_context("spawn")) as pool:
+                found = dict(zip(every, pool.map(weak, every, chunksize=500)))
+        return [np.array([weak_counts if not set(g.tolist()).isdisjoint(found[s]) else 1.0 for g in groups], np.float32) for s, groups in zip(self.smiles, self.atoms)]
 
     def draw(self, rng: np.random.Generator) -> None:
         """A conformer for each entry, by their shares."""
@@ -142,15 +157,6 @@ def in_ppm(raw: torch.Tensor, plan: Plan) -> torch.Tensor:
     return raw[:, 0] if plan.start == "csp5" else raw[:, 0] * SCALE[plan.nucleus] + MIDDLE[plan.nucleus]
 
 
-def paired(predicted: np.ndarray, peaks: np.ndarray, nucleus: str) -> tuple[np.ndarray, np.ndarray]:
-    """Signals and their peaks; signals that have none are left out."""
-    off = np.abs(predicted[:, None] - peaks[None])
-    n, m = off.shape
-    rows, columns = linear_sum_assignment(np.concatenate([off, off + AGAIN[nucleus], np.full((n, n), CAP[nucleus])], 1))
-    kept = columns < 2 * m
-    return rows[kept], peaks[columns[kept] % m]
-
-
 def goals(data: Data, chosen: np.ndarray, counts: list[int], predicted: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """For the signals of a batch that have a known shift: their places, the shifts, and what they count."""
     places, shifts, weights, start = [], [], [], 0
@@ -161,9 +167,9 @@ def goals(data: Data, chosen: np.ndarray, counts: list[int], predicted: np.ndarr
             own, wanted = paired(predicted[start:start + count], data.shifts[entry], data.nucleus)
         places.append(start + own)
         shifts.append(wanted)
-        weights.append(np.full(len(own), 1.0 if data.assigned[entry] else LIST_WEIGHT, np.float32))
+        weights.append((1.0 if data.assigned[entry] else LIST_WEIGHT) * (np.ones(len(own)) if data.counts is None else data.counts[entry][own]))
         start += count
-    return np.concatenate(places), np.concatenate(shifts).astype(np.float32), np.concatenate(weights)
+    return np.concatenate(places), np.concatenate(shifts).astype(np.float32), np.concatenate(weights).astype(np.float32)
 
 
 @torch.no_grad()
@@ -227,7 +233,7 @@ def train(plan: Plan, entries, shapes: Shapes, folder: Path, device: str, hours:
     folder.mkdir(parents=True, exist_ok=True)
     state_file, began = folder / "state.pt", time.monotonic()
     torch.manual_seed(plan.seed)
-    data = Data(entries, shapes, plan.nucleus)
+    data = Data(entries, shapes, plan.nucleus, plan.weak)
     kept_out = watched(entries.skeleton)
     is_watched = np.isin(data.skeletons, sorted(kept_out))
     may = np.ones(len(data), bool)

@@ -4,12 +4,14 @@
 #   slurm.sh setup                          Python with the few packages this needs
 #   slurm.sh check                          five minutes on one card: can the environments use it?
 #   slurm.sh shapes                         3D structures, processors only
+#   slurm.sh doubts                         training lists with peaks that CSP5 misses; then `faults`, with Java and the lookup table
 #   slurm.sh speed                          half an hour on one card, to measure how fast it is
 #   slurm.sh train NAME NUCLEUS START SEED EPOCHS RATE HOURS [ORIGIN...]
 #                                           on PARTITION (gpu if not set); the same command again goes on where it stopped
 #   slurm.sh test [--names NAME...] [--nuclei NUCLEUS]   afterwards, on processors
 #   slurm.sh hours                          card hours used and reserved
 # SHAPES=FOLDER CONFORMERS=10 makes and uses several conformers of each compound; OUT names the result of `test`.
+# CLEANED=1 trains without these faults, WEAK=4 counts kinds of atoms with many large errors four times.
 # EXCLUDE=NODES leaves out nodes; AFTER=JOB starts only once that job has ended well.
 # No job is submitted that could take the total above CAP card hours: what finished jobs used and the full time limit of the others.
 set -euo pipefail
@@ -48,10 +50,12 @@ exit \$failed
 END
     return
   fi
+  local command=train
+  if [ "$1" = doubts ]; then command=doubts; shift; fi
   cat <<END
 hostname; nvidia-smi
 $PYTHON -c 'import torch; print(torch.ones(9, device="cuda").sum())' || exit 1
-OMP_NUM_THREADS=4 $PYTHON -u -m app.modules.hose.shiftmodel train --root $WORK --shapes $SHAPES $*
+OMP_NUM_THREADS=4 $PYTHON -u -m app.modules.hose.shiftmodel $command --root $WORK --shapes $SHAPES $*
 code=\$?; nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv
 [ \$code -eq 3 ] && echo 'Stored, not complete: submit it again to go on.' && exit 0
 exit \$code
@@ -70,11 +74,12 @@ shapes)
   sbatch --job-name="$JOB-shapes" --partition=short --array=0-3 --cpus-per-task=48 --mem=100G --time=120 --chdir="$CODE" --output="$WORK/logs/%A-%a.log" \
     --wrap="OMP_NUM_THREADS=1 $PYTHON -u -m app.modules.hose.shiftmodel shapes --root $WORK --shapes $SHAPES --conformers $CONFORMERS --jobs 48 --part \$SLURM_ARRAY_TASK_ID --parts 4" ;;
 check) card "${PARTITION:-gpu-test}" 5 check ;; # which environments can use a card
+doubts) card "${PARTITION:-gpu-test}" 40 doubts ;;
 speed) card gpu-test 30 --name speed --nucleus 13C --start csp5 --epochs 100 --rate 1e-5 --hours 0.4 ;;
 train)
   shift; name=$1 nucleus=$2 start=$3 seed=$4 epochs=$5 rate=$6 hours=$7; shift 7
   minutes=$(awk -v h="$hours" 'BEGIN { print int(h * 60 + 10) }')
-  card "${PARTITION:-gpu}" "$minutes" --name "$name" --nucleus "$nucleus" --start "$start" --seed "$seed" --epochs "$epochs" --rate "$rate" --hours "$hours" ${1:+--origins "$@"} ;;
+  card "${PARTITION:-gpu}" "$minutes" --name "$name" --nucleus "$nucleus" --start "$start" --seed "$seed" --epochs "$epochs" --rate "$rate" --hours "$hours" ${CLEANED:+--cleaned} ${WEAK:+--weak "$WEAK"} ${1:+--origins "$@"} ;;
 test)
   shift
   sbatch --job-name="$JOB-test" --partition=short --cpus-per-task=32 --mem=60G --time=120 --chdir="$CODE" --output="$WORK/logs/%j.log" \
