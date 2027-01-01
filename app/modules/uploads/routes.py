@@ -10,8 +10,8 @@ from urllib.parse import quote
 
 from anyio import CapacityLimiter, to_thread
 from fastapi import FastAPI, HTTPException, Path as PathParam, Query, Request
-from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from pydantic import AfterValidator, BaseModel, Field
 
 from app.modules import compound_assignments
 from app.modules.uploads import batches, neighbours, nmrxiv
@@ -26,13 +26,22 @@ SampleId = Annotated[str, PathParam(pattern=f"^{batches.SAMPLE}$")]
 Line = Annotated[str, Field(max_length=300)]
 
 
+def no_path(name: str) -> str:
+    if not name.strip(". "):
+        raise ValueError("A name needs more than dots")
+    return name
+
+
+SampleName = Annotated[str, Field(min_length=1, max_length=120, pattern=r"^[^/\\\x00-\x1f]+$"), AfterValidator(no_path)]
+
+
 class Announced(BaseModel, extra="forbid"):
     name: Line
     size: Annotated[int, Field(gt=0)]
 
 
 class Change(BaseModel, extra="forbid", str_strip_whitespace=True):
-    name: Annotated[Optional[str], Field(min_length=1, max_length=120, pattern=r"^[^/\\\x00-\x1f]+$")] = None
+    name: Optional[SampleName] = None
     compound: Annotated[Optional[str], Field(max_length=300)] = None
     structure: Annotated[Optional[str], Field(max_length=5000)] = None  # SMILES or InChI
     reason: Annotated[Optional[str], Field(max_length=1000)] = None
@@ -49,6 +58,56 @@ class Article(BaseModel, extra="forbid", str_strip_whitespace=True):
 
 class Merge(BaseModel, extra="forbid"):
     samples: Annotated[list[Annotated[str, Field(pattern=f"^{batches.SAMPLE}$")]], Field(min_length=1, max_length=MOST_SAMPLES)]
+
+
+class Place(BaseModel, extra="forbid"):
+    """An experiment of a sample, or the whole sample."""
+
+    sample: Annotated[str, Field(pattern=f"^{batches.SAMPLE}$")]
+    experiment: Line = ""
+
+
+Places = Annotated[list[Place], Field(min_length=1, max_length=2000)]
+# No folder, nothing hidden, and nothing that Windows cannot store.
+FileName = Annotated[str, Field(min_length=1, max_length=120, pattern=r'^[^/\\\x00-\x1f:*?"<>|. ]([^/\\\x00-\x1f:*?"<>|]*[^/\\\x00-\x1f:*?"<>|. ])?$')]
+
+
+class NewFolder(BaseModel, extra="forbid", str_strip_whitespace=True):
+    name: SampleName
+
+
+class Relocation(BaseModel, extra="forbid"):
+    items: Places
+    to: Annotated[str, Field(pattern=f"^{batches.SAMPLE}$")]
+
+
+class Renaming(BaseModel, extra="forbid", str_strip_whitespace=True):
+    experiment: Line
+    name: FileName
+
+
+class Removal(BaseModel, extra="forbid"):
+    items: Places
+
+
+class Restoring(BaseModel, extra="forbid"):
+    ids: Annotated[list[Annotated[str, Field(pattern=f"^{batches.ID}$")]], Field(min_length=1, max_length=2000)]
+
+
+class Assignment(BaseModel, extra="forbid"):
+    """One peak of a 1D spectrum. Without atoms it says that the automatic assignment is wrong."""
+
+    spectrum: Annotated[str, Field(min_length=1, max_length=300)]  # the name of the experiment
+    nucleus: Literal["1H", "13C"]
+    shift: Annotated[float, Field(ge=-1000, le=1000)]
+    atoms: Annotated[list[int], Field(max_length=500)]  # from 0 in the molfile
+    confirms: Literal["", "automatic"] = ""
+
+
+class Assignments(BaseModel, extra="forbid"):
+    updated: Annotated[str, Field(max_length=40)]  # the version the person started from; empty when there was none
+    molfile: Annotated[str, Field(max_length=500_000)]
+    assignments: Annotated[list[Assignment], Field(max_length=1000)]
 
 
 class Token(BaseModel):
@@ -68,6 +127,7 @@ class Submission(BaseModel, extra="forbid", str_strip_whitespace=True):
     authors: Annotated[list[Author], Field(min_length=1, max_length=50)]
     description: Annotated[str, Field(max_length=5000)] = ""
     doi: Annotated[str, Field(max_length=200, pattern=neighbours.DOI)] = ""  # of the article
+    extras: bool = False  # whether to publish the other files of the samples too
     confirmed: Literal[True]  # that these samples become public and cannot be taken back
 
 
@@ -102,7 +162,7 @@ def add_routes(app: FastAPI, uploads: batches.Uploads, person_of: Callable[[Requ
 
     def shown(who: str, batch: str) -> dict:
         found = uploads.get(who, batch)
-        return {**{k: found[k] for k in ("id", "created", "problems", "samples", "details", "doi", "ours", "not_compared")}, "parts": list(found["parts"].values()), "account": uploads.signed_in(who)}
+        return {**{k: found[k] for k in ("id", "created", "problems", "samples", "details", "doi", "ours", "not_compared", "removed", "not_kept")}, "parts": list(found["parts"].values()), "account": uploads.signed_in(who)}
 
     @app.get("/api/uploads")
     def listed(request: Request):
@@ -198,9 +258,64 @@ def add_routes(app: FastAPI, uploads: batches.Uploads, person_of: Callable[[Requ
         who = person(request)
         report = uploads.report(who, batch, sid)
         if report:
-            return compound_assignments.of_compound(report, [])
+            found = compound_assignments.of_compound(report, [])
+            return {**found, "users": uploads.assignments(who, batch, sid, found["molfile"])}
         given = next(s for s in uploads.get(who, batch)["samples"] if s["id"] == sid)["structure"]
-        return {"molfile": molfile(given["smiles"]) if given else "", "signals": [], "check": None, "groups": [], "users": []}
+        block = molfile(given["smiles"]) if given else ""
+        return {"molfile": block, "signals": [], "check": None, "groups": compound_assignments.symmetry(block) if block else [], "users": uploads.assignments(who, batch, sid, block)}
+
+    @app.put("/api/uploads/{batch}/samples/{sid}/assignments")
+    def assign(batch: BatchId, sid: SampleId, given: Assignments, request: Request):
+        return uploads.assign(person(request), batch, sid, given.updated, given.molfile, [a.model_dump() for a in given.assignments])
+
+    @app.get("/api/uploads/{batch}/samples/{sid}/extras/{name:path}")
+    def extra(batch: BatchId, sid: SampleId, name: str, request: Request):
+        """Always as a download: a page among them must not run here."""
+        file = uploads.extra(person(request), batch, sid, name)
+        return FileResponse(file, filename=file.name, media_type="application/octet-stream")
+
+    # Folders
+
+    def places(items: list[Place]) -> list[tuple[str, str]]:
+        return [(i.sample, i.experiment) for i in items]
+
+    @app.post("/api/uploads/{batch}/folders")
+    def add_folder(batch: BatchId, given: NewFolder, request: Request):
+        made = uploads.add_folder(person(request), batch, given.name)
+        return {**shown(person(request), batch), "made": made}
+
+    @app.post("/api/uploads/{batch}/move")
+    def relocate(batch: BatchId, given: Relocation, request: Request):
+        if any(not i.experiment for i in given.items):
+            raise HTTPException(422, "Only experiments can be moved")
+        moved = uploads.relocate(person(request), batch, places(given.items), given.to)
+        return {**shown(person(request), batch), "moved": moved}
+
+    @app.put("/api/uploads/{batch}/samples/{sid}/experiments")
+    def rename(batch: BatchId, sid: SampleId, given: Renaming, request: Request):
+        uploads.rename_experiment(person(request), batch, sid, given.experiment, given.name)
+        return shown(person(request), batch)
+
+    @app.post("/api/uploads/{batch}/remove")
+    def remove(batch: BatchId, given: Removal, request: Request):
+        ids = uploads.remove(person(request), batch, places(given.items))
+        return {**shown(person(request), batch), "put_away": ids}
+
+    @app.post("/api/uploads/{batch}/restore")
+    def restore(batch: BatchId, given: Restoring, request: Request):
+        uploads.restore(person(request), batch, given.ids)
+        return shown(person(request), batch)
+
+    @app.delete("/api/uploads/{batch}/removed")
+    def empty(batch: BatchId, request: Request):
+        uploads.empty(person(request), batch)
+        return shown(person(request), batch)
+
+    @app.get("/api/uploads/{batch}/zip")
+    def download(batch: BatchId, request: Request, item: Annotated[list[Annotated[str, Field(max_length=310)]], Query(min_length=1, max_length=2000)]):
+        """Samples and experiments, each given as S001 or S001/<experiment>, as a zip."""
+        name, chunks = uploads.download(person(request), batch, [(sid, experiment) for sid, _, experiment in (i.partition("/") for i in item)])
+        return StreamingResponse(chunks, media_type="application/zip", headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
 
     @app.get("/api/uploads/{batch}/samples/{sid}/files")
     def files(batch: BatchId, sid: SampleId, request: Request):

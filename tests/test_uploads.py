@@ -7,7 +7,7 @@ import tempfile
 import time
 import unittest
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from unittest import mock
 
 import pytest
@@ -15,12 +15,14 @@ import pytest
 pytest.importorskip("rdkit")
 
 from fastapi.testclient import TestClient
+from rdkit import Chem
 
 from app.modules.dataset.common import UsageError
 from app.modules.dataset_browser import FolderStore, create_app
+from app.modules.hose.assignments import read_sdf
 from app.modules.quickcheck.compare import FITS, MISMATCH, UNCLEAR
 from app.modules.quickcheck.structure import read_structure
-from app.modules.uploads import batches, checking, files, nmrxiv, structures
+from app.modules.uploads import assigned, batches, checking, files, folders, nmrxiv, structures
 
 ANISOLE = "COc1ccccc1"
 ACQUS = "##TITLE= x\n##$NUC1= <{}>\n##$PULPROG= <zg30>\n##$SOLVENT= <CDCl3>\n##$SFO1= 100.1\n##$BF1= 100\n##END=\n"
@@ -106,7 +108,7 @@ class Sorting(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             file = Path(work) / "a.zip"
             file.write_bytes(zipped({"N1/1_1h/x.jdx": jdx, "N1/2_13c/x.jdx": jdx, "N1/KEY.sdf": structures.molfile(ANISOLE)}))
-            (sample,), notes, _ = files.unpack(file, Path(work) / "out", files.MOST_BATCH, 50)
+            (sample,), notes, _, _ = files.unpack(file, Path(work) / "out", files.MOST_BATCH, 50)
             self.assertEqual({p.name for p in (Path(work) / "out" / "1").iterdir()}, {"x.jdx", "2_13c_x.jdx"})
         sample.update(structures=[], structure=None, compound="")
         structures.assign([sample], notes)
@@ -126,7 +128,7 @@ class Sorting(unittest.TestCase):
             for n, data in enumerate((zipped(content), bundled(content))):
                 file, out = Path(work) / f"{n}.in", Path(work) / str(n)
                 file.write_bytes(data)
-                samples, notes, _ = files.unpack(file, out, files.MOST_BATCH, 50)
+                samples, notes, _, _ = files.unpack(file, out, files.MOST_BATCH, 50)
                 self.assertEqual([(s["name"], [(e["name"], e["form"], e["nuclei"], e["kind"]) for e in s["experiments"]]) for s in samples],
                                  [("one", [("one.jdx", "jcamp", ["1H"], "1h")]), ("A", [("1", "bruker", ["13C"], "13c")])])
                 self.assertEqual((out / "2/1/fid").read_text(), "signal of A/1")
@@ -507,6 +509,189 @@ class Site(unittest.TestCase):
                     self.uploads.work()
             self.work()
         self.assertEqual(self.samples(batch)[0]["obstacle"], "This sample could not be read")
+
+    def post(self, batch, what, expected=200, method="post", **given):
+        answer = self.site.request(method, f"/api/uploads/{batch}/{what}", json=given)
+        self.assertEqual(answer.status_code, expected, answer.text)
+        return answer.json()
+
+    @staticmethod
+    def tree(news):
+        return {s["name"]: [e["name"] for e in s["experiments"]] for s in news["samples"]}
+
+    def test_moves_experiments_into_a_new_folder_and_back(self):
+        batch = self.send({**bruker("all/A/1"), **bruker("all/A/2", "1H"), **bruker("all/B/1"), "all/list.csv": f"folder,smiles\nA,{ANISOLE}\n"})
+        made = self.post(batch, "folders", name="C")["made"]
+        self.post(batch, "folders", 409, name="C")
+        empty = self.samples(batch)[2]
+        self.assertEqual((empty["obstacle"], empty["experiments"]), ("No spectra in this folder", []))
+        self.assertFalse(self.uploads.work())
+        news = self.post(batch, "move", items=[{"sample": "S001", "experiment": "1"}, {"sample": "S002", "experiment": "1"}], to=made)
+        self.assertEqual(self.tree(news), {"A": ["2"], "B": [], "C": ["1", "1_2"]})
+        self.assertEqual(news["samples"][0]["verdict"], "")
+        self.assertEqual([(m["experiment"], m["from"], m["was"]) for m in news["moved"]], [("1", "S001", "1"), ("1_2", "S002", "1")])
+        news = self.post(batch, "move", items=[{"sample": made, "experiment": "1"}], to="S001")
+        self.assertEqual(self.tree(news), {"A": ["1", "2"], "B": [], "C": ["1_2"]})
+        self.work()
+        self.assertEqual(self.samples(batch)[0]["verdict"], FITS)
+        self.post(batch, "move", 409, items=[{"sample": "S001", "experiment": "9"}], to=made)
+        self.post(batch, "move", 409, items=[{"sample": "S001", "experiment": "1"}, {"sample": made, "experiment": "9"}], to="S002")
+        self.assertEqual(self.tree(self.site.get(f"/api/uploads/{batch}").json())["A"], ["1", "2"])  # all or nothing
+        self.post(batch, "move", 422, items=[{"sample": "S001"}], to=made)
+
+    def test_renames_an_experiment(self):
+        batch = self.send({**bruker("all/A/1"), **bruker("all/A/2"), "all/B/x.jdx": "##TITLE= x\n##.OBSERVE NUCLEUS= ^1H\n"})
+        rename = "samples/S001/experiments"
+        self.assertEqual(self.tree(self.post(batch, rename, method="put", experiment="1", name="carbon"))["A"], ["2", "carbon"])
+        self.assertEqual((self.root / "uploads").glob("*/*/samples/S001/carbon/fid").__next__().read_text(), "signal of all/A/1")
+        self.post(batch, rename, 409, "put", experiment="2", name="Carbon")
+        for name in ("../x", "a/b", ".hidden", "a\\b", "a.", ""):
+            self.post(batch, rename, 422, "put", experiment="2", name=name)
+        self.post(batch, "samples/S002/experiments", 409, "put", experiment="x.jdx", name="y.jdf")
+        self.assertEqual(self.tree(self.post(batch, "samples/S002/experiments", method="put", experiment="x.jdx", name="y.jdx"))["B"], ["y.jdx"])
+
+    def test_what_is_removed_can_come_back(self):
+        batch = self.send({**bruker("all/A/1"), **bruker("all/A/2"), **bruker("all/B/1"), "all/B/notes.pdf": "pdf", "all/list.csv": f"folder,smiles\nB,{ANISOLE}\n"})
+        size = self.uploads.get("ada", batch)["bytes"]
+        news = self.post(batch, "remove", items=[{"sample": "S001", "experiment": "1"}, {"sample": "S002"}])
+        self.assertEqual((self.tree(news), [(r["in"], r["experiment"]) for r in news["removed"]]), ({"A": ["2"]}, [("A", "1"), ("B", "")]))
+        self.assertNotIn("kept", news["removed"][0])
+        news = self.post(batch, "restore", ids=news["put_away"])
+        self.assertEqual((self.tree(news), news["removed"]), ({"A": ["1", "2"], "B": ["1"]}, []))
+        self.assertEqual(news["samples"][1]["verdict"], FITS)  # nothing of it has changed
+        self.assertEqual(self.uploads.get("ada", batch)["bytes"], size)
+        ids = self.post(batch, "remove", items=[{"sample": "S001", "experiment": "1"}])["put_away"]
+        whole = self.post(batch, "remove", items=[{"sample": "S001"}])["put_away"]
+        self.post(batch, "restore", 409, ids=ids)  # its sample is away
+        self.assertEqual(self.tree(self.post(batch, "restore", ids=ids + whole)), {"A": ["1", "2"], "B": ["1"]})
+        self.post(batch, "remove", items=[{"sample": "S002"}])
+        self.assertEqual(self.post(batch, "removed", method="delete")["removed"], [])
+        self.assertLess(self.uploads.get("ada", batch)["bytes"], size)
+        self.assertEqual([p.name for p in (self.root / "uploads").glob("*/*/samples/*")], ["S001"])
+        self.assertEqual(list((self.root / "uploads").glob("*/*/extras/*")), [])
+
+    def test_what_is_removed_follows_a_merged_sample(self):
+        batch = self.send({**bruker("all/A/1"), **bruker("all/A/2"), **bruker("all/B/1"), **bruker("all/C/7")})
+        ids = self.post(batch, "remove", items=[{"sample": "S001", "experiment": "1"}])["put_away"]
+        for into, other in (("S002", "S001"), ("S003", "S002")):
+            self.assertEqual(self.site.post(f"/api/uploads/{batch}/samples/{into}/merge", json={"samples": [other]}).status_code, 200)
+        news = self.site.get(f"/api/uploads/{batch}").json()
+        self.assertEqual((self.tree(news), news["removed"][0]["in"]), ({"C": ["1", "2", "7"]}, "C"))
+        self.assertEqual(self.tree(self.post(batch, "restore", ids=ids)), {"C": ["1", "1_2", "2", "7"]})
+        self.assertEqual(len(list((self.root / "uploads").glob("*/*/samples/S003/*/fid"))), 4)
+
+    def test_what_came_back_before_a_problem_stays(self):
+        batch = self.send({**bruker("all/A/1"), **bruker("all/A/2"), **bruker("all/A/3")})
+        ids = self.post(batch, "remove", items=[{"sample": "S001", "experiment": "1"}, {"sample": "S001", "experiment": "2"}])["put_away"]
+        with mock.patch("app.modules.uploads.folders.MOST_EXPERIMENTS", 2):
+            self.post(batch, "restore", 409, ids=ids)
+        news = self.site.get(f"/api/uploads/{batch}").json()
+        self.assertEqual((self.tree(news), [r["experiment"] for r in news["removed"]]), ({"A": ["1", "3"]}, ["2"]))
+        self.assertEqual(self.tree(self.post(batch, "restore", ids=ids[1:])), {"A": ["1", "2", "3"]})
+
+    def test_folders_stay_apart_in_a_download(self):
+        batch = self.send({**bruker("all/A/1"), **bruker("all/B/1"), **bruker("all/C/1")})
+        for sid, name in (("S001", "x:y"), ("S002", "x_y"), ("S003", "X_Y.")):
+            self.assertEqual(self.site.put(f"/api/uploads/{batch}/samples/{sid}", json={"name": name}).status_code, 200)
+        got = self.site.get(f"/api/uploads/{batch}/zip", params={"item": ["S001", "S002", "S003"]})
+        names = zipfile.ZipFile(io.BytesIO(got.content)).namelist()
+        self.assertEqual((len(names), sorted({n.split("/")[0] for n in names})), (len(set(names)), ["X_Y (3)", "x_y", "x_y (2)"]))
+        for name in (".", "..", ". ."):
+            self.assertEqual(self.site.put(f"/api/uploads/{batch}/samples/S001", json={"name": name}).status_code, 422)
+            self.post(batch, "folders", 422, name=name)
+        self.assertEqual(folders.apart([{"id": "a", "name": ".."}, {"id": "b", "name": "."}]), {"a": "_", "b": "_ (2)"})
+
+    def test_other_files_belong_to_the_closest_sample(self):
+        found = [files.Found(PurePosixPath(p), "", {}) for p in ("all", "all/A")]
+        others = {p: PurePosixPath(p) for p in ("all/x.pdf", "all/A/y.pdf", "all/A/deep/z.pdf", "all/B/w.pdf", "other/v.pdf")}
+        self.assertEqual(list(files.by_folder(found, others).values()), [["all/x.pdf", "all/B/w.pdf"], ["all/A/y.pdf", "all/A/deep/z.pdf"]])
+
+    def test_downloads_samples_and_experiments(self):
+        batch = self.send({**bruker("all/A/1"), **bruker("all/A/2"), **bruker("all/B/1"), "all/A/notes.pdf": "pdf"})
+        got = self.site.get(f"/api/uploads/{batch}/zip", params={"item": ["S001", "S002/1"]})
+        with zipfile.ZipFile(io.BytesIO(got.content)) as z:
+            self.assertIsNone(z.testzip())
+            self.assertEqual({n.rsplit("/", 1)[0] for n in z.namelist() if n.endswith("fid")}, {"A/1", "A/2", "B/1"})
+            self.assertEqual((z.read("A/notes.pdf"), z.read("B/1/fid")), (b"pdf", b"signal of all/B/1"))
+        self.assertEqual(self.site.get(f"/api/uploads/{batch}/zip", params={"item": ["S001/../../x"]}).status_code, 409)
+        self.assertEqual(self.site.get(f"/api/uploads/{batch}/zip", params={"item": ["S009"]}).status_code, 404)
+        self.assertEqual(self.site.get(f"/api/uploads/{batch}/zip", params={"item": ["S001"]}, headers={"x-user": "bob"}).status_code, 404)
+
+    def test_other_files_are_kept_and_published_only_on_request(self):
+        content = {**bruker("all/A/1"), "all/list.csv": f"folder,smiles\nA,{ANISOLE}\n", "all/A/report/a.pdf": "pdf", "all/A/b.mol": "none", "all/readme.txt": "x"}
+        with mock.patch.object(files, "MOST_EXTRA", 10):
+            batch = self.send({**content, "all/A/big.mnova": "x" * 11})
+        news = self.site.get(f"/api/uploads/{batch}").json()
+        self.assertEqual(([x["name"] for x in news["samples"][0]["extras"]], sorted(news["not_kept"])), (["b.mol", "report/a.pdf"], ["all/A/big.mnova", "all/readme.txt"]))
+        got = self.site.get(f"/api/uploads/{batch}/samples/S001/extras/report/a.pdf")
+        self.assertEqual((got.content, got.headers["content-disposition"][:10]), (b"pdf", "attachment"))
+        self.assertEqual(self.site.get(f"/api/uploads/{batch}/samples/S001/extras/%2e%2e/%2e%2e/batch.json").status_code, 404)
+        sample, folder = self.uploads.get("ada", batch)["samples"][0], next((self.root / "uploads").glob("*/*/samples/S001"))
+        for wanted in (False, True):
+            there = nmrxiv.pack(folder, sample, {"licence": "CC-BY-4.0", "authors": [], "extras": wanted}, self.root / "out.zip", [], folder.parent.parent / "extras/S001")
+            self.assertEqual(("sample/A/report/a.pdf" in there, "sample/A/b.mol" in there), (wanted, False))
+
+    def assigned_file(self):
+        """Anisole drawn from the ring, with assignments as MestReNova and others write them."""
+        block = structures.molfile("c1ccccc1OC")
+        return f"{block}>  <NMREDATA_ASSIGNMENT>\na, 159.7, 6\\\nb, 129.4, 2, 4\\\nc, 55.1, 8\\\nd, 3.8, H8\\\n\n$$$$\n"
+
+    def test_reads_assignments_that_came_along(self):
+        batch = self.send({**bruker("all/A/1"), **bruker("all/A/2", "1H"), "all/A/x.nmredata.sdf": self.assigned_file()})
+        (sample,) = self.samples(batch)
+        self.assertEqual(sample["assigned"], {"13C": [4, 7], "1H": [1, 6]})
+        check = self.site.get(f"/api/uploads/{batch}/samples/S001/check").json()
+        (user,) = check["users"]
+        self.assertEqual((user["person"], user["from"], user["lost"]), ("you", "x.nmredata.sdf", 0))
+        mol = Chem.MolFromMolBlock(check["molfile"])
+        methyl = next(a.GetIdx() for a in mol.GetAtoms() if a.GetTotalNumHs() == 3)
+        self.assertEqual({(a["spectrum"], a["shift"]): a["atoms"] for a in user["assignments"] if len(a["atoms"]) == 1 and a["shift"] < 100}, {("1", 55.1): [methyl], ("2", 3.8): [methyl]})
+
+    def test_reads_assignments_of_mestrenova(self):
+        from test_dataset_mnova import FULL
+        (given,) = assigned.in_file("x.mnova", FULL)
+        self.assertEqual(set(given[1]), {(0, "13C", 18.1), (0, "1H", 1.22), (1, "13C", 58.2), (1, "1H", 3.7)})
+        self.assertEqual(Chem.MolToSmiles(Chem.RemoveHs(given[0])), "CCO")
+
+    def test_assigns_peaks_and_takes_them_along(self):
+        batch = self.send({**bruker("all/A/1"), **bruker("all/A/2"), **bruker("all/B/1"), "all/list.csv": f"folder,smiles\nA,{ANISOLE}\nB,{ANISOLE}\n"})
+        block = self.site.get(f"/api/uploads/{batch}/samples/S001/check").json()["molfile"]
+        peak = {"spectrum": "1", "nucleus": "13C", "shift": 55.1, "atoms": [0]}
+        saved = self.post(batch, "samples/S001/assignments", method="put", updated="", molfile=block, assignments=[peak])
+        self.post(batch, "samples/S001/assignments", 409, "put", updated="", molfile=block, assignments=[])  # an old page
+        for wrong in ({"spectrum": "7"}, {"atoms": [1]}, {"atoms": [99]}):  # 1 is the oxygen
+            self.post(batch, "samples/S001/assignments", 409, "put", updated=saved["updated"], molfile=block, assignments=[{**peak, **wrong}])
+
+        def counts(news):
+            return [s["assigned"].get("13C", [0])[0] for s in news["samples"]]
+
+        self.assertEqual(counts(self.site.get(f"/api/uploads/{batch}").json()), [1, 0])
+        self.assertEqual(counts(self.post(batch, "samples/S001/experiments", method="put", experiment="1", name="x")), [1, 0])
+        news = self.post(batch, "move", items=[{"sample": "S001", "experiment": "x"}], to="S002")
+        self.assertEqual(counts(news), [0, 1])  # the same structure there
+        ids = self.post(batch, "remove", items=[{"sample": "S002", "experiment": "x"}])["put_away"]
+        self.assertEqual(counts(self.post(batch, "restore", ids=ids)), [0, 1])
+        made = self.post(batch, "folders", name="C")["made"]
+        news = self.post(batch, "move", items=[{"sample": "S002", "experiment": "x"}], to=made)
+        self.assertEqual((counts(news), "peaks" in news["samples"][2]["experiments"][0]), ([0, 0, 0], False))
+        self.assertEqual(counts(self.post(batch, "move", items=[{"sample": made, "experiment": "x"}], to="S001")), [1, 0, 0])
+        self.post(batch, "samples/S001", method="put", structure="Cc1ccccc1")
+        self.assertEqual(counts(self.site.get(f"/api/uploads/{batch}").json())[0], 0)
+
+    def test_sends_assignments_to_nmrxiv(self):
+        batch = self.send({**bruker("all/A/1"), **bruker("all/A/2", "1H"), "all/A/x.nmredata.sdf": self.assigned_file()})
+        folder = next((self.root / "uploads").glob("*/*/samples/S001"))
+        sample = self.uploads.get("ada", batch)["samples"][0]
+        rows = assigned.current(folder.parent.parent, sample)
+        nmrxiv.pack(folder, sample, {"licence": "CC-BY-4.0", "authors": []}, self.root / "out.zip", rows)
+        with zipfile.ZipFile(self.root / "out.zip") as z:
+            about = json.loads(z.read("sample/publication-metadata.json"))["hasPart"][0]["about"]
+            drawn = Chem.MolFromMolBlock(z.read(f"sample/A/{sample['structure']['inchikey']}.mol").decode())
+            (again,) = read_sdf(z.read("sample/A/assignments.nmredata.sdf").decode())
+        peaks = {d["name"]: {p["peak"]: p["atom"] for p in d["assignments"]["atom_peaks"]} for d in about["hasPart"]}
+        methyl = next(a.GetIdx() for a in drawn.GetAtoms() if a.GetTotalNumHs() == 3) + 1
+        self.assertEqual((set(peaks), peaks["1_13c"][55.1], peaks["2_1h"]), ({"1_13c", "2_1h"}, f"C{methyl}", {3.8: f"H{methyl}"}))
+        self.assertEqual(sorted((a + 1, n, p) for a, n, p in again.shifts), sorted((a, r["nucleus"], r["shift"]) for r in rows for a in r["atoms"]))
 
     def test_structures_merging_and_splitting(self):
         batch = self.send({**bruker("all/A/1"), **bruker("all/B/1"), "all/C/x.jdf": "x", "all/C/y.jdf": "y"})

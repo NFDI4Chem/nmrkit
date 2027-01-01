@@ -127,7 +127,7 @@ describe('sendPart', () => {
 });
 
 describe('the state of a sample', () => {
-    const sample = { left_out: false, error: '', has_peaks: true, structure: {}, verdict: 'fits', submission: null, obstacle: '' };
+    const sample = { left_out: false, error: '', has_peaks: true, structure: {}, verdict: 'fits', submission: null, obstacle: '', experiments: [{}] };
 
     it('says what we are doing', () => {
         expect(working(sample)).toBeNull();
@@ -135,6 +135,7 @@ describe('the state of a sample', () => {
         expect(working({ ...sample, verdict: '' })).toBe('Checking…');
         expect(working({ ...sample, verdict: '', structure: null })).toBeNull(); // waits for the person
         expect(working({ ...sample, has_peaks: false, error: 'x' })).toBeNull();
+        expect(working({ ...sample, has_peaks: false, experiments: [] })).toBeNull(); // a new folder
     });
 
     it('asks the server again only while something is going on', () => {
@@ -174,8 +175,8 @@ it('says when samples go to a test site', () => {
 });
 
 it('compares the samples once all are checked', () => {
-    const batch = (ours, doi = '', sample = { has_peaks: true, structure: {}, verdict: 'fits' }) => ({ ours, doi, parts: [], samples: [sample] });
-    expect([batch(null), batch(null, '', { has_peaks: false }), batch(0), { ...batch(null), samples: [] }].map(isComparing)).toEqual([true, false, false, false]);
+    const batch = (ours, doi = '', sample = { has_peaks: true, structure: {}, verdict: 'fits', experiments: [{}] }) => ({ ours, doi, parts: [], samples: [sample] });
+    expect([batch(null), batch(null, '', { has_peaks: false, experiments: [{}] }), batch(0), { ...batch(null), samples: [] }].map(isComparing)).toEqual([true, false, false, false]);
     expect([batch(null), batch(0), batch(0, '10.1/x'), batch(1, '10.1/x')].map(comparisonOf)).toEqual([
         'Comparing the samples…', '', 'The dataset has no checked samples from this article', 'Compared with 1 sample of the dataset',
     ]);

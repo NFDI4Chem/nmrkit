@@ -2,13 +2,14 @@
     <section class="flex min-h-0 flex-col" aria-label="Assign peaks">
         <div class="flex flex-wrap items-center gap-2 px-3 py-1.5">
             <select class="field !mt-0 !w-auto !py-0.5" aria-label="Spectrum" :value="spectra.indexOf(spectrum)" @change="$emit('choose', spectra[$event.target.value])">
-                <option v-for="(s, index) in spectra" :key="`${s.sample} ${s.key}`" :value="index">{{ s.sample }} {{ isotopes(s.title) }} {{ s.label }}</option>
+                <option v-for="(s, index) in spectra" :key="`${s.sample} ${s.key}`" :value="index">{{ severalSamples ? `${s.sample} ` : '' }}{{ isotopes(s.title) }} {{ s.label }}</option>
             </select>
             <InfoTip about="assigning peaks">
                 <p>Choose a peak in the table or click it in the spectrum. Then click its atoms in the structure.</p>
                 <p>A click takes all equivalent atoms. Hold Shift to take one alone.</p>
                 <p>✓ confirms an automatic assignment, and ✕ says it is wrong. On your own, ✕ removes it.</p>
             </InfoTip>
+            <button v-if="bulk && unconfirmed.length > 1" type="button" class="chip !py-0.5" @click="work.confirmAll()">Confirm all {{ unconfirmed.length }} automatic</button>
             <span v-if="lost" class="text-xs text-amber-800" title="They are kept, but not shown">{{ lost }} for an earlier structure</span>
             <span class="ml-auto text-xs" :class="error ? 'text-red-700' : 'text-gray-500'" role="status">{{ error || (saving ? 'Saving…' : mine ? 'Saved' : '') }}</span>
         </div>
@@ -63,12 +64,15 @@ import { SAME_PEAK } from './users.js';
 const props = defineProps({
     /** From useAssigning. */
     work: { type: Object, required: true },
+    /** Whether all automatic assignments can be confirmed at once. Not where several people check the same compounds. */
+    bulk: { type: Boolean, default: false },
 });
 const emit = defineEmits(['point', 'choose']);
 
-const { spectra, spectrum, rows, others, lost, active, error, saving } = props.work;
+const { spectra, spectrum, rows, others, lost, active, unconfirmed, error, saving } = props.work;
 const box = ref(null);
 const mine = computed(() => rows.value.some((row) => row.mine));
+const severalSamples = computed(() => new Set(spectra.value.map((s) => s.sample)).size > 1);
 const names = (atoms) => `${spectrum.value.nuclei === '1H' ? 'H on' : 'C'} ${atoms.map((n) => n + 1).join(', ')}`;
 const othersAt = ({ shift }) =>
     others.value.flatMap(({ person, assignments }) =>
