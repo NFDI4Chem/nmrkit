@@ -102,7 +102,10 @@
                                 </td>
                             </tr>
                             <tr>
-                                <td :colspan="5 + (joined ? 1 : 0) + (split ? 1 : 0)" class="px-3 pb-1 font-mono text-xs text-gray-600 [overflow-wrap:anywhere]"><span class="mr-2 font-sans">HOSE code</span>{{ row.hose }}</td>
+                                <td :colspan="5 + (joined ? 1 : 0) + (split ? 1 : 0)" class="px-3 pb-1 font-mono text-xs text-gray-600">
+                                    <!-- As wide as the screen where the table is wider, and in view when it is scrolled -->
+                                    <div class="sticky left-3 max-w-[calc(100vw-4rem)] [overflow-wrap:anywhere]"><span class="mr-2 font-sans">HOSE code</span>{{ row.hose }}</div>
+                                </td>
                             </tr>
                         </tbody>
                     </table>
