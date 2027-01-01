@@ -43,7 +43,7 @@
                 <h3 class="font-bold">Shifts</h3>
                 <span class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">predicted</span>
                 <InfoTip class="ml-auto" about="the shifts">
-                    <p><b>±</b>: at least 9 of 10 such predictions are closer than this to the measured shift.</p>
+                    <p><b>±</b>: about 9 of 10 such predictions are closer than this to the measured shift.</p>
                     <template v-if="joined">
                         <p><b>δ</b>: from a neural network, for the chosen solvent, averaged over the 3D shapes of the molecule that are lowest in energy.</p>
                         <p><b>Table</b>: from known shifts of similar atoms, as a second opinion. If the compound itself has been measured, this is the better value.</p>
