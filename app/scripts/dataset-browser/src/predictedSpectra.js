@@ -13,6 +13,7 @@ import { PREDICTION } from './prediction.js';
 export const COUPLINGS = { single: 7, aromatic: 8, double: 12 };
 const LINE_WIDTH = 1; // Hz
 const POINTS = 2 ** 17;
+const HIGHEST = 1e8;
 const WINDOWS = { '1H': { from: -0.5, to: 10, spare: 0.5 }, '13C': { from: -5, to: 200, spare: 5 } };
 const LETTERS = ['', 'd', 't', 'q'];
 
@@ -45,6 +46,22 @@ export function predictedSignals(found, nucleus) {
     });
 }
 
+/** The spectrum of the signals, each with an area as its number of atoms. What signalsToXY gives depends on the splitting instead. */
+function drawn(signals, options) {
+    const total = { x: [], y: new Float64Array(options.nbPoints) };
+    for (const signal of signals) {
+        const { x, y } = signalsToXY([signal], { ...options, maxValue: 0 });
+        const area = y.reduce((a, b) => a + b, 0);
+        total.x = Float64Array.from(x);
+        if (area) {
+            y.forEach((value, i) => (total.y[i] += (value / area) * signal.nbAtoms));
+        }
+    }
+    const highest = total.y.reduce((a, b) => Math.max(a, b), 0);
+
+    return { x: total.x, y: highest ? total.y.map((value) => (value / highest) * HIGHEST) : total.y };
+}
+
 function spectrumOf(found, nucleus, proton) {
     const signals = predictedSignals(found, nucleus);
     if (!signals.length) {
@@ -54,9 +71,9 @@ function spectrumOf(found, nucleus, proton) {
     const shifts = signals.map((s) => s.delta);
     const window = { from: Math.min(from, ...shifts.map((s) => s - spare)), to: Math.max(to, ...shifts.map((s) => s + spare)) };
     const frequency = getRelativeFrequency(nucleus, { frequency: proton, nucleus: '1H' });
-    const { x, y } = signalsToXY(signals, { ...window, frequency, nbPoints: POINTS, lineWidth: LINE_WIDTH });
+    const { x, y } = drawn(signals, { ...window, frequency, nbPoints: POINTS, lineWidth: LINE_WIDTH });
     const name = `Predicted ${nucleus}, ${Math.round(frequency)} MHz`;
-    const data = { x: Float64Array.from(x), re: Float64Array.from(y), im: null };
+    const data = { x, re: y, im: null };
     const info = {
         nucleus, dimension: 1, isFid: false, isFt: true, isComplex: false, name, title: name, solvent: '', experiment: '1d', pulseSequence: 'prediction',
         originFrequency: frequency, baseFrequency: frequency, spectralWidth: window.to - window.from, frequencyOffset: ((window.from + window.to) / 2) * frequency,
@@ -69,7 +86,8 @@ function spectrumOf(found, nucleus, proton) {
         filters: [],
         peaks: { values: [], options: {} },
         integrals: { values: [], options: {} },
-        ranges: { values: [], options: {} },
+        // The integrals add up to the hydrogens; NMRium takes 100 otherwise.
+        ranges: { values: [], options: nucleus === '1H' ? { sum: signals.reduce((sum, s) => sum + s.nbAtoms, 0), isSumConstant: true } : {} },
     };
     spectrum.ranges.values = mapRanges(signalsToRanges(signals, { frequency }), spectrum);
 
