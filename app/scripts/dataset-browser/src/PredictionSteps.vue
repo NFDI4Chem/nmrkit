@@ -1,5 +1,5 @@
 <template>
-    <section v-if="about?.weights" class="rounded-lg border border-gray-200 bg-white" aria-labelledby="steps">
+    <section v-if="about?.networks" class="rounded-lg border border-gray-200 bg-white" aria-labelledby="steps">
         <div class="flex flex-wrap items-center gap-2 border-b border-gray-200 px-4 py-2">
             <h3 id="steps" class="font-bold">How a shift is predicted</h3>
             <button type="button" class="chip ml-auto" :disabled="busy" @click="$emit('try', EXAMPLE)">Try {{ EXAMPLE.name }}</button>
@@ -15,34 +15,9 @@
                 <li v-for="step in steps" :key="step.name" class="flex items-center gap-3 py-2">
                     <span class="h-9 w-1.5 shrink-0 rounded-full" :style="{ background: step.color }" aria-hidden="true"></span>
                     <span class="min-w-0 flex-1"><b>{{ step.name }}</b><span class="block text-xs text-gray-600">{{ step.text }}</span></span>
-                    <span v-if="example" class="shrink-0 text-right tabular-nums"><b :class="{ 'text-lg': step.result }">{{ step.shift.toFixed(1) }} ppm</b><span class="block text-xs text-gray-600">{{ step.note }}</span></span>
+                    <span v-if="step.shift != null" class="shrink-0 text-right tabular-nums"><b :class="{ 'text-lg': step.result }">{{ step.shift.toFixed(1) }} ppm</b><span class="block text-xs text-gray-600">{{ step.note }}</span></span>
                 </li>
             </ol>
-        </div>
-
-        <div class="border-t border-gray-200 px-4 py-3">
-            <div class="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-                <h4 class="font-semibold">Weight of CSP5, by matching spheres</h4>
-                <span class="flex items-center gap-1.5 text-xs text-gray-600"><i class="h-2.5 w-2.5 rounded-sm" :style="{ background: TABLE }"></i>Lookup table</span>
-                <span class="flex items-center gap-1.5 text-xs text-gray-600"><i class="h-2.5 w-2.5 rounded-sm" :style="{ background: NETWORK }"></i>CSP5</span>
-                <InfoTip about="the weights">
-                    <p>A sphere holds the atoms that are one bond further away. The more spheres match a known compound, the more the table counts.</p>
-                    <p>The weights were chosen so that known shifts are predicted best. Where too few shifts were known to choose one, CSP5 counts alone.</p>
-                </InfoTip>
-            </div>
-            <div class="grid gap-x-6 gap-y-3 sm:grid-cols-2">
-                <div v-for="(weights, nucleus) in about.weights" :key="nucleus" class="flex items-end gap-2" role="img" :aria-label="`Weight of CSP5 for ${isotopes(nucleus)} with 1 to 6 matching spheres: ${weights.map(share).join(', ')}`">
-                    <b class="w-8 pb-4 text-sm">{{ isotopes(nucleus) }}</b>
-                    <div v-for="(weight, index) in weights" :key="index" class="flex-1 text-center text-xs tabular-nums text-gray-600" :title="`${index + 1} matching ${index ? 'spheres' : 'sphere'}: table ${share(1 - weight)}, CSP5 ${share(weight)}`">
-                        <span class="block text-[0.6875rem]">{{ share(weight) }}</span>
-                        <span class="flex h-14 flex-col gap-0.5 overflow-hidden rounded-sm">
-                            <span v-if="weight" :style="{ flex: weight, background: NETWORK }"></span>
-                            <span v-if="weight < 1" :style="{ flex: 1 - weight, background: TABLE }"></span>
-                        </span>
-                        <span class="block font-semibold" :class="nucleus === '13C' && example?.spheres === index + 1 ? 'text-gray-900 underline underline-offset-2' : ''">{{ index + 1 }}</span>
-                    </div>
-                </div>
-            </div>
         </div>
 
         <div class="grid gap-3 border-t border-gray-200 px-4 py-3 text-sm sm:grid-cols-2">
@@ -50,15 +25,15 @@
                 <h4 class="flex items-center gap-1.5 font-semibold">
                     Mean deviation
                     <InfoTip about="the deviation">
-                        <p>Measured on {{ Object.entries(about.errors).map(([n, e]) => `${e.signals.toLocaleString('en')} ${isotopes(n)}`).join(' and ') }} shifts that authors assigned. Their compounds were left out of the table.</p>
-                        <p>CSP5 may have learned from some of these compounds, so its result can look better than it is.</p>
+                        <p>Measured on compounds from papers of July 2025 to December 2026, which neither the networks nor the table had seen.</p>
+                        <p>The papers do not say which peak belongs to which atom, so each shift was compared with the peak that fits it best. True errors are somewhat larger.</p>
                     </InfoTip>
                 </h4>
-                <p v-for="(e, nucleus) in about.errors" :key="nucleus" class="tabular-nums text-gray-700">{{ isotopes(nucleus) }}: <b>{{ e.joined.toFixed(2) }} ppm</b>, table alone {{ e.table.toFixed(2) }} ppm</p>
+                <p v-for="(e, nucleus) in about.errors" :key="nucleus" class="tabular-nums text-gray-700">{{ isotopes(nucleus) }}: <b>{{ e.network.toFixed(nucleus === '1H' ? 3 : 2) }} ppm</b>, lookup table {{ e.table.toFixed(nucleus === '1H' ? 3 : 2) }} ppm</p>
             </div>
             <div>
                 <h4 class="font-semibold">When the two disagree</h4>
-                <p class="text-gray-700">More than {{ about.far['13C'] }} ppm (¹³C) or {{ about.far['1H'] }} ppm (¹H) apart, the shift is marked <span class="rounded bg-red-100 px-1 text-xs text-red-800">differ</span> and is doubtful.</p>
+                <p class="text-gray-700">More than {{ about.far['13C'] }} ppm (¹³C) or {{ about.far['1H'] }} ppm (¹H) apart, the shift is marked <span class="rounded bg-red-100 px-1 text-xs text-red-800">differ</span> and is less certain.</p>
             </div>
         </div>
     </section>
@@ -70,7 +45,7 @@ import { computed, onMounted, ref, shallowRef } from 'vue';
 import AtomDrawing from './AtomDrawing.vue';
 import InfoTip from './InfoTip.vue';
 import { loadAboutPrediction, predictShifts } from './api.js';
-import { EXAMPLE, tellingSignal } from './prediction.js';
+import { EXAMPLE, networkNames, tellingSignal } from './prediction.js';
 import { written } from './solvents.js';
 import { isotopes } from './spectra.js';
 
@@ -79,28 +54,27 @@ defineEmits(['try']);
 
 const TABLE = '#0d9488';
 const NETWORK = '#8b5cf6';
+const SHAPES = '#6b7280';
 
-const about = shallowRef(null); // stays empty where the server has no CSP5
+const about = shallowRef(null); // stays empty where the server has no network
 const found = shallowRef(null);
 const failed = ref('');
 const example = computed(() => found.value && tellingSignal(found.value));
-const share = (weight) => `${Math.round(100 * weight)}%`;
 
 const steps = computed(() => {
     const signal = example.value;
-    const weight = signal && about.value.weights['13C'][signal.spheres - 1];
 
     return [
-        { name: '1. Lookup table', color: TABLE, text: signal ? `${signal.spheres} of 6 spheres around the atom match known shifts` : 'Finds known shifts of atoms with the same surroundings', shift: signal?.table_shift, note: signal && `counts ${share(1 - weight)}` },
-        { name: '2. CSP5', color: NETWORK, text: `A neural network predicts the same atom, here in ${written(EXAMPLE.solvent)}`, shift: signal?.csp5_shift, note: signal && `counts ${share(weight)}` },
-        { name: '3. Combined', color: '#111827', text: 'The weighted mean of both, shown with both values', shift: signal?.shift, note: signal?.within && `± ${signal.within.toFixed(1)}`, result: true },
+        { name: '1. 3D shapes', color: SHAPES, text: 'Ten shapes of the molecule are made. The five lowest in energy count, the lowest most' },
+        { name: '2. Neural networks', color: NETWORK, text: `They predict each shape, here in ${written(EXAMPLE.solvent)}: ${networkNames(about.value.networks)}`, shift: signal?.shift, note: signal?.within && `± ${signal.within.toFixed(1)}`, result: true },
+        { name: '3. Lookup table', color: TABLE, text: signal ? `Second opinion: ${signal.spheres} of 6 spheres around the atom match known shifts` : 'Second opinion: known shifts of atoms with the same surroundings', shift: signal?.table_shift, note: 'for comparison' },
     ];
 });
 
 onMounted(async () => {
     try {
         about.value = await loadAboutPrediction();
-        if (about.value.weights) {
+        if (about.value.networks) {
             found.value = await predictShifts(EXAMPLE.smiles, EXAMPLE.solvent);
         }
     } catch {

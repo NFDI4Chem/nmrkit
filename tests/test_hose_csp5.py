@@ -166,12 +166,12 @@ class Combined(unittest.TestCase):
                 return Combined.made(60.0 if nucleus == "13C" else 3.6, 6)
 
         weights = combined.Weights({("13C", 6): 0.5, ("1H", 6): 0.5}, {("13C", 4): 7.0})
-        expected = {"13C": {0: Expected(50.0, 1.0)}, "1H": {0: Expected(3.5, 0.1)}}
+        expected = {"13C": {0: 50.0}, "1H": {0: 3.5}}
         with mock.patch.object(predict, "make_codes", lambda wanted, jobs: [("", {0: ("C-4;a/b/c/d/e/f",) * 2})]), \
                 mock.patch.object(combined, "expected", lambda smiles, solvent: expected):
             found = predict.spectrum("CO", Known(), weights)
             alone = predict.spectrum("CO", Known())
         carbon, hydrogen = found["signals"]["13C"][0], found["signals"]["1H"][0]
-        self.assertEqual([carbon[k] for k in ("shift", "table_shift", "csp5_shift", "within", "far")], [55.0, 60.0, 50.0, 7.0, True])
-        self.assertEqual((hydrogen["shift"], hydrogen["far"]), (3.55, False))
+        self.assertEqual([carbon[k] for k in ("shift", "table_shift", "csp5_shift", "within", "far")], [50.0, 60.0, 50.0, 7.0, True])
+        self.assertEqual((hydrogen["shift"], hydrogen["far"]), (3.5, False))
         self.assertEqual((alone["signals"]["13C"][0]["shift"], "far" in alone["signals"]["13C"][0]), (60.0, False))
