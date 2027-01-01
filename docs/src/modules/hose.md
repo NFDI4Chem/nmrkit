@@ -447,6 +447,7 @@ or the same network from zero. 3D structures are made as CSP5 makes them, one fo
 |---|---|
 | `prepare` | writes `entries.parquet` (what is learned from) and `test.parquet`; reads the bucket and writes nothing there |
 | `more` | writes `entries-more.parquet`: peak lists of the full [NMRexp](https://zenodo.org/records/17296666) for structures that CSP5's copy lacks, nearly all with two or more stereocentres |
+| `papers` | a second test, in a folder of its own: peak lists from open papers (CC BY) newer than all training data. Names are read by OPSIN and must give the formula that the paper states. Needs `py2opsin` and Java |
 | `shapes` | 3D structures, on processors, can be shared by several jobs; with `--conformers 10` the 5 lowest in energy are kept |
 | `train` | one training on a graphics card; stores its state after every pass and when its time is up, and goes on from there |
 | `test` | errors of all trainings, CSP5 and the lookup table on the same lists, with 95% ranges over compounds |
