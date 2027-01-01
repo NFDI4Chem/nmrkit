@@ -192,6 +192,8 @@ def average_over_conformers(model: torch.nn.Module, data: Data, chosen: np.ndarr
 
 def fitting(data: Data, plan: Plan, device: str) -> np.ndarray:
     """Which entries may be learned from, see CHECKED."""
+    if "own" not in data.origins:
+        raise SystemExit(f"{CHECKED} needs `own` among the origins: its limit comes from our own lists")
     published = Plan(plan.nucleus, "csp5", 0, 0, 0.0, plan.atoms)
     asked = np.flatnonzero((data.origins == "own") | (data.origins == CHECKED))
     found = predict(network(published).to(device), data, asked, published, device)

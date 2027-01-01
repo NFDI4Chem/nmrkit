@@ -79,5 +79,5 @@ test)
   sbatch --job-name="$JOB-test" --partition=short --cpus-per-task=32 --mem=60G --time=120 --chdir="$CODE" --output="$WORK/logs/%j.log" \
     --wrap="$PYTHON -u -m app.modules.hose.shiftmodel test --root $WORK --shapes $SHAPES --out ${OUT:-test.json} --jobs 32" ;;
 hours) reserved ;;
-*) sed -n '2,13p' "$0"; exit 1 ;;
+*) sed -n '2,/^set /{/^#/p}' "$0"; exit 1 ;;
 esac
