@@ -14,7 +14,7 @@
                 </template>
                 <a v-if="settings.ailsa || asking" :href="`#${AILSA}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': ailsa }">AILSA</a>
                 <a v-if="settings.nutmeg || asking" :href="settings.nutmeg" target="_blank" rel="noopener noreferrer" class="hover:text-teal-700" title="Calculates NMR spectra with density functional theory. Opens in a new tab">Nutmeg<span aria-hidden="true" class="ml-0.5 text-gray-400">↗</span></a>
-                <HeaderMenu v-if="about.length" id="about" title="About the data" :pages="about" :current="framed" at-end />
+                <HeaderMenu v-if="about.length" id="about" title="About the data" :pages="about" :current="explaining ? METHOD : framed" at-end />
             </nav>
             <AccountMenu v-if="settings.signin" />
         </header>
@@ -24,7 +24,8 @@
             <button type="button" class="ml-2 font-semibold underline" @click="load">Try again</button>
         </p>
 
-        <PredictionPage v-if="visited" v-show="predicting" :lookup="settings.lookup ? '#lookup' : ''" />
+        <PredictionPage v-if="visited" v-show="predicting" :method="`#${METHOD}`" />
+        <MethodPage v-if="explaining" :lookup="settings.lookup ? '#lookup' : ''" />
         <CheckPage v-if="checking" :id="checking.id" :loading="loading" :groups="groups" :answers="shownAnswers" :status="status" :votes="votes" @select="select($event ? `${CHECK}/${$event}` : CHECK)" @assigned="onAssigned" @show-names="showNames = true" />
         <ChallengePage v-if="challenge" :id="challenge.id" :loading="loading" :samples="samples" @select="select(`${CHALLENGE}/${$event}`)" />
         <AilsaPage v-if="ailsa" :case-id="ailsa.id" :loading="loading" :samples="samples" :answers="shownAnswers" :show-names="showNames" @show-names="showNames = true" />
@@ -97,6 +98,7 @@ import CompoundPage from './CompoundPage.vue';
 import FramePage from './FramePage.vue';
 import HeaderMenu from './HeaderMenu.vue';
 import IssuesPage from './IssuesPage.vue';
+import MethodPage from './MethodPage.vue';
 import PageOutline from './PageOutline.vue';
 import PredictionPage from './PredictionPage.vue';
 import ReportIssue from './ReportIssue.vue';
@@ -109,6 +111,7 @@ import { ISSUES } from './issues.js';
 import { PROPOSALS } from './reviewing.js';
 
 const PREDICTION = 'prediction'; // its address, beside those of the compounds
+const METHOD = 'prediction-method'; // how the prediction works
 const CHECK = 'check'; // alone, or before the id of a compound: check/C2345678A
 const CHALLENGE = 'challenge'; // alone, or before the id of a sample: challenge/N2345678A
 const UPLOAD = 'upload'; // alone, or before an upload and what is open of it: upload/<id>/S001
@@ -139,6 +142,7 @@ const group = computed(
     () => groups.value.find((g) => g.id === selected.value) ?? groups.value.find((g) => g.samples.some((s) => s.id === selected.value)),
 );
 const predicting = computed(() => selected.value === PREDICTION);
+const explaining = computed(() => selected.value === METHOD);
 /** What follows the name of a page in the address; null on another page. */
 const pageOf = (name) => (selected.value === name || selected.value?.startsWith(`${name}/`) ? { id: selected.value.slice(name.length + 1) } : null);
 const checking = computed(() => pageOf(CHECK));
@@ -151,10 +155,15 @@ const reports = ref(null);
 const FRAMES = [
     { id: 'statistics', icon: 'chart', name: 'Statistics', about: 'Compounds, samples and spectra in numbers' },
     { id: 'diversity', icon: 'several', name: 'Diversity', about: 'Which chemistry the dataset covers' },
-    { id: 'lookup', icon: 'collection', name: 'HOSE code lookup', about: 'How shifts are predicted, sources and errors' },
+    { id: 'lookup', icon: 'collection', name: 'HOSE code lookup', about: 'The table in detail: sources, coverage and errors' },
 ];
 const frames = computed(() => FRAMES.map((page) => ({ ...page, version: settings.value[page.id] })).filter(({ version }) => version));
-const about = computed(() => FRAMES.map((page) => (page.id === 'statistics' && settings.value.statisticsLink ? { ...page, link: settings.value.statisticsLink } : page)).filter(({ id, link }) => asking.value || link || settings.value[id]));
+const about = computed(() => {
+    const pages = FRAMES.map((page) => (page.id === 'statistics' && settings.value.statisticsLink ? { ...page, link: settings.value.statisticsLink } : page)).filter(({ id, link }) => asking.value || link || settings.value[id]);
+    const method = { id: METHOD, icon: 'spectrum', name: 'How shifts are predicted', about: 'Neural networks and lookup table together' };
+
+    return asking.value || settings.value.prediction ? [...pages.filter(({ id }) => id !== 'lookup'), method, ...pages.filter(({ id }) => id === 'lookup')] : pages;
+});
 const CONTRIBUTE = computed(() => [
     ...(settings.value.uploads ? [{ id: UPLOAD, icon: 'upload', name: 'Upload', about: 'Check your own spectra and publish them in nmrXiv' }] : []),
     { id: CHECK, icon: 'check', name: 'Check', about: 'Confirm structures against their spectra' },
@@ -165,7 +174,7 @@ const CONTRIBUTE = computed(() => [
 const seen = ref(new Set()); // these stay too: they are large
 const framed = computed(() => (FRAMES.some(({ id }) => id === selected.value) && (asking.value || settings.value[selected.value]) ? selected.value : null));
 watch(framed, (id) => id && seen.value.add(id), { immediate: true });
-const elsewhere = computed(() => Boolean(predicting.value || checking.value || ailsa.value || challenge.value || uploading.value || framed.value || issues.value));
+const elsewhere = computed(() => Boolean(predicting.value || explaining.value || checking.value || ailsa.value || challenge.value || uploading.value || framed.value || issues.value));
 const visited = ref(predicting.value); // then the page stays, with the structure drawn on it
 const lastGroup = ref(null);
 watch(predicting, (now) => (visited.value ||= now));
