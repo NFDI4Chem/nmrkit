@@ -389,6 +389,9 @@ class Uploads(Folders, assigned.Assigning):
                 for x in s.get("extras", []):
                     name = files.move(x["name"], folder / "extras" / s["id"], folder / "extras" / into)
                     target.setdefault("extras", []).append({**x, "name": name})
+                for entry in b.get("removed", []):
+                    if entry["sample"] == s["id"]:  # what was removed from it can come back into the sample where the rest is now
+                        entry.update({"sample": into, "in": target["name"]})
                 shutil.rmtree(source, ignore_errors=True)
                 b["samples"].remove(s)
                 self._unchecked(folder, s, peaks=True)

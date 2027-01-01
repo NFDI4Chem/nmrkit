@@ -192,12 +192,24 @@ def about(place: Path) -> dict:
             "pulse": str(info.get("pulseSequence") or ""), "solvent": str(info.get("solvent") or "")}
 
 
-def keep_extras(sample: Found, others: dict[str, PurePosixPath], read: Callable, target: Path, room: int) -> list[dict]:
-    """Writes the other files of a sample's folder, for example a report or a MestReNova document, as long as there is room. Takes them out of `others`."""
+def by_folder(found: list[Found], others: dict[str, PurePosixPath]) -> dict[PurePosixPath, list[str]]:
+    """Which of the other files lie in the folder of each sample. A file belongs to the one that it lies closest to."""
+    lying: dict[PurePosixPath, list[str]] = {sample.folder: [] for sample in found}
+    for source, path in others.items():
+        if nearest := next((parent for parent in path.parents if parent in lying), None):
+            lying[nearest].append(source)
+    return lying
+
+
+def keep_extras(sample: Found, own: list[str], others: dict[str, PurePosixPath], read: Callable, target: Path, room: int) -> list[dict]:
+    """Writes the other files of a sample's folder (`own`), for example a report or a MestReNova document, as long as there is room. Takes them out of `others`."""
     kept, used = [], 0
-    for source, path in list(others.items()):
-        if sample.folder not in path.parents or path.suffix.lower() == ".zip" or len(kept) >= MOST_EXTRAS:
+    for source in own:
+        if source not in others:
             continue
+        if len(kept) >= MOST_EXTRAS:
+            break
+        path = others[source]
         name = path.relative_to(sample.folder).as_posix()
         if any(x["name"].lower() == name.lower() for x in kept):
             continue
@@ -245,9 +257,9 @@ def unpack(file: Path, work: Path, room: int, samples_left: int) -> tuple[list[d
                     notes[path.as_posix()] = f.read(MOST_NOTE)
         closed = [path.name for path in others.values() if path.suffix.lower() == ".zip"]
         rest = {source: path for source, path in others.items() if path.suffix.lower() != ".zip"}
-        # The innermost folder first: a file belongs to the sample that it lies closest to.
-        for made, sample in sorted(zip(samples, found), key=lambda pair: -len(pair[1].folder.parts)):
-            made["extras"] = keep_extras(sample, rest, read, work / f"{made['place']}.extras", room)
+        lying = by_folder(found, rest)
+        for made, sample in zip(samples, found):
+            made["extras"] = keep_extras(sample, lying[sample.folder], rest, read, work / f"{made['place']}.extras", room)
             room -= sum(x["bytes"] for x in made["extras"])
         return samples, notes, closed, [path.as_posix() for path in rest.values() if path.suffix.lower() not in STRUCTURES | TABLES]
 

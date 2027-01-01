@@ -153,19 +153,27 @@ class Folders:
             if any(key not in there for key in ids):
                 raise Changed("This was deleted for good, or is back already")
             # Samples first, because an experiment can only go back into one that is there; and from the top, so that each finds its place.
-            for entry in sorted((there[key] for key in dict.fromkeys(ids)), key=lambda r: (bool(r["experiment"]), r.get("index", 0))):
-                if entry["experiment"]:
-                    self._restore_experiment(folder, b, entry)
-                else:
-                    if len(b["samples"]) >= MOST_SAMPLES:
-                        raise Changed(f"At most {MOST_SAMPLES} samples can be checked at once")
-                    b["samples"].insert(entry["index"], entry["kept"])
-                    self._name_apart(b["samples"])
-                b["removed"].remove(entry)
-                self._save(folder, b)  # after each, as its files have moved
+            changed: dict[str, dict] = {}
+            try:
+                for entry in sorted((there[key] for key in dict.fromkeys(ids)), key=lambda r: (bool(r["experiment"]), r.get("index", 0))):
+                    if entry["experiment"]:
+                        s = self._restore_experiment(folder, b, entry)
+                        changed[s["id"]] = s
+                    else:
+                        if len(b["samples"]) >= MOST_SAMPLES:
+                            raise Changed(f"At most {MOST_SAMPLES} samples can be checked at once")
+                        b["samples"].insert(entry["index"], entry["kept"])
+                        self._name_apart(b["samples"])
+                    b["removed"].remove(entry)
+            finally:  # the files of those that are back have moved, also if the next one cannot
+                for s in changed.values():
+                    s["experiments"] = in_order(s["experiments"])
+                    self._unchecked(folder, s, peaks=True)
+                self._save(folder, b)
         self.wake.set()
 
-    def _restore_experiment(self, folder: Path, b: dict, entry: dict) -> None:
+    def _restore_experiment(self, folder: Path, b: dict, entry: dict) -> dict:
+        """Gives the sample that has it again."""
         if all(s["id"] != entry["sample"] for s in b["samples"]):
             raise Changed(f"{entry['in']} is not there any more. Restore it first.")
         s = self._open(b, entry["sample"])
@@ -173,9 +181,9 @@ class Folders:
         place = folder / "removed" / entry["id"]
         e = {**entry["kept"], "name": files.move(entry["experiment"], place, folder / "samples" / s["id"])}
         shutil.rmtree(place, ignore_errors=True)
-        s["experiments"] = in_order([*s["experiments"], e])
+        s["experiments"].append(e)
         assigned.settle(folder, s, e)
-        self._unchecked(folder, s, peaks=True)
+        return s
 
     def empty(self, person: str, batch: str) -> None:
         """Deletes for good what was removed."""
@@ -207,9 +215,10 @@ class Folders:
         folder = self.folder(person, batch)
         b = self._load(folder)
         wanted: list[tuple[Path, str]] = []
+        tops = apart(b["samples"])
         for sid, name in dict.fromkeys(items):
             s = self._sample(b, sid)
-            top = files.UNSAFE.sub("_", s["name"])
+            top = tops[sid]
             chosen = [experiment_of(s, name)] if name else s["experiments"]
             wanted += [(folder / "samples" / sid / e["name"], f"{top}/{e['name']}") for e in chosen]
             if not name:
@@ -217,6 +226,22 @@ class Folders:
         first = self._sample(b, items[0][0])["name"]
         name = f"{first} {items[0][1]}".strip() if len(items) == 1 else first if len({sid for sid, _ in items}) == 1 else "samples"
         return f"{name}.zip", zipped(wanted)
+
+
+def apart(samples: list[dict]) -> dict[str, str]:
+    """A folder in the zip for each sample, by id. What no folder can be called is replaced, and different names stay different, also where capitals don't count."""
+    found: dict[str, str] = {}
+    taken: set[str] = set()
+    for s in samples:
+        name = files.UNSAFE.sub("_", s["name"]).replace("/", "_").strip().rstrip(". ")
+        name = first = name or "_"
+        n = 1
+        while name.lower() in taken:
+            n += 1
+            name = f"{first} ({n})"
+        taken.add(name.lower())
+        found[s["id"]] = name
+    return found
 
 
 class _Sink:
