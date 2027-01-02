@@ -9,7 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path, PurePosixPath
 
 from rdkit import Chem
@@ -90,6 +90,13 @@ def in_files(place: Path, extras: list[dict]) -> list[tuple[str, list]]:
     return found
 
 
+def with_equivalent(atoms: dict[tuple[str, float], set[int]], block: str) -> dict[tuple[str, float], set[int]]:
+    """Adds the atoms that only the drawing tells apart, where a file names one of them (one ortho carbon of a phenyl ring) and the others have no shift of their own."""
+    groups = dict(enumerate(compound_assignments.symmetry(block), 1))
+    given = Counter((nucleus, g) for (nucleus, _), those in atoms.items() for g in {groups[n] for n in those})
+    return {(nucleus, ppm): those | {n for n, g in groups.items() if given[nucleus, g] == 1 and g in {groups[m] for m in those}} for (nucleus, ppm), those in atoms.items()}
+
+
 def take_in(folder: Path, sample: dict, name: str, given: list) -> bool:
     """Keeps the assignments of a file for a sample. False if there are none for its structure."""
     wanted = (sample["structure"] or {}).get("inchikey")
@@ -103,7 +110,7 @@ def take_in(folder: Path, sample: dict, name: str, given: list) -> bool:
         at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds")
         spectra = {nucleus: spectrum_for(sample["experiments"], nucleus) for nucleus in NUCLEI}
         rows = [{"spectrum": spectra[nucleus], "nucleus": nucleus, "shift": ppm, "atoms": sorted(those), "confirms": "", "at": at}
-                for (nucleus, ppm), those in sorted(atoms.items()) if spectra[nucleus]]
+                for (nucleus, ppm), those in sorted(with_equivalent(atoms, block).items()) if spectra[nucleus]]
         if rows:
             store(folder, sample["id"], {"format": 1, "updated": at, "from": PurePosixPath(name).name, "molfile": block, "assignments": rows})
             return True
