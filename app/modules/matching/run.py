@@ -123,6 +123,11 @@ def proposal(sample: Sample, hits: list[Hit], checked: compare.Comparison | None
         "notes": notes_on(mol, hits, formula)}
 
 
+def in_order(found: dict) -> tuple:
+    """The safest first, and of those the smallest, which are quick to review."""
+    return found["where"] != OWN_PAPER, found["formula_agrees"] is False, bool(found["notes"]), not found["formula_agrees"], found["carbon"]["listed"], found["sample"]
+
+
 def lacks_element(smiles: str, nuclei: str) -> bool:
     """Whether the sample has a spectrum of an element that the structure does not contain."""
     has = {a.GetSymbol() for a in Chem.MolFromSmiles(smiles).GetAtoms()}
@@ -222,7 +227,7 @@ def find(a, rules, s3=None) -> int:
         print(f"{count} left out: {why}")
     if a.test:
         return report(kept, rows)
-    kept.sort(key=lambda p: (p["where"] != OWN_PAPER, p["formula_agrees"] is False, bool(p["notes"]), -p["carbon"]["listed"]))
+    kept.sort(key=in_order)
     print(f"{len(kept)} proposals, {sum(p['where'] == OWN_PAPER for p in kept)} from the sample's own paper")
     data = gzip.compress(json.dumps({"made": date.today().isoformat(), "about": ABOUT, "matches": kept}, ensure_ascii=False, separators=(",", ":")).encode())
     (a.root / "proposals.json.gz").write_bytes(data)
