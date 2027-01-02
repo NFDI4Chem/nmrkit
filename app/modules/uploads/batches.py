@@ -757,7 +757,7 @@ class Uploads(Folders, assigned.Assigning):
         elif status == "UNKNOWN" and waited > PATIENCE:
             self._end(folder, person, samples, state=FAILED, status=status, error="nmrXiv did not receive the sample")
         elif waited > MOST_WAIT:
-            self._end(folder, person, samples, state=FAILED, status=status, error="nmrXiv has not published it. Its validation may have found something: see your drafts in nmrXiv")
+            self._end(folder, person, samples, state=FAILED, status=status, error="nmrXiv has not published it. Its validation may have found something: see your drafts in nmrXiv. Delete the draft there before you submit again, or it could be published twice")
         elif status != sub["status"]:
             self._update(folder, samples, status=status, failing=now() if status == "FAILED" else "")
 

@@ -53,13 +53,15 @@ def _person(given: str, family: str, orcid: str, affiliation: str, ror: str = ""
     return {"given": plain(given)[:100], "family": plain(family)[:100], "orcid": orcid_in(orcid), "affiliation": plain(affiliation)[:300], "ror": ror if ror.startswith("https://ror.org/") else ""}
 
 
-def _said(title: str, authors: list[dict], text: str, doi: str) -> dict:
-    names = ", ".join(f"{a['family']} {''.join(w[0] for w in re.split(r'[ -]+', a['given']) if w)}".strip() for a in authors)
-    return {"citation": {"title": plain(title)[:500], "authors": names[:2000], "text": plain(text)[:500], "doi": doi}, "authors": authors[:50]}
+def _said(title: str, authors: list[dict | str], text: str, doi: str) -> dict:
+    """A group among the authors is given by its name. It stands in the citation, but is no person to list as an author of the data."""
+    names = ", ".join(plain(a) if isinstance(a, str) else f"{a['family']} {''.join(w[0] for w in re.split(r'[ -]+', a['given']) if w)}".strip() for a in authors)
+    return {"citation": {"title": plain(title)[:500], "authors": names[:2000], "text": plain(text)[:500], "doi": doi}, "authors": [a for a in authors if not isinstance(a, str)][:50]}
 
 
 def of_crossref(doi: str, found: dict) -> dict:
-    authors = [_person(a.get("given", ""), a["family"], a.get("ORCID", ""), first(a.get("affiliation")).get("name", "")) for a in found.get("author") or [] if a.get("family")]
+    authors = [_person(a.get("given", ""), a["family"], a.get("ORCID", ""), first(a.get("affiliation")).get("name", "")) if a.get("family") else str(a["name"])
+               for a in found.get("author") or [] if a.get("family") or a.get("name")]
     year = ((found.get("issued") or {}).get("date-parts") or [[None]])[0][0]
     volume = found.get("volume") or ""
     if volume and found.get("issue"):
@@ -70,7 +72,8 @@ def of_crossref(doi: str, found: dict) -> dict:
 
 def of_datacite(doi: str, found: dict) -> dict:
     authors = [_person(a.get("givenName", ""), a["familyName"], " ".join(str(i.get("nameIdentifier")) for i in a.get("nameIdentifiers") or []),
-                       str((a.get("affiliation") or [""])[0])) for a in found.get("creators") or [] if a.get("familyName")]
+                       str((a.get("affiliation") or [""])[0])) if a.get("familyName") else str(a["name"])
+               for a in found.get("creators") or [] if a.get("familyName") or a.get("name")]
     publisher = found.get("publisher")
     publisher = publisher.get("name") if isinstance(publisher, dict) else publisher
     return _said(first(found.get("titles")).get("title", ""), authors, ", ".join(str(p) for p in [publisher, found.get("publicationYear")] if p), doi)
