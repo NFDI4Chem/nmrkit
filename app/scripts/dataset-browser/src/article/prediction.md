@@ -149,7 +149,7 @@ These shares must not be applied to all large errors. Those not judged concern r
 The table gave the correct ¹H pattern for 85% of 15,786 signals of left-out compounds (Figure {{ref:multiplets}}), and for 83% of 6,592 signals with whole papers left out. Where the pattern was right, the couplings had a median error of 0.1 Hz (mean 0.3 Hz). Signals reported as "m" were excluded, so these rates do not hold for overlapped or strongly coupled signals.
 
 {{FIG:multiplets}}
-Caption: Multiplicities and coupling constants given by the table for ibuprofen.
+Caption: Multiplicities and coupling constants given by the table for ibuprofen: the share of compounds for which a pattern was reported, and the median couplings. The shares can add up to more than 100%, because a compound reported with different patterns counts for each of them.
 
 We then ranked 954 compounds, each among about 24 isomers, by table shifts obtained without the compound and its papers. By ¹H shifts alone, the correct structure came first in 62.4% of cases, with the n+1 rule in 64.0% and with table multiplets in 69.7%. By ¹³C and ¹H shifts it did so in 87.6%; the n+1 rule (89.0%) and the table multiplets (89 to 90%) made no clear difference, as the standard error is about one percentage point.
 
@@ -294,7 +294,7 @@ The code is available at [github.com/NFDI4Chem/nmrkit](https://github.com/NFDI4C
 - [@kuhn2015] S. Kuhn, N. E. Schlörer, Facilitating quality control for spectra assignments of small organic molecules: nmrshiftdb2, *Magn. Reson. Chem.* 2015, 53, 582-589. https://doi.org/10.1002/mrc.4263
 - [@guan2021] Y. Guan et al., Real-time prediction of 1H and 13C chemical shifts with DFT accuracy using a 3D graph neural network, *Chem. Sci.* 2021, 12, 12012-12026. https://doi.org/10.1039/D1SC03343C
 - [@chandrasekhar2025] V. Chandrasekhar et al., COCONUT 2.0, *Nucleic Acids Res.* 2025, 53, D634-D643. https://doi.org/10.1093/nar/gkae1063; predicted shifts: https://doi.org/10.5281/zenodo.24872451
-- [@jin2026] Y. Jin et al., From Human Labels to Literature: Semi-Supervised Learning of NMR Chemical Shifts at Scale, arXiv 2601.18524. https://arxiv.org/abs/2601.18524
+- [@jin2026] Y. Jin et al., From Human Labels to Literature: Semi-Supervised Learning of NMR Chemical Shifts at Scale, *Proc. ICML*, PMLR 2026, 306, 54071-54088. https://proceedings.mlr.press/v306/jin26k.html
 - [@xu2024] F. Xu et al., Towards a Unified Benchmark and Framework for Deep Learning-Based Prediction of NMR Chemical Shifts, arXiv 2408.15681. https://arxiv.org/abs/2408.15681
 - [@riniker2015] S. Riniker, G. A. Landrum, Better Informed Distance Geometry, *J. Chem. Inf. Model.* 2015, 55, 2562-2574. https://doi.org/10.1021/acs.jcim.5b00654
 - [@tosco2014] P. Tosco, N. Stiefl, G. Landrum, Bringing the MMFF force field to the RDKit, *J. Cheminform.* 2014, 6, 37. https://doi.org/10.1186/s13321-014-0037-3
