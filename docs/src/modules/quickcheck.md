@@ -44,7 +44,16 @@ therefore works out anew what the sources of the table say. Left out are the com
 and all constitutions of the papers that describe it. CSP5 cannot unlearn: nmrshiftdb2 and NMRexp, which it learned from,
 hold some of the compounds. On those they do not hold, the check is as good as on the others (see below).
 
-Compounds that the HOSE table does not have yet get "cannot tell" and a note, until the table is built again.
+Compounds that the HOSE table does not have yet get "cannot tell" and a note. Either build the table again, or let the
+unpacked copy know them, which takes minutes and leaves the table in the bucket as it is:
+
+```bash
+python -m app.cli dataset quickcheck --bucket my-bucket --root work --source NAME --peaks-only   # CSP5 needs the solvents
+python -m app.cli hose extend --bucket my-bucket --root TABLES
+python -m app.cli dataset quickcheck --bucket my-bucket --root work --tables TABLES --source NAME
+```
+
+`hose extend` adds the compounds, the codes of their atoms and the shifts by CSP5, but no measured shifts.
 
 ## The score
 

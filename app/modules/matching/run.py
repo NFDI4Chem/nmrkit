@@ -14,6 +14,7 @@ import collections
 import gzip
 import json
 import random
+import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -45,7 +46,14 @@ NEEDED = {OWN_PAPER: (0.85, 0.8, 0.08, 0.1), ELSEWHERE: (0.95, 0.9, 0.1, 0.1)}
 PROTONS = 1.5  # found and explained together, for lists from elsewhere
 CHAIN = Chem.MolFromSmarts("[CH2][CH2][CH2][CH2][CH2][CH2][CH2]")  # its inner signals lie on top of each other, so its length stays open
 SAME_SPECTRUM = 0.005  # ppm; two measurements are never that close
+PAPER = re.compile(r"\(paper: (10\..+)\)")  # in the credit of samples from a deposit, whose `doi` is that of the deposit
 _shared: dict = {}  # what the processes need, inherited by fork
+
+
+def paper_of(row: dict) -> str:
+    """The DOI of the article that describes the sample, as far as it is known."""
+    found = PAPER.search(row.get("credit") or "")
+    return (found[1] if found else row["doi"] or "").lower()
 
 
 def lead(hits: list[Hit]) -> float:
@@ -181,6 +189,15 @@ def prepare(printed: dict[str, Lists], own: Lists, dois: dict[str, str], sibling
                    papers={doi: lists.where(np.array(chosen)) for doi, chosen in places.items()})
 
 
+def others_of(s3, bucket: str, rows: dict[str, dict], sources: list[str]) -> list[dict]:
+    """The stored proposals for samples of other collections."""
+    try:
+        stored = json.loads(gzip.decompress(s3.get_object(Bucket=bucket, Key=PROPOSALS)["Body"].read()))["matches"]
+    except s3.exceptions.NoSuchKey:
+        return []
+    return [m for m in stored if m["sample"] not in rows or rows[m["sample"]]["source"] not in sources]
+
+
 def find(a, rules, s3=None) -> int:
     s3 = s3 or connect()
     index, bags, links, formulas = (read_table(s3, a.bucket, key)[0] for key in (*TABLES, FORMULAS))
@@ -188,15 +205,15 @@ def find(a, rules, s3=None) -> int:
     checked = [r for r in read_table(s3, a.bucket, "quickcheck/samples.csv")[0] if r["sample_id"] in by_bag]
     open_samples = unsolved(index, bags, links, formulas)
     if a.test:
-        known = sorted({r["sample_id"] for r in checked if rows[r["sample_id"]]["inchikey"]})
+        known = sorted({sid for r in checked if rows[sid := r["sample_id"]]["inchikey"] and (not a.source or rows[sid]["source"] in a.source)})
         chosen = random.Random(1).sample(known, min(a.test, len(known)))
     else:
-        chosen = [sid for sid in open_samples if sid in by_bag]
-    dois = {sid: (rows[sid]["doi"] or "").lower() for sid in chosen}
+        chosen = [sid for sid in open_samples if sid in by_bag and (not a.source or rows[sid]["source"] in a.source)]
+    dois = {sid: paper_of(rows[sid]) for sid in chosen}
     siblings = collections.defaultdict(set)
     for r in index:
-        if r["doi"]:
-            siblings[r["doi"].lower()].add(r["id"])
+        if doi := paper_of(r):
+            siblings[doi].add(r["id"])
     folder = a.root / "peaks"
     print(f"{len(chosen)} samples to name")
     keep_peaks(s3, a.bucket, [by_bag[sid] for sid in sorted({r["sample_id"] for r in checked})], folder, True, a.minutes)
@@ -227,6 +244,8 @@ def find(a, rules, s3=None) -> int:
         print(f"{count} left out: {why}")
     if a.test:
         return report(kept, rows)
+    if a.source:
+        kept += others_of(s3, a.bucket, rows, a.source)
     kept.sort(key=in_order)
     print(f"{len(kept)} proposals, {sum(p['where'] == OWN_PAPER for p in kept)} from the sample's own paper")
     data = gzip.compress(json.dumps({"made": date.today().isoformat(), "about": ABOUT, "matches": kept}, ensure_ascii=False, separators=(",", ":")).encode())

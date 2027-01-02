@@ -96,6 +96,18 @@ def test_proposal_tells_what_speaks_against_it():
     assert run.lacks_element(ESTER, "1H;13C;19F") and not run.lacks_element(ESTER, "1H;1H-13C")
 
 
+def test_knows_the_paper_of_a_deposit():
+    assert run.paper_of({"doi": "10.5281/zenodo.1", "credit": "A, B (paper: 10.1016/S0040-4039(00)1)"}) == "10.1016/s0040-4039(00)1"
+    assert run.paper_of({"doi": "10.1021/ACS.1", "credit": "A, B"}) == "10.1021/acs.1" and run.paper_of({"doi": None, "credit": None}) == ""
+
+
+def test_keeps_the_proposals_for_other_collections():
+    s3, rows = FakeS3(), {"N1": {"source": "new"}, "N2": {"source": "old"}}
+    assert run.others_of(s3, "b", rows, ["new"]) == []
+    s3.objects("b")[PROPOSALS] = gzip.compress(json.dumps({"matches": [{"sample": "N1"}, {"sample": "N2"}]}).encode())
+    assert run.others_of(s3, "b", rows, ["new"]) == [{"sample": "N2"}]
+
+
 def test_enters_what_two_people_confirmed(capsys):
     s3, ids = FakeS3(), ["NAAAAAAA1", "NAAAAAAA2", "NAAAAAAA3"]
     s3.objects("b")[ORIGINAL] = table_bytes([{"id": i, "source": "acs-joc", "original_name": "3a", "review": "no structure found for compound 3a of the paper"} for i in ids], INDEX_COLUMNS)
