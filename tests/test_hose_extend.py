@@ -45,9 +45,11 @@ class Extend(unittest.TestCase):
                 db.execute("insert into compounds (compound_id, molregno) values ('C1', 1)")
             with mock.patch.object(build, "make_codes", fake_codes):
                 extend.extend(a, None, s3, predictions)
-                self.assertEqual(predictions.add.call_args.args[0], {("CC(C)=O", "dmso-d6"), ("CCN", csp5.UNKNOWN)})
+                wanted = {("CC(C)=O", "dmso-d6"), ("CCN", csp5.UNKNOWN)}
+                self.assertEqual(predictions.add.call_args.args[0], wanted)
+                predictions.reset_mock()
                 extend.extend(a, None, s3, predictions)
-            self.assertEqual(predictions.add.call_args.args[0], set())
+            self.assertEqual(predictions.add.call_args.args[0], wanted)  # again, in case the first run was interrupted; known ones are skipped
             with sqlite3.connect(Path(folder) / build.DATABASE) as db:
                 self.assertEqual(db.execute("select compound_id, molregno from compounds order by 1").fetchall(), [("C1", 1), ("C2", None), ("C3", None)])
                 self.assertEqual(db.execute("select compound_id, atom, equivalents, hydrogens from atoms order by 1, 2").fetchall(),

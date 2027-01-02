@@ -11,6 +11,8 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from rdkit import Chem
+
 from app.modules.dataset.common import UsageError
 from app.modules.dataset.compounds import COMPOUNDS, LINKS
 from app.modules.dataset.storage import connect
@@ -49,13 +51,16 @@ def extend(a, rules, s3=None, predictions=None) -> int:
     codes = CodeStore(root / "codes.sqlt").get([s.smiles for s in structures.values()], a.jobs)
     rows = [c for c in new if (s := structures.get(c["compound_id"])) and s.smiles in codes]
     add_compounds(db, rows, structures, codes)
+    # also those of a run that was interrupted, or that came before their peaks: only a build gives registry numbers
+    added = dict(db.execute("select compound_id, smiles from compounds where molregno is null"))
     db.close()
     print(f"{len(rows)} of {len(new)} new compounds added to {root / DATABASE}", flush=True)
 
-    added, samples = {c["compound_id"] for c in rows}, defaultdict(list)
+    small = {cid: smiles for cid, smiles in added.items() if Chem.MolFromSmiles(smiles).GetNumAtoms() <= csp5.MAX_ATOMS}
+    samples = defaultdict(list)
     for row in links:
-        if row["compound_id"] in added and structures[row["compound_id"]].mol.GetNumAtoms() <= csp5.MAX_ATOMS:
-            samples[row["sample_id"]].append(structures[row["compound_id"]].smiles)
+        if row["compound_id"] in small:
+            samples[row["sample_id"]].append(small[row["compound_id"]])
     with ThreadPoolExecutor(THREADS) as pool:
         peaks = pool.map(lambda sid: read_json(s3, a.bucket, f"{PEAKS}{sid}.json"), samples)
         wanted = {(smiles, csp5.solvent_name(solvent)) for many, found in zip(samples.values(), peaks)
