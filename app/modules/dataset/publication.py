@@ -34,13 +34,22 @@ BMRB = {"@type": "Organization", "name": "Biological Magnetic Resonance Data Ban
 BMRB_PAPER = {"title": "Biological Magnetic Resonance Data Bank", "doi": "10.1093/nar/gkac1050"}
 BMRB_LIBRARY = {"title": "NMR quality control of fragment libraries for screening", "doi": "10.1007/s10858-020-00327-9"}
 ZENODO = {"@type": "Organization", "name": "Zenodo", "url": "https://zenodo.org"}
-ZENODO_LICENCES = {"cc-by-4.0": "CC-BY-4.0", "cc-by-sa-4.0": "CC-BY-SA-4.0", "cc-zero": "CC0-1.0", "cc-by-nc-4.0": "CC-BY-NC-4.0"}
+ZENODO_LICENCES = {"cc0": "CC0-1.0", "cc0-1.0": "CC0-1.0", "cc-by-4.0": "CC-BY-4.0", "cc-by-sa-4.0": "CC-BY-SA-4.0", "cc-zero": "CC0-1.0", "cc-by-nc-4.0": "CC-BY-NC-4.0"}
 REPOSITORIES = {  # by the prefix of their DOIs
     "10.5281": ZENODO,
     "10.17035": {"@type": "Organization", "name": "Cardiff University", "url": "https://www.cardiff.ac.uk"},
     "10.25442": {"@type": "Organization", "name": "HKU Data Repository", "url": "https://datahub.hku.hk"},
     "10.17877": {"@type": "Organization", "name": "TU Dortmund", "url": "https://data.tu-dortmund.de"},
-    "10.48436": {"@type": "Organization", "name": "TU Wien Research Data", "url": "https://researchdata.tuwien.ac.at"}}
+    "10.48436": {"@type": "Organization", "name": "TU Wien Research Data", "url": "https://researchdata.tuwien.ac.at"},
+    "10.6084": {"@type": "Organization", "name": "figshare", "url": "https://figshare.com"},
+    "10.11588": {"@type": "Organization", "name": "heiDATA, Heidelberg University", "url": "https://heidata.uni-heidelberg.de"},
+    "10.14469": {"@type": "Organization", "name": "Imperial College London", "url": "https://helix.imperial.ac.uk"},
+    "10.15125": {"@type": "Organization", "name": "University of Bath", "url": "https://researchdata.bath.ac.uk"},
+    "10.25377": {"@type": "Organization", "name": "University of Sussex", "url": "https://sussex.figshare.com"},
+    "10.34810": {"@type": "Organization", "name": "CORA. Repositori de Dades de Recerca", "url": "https://dataverse.csuc.cat"},
+    "10.34894": {"@type": "Organization", "name": "DataverseNL", "url": "https://dataverse.nl"},
+    "10.48420": {"@type": "Organization", "name": "University of Manchester", "url": "https://figshare.manchester.ac.uk"},
+    "10.82444": {"@type": "Organization", "name": "University of Warwick", "url": "https://warwick.ac.uk"}}
 NPMRD = {"@type": "Organization", "name": "NP-MRD", "url": "https://np-mrd.org"}
 NPMRD_PAPER = {"title": "NP-MRD: the Natural Products Magnetic Resonance Database", "doi": "10.1093/nar/gkab1052"}
 
@@ -169,7 +178,7 @@ def study_of(row: dict, files: Path, collection: dict | None = None) -> dict:
         study |= {"url": row["source_path"].split("#")[0], "publisher": NPMRD, "citations": [NPMRD_PAPER]}
     elif row["source"] == "bmrb":
         study |= from_bmrb(row)
-    elif row["source"] in {"zenodo", "angewandte"}:
+    elif row["source"] in {"zenodo", "angewandte", "journals", "imperial"}:
         study |= from_repository(row)
     elif row["source"].startswith("acs-"):
         study |= from_acs(row)

@@ -255,6 +255,8 @@ word for word, `credit`, `doi` and the record's `version`. Two columns limit its
 | `acs-jnatprod`, `acs-joc`, `acs-orglett` | Raw data published with papers of J. Nat. Prod., J. Org. Chem. and Org. Lett., from Figshare. See below |
 | `acs-acscatal`, `acs-analchem`, `acs-bioconjchem`, `acs-centsci`, `acs-infecdis`, `acs-inorgchem`, `acs-jacs`, `acs-jacsau`, `acs-jafc`, `acs-jmedchem`, `acs-medchemlett`, `acs-omega`, `acs-oprd`, `acs-organomet`, `acs-orginorgau`, `acs-suschemeng` | The same for ACS Catal., Anal. Chem., Bioconjugate Chem., ACS Cent. Sci., ACS Infect. Dis., Inorg. Chem., JACS, JACS Au, J. Agric. Food Chem., J. Med. Chem., ACS Med. Chem. Lett., ACS Omega, Org. Process Res. Dev., Organometallics, ACS Org. Inorg. Au and ACS Sustainable Chem. Eng. Solids, polymers, proteins, mixtures and reactions followed over time are left out |
 | `angewandte` | Raw data of papers in Angewandte Chemie, from the deposits listed in `sources/angewandte.json`: Zenodo and the repositories of universities. Each deposit's own licence |
+| `imperial` | Raw data that chemists of Imperial College London deposit, from the entries listed in `sources/imperial.json`. CC0 or CC BY |
+| `journals` | Raw data of papers of RSC, Nature, Wiley, Thieme and other journals, from the deposits listed in `sources/journals.json`. Each deposit's own licence |
 | `zenodo` | Measured spectra of small molecules from the records listed in `sources/zenodo.json`. Each record's own licence; without one its samples are held |
 
 `npmrd` needs about 55 GB for its archives. Give `--cache DIR` to keep them for the next
@@ -293,6 +295,16 @@ The journal does not keep raw data, but its authors deposit them and link them t
 to read only some files of a deposit, and `nested`, for archives that hold a zip file per compound. Besides Zenodo it
 reads Figshare, which several universities use (`figshare` is the article's number there), the Dataverse of TU
 Dortmund and TU Wien's InvenioRDM.
+
+`journals` is the same for papers of other journals, and for deposits that name no paper. It also reads the
+repositories of Heidelberg, Bath and the Catalan universities (CORA). Where a deposit has no zip file, `loose`
+says so, and its files are put into one archive first. `left_out` names the deposits that were looked at and not
+taken, with the reason, so that nobody has to look again.
+
+`imperial` has an entry for nearly every single spectrum, so `also` lists the entries with more spectra of the same
+compound. Titles and lists of files come from DataCite. The files are fetched one every ten seconds, as the
+repository's robots.txt asks. The compound is read from the title and the drawing of the entry; if they
+disagree, the sample stays without a structure.
 
 ### Journals
 
