@@ -20,7 +20,7 @@ it('marks predicted shifts as predicted and tells what they rest on', () => {
     expect(proton.atoms).toEqual([4, 5]); // the carbons, as the table names them
     expect(proton.signals[0].atoms).toEqual([7, 8]); // the hydrogens, as the drawing lights them up
     expect([row.key, proton.key]).toEqual(['13C 0', '1H 0']);
-    expect(supportOf(row)).toBe('26 compounds: 2 of ours, 25 in nmrshiftdb2');
+    expect(supportOf(row)).toBe('26 compounds: 2 of ours, 25 in nmrshiftdb2 (some in more than one source)');
     expect(supportOf({ compounds: 9, origins: { nmrexp: 9 } })).toBe('9 compounds: 9 in NMRexp');
     expect(supportOf({ compounds: 1, origins: {}, origin: 'dft8k' })).toBe('1 compound in DFT8K, whose shifts are calculated');
     expect(supportOf({ compounds: 3, origins: {}, origin: 'coconut' })).toBe('3 natural products in COCONUT, whose shifts are predicted');

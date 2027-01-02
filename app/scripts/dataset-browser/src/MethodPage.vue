@@ -80,10 +80,10 @@
             <section class="card" aria-labelledby="m-compare">
                 <h3 id="m-compare" class="title">The two methods side by side</h3>
                 <div class="overflow-x-auto">
-                    <table class="w-full text-sm sm:min-w-[34rem]">
-                        <thead class="text-left"><tr><th class="w-24 px-4 py-2 sm:w-36"><span class="sr-only">Property</span></th><th scope="col" class="px-3 py-2"><i class="dot bg-violet-500"></i>Neural network</th><th scope="col" class="px-3 py-2"><i class="dot bg-teal-600"></i>Lookup table</th></tr></thead>
-                        <tbody>
-                            <tr v-for="[what, network, table] in COMPARED" :key="what" class="border-t border-gray-100 align-top"><th scope="row" class="px-4 py-2 text-left font-semibold">{{ what }}</th><td class="px-3 py-2 text-gray-700">{{ network }}</td><td class="px-3 py-2 text-gray-700">{{ table }}</td></tr>
+                    <table class="block w-full text-sm sm:table">
+                        <thead class="block text-left sm:table-header-group"><tr class="grid grid-cols-2 sm:table-row"><th class="hidden w-36 px-4 py-2 sm:table-cell"><span class="sr-only">Property</span></th><th scope="col" class="px-4 py-2 sm:px-3"><i class="dot bg-violet-500"></i>Neural network</th><th scope="col" class="px-3 py-2"><i class="dot bg-teal-600"></i>Lookup table</th></tr></thead>
+                        <tbody class="block sm:table-row-group">
+                            <tr v-for="[what, network, table] in COMPARED" :key="what" class="grid grid-cols-2 border-t border-gray-100 align-top sm:table-row"><th scope="row" class="col-span-2 px-4 pt-2 text-left font-semibold sm:pb-2">{{ what }}</th><td class="px-4 py-1 pb-2 text-gray-700 sm:px-3 sm:py-2">{{ network }}</td><td class="px-3 py-1 pb-2 text-gray-700 sm:py-2">{{ table }}</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -124,13 +124,12 @@
             <section v-if="contents?.sources" class="card" aria-labelledby="m-sources">
                 <h3 id="m-sources" class="title">Where the shifts in the table come from</h3>
                 <div class="overflow-x-auto">
-                    <table class="w-full min-w-[34rem] text-right text-sm tabular-nums">
-                        <thead class="text-xs text-gray-600"><tr><th scope="col" class="px-4 py-2 text-left">Source</th><th scope="col" class="px-3 text-left">Shifts are</th><th scope="col" class="px-3">Compounds</th><th scope="col" class="px-3">¹³C shifts</th><th scope="col" class="px-4">¹H shifts</th></tr></thead>
+                    <table class="w-full text-right text-xs tabular-nums sm:text-sm">
+                        <thead class="text-xs text-gray-600"><tr><th scope="col" class="py-2 pl-4 text-left">Source</th><th scope="col" class="px-1.5 sm:px-3">Compounds</th><th scope="col" class="px-1.5 sm:px-3">¹³C shifts</th><th scope="col" class="pl-1.5 pr-4">¹H shifts</th></tr></thead>
                         <tbody>
                             <tr v-for="s in contents.sources.filter((each) => SOURCES[each.origin])" :key="s.origin" class="border-t border-gray-100">
-                                <th scope="row" class="px-4 py-2 text-left font-semibold">{{ SOURCES[s.origin][0] }}</th>
-                                <td class="px-3 text-left"><span class="rounded px-1.5 text-xs font-semibold" :class="SOURCES[s.origin][1] === 'measured' ? 'bg-teal-100 text-teal-900' : 'bg-amber-100 text-amber-900'">{{ SOURCES[s.origin][1] }}</span></td>
-                                <td class="px-3">{{ count(s.constitutions) }}</td><td class="px-3">{{ count(s['13C']) }}</td><td class="px-4">{{ count(s['1H']) }}</td>
+                                <th scope="row" class="py-2 pl-4 text-left font-semibold">{{ SOURCES[s.origin][0] }} <span class="rounded px-1.5 text-xs font-semibold" :class="SOURCES[s.origin][1] === 'measured' ? 'bg-teal-100 text-teal-900' : 'bg-amber-100 text-amber-900'">{{ SOURCES[s.origin][1] }}</span></th>
+                                <td class="px-1.5 sm:px-3">{{ count(s.constitutions) }}</td><td class="px-1.5 sm:px-3">{{ count(s['13C']) }}</td><td class="pl-1.5 pr-4">{{ count(s['1H']) }}</td>
                             </tr>
                         </tbody>
                     </table>
