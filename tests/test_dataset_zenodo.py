@@ -2,6 +2,7 @@
 import argparse
 import contextlib
 import hashlib
+import http.client
 import io
 import json
 import re
@@ -214,3 +215,38 @@ class Records(unittest.TestCase):
         self.assertEqual(ids, {"N1"})
         self.assertEqual((new[0]["compound_name"], new[0]["inchikey"]), ("phenol", "ISWSIDIOOBJBQZ-UHFFFAOYSA-N"))
         self.assertEqual(written[zenodo.EVIDENCE][0][0]["value"], "phenol")
+
+
+class Broken(io.BytesIO):
+    """An answer of a server that breaks off after 100,000 bytes."""
+    status = 206
+
+    def __init__(self, data: bytes, start: int, end: int) -> None:
+        self.cut = end - start > 100_000
+        super().__init__(data[start:min(end, start + 100_000)])
+
+    def read(self, n: int = -1) -> bytes:
+        if not (chunk := super().read(n)) and self.cut:
+            raise http.client.IncompleteRead(b"")
+        return chunk
+
+
+class Parts(unittest.TestCase):
+    def test_goes_on_where_the_connection_broke_off(self):
+        data, asked = bytes(range(256)) * 2000, []
+
+        def request(url, start, end):
+            asked.append(start)
+            return Broken(data, start, end)
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(zenodo, "request", request):
+            target = Path(folder) / "a.part"
+            target.write_bytes(bytes(len(data)))
+            zenodo.fetch_part("u", target, 0, len(data))
+            self.assertEqual(target.read_bytes(), data)
+        self.assertEqual(asked, [0, 100_000, 200_000, 300_000, 400_000, 500_000])
+
+    def test_a_server_that_sends_nothing_is_an_oserror(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(zenodo, "request", side_effect=http.client.IncompleteRead(b"")):
+            with self.assertRaises(OSError):
+                zenodo.fetch_part("u", Path(folder) / "a.part", 0, 10)

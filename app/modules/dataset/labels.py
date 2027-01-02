@@ -70,6 +70,9 @@ ATOM = re.compile(r"([A-Z][a-z]?)(\d*)")
 IONS = [{}, {"H": 1}, {"Na": 1}, {"K": 1}, {"Li": 1}, {"N": 1, "H": 4}, {"H": -1}, {"Cl": 1}, {"C": 1, "H": 1, "O": 2},
         {"C": 1, "H": 2, "O": 2}, {"O": -1, "H": -1}, {"H": -1, "Na": 2}, {"Br": -1}, {"Cl": -1}, {"I": -1}]
 BLOCKS = {"p", "list", "disp-quote", "fig", "table-wrap"}  # what an article may have within a paragraph
+TITLE = re.compile(  # 'Synthesis of bis(4-bromophenyl)ethene 1d[5]' and '1H NMR (101 MHz, CDCl3) spectrum of the same, 1d.', on up to three lines
+    rf"^\f?(?:(?:Synthesis|Preparation) of |(?:Figure|Fig\.?) [^\n]{{0,90}}\bspectr(?:um|a) of )(?P<name>(?:[^\n]+\n){{0,2}}?[^\n]*?[a-z\])]),? "
+    rf"\(?(?P<number>{NUMBER})\)?(?:\[[\d, -]+\]|(?<=[a-z)]) \d{{1,3}})?[.:]?$", re.M)
 MASS_CAPTION = re.compile(r"^[^\n]{0,40}?(?:HR-?(?:ESI-?)?MS|ESI-?MS|mass spectr\w+)\b[^\n]{0,40}$", re.I)  # up to the number
 AFTER_HEADING = 3000  # characters in which the data of a compound are expected
 BEFORE = 500  # characters in front of a number in which its name is expected
@@ -78,6 +81,7 @@ NO_FORMULA = "no formula in the paper to confirm the name"
 UNCONFIRMED = NO_FORMULA + ", which is only in a sentence"
 SMALLEST = 5  # atoms other than hydrogen; what is smaller is a solvent or a reagent
 LARGEST_ION = 7
+AMOUNT = re.compile(r"[\s,]*[(\[]?\s*\d[\d.,]*\s*(?:m?g|[mµμu]?mol|[mµμu]L|equiv|eq)\b")  # a reagent: '(1a) (35 mg, 0.1 mmol)'
 LOADINGS = 3  # as many different words before the same (5), close together: a table of reagents with mol%, not compound 5
 SERVICE_PAUSE = 0.5
 MAX_CIDS = 25
@@ -416,6 +420,7 @@ def name_starts(before: str) -> list[tuple[str, bool]]:
         if any(not line for line in lines[n:]):
             continue
         text = join_lines(lines[n:])
+        text = re.sub(r"^\d+(?:\.\d+)+\.? +", "", text)  # the number of a section: '7.2.1.2 4-(benzo[d]thiazol-2-yl)...'
         clear = not above or above[-1] in ".;:" or above.isdigit()
         if not above and re.fullmatch(r"-?\d+\.\d+|[a-z]+", next((x for x in reversed(lines[:n]) if x), "")):
             clear = False  # the caption of a figure in pieces: this may be the end of the name
@@ -477,12 +482,23 @@ def mentions(text: str, numbers: set[str]) -> dict[str, list[Mention]]:
         places.append((m.start(), m.end(), number_key(m[1]), "above"))
     for m in re.finditer(rf"^(?:Compound|Product) {FORM}\(?({NUMBER})\)?(?= (?:was|is)\b)", text, re.M):  # the name above, then 'Compound 1f was isolated'
         places.append((m.start(), m.end(), number_key(m[1]), "end"))
+    titles = {}
+    for m in TITLE.finditer(text):
+        titles[m.start("number")] = join_lines([line.strip() for line in m["name"].split("\n")])
+        places.append((m.start("number"), m.end(), number_key(m["number"]), "title"))
     places.sort()
+
+    def begins(start: int, end: int, side: str) -> bool:
+        """Whether the data of a compound may begin here. A starting material named in its preparation has none."""
+        return side != "before" or text[end:end + 1] in {".", ":", "\n"} and not AMOUNT.match(text[end:end + 40])
+
     found: dict[str, list[Mention]] = {}
     for start, end, number, side in places:
         if number not in numbers:
             continue
-        if side == "after":
+        if side == "title":
+            names = [(titles[start], True)]
+        elif side == "after":
             line, _, more = text[end:end + BEFORE].partition("\n")
             following = more.split("\n", 1)[0]
             names = [(join_lines([line.strip(), following.strip()]), False), (line.strip(" .,:;"), True)]
@@ -494,9 +510,10 @@ def mentions(text: str, numbers: set[str]) -> dict[str, list[Mention]]:
             names = name_starts(before)
             if side == "end":
                 names = [(n, False) for n, _ in names]  # the number may as well be a page or a count
-        others = [p for p, _, other, _ in places if p > end and other != number and other in numbers]
+        whole = begins(start, end, side)
+        others = [p for p, e, other, s in places if p > end and other != number and (other in numbers or s == "title") and (not whole or begins(p, e, s))]
         stop = min([end + AFTER_HEADING, *others[:1]])
-        heading = side in {"before", "above"} and (side == "above" or text[end:end + 1] in {".", ":", "\n"})
+        heading = side in {"before", "above", "title"} and (side != "before" or text[end:end + 1] in {".", ":", "\n"})
         found.setdefault(number, []).append(Mention(names, formulas_of(text, start, end, stop), heading))
     return found
 

@@ -250,3 +250,18 @@ def test_text_of_an_article_in_xml(tmp_path):
                     "<back><ref-list><ref><p>left out</p></ref></ref-list></back></article>")
     text = labels.pdf_text(path)
     assert [line for line in text.split("\n") if line] == ["Ethyl N-phenyl carbamate (3b)", "A figure.", "HRMS calcd for C9H11NO2. White solid."]
+
+
+def test_a_starting_material_does_not_end_the_data_of_a_compound():
+    text = "\fSynthesis of methyl 3-phenylpropanoate, 3ad\nPrepared from 3-phenylpropanoic acid (1a) (35 mg, 0.1 mmol). White solid. HRMS: calculated for C10H13O2 165.09\n"
+    for wanted in ({"3ad"}, {"3ad", "1a"}):
+        places = labels.mentions(text, wanted)["3ad"]
+        assert any(("methyl 3-phenylpropanoate", True) in m.names and m.heading and m.formulas == ["C10H13O2"] for m in places)
+
+
+def test_title_with_a_reference_and_section_number(paper):
+    text = "Synthesis of methyl 3-phenylpropanoate 1d[5]\nA mixture was stirred.\n"
+    assert paper(text, ["1d"])["1d"].formula == "C10H12O2"
+    assert paper("Figure S3: 13C NMR (101 MHz, CDCl3) spectrum of methyl 3-phenylpropanoate, 3kk.\n", ["3kk"])["3kk"].formula == "C10H12O2"
+    assert paper("Synthesis of methyl 3-phenylpropanoate, 3af 21\n", ["3af"])["3af"].formula == "C10H12O2"
+    assert ("methyl 3-phenylpropanoate", True) in labels.name_starts("\n\n7.2.1.2 methyl 3-phenylpropanoate ")

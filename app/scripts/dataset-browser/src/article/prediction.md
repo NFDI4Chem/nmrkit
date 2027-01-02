@@ -1,8 +1,8 @@
-# Prediction of ¹H and ¹³C NMR chemical shifts with neural networks and a HOSE code lookup table: methods, experiments and validation
+# nmrXiv prediction: ¹H and ¹³C NMR chemical shifts from neural networks and a HOSE code lookup table
 
 ## Abstract
 
-Expected chemical shifts help to check NMR spectra and to rank candidate structures. The prediction system of a public NMR dataset browser combines a lookup table of 25.3 million HOSE codes with the neural network CSP5 and versions of it that we trained further. The benchmark was 8,397 compounds from 700 recent papers, none used for training. As their peak lists are not assigned, we report list errors; on a smaller set with assigned peaks these were about a third lower than the errors per atom. The mean list error was 1.25 ppm (¹³C) and 0.146 ppm (¹H) for the table, and 0.718 and 0.0865 ppm for CSP5 averaged over conformers. The network was better at every number of matching spheres; disagreement with the table warns of an error but does not favour the table. One further trained network led CSP5 by 4.6% for ¹³C on unseen compounds of our own, but showed no clear gain on recent papers; for ¹H it led by 2.2% there. The table could judge 42% of the large ¹³C errors on recent papers and attributed 70% of these to the published lists. The browser uses CSP5 for ¹³C and a further trained network for ¹H.
+Expected chemical shifts help to check NMR spectra and to rank candidate structures. nmrXiv prediction, the prediction engine of the NMR data repository nmrXiv, combines a lookup table of 25.3 million HOSE codes with the neural network CSP5 and versions of it that we trained further. The benchmark was 8,397 compounds from 700 recent papers, none used for training. As their peak lists are not assigned, we report list errors; on a smaller set with assigned peaks these were about a third lower than the errors per atom. The mean list error was 1.25 ppm (¹³C) and 0.146 ppm (¹H) for the table, and 0.718 and 0.0865 ppm for CSP5 averaged over conformers. The network was better at every number of matching spheres; disagreement with the table warns of an error but does not favour the table. One further trained network led CSP5 by 4.6% for ¹³C on unseen compounds of our own, but showed no clear gain on recent papers; for ¹H it led by 2.2% there. The table could judge 42% of the large ¹³C errors on recent papers and attributed 70% of these to the published lists. nmrXiv prediction uses CSP5 for ¹³C and a further trained network for ¹H.
 
 ## 1 Introduction
 
@@ -10,7 +10,7 @@ Expected chemical shifts allow a measured spectrum to be checked against a struc
 
 There are two empirical approaches. One looks up the surroundings of an atom, described by its HOSE code [@bremser1978], among compounds with known shifts, such as those of nmrshiftdb2 [@kuhn2015]. This is transparent, but coarse where the surroundings are rare. The other trains neural networks, recently on three-dimensional structures [@guan2021; @xu2024] and on peak lists that were never assigned to atoms [@jin2026; @rowlands2026]. They do not show what a value rests on.
 
-The browser holds spectra of 43,215 compounds. Predictions serve a [prediction page](https://nmr-data.nmrxiv.org/#prediction), a check of every sample against its claimed structure, and the ranking of candidates.
+nmrXiv prediction is the prediction engine of nmrXiv, a repository for NMR data. It was developed on a dataset with spectra of 43,215 compounds, called "our dataset" below. It serves a [prediction page](https://nmr-data.nmrxiv.org/#prediction), a check of every sample against its claimed structure, and the ranking of candidates.
 
 We asked how accurate a large table and a current network are on new compounds, whether training on our own spectra helps beyond our own data, and where large errors come from. The article describes the state of 2 January 2027 and has not been peer reviewed.
 
@@ -23,7 +23,7 @@ A structure follows two pathways (Figure {{ref:workflow}}). A neural network pre
 {{FIG:workflow}}
 Caption: The two pathways from a structure to its shifts. The network gives the displayed value; the lookup table gives a second value with its evidence.
 
-Until January 2027 the browser displayed a weighted mean of both values. The structure check (section 3.6) still uses this "weighted mean". Hydrogens on O, N and S are not predicted.
+Until January 2027 the engine displayed a weighted mean of both values. The structure check (section 3.6) still uses this "weighted mean". Hydrogens on O, N and S are not predicted.
 
 ### 2.2 Data sources
 

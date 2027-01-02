@@ -4,7 +4,7 @@
             <a href="#" class="flex items-center gap-3" title="Start page">
                 <AppLogo />
                 <span class="hidden h-6 w-px bg-gray-200 sm:block" aria-hidden="true"></span>
-                <h1 class="sr-only text-lg font-bold sm:not-sr-only">Dataset browser</h1>
+                <h1 class="sr-only text-lg font-bold sm:not-sr-only">{{ engine ? 'Prediction' : 'Dataset browser' }}</h1>
             </a>
             <nav class="order-last flex w-full flex-wrap gap-x-2.5 gap-y-1 text-xs sm:order-none sm:ml-auto sm:w-auto sm:gap-x-4 sm:text-sm font-semibold text-gray-700" aria-label="Pages">
                 <a :href="`#${group?.id ?? lastGroup ?? ''}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': !elsewhere }">Compounds</a>
@@ -172,7 +172,7 @@ const FRAMES = [
 const frames = computed(() => FRAMES.map((page) => ({ ...page, version: settings.value[page.id] })).filter(({ version }) => version));
 const about = computed(() => {
     const pages = FRAMES.map((page) => (page.id === 'statistics' && settings.value.statisticsLink ? { ...page, link: settings.value.statisticsLink } : page)).filter(({ id, link }) => asking.value || link || settings.value[id]);
-    const method = { id: METHOD, icon: 'spectrum', name: 'How shifts are predicted', about: 'Article: methods, experiments, benchmark and limits' };
+    const method = { id: METHOD, icon: 'spectrum', name: 'nmrXiv prediction', about: 'Article on the prediction engine: methods, experiments, benchmark and limits' };
 
     return asking.value || settings.value.prediction ? [...pages, method] : pages;
 });
@@ -188,6 +188,8 @@ const seen = ref(new Set()); // these stay too: they are large
 const framed = computed(() => (FRAMES.some(({ id }) => id === selected.value) && (asking.value || settings.value[selected.value]) ? selected.value : null));
 watch(framed, (id) => id && seen.value.add(id), { immediate: true });
 const elsewhere = computed(() => Boolean(predicting.value || explaining.value || checking.value || matching.value || ailsa.value || challenge.value || uploading.value || framed.value || issues.value));
+const engine = computed(() => Boolean(predicting.value || explaining.value)); // these pages are about nmrXiv prediction, not the dataset
+watch(engine, (on) => (document.title = on ? 'nmrXiv prediction' : 'NMR dataset browser'), { immediate: true });
 const visited = ref(predicting.value); // then the page stays, with the structure drawn on it
 const lastGroup = ref(null);
 watch(predicting, (now) => (visited.value ||= now));
