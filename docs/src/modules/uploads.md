@@ -27,13 +27,15 @@ submitter ticks the box for it. Structure files among them are never sent.
 
 ## Files and folders
 
-**Files** shows each sample as a folder with its experiments, and the files in them. People can
+**Files** shows the upload as in nmrXiv: the folders on the left, the content of the open one on the right, as a list or as tiles. Each
+folder at the top is a sample. The page of a sample has the same view of its own files, beside **Quick check**, **Assign peaks** and **Experiments**. People can
 
-- search, sort, and look into text files such as `acqus`
+- search, sort, and read text files such as `acqus`
 - select experiments and move them to another or a new folder, also by drag and drop
-- rename folders and experiments
+- rename samples and experiments
 - download a selection as a zip
-- remove folders and experiments. What was moved or removed can be undone. Removed files count for the size of the upload until **Delete for good**.
+- drop more samples into it
+- remove samples and experiments. What was moved or removed can be undone. Removed files count for the size of the upload until **Delete for good**.
 
 The measured files are never changed. A sample whose experiments change is checked again, and a comment on its structure is then asked for again.
 Samples that are submitted cannot be changed.
@@ -79,11 +81,34 @@ sample `exchanges` (`null` if it was not compared, an empty list if nothing was 
 
 Publishing is on when both `--nmrxiv-url` and `--transfer-bucket` are given.
 
-1. The submitter connects their nmrXiv account with an API token. The server keeps the token in memory only.
-2. They enter authors and a licence, and confirm the list of samples.
-3. The server puts a zip of each sample in the transfer bucket and sends nmrXiv a link that works for one day.
-4. nmrXiv validates the sample and publishes it **at once, with a DOI**. This cannot be undone.
+1. The submitter connects their nmrXiv account, once.
+2. They enter authors, citations, keywords and a licence, and agree to nmrXiv's terms. An ORCID iD fills in an author, a DOI a citation, and affiliations are searched in ROR.
+3. The server puts a zip of the samples in the transfer bucket and sends nmrXiv a link that works for one day.
+4. nmrXiv validates the samples and publishes them with DOIs. This cannot be undone.
 5. The server deletes the zip and shows the DOI.
 
-nmrXiv takes these samples at `/api/v1/nmr-data/upload`. A sample keeps its id at every attempt, so nmrXiv never has it twice.
+| Way to publish | Zip and DOI | Needs | Release |
+| --- | --- | --- | --- |
+| Each sample on its own | one per sample | author, licence | at once |
+| As one publication | one zip, a DOI for the publication and each sample | also title, description, keyword and citation | at once, if each citation has a DOI, or at a later date (embargo) |
+
+nmrXiv has an embargo only for publications. `GET /api/v1/nmr-data/features` says what an nmrXiv can do; one without it gets single samples only, and takes API tokens only.
+
+nmrXiv takes the samples at `/api/v1/nmr-data/upload`. A submission keeps its id at every attempt, so nmrXiv never has it twice.
 What each person submitted is recorded in `submissions/<login>.json` in the dataset's bucket.
+
+## The nmrXiv account
+
+**Connect nmrXiv account** leads to `/connect/nmr-data` of nmrXiv. The person signs in there, with ORCID or a password, and agrees. nmrXiv sends them back to
+`/api/uploads/account/return` with a code that works once, for two minutes, and the server exchanges it for a token (authorization code with PKCE). Somebody who
+signed in to the browser with ORCID goes straight to ORCID at nmrXiv. nmrXiv only sends people back to the addresses in its setting
+`NMR_DATA_REDIRECTS`; the browser's own address is `--site-url`.
+
+An API token from nmrXiv can be pasted instead. Either way the server keeps the token encrypted in `<uploads>/accounts`, for this nmrXiv only, until the person disconnects. The key is in the
+cache folder (`nmrxiv-accounts.key`), not beside the tokens. This needs the package `cryptography`; without it tokens are kept in memory and are gone after a restart.
+No answer of the server contains a token.
+
+## Guide and tour
+
+**Guide** explains folders, formats, the quick check, assignments and publishing with examples to try (`#upload/guide`). **Tour** walks through the page that is open. It starts by itself at the first
+visit of each page, and the browser remembers that (`upload-tour` in its local storage).

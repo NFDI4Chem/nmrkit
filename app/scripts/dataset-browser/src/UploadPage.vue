@@ -3,37 +3,48 @@
         <div class="mx-auto space-y-3 pb-14" :class="sample ? 'max-w-[100rem]' : 'max-w-5xl'">
             <p v-if="error" role="alert" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{{ error }}</p>
             <p v-if="!limits && !error" class="text-sm text-gray-600" role="status">Loading…</p>
-            <UploadStart v-else-if="limits && !id" :limits="limits" :uploads="limits.uploads" @files="send($event)" @open="$emit('go', $event)" @remove="remove" />
+            <div v-if="limits && page !== 'guide'" class="float-right ml-2 flex gap-1.5">
+                <button type="button" class="chip flex items-center gap-1" data-tour="guide" @click="$emit('go', GUIDE)"><AppIcon name="book" />Guide</button>
+                <button v-if="page" type="button" class="chip flex items-center gap-1" @click="startTour"><AppIcon name="route" />Tour</button>
+            </div>
+            <UploadGuide v-if="limits && id === GUIDE" :limits="limits" @back="$emit('go', '')" />
+            <UploadStart v-else-if="limits && !id" :limits="limits" :uploads="limits.uploads" @files="send($event)" @open="$emit('go', $event)" @remove="remove" @account="setAccount" />
             <template v-else-if="limits && batch">
                 <UploadSubmit v-if="open === SUBMIT" :key="id" :batch="batch" :limits="limits" @changed="take" @account="setAccount" @open="$emit('go', `${id}/${$event}`)" @back="$emit('go', id)" />
                 <UploadFiles v-else-if="open === FILES" :key="`${id} files`" :batch="batch" :limits="limits" @changed="take" @files="send($event, id)" @back="$emit('go', id)" @open="$emit('go', `${id}/${$event}`)" />
-                <UploadSample v-else-if="sample" :key="sample.id" :batch="batch" :sample="sample" @changed="take" @back="$emit('go', id)" @open="$emit('go', `${id}/${$event}`)" />
+                <UploadSample v-else-if="sample" :key="sample.id" :batch="batch" :sample="sample" :limits="limits" @changed="take" @back="$emit('go', id)" @open="$emit('go', `${id}/${$event}`)" />
                 <UploadList v-else :key="id" :batch="batch" :limits="limits" :chosen="chosen" @choose="chosen = $event" @changed="take" @files="send($event, id)" @open="$emit('go', `${id}/${$event}`)" @submit="$emit('go', `${id}/${SUBMIT}`)" @back="$emit('go', '')" @remove="remove(id)" />
             </template>
             <p v-else-if="limits && !error" class="text-sm text-gray-600" role="status">Loading…</p>
         </div>
+        <UploadTour v-if="tour" :steps="tour" @end="endTour(page)" @never="endTour('none')" />
     </main>
 </template>
 
 <script setup>
 /** Own spectra: upload, check, and publish in nmrXiv. The address says which upload is open, and which sample of it. */
-import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue';
+import AppIcon from './AppIcon.vue';
 import UploadFiles from './UploadFiles.vue';
+import UploadGuide from './UploadGuide.vue';
 import UploadList from './UploadList.vue';
 import UploadSample from './UploadSample.vue';
 import UploadStart from './UploadStart.vue';
 import UploadSubmit from './UploadSubmit.vue';
+import UploadTour from './UploadTour.vue';
 import { deleteUpload, loadUpload, loadUploads } from './api.js';
 import { begin, isSending, sending } from './sending.js';
+import { TOURS, remember, startsItself } from './tour.js';
 import { isBusy, isComparing, isReady } from './uploads.js';
 
 const SUBMIT = 'submit';
 const FILES = 'files';
+const GUIDE = 'guide';
 const OFTEN = 2000; // milliseconds between questions to the server while it works
 const SELDOM = 8000; // while files are arriving, or nmrXiv is at work
 
 const props = defineProps({
-    /** '', '<upload>', '<upload>/<sample>', '<upload>/files' or '<upload>/submit'. */
+    /** '', 'guide', '<upload>', '<upload>/<sample>', '<upload>/files' or '<upload>/submit'. */
     address: { type: String, required: true },
 });
 const emit = defineEmits(['go']);
@@ -122,7 +133,46 @@ async function remove(which) {
     }
 }
 
-const setAccount = (account) => (limits.value = { ...limits.value, account });
+function setAccount(account) {
+    limits.value = { ...limits.value, account, trouble: '' };
+    if (batch.value) {
+        batch.value = { ...batch.value, account };
+    }
+}
+
+// The walk-through of the page that is open
+const page = computed(() => {
+    if (!limits.value || id.value === GUIDE) {
+        return id.value === GUIDE ? GUIDE : '';
+    }
+    if (!id.value) {
+        return 'start';
+    }
+    if (!batch.value?.samples.length) {
+        return '';
+    }
+
+    return open.value === SUBMIT ? 'submit' : open.value === FILES ? 'files' : sample.value ? 'sample' : 'list';
+});
+const tour = shallowRef(null);
+function startTour() {
+    const steps = (TOURS[page.value] ?? []).filter(({ target }) => !target || document.querySelector(`[data-tour="${target}"]`)?.getClientRects().length);
+    tour.value = steps.length ? steps : null;
+}
+function endTour(what) {
+    remember(what);
+    tour.value = null;
+}
+watch(
+    () => (page.value && !isSending.value && !(batch.value && batch.value.parts.some((p) => p.state === 'waiting')) ? page.value : ''),
+    async (now) => {
+        tour.value = null;
+        if (startsItself(now)) {
+            await nextTick();
+            startTour();
+        }
+    },
+);
 
 watch(id, (now) => {
     clearTimeout(timer);
@@ -130,12 +180,12 @@ watch(id, (now) => {
     batch.value = null;
     error.value = null;
     chosen.value = { out: new Set() };
-    void (now ? refresh() : loadList());
+    void (now === GUIDE ? null : now ? refresh() : loadList());
 });
 watch(isSending, () => id.value && refresh()); // the last part has arrived
 onMounted(async () => {
     await loadList();
-    if (id.value) {
+    if (id.value && id.value !== GUIDE) {
         await refresh();
     }
 });

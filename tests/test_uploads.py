@@ -22,7 +22,7 @@ from app.modules.dataset_browser import FolderStore, create_app
 from app.modules.hose.assignments import read_sdf
 from app.modules.quickcheck.compare import FITS, MISMATCH, UNCLEAR
 from app.modules.quickcheck.structure import read_structure
-from app.modules.uploads import assigned, batches, checking, files, folders, nmrxiv, structures
+from app.modules.uploads import assigned, batches, checking, files, folders, lookup, nmrxiv, structures
 
 ANISOLE = "COc1ccccc1"
 ACQUS = "##TITLE= x\n##$NUC1= <{}>\n##$PULPROG= <zg30>\n##$SOLVENT= <CDCl3>\n##$SFO1= 100.1\n##$BF1= 100\n##END=\n"
@@ -234,15 +234,24 @@ class FakeNmrXiv:
     address, callback = "https://nmrxiv.example", "https://browser.example"
 
     def __init__(self):
-        self.sent, self.status, self.lost = [], {"status": "RECEIVED"}, False
+        self.sent, self.status, self.lost, self.can, self.revoked = [], {"status": "RECEIVED"}, False, {"connect": True, "publications": True}, []
+
+    def features(self):
+        return self.can
+
+    door, exchange = nmrxiv.NmrXiv.door, lambda self, code, verifier: {"good-code": "1|right-token"}.get(code, "wrong")
+
+    def revoke(self, token):
+        self.revoked.append(token)
 
     def who(self, token):
         if token != "1|right-token":
             raise nmrxiv.Problem("nmrXiv does not accept this token")
         return "Ada"
 
-    def send(self, external, link, token):
+    def send(self, external, link, token, details):
         self.sent.append((external, link, token))
+        self.details = details
         if self.lost:
             raise nmrxiv.Unclear("no answer")
 
@@ -283,7 +292,7 @@ class Site(unittest.TestCase):
         self.open()
 
     def open(self, **more):
-        app = create_app(FolderStore(self.store), web=self.root / "web", user_header="x-user", uploads=self.root / "uploads", **{"to": self.nmrxiv, "outbox": self.outbox, **more})
+        app = create_app(FolderStore(self.store), web=self.root / "web", user_header="x-user", uploads=self.root / "uploads", key=self.root / "cache/key", **{"to": self.nmrxiv, "outbox": self.outbox, **more})
         self.uploads = app.state.uploads
         self.site = TestClient(app, base_url="http://localhost:8765", headers={**HERE, "x-user": "ada"})
 
@@ -309,7 +318,7 @@ class Site(unittest.TestCase):
         return self.send({**bruker("all/A/1"), "all/list.csv": f"folder,smiles\nA,{ANISOLE}\n"})
 
     def submit(self, batch, *sids, **more):
-        given = {"samples": sids or ["S001"], "licence": "CC-BY-4.0", "authors": [{"given": "Ada", "family": "Lovelace", "orcid": "0000-0002-1825-0097"}], "confirmed": True, **more}
+        given = {"samples": sids or ["S001"], "licence": "CC-BY-4.0", "authors": [{"given": "Ada", "family": "Lovelace", "orcid": "0000-0002-1825-0097", "title": "Dr.", "role": "DataCurator", "affiliation": "University of Jena", "ror": "https://ror.org/05qpz1x62"}], "confirmed": True, "terms": True, **more}
         return self.site.post(f"/api/uploads/{batch}/submit", json={k: v for k, v in given.items() if v is not None})
 
     def test_checks_what_was_uploaded(self):
@@ -628,7 +637,7 @@ class Site(unittest.TestCase):
         self.assertEqual(self.site.get(f"/api/uploads/{batch}/samples/S001/extras/%2e%2e/%2e%2e/batch.json").status_code, 404)
         sample, folder = self.uploads.get("ada", batch)["samples"][0], next((self.root / "uploads").glob("*/*/samples/S001"))
         for wanted in (False, True):
-            there = nmrxiv.pack(folder, sample, {"licence": "CC-BY-4.0", "authors": [], "extras": wanted}, self.root / "out.zip", [], folder.parent.parent / "extras/S001")
+            there = nmrxiv.pack([(folder, sample, [], folder.parent.parent / "extras/S001")], {"licence": "CC-BY-4.0", "authors": [], "extras": wanted}, self.root / "out.zip")
             self.assertEqual(("sample/A/report/a.pdf" in there, "sample/A/b.mol" in there), (wanted, False))
 
     def assigned_file(self):
@@ -693,7 +702,7 @@ class Site(unittest.TestCase):
         folder = next((self.root / "uploads").glob("*/*/samples/S001"))
         sample = self.uploads.get("ada", batch)["samples"][0]
         rows = assigned.current(folder.parent.parent, sample)
-        nmrxiv.pack(folder, sample, {"licence": "CC-BY-4.0", "authors": []}, self.root / "out.zip", rows)
+        nmrxiv.pack([(folder, sample, rows, None)], {"licence": "CC-BY-4.0", "authors": []}, self.root / "out.zip")
         with zipfile.ZipFile(self.root / "out.zip") as z:
             about = json.loads(z.read("sample/publication-metadata.json"))["hasPart"][0]["about"]
             drawn = Chem.MolFromMolBlock(z.read(f"sample/A/{sample['structure']['inchikey']}.mol").decode())
@@ -747,8 +756,11 @@ class Site(unittest.TestCase):
         bad = self.site.put("/api/uploads/account", json={"token": "has spaces in it"})
         self.assertNotIn("spaces", bad.text)
         self.assertEqual(self.site.put("/api/uploads/account", json={"token": "1|right-token"}).json(), {"account": "Ada"})
-        self.assertEqual(self.submit(batch, doi="10.1/x").status_code, 422)
-        self.assertEqual(self.submit(batch, doi="10.1021/x", description="From our paper.").status_code, 200)
+        paper = {"title": "On anisole", "authors": "Lovelace A", "text": "J. Org. Chem., 2026", "doi": "10.1021/x"}
+        self.assertEqual(self.submit(batch, citations=[{**paper, "doi": "10.1/x"}]).status_code, 422)
+        self.assertEqual(self.submit(batch, terms=False).status_code, 422)
+        self.assertEqual(self.submit(batch, release_date="2099-01-01").status_code, 422)  # nmrXiv has no embargo for single samples
+        self.assertEqual(self.submit(batch, citations=[paper], description="From our paper.", keywords=["ethers"]).status_code, 200)
         self.assertEqual(self.submit(batch).json()["detail"], "A: Submitted already")
         self.assertEqual(self.site.put(f"/api/uploads/{batch}/samples/S001", json={"name": "B"}).status_code, 409)
         self.assertEqual(self.site.delete(f"/api/uploads/{batch}").status_code, 409)
@@ -763,8 +775,10 @@ class Site(unittest.TestCase):
         study = told["hasPart"][0]
         self.assertEqual((study["name"], study["license"]["rightsIdentifier"], study["author"][0]["familyName"]), ("A", "CC-BY-4.0", "Lovelace"))
         self.assertEqual(study["author"][0]["identifier"], "0000-0002-1825-0097")  # nmrXiv takes no web address
+        self.assertEqual((study["author"][0]["roleName"], study["author"][0]["affiliation"]["@id"]), ("DataCurator", "https://ror.org/05qpz1x62"))
+        self.assertEqual((study["citation"][0]["title"], study["citation"][0]["url"], study["keywords"][0]["name"]), ("On anisole", "https://doi.org/10.1021/x", "ethers"))
         self.assertEqual(study["about"]["hasBioChemEntityPart"]["smiles"], ANISOLE)
-        self.nmrxiv.status = {"status": "PUBLISHED", "identifier": "NMRXIV:S1", "doi": "10.57992/x", "url": "https://nmrxiv.org/S1"}
+        self.nmrxiv.status = {"status": "PUBLISHED", "project": None, "samples": [{"name": "A (A)", "identifier": "NMRXIV:S1", "doi": "10.57992/x", "url": "https://nmrxiv.org/S1"}]}
         self.uploads.deliver()
         sub = self.samples(batch)[0]["submission"]
         self.assertEqual((sub["state"], sub["doi"], self.outbox.files), ("published", "10.57992/x", {}))
@@ -791,16 +805,110 @@ class Site(unittest.TestCase):
         self.uploads.deliver()
         self.assertEqual(self.nmrxiv.sent[0][0], self.nmrxiv.sent[1][0])  # the same id, so that nmrXiv knows it
 
-    def test_a_restart_waits_for_the_token(self):
+    def test_an_account_is_connected_once(self):
         batch = self.checked()
         self.site.put("/api/uploads/account", json={"token": "1|right-token"})
         self.submit(batch)
-        self.open()
-        self.uploads.deliver()
-        self.assertEqual((self.nmrxiv.sent, self.site.get("/api/uploads").json()["account"]), ([], ""))
-        self.site.put("/api/uploads/account", json={"token": "1|right-token"})
+        self.open()  # a restart
+        self.assertEqual(self.site.get("/api/uploads").json()["account"], "Ada")
         self.uploads.deliver()
         self.assertEqual(len(self.nmrxiv.sent), 1)
+        self.assertEqual([p.stat().st_mode & 0o777 for p in (self.root / "uploads/accounts", self.root / "cache/key")], [0o600, 0o600])
+        self.nmrxiv.address = "https://nmrxiv.org"  # another nmrXiv has other accounts
+        self.open()
+        self.assertEqual(self.site.get("/api/uploads").json()["account"], "")
+        self.nmrxiv.address = "https://nmrxiv.example"
+        (self.root / "cache/key").unlink()  # without the key the file is worth nothing
+        self.open()
+        self.assertEqual(self.site.get("/api/uploads").json()["account"], "")
+        self.site.put("/api/uploads/account", json={"token": "1|right-token"})
+        self.open()
+        self.assertEqual(self.site.delete("/api/uploads/account").json(), {"account": ""})
+        self.assertEqual(self.nmrxiv.revoked, ["1|right-token"])
+        self.open()
+        self.assertEqual(self.site.get("/api/uploads").json()["account"], "")
+
+    def test_connects_by_signing_in_to_nmrxiv(self):
+        def leave(who="ada"):
+            door = self.site.post("/api/uploads/account/connect", json={"back": f"{'a' * 16}/submit"}, headers={"x-user": who}).json()["url"]
+            self.assertTrue(door.startswith("https://nmrxiv.example/connect/nmr-data?redirect_uri=https%3A%2F%2Fbrowser.example%2Fapi%2Fuploads%2Faccount%2Freturn&"))
+            return dict(p.split("=") for p in door.split("?")[1].split("&"))
+
+        def back(state, code="good-code", who="ada"):
+            answer = self.site.get(f"/api/uploads/account/return?state={state}&code={code}", headers={"x-user": who}, follow_redirects=False)
+            return answer.status_code, answer.headers["location"]
+
+        sent = leave()
+        self.assertNotIn("via", sent)
+        self.assertEqual(back(sent["state"]), (303, f"/#upload/{'a' * 16}/submit"))
+        self.assertEqual(self.site.get("/api/uploads").json()["account"], "Ada")
+        self.site.delete("/api/uploads/account")
+        for state, code in ((sent["state"], "good-code"), (leave()["state"] + "x", "good-code"), (leave()["state"], "bad-code"), (leave("0000-0002-1825-0097")["state"], "good-code")):
+            back(state, code)
+            found = self.site.get("/api/uploads").json()
+            self.assertEqual((found["account"], bool(found["trouble"])), ("", True))
+            self.assertEqual(self.site.get("/api/uploads").json()["trouble"], "")  # told once
+        self.assertEqual(leave("0000-0002-1825-0097")["via"], "orcid")
+        self.assertEqual(self.site.post("/api/uploads/account/connect", json={"back": "//evil.example"}).status_code, 422)
+        late = leave()["state"]
+        with mock.patch("app.modules.uploads.accounts.time.monotonic", return_value=1e12):
+            back(late)
+        self.assertEqual(self.site.get("/api/uploads").json()["account"], "")
+        self.nmrxiv.can = {}
+        self.assertEqual(self.site.post("/api/uploads/account/connect", json={}).status_code, 409)
+
+    def test_several_samples_as_one_publication(self):
+        batch = self.send({**bruker("all/A/1"), **bruker("all/B/1"), "all/list.csv": f"folder,smiles\nA,{ANISOLE}\nB,{ANISOLE}\n"})
+        self.site.put("/api/uploads/account", json={"token": "1|right-token"})
+        paper = {"title": "On anisole", "authors": "Lovelace A"}
+        whole = {"publish_as": "project", "name": "Ethers", "description": "Two samples of anisole", "keywords": ["ethers"], "citations": [paper]}
+        self.assertEqual(self.submit(batch, "S001", "S002", **whole).status_code, 422)  # the DOI is missing, and there is no embargo
+        for lack in ("name", "description", "keywords", "citations"):
+            self.assertEqual(self.submit(batch, "S001", "S002", **{**whole, lack: whole[lack][:0]}, release_date="2099-01-01").status_code, 422)
+        self.assertEqual(self.submit(batch, "S001", "S002", **whole, release_date="2020-01-01").status_code, 422)
+        self.nmrxiv.can = {"connect": True}
+        self.assertEqual(self.submit(batch, "S001", "S002", **whole, release_date="2099-01-01").status_code, 409)
+        self.nmrxiv.can = {"publications": True}
+        self.assertEqual(self.submit(batch, "S001", "S002", **whole, release_date="2099-01-01").status_code, 200)
+        self.uploads.deliver()
+        ((external, _, _),) = self.nmrxiv.sent
+        self.assertRegex(external, rf"^nmr-data-{batch}-p[0-9a-f]{{10}}$")
+        self.assertEqual(self.nmrxiv.details["release_date"], "2099-01-01")
+        with zipfile.ZipFile(io.BytesIO(self.outbox.all[0])) as z:
+            told = json.loads(z.read("sample/publication-metadata.json"))
+            self.assertLessEqual({"sample/A/1_13c/fid", "sample/B/1_13c/fid"}, set(z.namelist()))
+        self.assertEqual((told["name"], told["description"], [s["name"] for s in told["hasPart"]], told["citation"][0]["title"]), ("Ethers", "Two samples of anisole", ["A", "B"], "On anisole"))
+        self.nmrxiv.status = {"status": "EMBARGO", "project": {"name": "Ethers", "identifier": "P9", "doi": "10.57992/p9", "url": "https://nmrxiv.example/projects/9"},
+                              "samples": [{"name": n, "identifier": f"S{n}", "doi": f"10.57992/{n}", "url": "https://nmrxiv.example/S"} for n in "BA"]}
+        self.uploads.deliver()
+        subs = [s["submission"] for s in self.samples(batch)]
+        self.assertEqual([(s["state"], s["doi"], s["url"], s["project"]["doi"]) for s in subs], [("embargo", "10.57992/A", "", "10.57992/p9"), ("embargo", "10.57992/B", "", "10.57992/p9")])
+        kept = json.loads((self.store / "submissions/ada.json").read_text())["submissions"]
+        self.assertEqual({(k[-5:], v["state"], v["release_date"]) for k, v in kept.items()}, {("-s001", "embargo", "2099-01-01"), ("-s002", "embargo", "2099-01-01")})
+        self.assertEqual((self.outbox.files, self.submit(batch).json()["detail"]), ({}, "A: Submitted already"))
+
+    def test_looks_up_articles_people_and_places(self):
+        crossref = {"message": {"title": ["On <i>anisole</i>"], "author": [{"given": "Ada Mary", "family": "Lovelace", "ORCID": "http://orcid.org/0000-0002-1825-0097", "affiliation": [{"name": "Jena"}]}, {"name": "A group"}],
+                                "container-title": ["J. Org. Chem."], "issued": {"date-parts": [[2026, 1]]}, "volume": "91", "issue": "2", "page": "1-9"}}
+        datacite = {"data": {"attributes": {"titles": [{"title": "Spectra"}], "creators": [{"givenName": "Ada", "familyName": "Lovelace", "nameIdentifiers": [], "affiliation": []}], "publisher": "nmrXiv", "publicationYear": 2025}}}
+        record = {"person": {"name": {"given-names": {"value": "Ada"}, "family-name": {"value": "Lovelace"}}}, "activities-summary": {"employments": {"affiliation-group": [
+            {"summaries": [{"employment-summary": {"end-date": {"year": {}}, "organization": {"name": "Before"}}}]},
+            {"summaries": [{"employment-summary": {"end-date": None, "organization": {"name": "Jena", "disambiguated-organization": {"disambiguation-source": "ROR", "disambiguated-organization-identifier": "https://ror.org/05qpz1x62"}}}}]}]}}}
+        ror = {"items": [{"id": "https://ror.org/05qpz1x62", "names": [{"value": "FSU", "types": ["acronym"]}, {"value": "University of Jena", "types": ["ror_display", "label"]}], "locations": [{"geonames_details": {"name": "Jena", "country_name": "Germany"}}]}]}
+        answers = {"api.crossref.org/works/10.1021%2Fx": crossref, "api.datacite.org/dois/10.57992%2Fx": datacite, "pub.orcid.org": record, "api.ror.org": ror}
+        with mock.patch("app.modules.uploads.lookup.ask", lambda address: next((v for k, v in answers.items() if k in address), None)):
+            found = self.site.get("/api/uploads/lookup/article?doi=10.1021/x").json()["found"]
+            self.assertEqual(found["citation"], {"title": "On anisole", "authors": "Lovelace AM, A group", "text": "J. Org. Chem., 2026, 91(2), 1-9", "doi": "10.1021/x"})
+            self.assertEqual(found["authors"], [{"given": "Ada Mary", "family": "Lovelace", "orcid": "0000-0002-1825-0097", "affiliation": "Jena", "ror": ""}])
+            self.assertEqual(self.site.get("/api/uploads/lookup/article?doi=10.57992/x").json()["found"]["citation"]["text"], "nmrXiv, 2025")
+            self.assertIsNone(self.site.get("/api/uploads/lookup/article?doi=10.9999/x").json()["found"])
+            self.assertEqual(self.site.get("/api/uploads/lookup/person?orcid=0000-0002-1825-0097").json()["found"], {"given": "Ada", "family": "Lovelace", "orcid": "0000-0002-1825-0097", "affiliation": "Jena", "ror": "https://ror.org/05qpz1x62"})
+            self.assertEqual(self.site.get("/api/uploads/lookup/organisations?name=jena").json()["found"], [{"name": "University of Jena", "place": "Jena, Germany", "ror": "https://ror.org/05qpz1x62"}])
+        self.assertEqual(self.site.get("/api/uploads/lookup/article?doi=../x").status_code, 422)
+        with mock.patch("app.modules.uploads.lookup.ask", return_value={"message": {"issued": {"date-parts": [[]]}}}):
+            self.assertEqual(self.site.get("/api/uploads/lookup/article?doi=10.1021/x").status_code, 503)
+        with mock.patch("app.modules.uploads.lookup.ask", side_effect=lookup.Unreachable):
+            self.assertEqual(self.site.get("/api/uploads/lookup/article?doi=10.1021/x").status_code, 503)
 
     def test_nothing_is_submitted_unless_switched_on(self):
         batch = self.checked()

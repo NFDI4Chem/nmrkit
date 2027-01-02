@@ -300,7 +300,7 @@ Ten 3D structures of the molecule are made. The network predicts the five lowest
 25 °C. `FAR APART` marks atoms where network and table differ by more than 2 ppm (¹³C) or 0.2 ppm (¹H). It needs the `csp5` package, runs on
 your computer, and works without a graphics card. Most molecules take less than 4 seconds.
 
-The dataset browser has one article on networks and table: methods, experiments, benchmark, limits (menu *About the data*, address `#prediction-method`; `#lookup` leads there too). Its text is `app/scripts/dataset-browser/src/article/prediction.md`, the results behind its figures are in `results.js` beside it. What the table holds and how it does on the test group comes from `cumulative.json`, so these figures follow the current table. Change the text when a network, the averaging or the table changes.
+The dataset browser has one article on nmrXiv prediction, the networks and the table together: methods, experiments, benchmark, limits (menu *About the data*, address `#prediction-method`; `#lookup` leads there too). Its text is `app/scripts/dataset-browser/src/article/prediction.md`, the results behind its figures are in `results.js` beside it. What the table holds and how it does on the test group comes from `cumulative.json`, so these figures follow the current table. Change the text when a network, the averaging or the table changes.
 The mean errors on the prediction page are in `app/modules/shift_prediction.py`.
 
 For ¹H our own network is used if its file is there: CSP5 trained further with `hose shiftmodel`. Put the `model.pt` of a ¹H run
