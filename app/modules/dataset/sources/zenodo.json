@@ -1,5 +1,9 @@
 {
  "about": "Records with measured NMR data of small molecules. include/exclude: regular expressions for the experiments (archive name/path) to take or leave. sample: its first group names the sample. per_archive: every zip file is one sample. whole: the record is one sample with this name.",
+ "left_out": {
+  "25451676": "orange juices, mixtures",
+  "25581018": "lipid bilayers"
+ },
  "records": {
   "1033411": {
    "per_archive": true
@@ -299,6 +303,9 @@
   "24194852": {},
   "24573942": {},
   "25367603": {},
-  "25367668": {}
+  "25367668": {},
+  "25757063": {
+   "sample": "(?:^|/)(\\d+[abc]?) (?:CDCl3|DMSO|CD3OD)"
+  }
  }
 }

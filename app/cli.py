@@ -2,9 +2,10 @@
 
 Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,
                                   list,compounds,quickcheck,browse,challenge,paper-formulas,labels,match,zenodo-structures,mnova,
-                                  stats,formulas,review,history} --root ROOT ...
+                                  stats,formulas,review,daily,history} --root ROOT ...
        python -m app.cli hose {build,cumulative,predict,diversity,nmrexp,learn} ...
        python -m app.cli ailsa {publish,enter} ...
+       python -m app.cli matches {find,enter} ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
@@ -19,8 +20,8 @@ from pathlib import Path
 
 from app.modules import dataset, history, paper_formulas
 from app.modules.dataset import (
-    anonymise, articles, bags, bucket_bags, compounds, drawings, formulas, grouping, importer, labels, match,
-    reader, registry, stats, stats_page, storage,
+    anonymise, articles, bags, bucket_bags, compounds, daily, drawings, formulas, grouping, importer, labels, match,
+    reader, registry, stats, stats_page, storage, withhold,
 )
 from app.modules.dataset.mnova import collect
 from app.modules.dataset.common import RULES, UsageError, load_rules
@@ -153,6 +154,8 @@ def add_dataset_commands(groups) -> None:
     fetch.add_argument("--only", nargs="+", metavar="PATH", help="only these samples, by their address at the source")
     fetch.add_argument("--cache", type=Path, help="folder where the source may keep large downloads")
     fetch.add_argument("--part", metavar="K/N", help="only the K-th of N parts of a journal; several parts can run at the same time")
+    fetch.add_argument("--since", metavar="DATE", help="only papers whose files were added or changed from this day on; for journals")
+    fetch.add_argument("--small", action="store_true", help="leave out, and name, what does not look like a small molecule in solution")
     fetch.set_defaults(func=importer.run_import)
 
     again = commands.add_parser("rebuild", help="build anonymised copies again from the originals in an S3 bucket")
@@ -176,6 +179,14 @@ def add_dataset_commands(groups) -> None:
     remote.add_argument("--force", action="store_true", help="rebuild bags that are up to date")
     remote.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="samples to build at the same time")
     remote.set_defaults(func=bucket_bags.bag_bucket)
+
+    out = commands.add_parser("withhold", help="take samples out of an S3 bucket's dataset, with a reason for each; what was received stays",
+                              description=withhold.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    out.add_argument("list", type=Path, help="CSV file with the columns id and why")
+    out.add_argument("--bucket", required=True)
+    out.add_argument("--jobs", type=int, default=16, help="samples to clear at the same time")
+    out.add_argument("--dry-run", action="store_true", help="only check the list")
+    out.set_defaults(func=withhold.withhold)
 
     show = commands.add_parser("list", help="show ids and the compounds behind them")
     show.set_defaults(func=registry.show)
@@ -349,6 +360,20 @@ def add_dataset_commands(groups) -> None:
     known.add_argument("--root", required=True, help="folder for spectra.csv, the same as for stats")
     known.set_defaults(func=formulas.run, rules=RULES)
 
+    nightly = commands.add_parser("daily", help="look for new data at the sources, import it, and do all steps that follow",
+                                  description=daily.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    nightly.add_argument("--bucket", required=True)
+    nightly.add_argument("--root", required=True, type=Path, help="folder for work in progress, logs and lists; keep it between runs")
+    nightly.add_argument("--check", action="store_true", help="only show what is new, and change nothing")
+    nightly.add_argument("--sources", nargs="+", default=list(daily.AUTOMATIC), choices=daily.AUTOMATIC, metavar="NAME",
+                         help=f"import from these only, of {', '.join(daily.AUTOMATIC)}")
+    nightly.add_argument("--resume", nargs="+", default=[], choices=daily.AUTOMATIC, metavar="NAME", help="import again from a source that was paused")
+    nightly.add_argument("--most", type=int, default=daily.MOST, metavar="N",
+                         help=f"a source with more new samples than this in one run is paused after them ({daily.MOST})")
+    nightly.add_argument("--hours", type=float, default=5, help="start no further step after this time (5)")
+    nightly.add_argument("--jobs", type=int, default=2, help="samples to work on at the same time (2)")
+    nightly.set_defaults(func=daily.run, rules=RULES)
+
     past = commands.add_parser("history", help="show what was changed in a sample, and record changes that were missed",
                                description=history.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     past.add_argument("ids", nargs="*", metavar="ID", help="samples (N...) or compounds (C...)")
@@ -493,6 +518,42 @@ def add_ailsa_commands(groups) -> None:
     enter.set_defaults(func=enter_ailsa, rules=RULES)
 
 
+FIND_HELP = "Compare the peaks of the samples without a compound with printed peak lists and with our named samples, and propose compounds " \
+            "for people to confirm. Changes nothing in the dataset. See docs/src/modules/matching.md."
+
+
+def find_matches(a, rules) -> int:
+    from app.modules.matching import run  # only this command needs these packages
+    return run.find(a, rules)
+
+
+def enter_matches(a, rules) -> int:
+    from app.modules.matching import confirmed
+    return confirmed.enter(a, rules)
+
+
+def add_matching_commands(groups) -> None:
+    group = groups.add_parser("matches", help="name samples by comparing their spectra with those of known compounds")
+    commands = group.add_subparsers(dest="command", required=True)
+
+    find = commands.add_parser("find", help="propose compounds for the samples that have none", description=FIND_HELP)
+    find.add_argument("--bucket", required=True)
+    find.add_argument("--root", type=Path, required=True, help="folder for peaks and predictions, which are kept for the next run")
+    find.add_argument("--printed", type=Path, required=True, metavar="PARQUET", help="NMRexp_10to24_1_1004.parquet from doi 10.5281/zenodo.17296666")
+    find.add_argument("--test", type=int, default=0, metavar="N", help="name N samples whose compound is known, and count how many are right; stores nothing")
+    find.add_argument("--minutes", type=float, default=90, help="stop fetching peaks after this time; the next run goes on")
+    find.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    find.add_argument("--upload", action="store_true", help="store the proposals in matches/ in the bucket")
+    find.set_defaults(func=find_matches, rules=RULES)
+
+    enter = commands.add_parser("enter", help="give samples the proposed structures that two people have confirmed; only shows what it would do, unless --apply is given")
+    enter.add_argument("--bucket", required=True)
+    enter.add_argument("--apply", action="store_true", help="enter the structures; without it nothing is changed")
+    enter.add_argument("--by", default="", help="your name, for the history of the samples (or set DATASET_AUTHOR; else your name in git)")
+    enter.add_argument("--why", default="", help="the reason for the change, for the history of the samples")
+    enter.set_defaults(func=enter_matches, rules=RULES)
+
+
 def add_hmbc_commands(groups) -> None:
     group = groups.add_parser("hmbc", help="learn which HMBC peaks come from 2 or 3 bonds, for structure elucidation")
     commands = group.add_subparsers(dest="command", required=True)
@@ -535,6 +596,7 @@ def main(argv=None) -> int:
     add_dataset_commands(groups)
     add_hose_commands(groups)
     add_ailsa_commands(groups)
+    add_matching_commands(groups)
     add_hmbc_commands(groups)
     a = parser.parse_args(argv)
     if a.command == "add" and len(a.folders) > 1 and (a.name or a.cas or a.source_path or a.clues):

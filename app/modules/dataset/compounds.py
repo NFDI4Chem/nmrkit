@@ -389,7 +389,7 @@ def run(a, rules, s3=None) -> int:
     from botocore.exceptions import ClientError
 
     s3 = s3 or connect()
-    index, _, _ = read_table(s3, a.bucket, INDEX)
+    index = [r for r in read_table(s3, a.bucket, INDEX)[0] if r.get("anonymised") != "withheld"]  # taken out of the dataset
     if not index:
         raise UsageError(f"{a.bucket} has no {INDEX}")
     known, _, etag = read_table(s3, a.bucket, COMPOUNDS)
