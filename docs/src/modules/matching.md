@@ -21,6 +21,8 @@ comparison about as long. The command needs `pyarrow` and `csp5`. After an impor
 `--source NAME` names only the samples of that collection, and keeps the stored proposals for the others. `--upload` stores the proposals in `matches/proposals.json.gz`. They name
 compounds, so they must never be copied to `anonymised/`.
 
+Samples from a repository have the DOI of the deposit; their paper is taken from `(paper: DOI)` in their credit.
+
 A proposal needs all of these:
 
 | | List from the sample's own paper | List from elsewhere |
