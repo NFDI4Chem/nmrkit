@@ -89,7 +89,7 @@
   "jcamp_data_fields": ["XYDATA", "DATA TABLE"],
 
   "generic_words": [
-    "spinsolve", "nmr", "proton", "carbon", "cosy", "dqfcosy", "hsqc", "hmqc", "hmbc", "noesy", "roesy", "tocsy", "dept", "dept90", "dept135",
+    "spinsolve", "form", "lists", "nmr", "proton", "carbon", "cosy", "dqfcosy", "hsqc", "hmqc", "hmbc", "noesy", "roesy", "tocsy", "dept", "dept90", "dept135",
     "apt", "inadequate", "wobble", "1h", "13c", "15n", "19f", "31p", "data", "raw", "spectra", "spectrum", "test", "sample", "unknown",
     "none", "unsauber", "fehlerhaft", "topspin", "bruker", "molecule", "structure",
     "varian", "agilent", "jeol", "jcamp", "mnova", "vnmrj", "delta", "parm", "proc", "solvent", "size", "pulse", "sequence", "phase", "nmr fid", "nmr spectrum", "pabbo", "probe", "water", "presat", "wet", "aihe", "29si", "11b", "77se", "2d", "1d"
