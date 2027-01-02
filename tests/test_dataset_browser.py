@@ -698,10 +698,9 @@ class Prediction(unittest.TestCase):
             with mock.patch.dict(os.environ, {"SHIFT_MODEL_1H": str(Path(work) / "table")}):  # any file that is there
                 self.assertEqual(prediction.about()["networks"], {"13C": "CSP5", "1H": "our own"})
                 better = prediction.about()["errors"]["1H"]["network"]
-                self.assertEqual([name for name, _ in prediction.about()["steps"]["1H"]][-1], "Our own network, averaged")
                 self.assertEqual(prediction.about()["table"], {})
-                (root / "hose/cumulative.json").write_text(json.dumps({"rows": 5, "sources": [], "example": [], "more": 1}))
-                self.assertEqual(prediction.about()["table"], {"codes": 5, "sources": [], "example": []})
+                (root / "hose/cumulative.json").write_text(json.dumps({"rows": 5, "sources": [], "example": [], "coverage": [], "prediction": [1], "more": 1}))
+                self.assertEqual(prediction.about()["table"], {"codes": 5, "sources": [], "example": [], "coverage": [], "tests": [1], "multiplets": None})
             with mock.patch.dict(os.environ, {"SHIFT_MODEL_1H": str(Path(work) / "none")}):
                 self.assertEqual(prediction.about()["networks"], {"13C": "CSP5", "1H": "CSP5"})
                 self.assertGreater(prediction.about()["errors"]["1H"]["network"], better)

@@ -25,7 +25,7 @@
         </p>
 
         <PredictionPage v-if="visited" v-show="predicting" :method="`#${METHOD}`" />
-        <MethodPage v-if="explaining" :lookup="settings.lookup ? '#lookup' : ''" />
+        <ArticlePage v-if="explaining" :address="METHOD" :part="explaining.id" />
         <CheckPage v-if="checking" :id="checking.id" :loading="loading" :groups="groups" :answers="shownAnswers" :status="status" :votes="votes" @select="select($event ? `${CHECK}/${$event}` : CHECK)" @assigned="onAssigned" @show-names="showNames = true" />
         <ChallengePage v-if="challenge" :id="challenge.id" :loading="loading" :samples="samples" @select="select(`${CHALLENGE}/${$event}`)" />
         <AilsaPage v-if="ailsa" :case-id="ailsa.id" :loading="loading" :samples="samples" :answers="shownAnswers" :show-names="showNames" @show-names="showNames = true" />
@@ -91,6 +91,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import AppLogo from '@viewer/components/AppLogo.vue';
 import AccountMenu from './AccountMenu.vue';
 import AilsaPage from './AilsaPage.vue';
+import ArticlePage from './ArticlePage.vue';
 import ChallengePage from './ChallengePage.vue';
 import CheckPage from './CheckPage.vue';
 import CompoundList from './CompoundList.vue';
@@ -98,7 +99,6 @@ import CompoundPage from './CompoundPage.vue';
 import FramePage from './FramePage.vue';
 import HeaderMenu from './HeaderMenu.vue';
 import IssuesPage from './IssuesPage.vue';
-import MethodPage from './MethodPage.vue';
 import PageOutline from './PageOutline.vue';
 import PredictionPage from './PredictionPage.vue';
 import ReportIssue from './ReportIssue.vue';
@@ -129,7 +129,16 @@ const calculated = shallowRef({}); // the compounds that Nutmeg has calculated
 const around = shallowRef({}); // the compounds before and after this one in the list
 const showNames = ref(localStorage.getItem('hide-names') !== 'yes');
 const naming = ref(showNames.value); // while names and structures are on their way
-const idInAddress = () => decodeURIComponent(window.location.hash.slice(1)) || null;
+const MOVED = { lookup: METHOD }; // pages that are part of another one now
+const idInAddress = () => {
+    const id = decodeURIComponent(window.location.hash.slice(1));
+
+    if (MOVED[id]) {
+        window.history.replaceState(null, '', `#${MOVED[id]}`);
+    }
+
+    return MOVED[id] ?? (id || null);
+};
 const selected = ref(idInAddress()); // from the start, so that a page opens before the lists are there
 const dirty = ref(false);
 const loading = ref(true);
@@ -142,9 +151,9 @@ const group = computed(
     () => groups.value.find((g) => g.id === selected.value) ?? groups.value.find((g) => g.samples.some((s) => s.id === selected.value)),
 );
 const predicting = computed(() => selected.value === PREDICTION);
-const explaining = computed(() => selected.value === METHOD);
 /** What follows the name of a page in the address; null on another page. */
 const pageOf = (name) => (selected.value === name || selected.value?.startsWith(`${name}/`) ? { id: selected.value.slice(name.length + 1) } : null);
+const explaining = computed(() => pageOf(METHOD));
 const checking = computed(() => pageOf(CHECK));
 const challenge = computed(() => pageOf(CHALLENGE));
 const ailsa = computed(() => pageOf(AILSA));
@@ -155,14 +164,13 @@ const reports = ref(null);
 const FRAMES = [
     { id: 'statistics', icon: 'chart', name: 'Statistics', about: 'Compounds, samples and spectra in numbers' },
     { id: 'diversity', icon: 'several', name: 'Diversity', about: 'Which chemistry the dataset covers' },
-    { id: 'lookup', icon: 'collection', name: 'HOSE code lookup', about: 'The table in detail: sources, coverage and errors' },
 ];
 const frames = computed(() => FRAMES.map((page) => ({ ...page, version: settings.value[page.id] })).filter(({ version }) => version));
 const about = computed(() => {
     const pages = FRAMES.map((page) => (page.id === 'statistics' && settings.value.statisticsLink ? { ...page, link: settings.value.statisticsLink } : page)).filter(({ id, link }) => asking.value || link || settings.value[id]);
-    const method = { id: METHOD, icon: 'spectrum', name: 'How shifts are predicted', about: 'Neural networks and lookup table together' };
+    const method = { id: METHOD, icon: 'spectrum', name: 'How shifts are predicted', about: 'Article: methods, experiments, benchmark and limits' };
 
-    return asking.value || settings.value.prediction ? [...pages.filter(({ id }) => id !== 'lookup'), method, ...pages.filter(({ id }) => id === 'lookup')] : pages;
+    return asking.value || settings.value.prediction ? [...pages, method] : pages;
 });
 const CONTRIBUTE = computed(() => [
     ...(settings.value.uploads ? [{ id: UPLOAD, icon: 'upload', name: 'Upload', about: 'Check your own spectra and publish them in nmrXiv' }] : []),

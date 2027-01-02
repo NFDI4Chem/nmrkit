@@ -30,11 +30,7 @@ from app.modules.hose.table import NUCLEI, StoredTable
 DATABASES = ("hose/cumulative.sqlt.gz", "hose/corpus.sqlt.gz")  # the first one that is there
 # Mean errors in ppm on compounds of papers newer than all training data, see docs/src/modules/hose.md
 TESTED = {("13C", CSP5): 0.718, ("1H", CSP5): 0.087, ("1H", OWN): 0.085}
-TABLE_TESTED = {"13C": 1.24, "1H": 0.146}
-ONE_SHAPE = {"13C": 0.739, "1H": 0.0891}  # CSP5 with one 3D structure
-WITHIN = {"papers": {"13C": 0.96, "1H": 0.95}, "own": {"13C": 0.97, "1H": 0.86}}  # shares of shifts inside the range
-# Shares of 13C shifts more than 3 ppm off on the same compounds, by kind of carbon
-FAR_OFF = {"C=N": 0.18, "alkene C on O or N": 0.12, "acetal, aminal": 0.11, "C=S": 0.11, "ketone, aldehyde": 0.09, "N-CH of tertiary amides": 0.09, "all carbons": 0.032, "aromatic C, no heteroatom": 0.016}
+TABLE_TESTED = {"13C": 1.25, "1H": 0.146}
 FIGURES = "hose/cumulative.json"  # what the table holds, written with it
 CACHE = Path(os.environ.get("NMRKIT_CACHE") or Path.home() / ".cache" / "nmrkit")
 
@@ -104,7 +100,8 @@ class ShiftPrediction:
         """What the table holds, and what it knows of one carbon of ibuprofen with more and more spheres. Empty for an old table."""
         try:
             figures = json.loads(b"".join(self.store.open(FIGURES)[1]))
-            return {"codes": figures["rows"], "sources": figures["sources"], "example": figures["example"]}
+            return {"codes": figures["rows"], "sources": figures["sources"], "example": figures["example"],
+                    "coverage": figures["coverage"], "tests": figures["prediction"], "multiplets": figures.get("multiplets")}
         except (KeyError, ValueError):
             return {}
 
@@ -120,9 +117,7 @@ class ShiftPrediction:
             return {}
         used = networks()
         return {"networks": used, "far": FAR, "errors": {n: {"network": TESTED[n, used[n]], "table": TABLE_TESTED[n]} for n in NUCLEI},
-                "steps": {n: [["Lookup table", TABLE_TESTED[n]], ["CSP5, one 3D shape", ONE_SHAPE[n]], ["CSP5, averaged shapes", TESTED[n, CSP5]],
-                              *([["Our own network, averaged", TESTED[n, OWN]]] if used[n] == OWN else [])] for n in NUCLEI},
-                "within": WITHIN, "far_off": FAR_OFF, "table": self.contents()}
+                "table": self.contents()}
 
     def expected(self, smiles: str, solvent: str = "") -> dict:
         """The signals as hose.predict.spectrum gives them."""
