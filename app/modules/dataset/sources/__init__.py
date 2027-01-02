@@ -32,6 +32,8 @@ SOURCES = {
     "angewandte": "app.modules.dataset.sources.angewandte:Angewandte",
     "bmrb": "app.modules.dataset.sources.bmrb:Bmrb",
     "chemotion": "app.modules.dataset.sources.chemotion:Chemotion",
+    "imperial": "app.modules.dataset.sources.imperial:Imperial",
+    "journals": "app.modules.dataset.sources.journals:Journals",
     "nmrxiv": "app.modules.dataset.sources.nmrxiv:NmrXiv",
     "npmrd": "app.modules.dataset.sources.npmrd:NpMrd",
     "zenodo": "app.modules.dataset.sources.zenodo:Zenodo",

@@ -48,7 +48,7 @@ CONNECTIONS = 24
 AHEAD = 20_000_000_000  # bytes of archives fetched before they are needed
 SMALL = 200_000_000  # archives up to this size are downloaded whole
 GAP = 4 << 20  # of larger ones only what is needed, and gaps up to this
-OPEN_LICENCES = {"cc-zero", "cc0-1.0", "cc-by-4.0", "cc-by-sa-4.0", "cc-by-nc-4.0", "mit-license", "mit"}
+OPEN_LICENCES = {"cc-zero", "cc0", "cc0-1.0", "cc-by-4.0", "cc-by-sa-4.0", "cc-by-nc-4.0", "mit-license", "mit"}
 SHARING = {"-nd": "no derivatives: internal use only", "-sa": "share alike: pass copies on only under the same licence",
            "-nc": "non-commercial use only"}
 LOST_COMMA = re.compile(r"(?<=[-(\[])(\d+'?) (?=\d+'?-)")  # 1 3-dioxolane: a comma that a file system did not take

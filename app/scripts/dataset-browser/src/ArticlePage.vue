@@ -39,10 +39,10 @@
                         </figure>
                         <figure v-else :id="`table-${block.number}`" class="my-6 scroll-mt-4">
                             <figcaption class="mb-2 text-sm leading-normal text-gray-700"><b class="text-gray-900">Table {{ block.number }}.</b> <InlineText :parts="block.parts" @jump="jump" /></figcaption>
-                            <div class="overflow-x-auto border-y-2 border-gray-700" tabindex="0" role="region" :aria-label="`Table ${block.number}`">
-                                <table class="w-full text-left text-[0.8125rem] leading-snug tabular-nums" :class="{ 'min-w-[40rem]': block.head.length > 3 }">
+                            <div class="overflow-x-auto border-y-2 border-gray-700">
+                                <table class="w-full text-left text-[0.8125rem] leading-snug tabular-nums" :class="block.head.length > 3 ? 'stacked block sm:table' : ''">
                                     <thead class="border-b border-gray-400 align-bottom text-gray-900"><tr><th v-for="(cell, n) in block.head" :key="n" scope="col" class="py-1.5 pr-3 font-semibold last:pr-0"><InlineText :parts="cell" @jump="jump" /></th></tr></thead>
-                                    <tbody class="align-top"><tr v-for="(row, r) in block.rows" :key="r" class="border-t border-gray-100 first:border-0"><td v-for="(cell, n) in row" :key="n" class="py-1.5 pr-3 last:pr-0" :class="{ 'font-medium text-gray-900': !n }"><InlineText :parts="cell" @jump="jump" /></td></tr></tbody>
+                                    <tbody class="align-top"><tr v-for="(row, r) in block.rows" :key="r" class="border-t border-gray-100 first:border-0"><td v-for="(cell, n) in row" :key="n" class="py-1.5 pr-3 last:pr-0" :class="{ 'font-medium text-gray-900': !n }"><span v-if="n && block.head.length > 3" class="text-gray-500 sm:hidden" aria-hidden="true"><InlineText :parts="block.head[n]" @jump="jump" />: </span><InlineText :parts="cell" @jump="jump" /></td></tr></tbody>
                                 </table>
                             </div>
                         </figure>
@@ -118,3 +118,22 @@ onMounted(async () => {
 });
 onBeforeUnmount(() => watcher?.disconnect());
 </script>
+
+<style scoped>
+/* On a phone each row of a wide table stands as a block, with the names of the columns in it. */
+@media (max-width: 639px) {
+    .stacked thead {
+        @apply sr-only;
+    }
+    .stacked tbody,
+    .stacked tr {
+        @apply block;
+    }
+    .stacked tr {
+        @apply border-gray-300 py-2;
+    }
+    .stacked td {
+        @apply block py-0.5 pr-0;
+    }
+}
+</style>
