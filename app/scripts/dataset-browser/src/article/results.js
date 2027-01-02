@@ -23,7 +23,7 @@ export const BENCHMARK = {
 /** 13C list error on unseen own compounds, by how the conformers were treated in the prediction. */
 export const TRAINING = {
     'Predicted from one conformer': [['CSP5 as published', 0.659], ['Random weights, all data', 0.742], ['CSP5 + public assigned shifts', 0.657], ['+ own spectra', 0.645], ['+ NMRexp lists', 0.631]],
-    'Averaged over conformers': [['CSP5 as published', 0.618], ['All data, conformers drawn in training', 0.593], ['+ lists that CSP5 had excluded', 0.583]],
+    'Averaged over conformers': [['CSP5 as published', 0.618], ['All data, conformers drawn in training', 0.593], ['+ lists that CSP5 had excluded (final design)', 0.583], ['Final design, lists cleaned', 0.582], ['Final design, lists cleaned, weak points weighted', 0.579]],
 };
 
 /** Shares of 13C signals of recent papers with an error above 3 ppm. */
