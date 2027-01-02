@@ -8,8 +8,8 @@ services:
       context: ../..
       dockerfile: ops/daily-import/Dockerfile
       args: [HTTP_PROXY, HTTPS_PROXY, NMRKIT_COMMIT]
-    command: ["--bucket", "${BUCKET:-nmr-data}"]
     environment:
+      BUCKET: ${BUCKET:-nmr-data}
       AWS_ENDPOINT: ${AWS_ENDPOINT:?}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?}

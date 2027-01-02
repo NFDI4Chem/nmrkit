@@ -48,6 +48,7 @@ from app.modules.dataset.sources.sifolders import roots_of
 from app.modules.dataset.storage import connect, remote_files
 from app.modules.dataset.tables import read_table, table_bytes
 
+CODE = Path(__file__).resolve().parents[3]  # where `python -m app.cli` works
 JOURNALS = ("acs-joc", "acs-orglett")
 AUTOMATIC = ("nmrxiv", "chemotion", *JOURNALS)
 LOOK_FIRST = tuple(sorted(s for s in SOURCES if s.startswith("acs-") and s not in JOURNALS))
@@ -119,8 +120,8 @@ class Steps:
             out.flush()
             start = out.tell()
             self.child = subprocess.Popen([sys.executable, "-m", "app.cli", "dataset", *command, "--by", "daily import", "--why", "new data at the source"],
-                                          stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
-                                          env={**os.environ, "TMPDIR": str(self.a.root.resolve() / "tmp")})
+                                          stdout=out, stderr=subprocess.STDOUT, start_new_session=True, cwd=CODE,
+                                          env={**os.environ, "TMPDIR": str(self.a.root / "tmp")})
             late = False
             try:
                 code = self.child.wait(left)
@@ -265,6 +266,7 @@ def check(a, s3) -> int:
 
 def run(a, rules, s3=None, steps=None) -> int:
     s3 = s3 or connect()
+    a.root = a.root.resolve()
     a.root.mkdir(parents=True, exist_ok=True)
     if a.check:
         return check(a, s3)

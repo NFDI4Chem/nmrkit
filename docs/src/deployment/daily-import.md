@@ -46,6 +46,10 @@ cd ops/daily-import
 ln -s ../dataset-browser/.env .env    # or a file with AWS_ENDPOINT, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and STORAGE_PROXY
 mkdir nmrium                          # put the built page that shows NMRium here, with index.html at the top
 NMRKIT_COMMIT=$(git rev-parse --short=12 HEAD) docker compose build
+# our dataset has the page in its bucket:
+docker compose run --rm -T --entrypoint python daily -c "import os,sys; from app.modules.dataset.storage import connect; \
+  sys.stdout.buffer.write(connect().get_object(Bucket=os.environ['BUCKET'], Key='imports/nmrium-page.tgz')['Body'].read())" | tar xz --strip-components=1 -C nmrium
+chmod -R a+rX nmrium
 ./run.sh --check                      # shows what is new, changes nothing
 crontab -e                            # 0 3 * * * /path/to/nmrkit/ops/daily-import/run.sh
 ```

@@ -25,4 +25,4 @@ ENV NMRKIT_COMMIT=$NMRKIT_COMMIT PATH=/opt/java/bin:$PATH HOME=/work PLAYWRIGHT_
     PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 BASE_NMRIUM_URL=http://127.0.0.1:3000/ SNAPSHOT_BROWSER=chromium
 VOLUME /work
 # The first process serves the page that draws the spectra
-ENTRYPOINT ["sh", "-c", "python -m http.server 3000 --bind 127.0.0.1 --directory /nmrium >/dev/null 2>&1 & exec python -m app.cli dataset daily --root /work \"$@\"", "daily"]
+ENTRYPOINT ["sh", "-c", "python -m http.server 3000 --bind 127.0.0.1 --directory /nmrium >/dev/null 2>&1 & exec python -m app.cli dataset daily --root /work --bucket \"$BUCKET\" \"$@\"", "daily"]

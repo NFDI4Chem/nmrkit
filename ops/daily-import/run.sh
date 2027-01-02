@@ -4,7 +4,7 @@
 cd "$(dirname "$0")" || exit 2
 PATH=/usr/local/bin:/usr/bin:/bin
 if [ $# -gt 0 ]; then
-    exec docker compose run --rm -T daily --bucket "${BUCKET:-nmr-data}" "$@"
+    exec docker compose run --rm -T daily "$@"
 fi
 docker compose run --rm -T daily > last-run.log 2>&1
 code=$?
