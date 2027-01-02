@@ -37,7 +37,7 @@ RANGE = re.compile(r"\d+[a-z]*'?(?:\s?[-–_]\s?|\s|\s?to\s?)\d*[a-z]{1,2}\d?'?"
 NAMED = re.compile(r"^(?:compound\s*)?\d{1,3}[a-z]{0,2}'*\s*(?:-\s|–\s|\s[^\d\s(])|\S.*[a-z]{3}.*\(\w{1,5}\)$", re.I)  # '3a - 4-phenyl-1,3-dioxolan-2-one'
 LOOKALIKE = str.maketrans("АВСЕНКМОРТХасеорху", "ABCEHKMOPTXaceopxy")  # Cyrillic, typed by accident
 RUN = re.compile(r"[-_]\d+-\d+$")  # Delta adds '-1-1' to the name of every export
-NOT_NMR = re.compile(r"(?:^|[^a-z])(?:ir|ftir|ms|hrms|msms|lcms|gcms|esi|maldi|mass|uv|uvvis|raman|epr|cd|xrd|hplc|gpc|infrared)(?:[^a-z]|$)", re.I)
+NOT_NMR = re.compile(r"(?:^|[^a-z])(?:ir|ftir|ms|hrms|msms|lcms|gcms|esi|maldi|mass|uv|uvvis|raman|epr|cd(?!\d)|xrd|hplc|gpc|infrared)(?:[^a-z]|$)", re.I)
 
 
 @dataclasses.dataclass
