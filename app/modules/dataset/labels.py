@@ -50,7 +50,7 @@ FILLER = re.compile(r"^(?:(?:of|for|the|and|compound)\b\s*)+|(?:\s*\b(?:of|for|t
 # What names of folders and files say about the measurement
 MEASUREMENT = re.compile(
     r"(?<![A-Za-z0-9])(?:FIDs? for publication(?: ?\d+-)?|(?:the )?(?:original|raw)(?: NMR)?(?: data| spectra)?(?: files?)?(?: of| for)?|"
-    r"(?-i:(?:1|2|3|11|13|15|19|29|31)-?[HDCNFP])\d?(?:[ ,_-]*(?:1|13|15)?[HCN])?(?:[ _-]?NMR)?|[HCFP](?:,[HC])?[ _-]?NMR|(?<=\d[ _-])[HC](?=$|[ _.])|NMR|FIDs?|spectr(?:um|a)|data|files?|"
+    r"(?-i:(?:1|2|3|11|13|15|19|29|31)-?[HDCNFP])\d?(?:[ ,_-]*(?:1|13|15)?[HCN])?(?:[ _-]?NMR)?(?!-(?!nmr|cosy|data|spec|carbon|proton|dept)[a-z]{4})|[HCFP](?:,[HC])?[ _-]?NMR|(?<=\d[ _-])[HC](?=$|[ _.])|NMR|FIDs?|spectr(?:um|a)|data|files?|"
     r"structures?|structural|mol|(?:proton|carbon|g?cosy|g?hsqc|g?hmbc|noesy|roesy|tocsy|dept)(?:ad)?_\d\d(?:\.fid)?|gCOSY|(?:DQF-?)?COSY|HSQC|HMQC|HMBC|NOESY|ROESY|TOCSY|DEPT(?:-?Q|-?\d+)?|APT|JMOD|proton|carbon|"
     r"\d+(?:\.\d+)? ?MHz|CDCl3|CD3OD|DMSO(?:-?d6)?|D2O|C6D6|C5D5N|acetone-?d6|MeOD|CD3CN)(?![A-Za-z0-9])", re.I)
 RANGE_OF_NAMES = re.compile(r"(?P<name>[A-Za-z][\w,'()\[\]-]*[a-z]{4,}) (?P<first>[A-Z])(?P<dash> ?- ?| and )(?P<last>[A-Z]) ?"
