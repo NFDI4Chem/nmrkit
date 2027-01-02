@@ -203,7 +203,7 @@ def run_import(a, rules, s3=None, source: Source | None = None) -> int:
     small = getattr(a, "small", False)
 
     def too_large(sample: Sample) -> bool:
-        reason = not_small(sample) if small else ""
+        reason = not_small(sample, source.names_compounds) if small else ""
         if reason:
             print(f"{NOT_SMALL}{sample.path}: {reason}", flush=True)
         return bool(reason)

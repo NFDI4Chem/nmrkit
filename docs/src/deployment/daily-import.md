@@ -10,7 +10,7 @@ The files in `ops/daily-import/` run it on a server every night.
 2. **Import** of samples that are not in the index yet, from `nmrxiv`, `chemotion`, `acs-joc` and `acs-orglett`.
    They get an id, the original and the anonymised copy. Only small molecules are taken: a structure over 1,500 g/mol
    or with open ends, or words such as "polymer" or "crude NMR" in the title, put a sample on the waiting list instead
-   (`small.py`). A structure that is found only after the import and is over the limit is named in the report.
+   (`small.py`). So does an nmrXiv sample that does not name exactly one compound, as it may be an extract or a mixture. A structure that is found only after the import and is over the limit is named in the report.
 3. **Waiting list.** The other ACS journals and Zenodo are only looked at. What has raw NMR data goes to
    `imports/waiting.csv`, because somebody has to see first whether it is of small molecules in solution, and how
    the authors sorted it. Zenodo records that were looked at and refused are under `left_out` in `sources/zenodo.json`.

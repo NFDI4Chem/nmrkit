@@ -123,6 +123,8 @@ def test_only_small_molecules_are_taken():
     assert "open ends" in not_small(Sample("a", smiles="*CC*"))
     assert "Homopolymers" in not_small(Sample("a", title="3a", credit="Easy Access to Conjugated Homopolymers"))
     assert not_small(Sample("a", title="crude NMR of 3a"))
+    assert not not_small(Sample("a", smiles="CCO"), True)
+    assert "no compound" in not_small(Sample("a"), True) and "2 compounds" in not_small(Sample("a", smiles="CCO; CCC"), True)
 
 
 def test_what_is_not_small_waits_for_a_look(start, monkeypatch):
@@ -142,7 +144,7 @@ def test_the_importer_leaves_out_what_is_not_small(tmp_path, capsys):
 
         def samples(self, known):
             yield Sample("big", smiles="C" * 120)
-            yield Sample("late")
+            yield Sample("late", smiles="CCO")
 
         def fetch(self, sample, folder):
             sample.smiles = "C" * 120

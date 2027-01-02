@@ -27,12 +27,16 @@ def heaviest(smiles: str) -> float:
     return max((MolWt(m) for m in found if m), default=0)
 
 
-def not_small(sample: Sample) -> str:
-    """Why the sample does not count as a small molecule; empty if nothing speaks against it."""
+def not_small(sample: Sample, names_compounds: bool = False) -> str:
+    """Why the sample does not count as a small molecule; empty if nothing speaks against it.
+
+    With `names_compounds` it must have exactly one compound: others are often extracts or mixtures."""
     if (mass := heaviest(sample.smiles)) > LARGEST:
         return f"{mass:.0f} g/mol"
     if "*" in sample.smiles:
         return "the structure has open ends, as a polymer"
     if m := OTHER_THINGS.search(f"{sample.title}; {sample.name}; {sample.credit}") or OTHER_FOLDERS.search(sample.title):
         return f"the source says '{m[0]}'"
+    if names_compounds and (count := len([s for s in sample.smiles.split(";") if s.strip()])) != 1:
+        return f"{count} compounds with a structure" if count else "no compound with a structure"
     return ""
