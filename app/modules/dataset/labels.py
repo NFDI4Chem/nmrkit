@@ -70,6 +70,7 @@ ATOM = re.compile(r"([A-Z][a-z]?)(\d*)")
 IONS = [{}, {"H": 1}, {"Na": 1}, {"K": 1}, {"Li": 1}, {"N": 1, "H": 4}, {"H": -1}, {"Cl": 1}, {"C": 1, "H": 1, "O": 2},
         {"C": 1, "H": 2, "O": 2}, {"O": -1, "H": -1}, {"H": -1, "Na": 2}, {"Br": -1}, {"Cl": -1}, {"I": -1}]
 BLOCKS = {"p", "list", "disp-quote", "fig", "table-wrap"}  # what an article may have within a paragraph
+WITH_CODE = re.compile(rf"(?P<form>{FORM})(?P<number>{NUMBER})-?[ _]?\((?:[A-Z]{{2,5}}-?\d{{2,4}}[^()]*)\)")  # '33-(LER-088)': number and run code
 TITLE = re.compile(  # 'Synthesis of bis(4-bromophenyl)ethene 1d[5]' and '1H NMR (101 MHz, CDCl3) spectrum of the same, 1d.', on up to three lines
     rf"^\f?(?:(?:Synthesis|Preparation) of |(?:Figure|Fig\.?) [^\n]{{0,90}}\bspectr(?:um|a) of )(?P<name>(?:[^\n]+\n){{0,2}}?[^\n]*?[a-z\])]),? "
     rf"\(?(?P<number>{NUMBER})\)?(?:\[[\d, -]+\]|(?<=[a-z)]) \d{{1,3}})?[.:]?$", re.M)
@@ -124,6 +125,8 @@ def read_label(text: str) -> Label:
         return Label()
     if whole := ALONE.fullmatch(text):
         return Label(number_key(whole["number"]), whole["form"])
+    if coded := WITH_CODE.fullmatch(text):
+        return Label(number_key(coded["number"]), coded["form"])
     text = re.sub(r"^FIDs? for publication ?\d+- ?", "", text)  # a count, not a number of the compound
     bare = re.sub(r"\(\s*\)", " ", MEASUREMENT.sub(" ", text))
     bare = FILLER.sub("", re.sub(r"\s+", " ", bare).strip(" _-.,")).strip(" _-.,")
@@ -514,6 +517,7 @@ def mentions(text: str, numbers: set[str]) -> dict[str, list[Mention]]:
         others = [p for p, e, other, s in places if p > end and other != number and (other in numbers or s == "title") and (not whole or begins(p, e, s))]
         stop = min([end + AFTER_HEADING, *others[:1]])
         heading = side in {"before", "above", "title"} and (side != "before" or text[end:end + 1] in {".", ":", "\n"})
+        heading |= side == "after" and ":" in text[start:end]  # '19: N-cyclopropylacetamide' at the start of a line
         found.setdefault(number, []).append(Mention(names, formulas_of(text, start, end, stop), heading))
     return found
 

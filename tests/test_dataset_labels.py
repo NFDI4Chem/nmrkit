@@ -271,3 +271,13 @@ def test_hydrogen_of_a_ring_is_not_a_nucleus():
     assert read_label("(4-(ethoxycarbonyl)-1H-pyrazol-5-olate)sodium (14)").name == "(4-(ethoxycarbonyl)-1H-pyrazol-5-olate)sodium"
     assert read_label("3-phenyl-1H-indole 1H NMR").name == "3-phenyl-1H-indole"
     assert read_label("menthol 1H-cosy").name == "menthol"
+
+
+def test_number_with_a_run_code():
+    assert read_label("33-(LER-088)") == Label(number="33")
+    assert read_label("24-(LER-034 a)").number == "24"
+    assert read_label("menthol (CDCl3)").number == ""
+
+
+def test_number_and_colon_in_front_of_a_name(paper):
+    assert paper("19: methyl 3-phenylpropanoate\nIt was made by procedure B.\n", ["19"])["19"].formula == "C10H12O2"
