@@ -9,7 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path, PurePosixPath
 
 from rdkit import Chem
@@ -90,6 +90,31 @@ def in_files(place: Path, extras: list[dict]) -> list[tuple[str, list]]:
     return found
 
 
+def equivalent(block: str) -> list[set[int]]:
+    """Atoms, from 1, that always have the same shift: in one aromatic ring, or the three groups on one carbon as in tert-butyl.
+
+    Others that only the drawing tells apart can differ in space, for example the E and Z methyl of a prenyl group.
+    """
+    mol = Chem.MolFromMolBlock(block)
+    groups = compound_assignments.symmetry(block)
+    rings = [(2, [n for n in ring if mol.GetAtomWithIdx(n).GetIsAromatic()]) for ring in mol.GetRingInfo().AtomRings()]
+    centres = [(3, [n.GetIdx() for n in a.GetNeighbors()]) for a in mol.GetAtoms() if a.GetDegree() == 4]
+    found = []
+    for least, those in rings + centres:
+        alike: dict[int, set[int]] = defaultdict(set)
+        for n in those:
+            alike[groups[n]].add(n + 1)
+        found += [s for s in alike.values() if len(s) >= least]
+    return found
+
+
+def with_equivalent(atoms: dict[tuple[str, float], set[int]], block: str) -> dict[tuple[str, float], set[int]]:
+    """Adds the equivalent atoms where a file names only one of them, for example one ortho carbon of a phenyl ring, and the others have no shift of their own."""
+    same = equivalent(block)
+    given = Counter((nucleus, n) for (nucleus, _), those in atoms.items() for n in those)
+    return {(nucleus, ppm): those.union(*(s for s in same if s & those and not any(given[nucleus, n] for n in s - those))) for (nucleus, ppm), those in atoms.items()}
+
+
 def take_in(folder: Path, sample: dict, name: str, given: list) -> bool:
     """Keeps the assignments of a file for a sample. False if there are none for its structure."""
     wanted = (sample["structure"] or {}).get("inchikey")
@@ -103,7 +128,7 @@ def take_in(folder: Path, sample: dict, name: str, given: list) -> bool:
         at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds")
         spectra = {nucleus: spectrum_for(sample["experiments"], nucleus) for nucleus in NUCLEI}
         rows = [{"spectrum": spectra[nucleus], "nucleus": nucleus, "shift": ppm, "atoms": sorted(those), "confirms": "", "at": at}
-                for (nucleus, ppm), those in sorted(atoms.items()) if spectra[nucleus]]
+                for (nucleus, ppm), those in sorted(with_equivalent(atoms, block).items()) if spectra[nucleus]]
         if rows:
             store(folder, sample["id"], {"format": 1, "updated": at, "from": PurePosixPath(name).name, "molfile": block, "assignments": rows})
             return True
