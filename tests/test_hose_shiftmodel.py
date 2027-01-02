@@ -86,6 +86,8 @@ def test_training_goes_on_where_it_stopped(small, tmp_path, monkeypatch):
         assert not training.train(plan, table, shapes, tmp_path, "cpu", 0.06)
     state = training.torch.load(tmp_path / "state.pt", weights_only=False)
     assert (state["epoch"], state["steps"]) == (0, 1)
+    del state["plan"]["weak"], state["plan"]["cleaned"]  # as in trainings from before these existed
+    training.torch.save(state, tmp_path / "state.pt")
     assert training.train(plan, table, shapes, tmp_path, "cpu", 1.0)
     model, kept = training.load(tmp_path / "model.pt", "cpu")
     assert kept == plan
@@ -214,3 +216,41 @@ def test_our_network_for_1h_takes_the_place_of_csp5_where_its_file_is(small, tmp
     after = averaged.expected(smiles, "CDCl3")
     assert averaged.networks() == {"13C": "CSP5", "1H": "our own"}
     assert after["13C"] == before["13C"] and after["1H"].keys() == before["1H"].keys() and after["1H"] != before["1H"]
+
+
+def test_a_peak_is_missing_only_if_the_table_agrees_with_csp5():
+    from app.modules.hose.shiftmodel import faults
+
+    predicted = np.array([10.0, 30.0, 50.0, 70.0, 90.0, 110.0, 130.0, 150.0, 170.0, 190.0])
+    peaks = np.delete(predicted, [3, 6]) + 2.0  # shifted as a whole, without the signals 3 and 6
+    assert faults.offset(predicted[:5], predicted[:5] + 2.0, "13C") == 0  # too few
+    doubt, = faults.doubts([(5, "C", "13C", peaks, predicted)])
+    assert doubt["signals"] == [3, 6]
+    table = {3: (70.5, 5, 4), 6: (124.0, 6, 9), 0: (10.0, 6, 9)}  # of 6 the table says something else than CSP5
+    found = faults.judged(doubt, [[n] for n in range(10)], peaks, lambda nucleus, atom: table.get(atom))
+    assert found["missing"] == [3] and not found["left_out"]
+    table[6] = (130.2, 5, 4)
+    assert faults.judged(doubt, [[n] for n in range(10)], peaks, lambda nucleus, atom: table.get(atom))["left_out"]
+    hidden = faults.judged(doubt, [[n] for n in range(10)], peaks, lambda nucleus, atom: table.get(atom), [(128.0, 131.0)])
+    assert hidden["missing"] == [3, 6] and not hidden["left_out"]
+
+
+def test_faults_are_taken_out_and_weak_atoms_count_more(small):
+    import pandas as pd
+
+    from app.modules.hose.shiftmodel import faults, training
+
+    _, table, shapes = small
+    table = table.rename_axis("row").reset_index()
+    first, second = table.iloc[2], table.iloc[4]
+    bad = pd.DataFrame([dict(row=2, smiles=first.smiles, nucleus=first.nucleus, offset=1.0, missing=[0], left_out=False),
+                        dict(row=4, smiles=second.smiles, nucleus=second.nucleus, offset=0.0, missing=[0, 1], left_out=True)])
+    clean = faults.without_faults(table, bad)
+    assert len(clean) == len(table) - 1 and 4 not in set(clean.row)
+    changed = clean[clean.row == 2].iloc[0]
+    assert len(changed.atoms) == len(first.atoms) - 1 and changed.shifts == pytest.approx(np.array(first.shifts) - 1)
+    with pytest.raises(ValueError):
+        faults.without_faults(table, bad.assign(smiles="C"))
+    assert faults.weak("CC=NC") == [1] and faults.weak("COC(C)OC") == [2] and faults.weak("CC(=O)N(C)C") == [4, 5] and faults.weak("CC(C)=O") == []
+    data = training.Data(clean, shapes, "13C", 4.0)
+    assert all(len(c) == len(a) for c, a in zip(data.counts, data.atoms))

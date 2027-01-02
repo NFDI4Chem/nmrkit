@@ -9,8 +9,8 @@
                 <div class="flex items-center gap-3">
                     <button type="submit" class="rounded-md bg-teal-600 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50" :disabled="busy || !smiles.trim()">Predict</button>
                     <p v-if="busy" class="text-sm text-gray-500">Predicting… The first time takes a minute.</p>
-                    <a v-if="lookup" :href="lookup" class="ml-auto text-sm font-semibold text-teal-700 hover:underline">About the lookup table</a>
-                    <InfoTip :class="{ 'ml-auto': !lookup }" about="the prediction">
+                    <a :href="method" class="ml-auto text-sm font-semibold text-teal-700 hover:underline">How it works</a>
+                    <InfoTip about="the prediction">
                         <p v-if="joined">The shifts come from neural networks that learned from measured spectra: {{ networkNames(found.networks) }}. They are averaged over several 3D shapes of the molecule.</p>
                         <p>{{ joined ? 'The lookup table gives a second opinion, from' : 'The shifts come from' }} measured shifts of similar atoms, in our dataset, in nmrshiftdb2 and in NMRexp, which holds peak lists from papers. Where those know the surroundings of an atom too little, they come from calculated or predicted shifts, which are marked.</p>
                         <p>Nothing is saved, and the structure is not sent to any other service.</p>
@@ -43,7 +43,7 @@
                 <h3 class="font-bold">Shifts</h3>
                 <span class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">predicted</span>
                 <InfoTip class="ml-auto" about="the shifts">
-                    <p><b>±</b>: at least 9 of 10 such predictions are closer than this to the measured shift.</p>
+                    <p><b>±</b>: about 9 of 10 such predictions are closer than this to the measured shift.</p>
                     <template v-if="joined">
                         <p><b>δ</b>: from a neural network, for the chosen solvent, averaged over the 3D shapes of the molecule that are lowest in energy.</p>
                         <p><b>Table</b>: from known shifts of similar atoms, as a second opinion. If the compound itself has been measured, this is the better value.</p>
@@ -102,10 +102,7 @@
                                 </td>
                             </tr>
                             <tr>
-                                <td :colspan="5 + (joined ? 1 : 0) + (split ? 1 : 0)" class="px-3 pb-1 font-mono text-xs text-gray-600">
-                                    <!-- As wide as the screen where the table is wider, and in view when it is scrolled -->
-                                    <div class="sticky left-3 max-w-[calc(100vw-4rem)] [overflow-wrap:anywhere]"><span class="mr-2 font-sans">HOSE code</span>{{ row.hose }}</div>
-                                </td>
+                                <td :colspan="5 + (joined ? 1 : 0) + (split ? 1 : 0)" class="px-3 pb-1 font-mono text-xs text-gray-600 [overflow-wrap:anywhere]"><div class="sticky left-3 max-w-[calc(100vw-4rem)]"><span class="mr-2 font-sans">HOSE code</span>{{ row.hose }}</div></td>
                             </tr>
                         </tbody>
                     </table>
@@ -128,8 +125,8 @@ import { isJoined, networkNames, predictedRows, reportedBy, SOLVENTS, splittingO
 import { isotopes } from './spectra.js';
 
 defineProps({
-    /** The address of the page about the lookup table, if there is one. */
-    lookup: { type: String, default: '' },
+    /** The address of the page that explains the prediction. */
+    method: { type: String, required: true },
 });
 
 const smiles = ref('');

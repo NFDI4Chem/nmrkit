@@ -77,10 +77,10 @@ def read_json(s3, bucket: str, key: str) -> dict:
         return {}
 
 
-def read_reviews(s3, bucket: str) -> dict[str, dict[str, dict]]:
+def read_reviews(s3, bucket: str, prefix: str = REVIEWS) -> dict[str, dict[str, dict]]:
     """Case to the review of each login."""
     found: dict[str, dict[str, dict]] = {}
-    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=REVIEWS):
+    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
         for entry in page.get("Contents", []):
             theirs = read_json(s3, bucket, entry["Key"])
             for case, review in theirs.get("reviews", {}).items():
@@ -153,13 +153,13 @@ def judge(run: dict, reviews: dict[str, dict], row: dict | None, paper: dict | N
     return case
 
 
-def new_row(row: dict, case: Case) -> dict:
+def new_row(row: dict, case: Case, remark: str = "") -> dict:
     """The row in the index with the structure and where it comes from. The remark that it is missing goes, other remarks stay."""
     from app.modules.dataset.sources.acs import NO_NUMBER, NO_STRUCTURE
 
     lacks = NO_STRUCTURE.partition("{")[0]
     kept = [r for r in row["review"].split("; ") if r and r != NO_NUMBER and not r.startswith(lacks)]
-    return {**row, **{k: case.structure[k] for k in FIELDS}, "review": "; ".join([origin(case), *kept])}
+    return {**row, **{k: case.structure[k] for k in FIELDS}, "review": "; ".join([remark or origin(case), *kept])}
 
 
 def origin(case: Case) -> str:
@@ -178,12 +178,13 @@ def show(cases: list[Case]) -> None:
             print(f"  {c.case}  {c.sample}{about}  confirmed by {', '.join(c.people) or 'nobody'}" + (f"\n      {c.why}" if c.why else ""))
 
 
-def write(s3, a, rows: dict[str, dict], chosen: list[Case]) -> None:
+def write(s3, a, rows: dict[str, dict], chosen: list[Case], remark=origin) -> None:
+    """`remark` says for a case where its structure comes from."""
     ids = {c.sample for c in chosen}
-    proofs = [dict(zip(EVIDENCE_COLUMNS, [c.sample, "name", c.structure["inchikey"], "", "1", origin(c)])) for c in chosen]
+    proofs = [dict(zip(EVIDENCE_COLUMNS, [c.sample, "name", c.structure["inchikey"], "", "1", remark(c)])) for c in chosen]
     old = [p for p in read_table(s3, a.bucket, EVIDENCE)[0] if p["id"] in ids]
     merge_table(s3, a.bucket, EVIDENCE, old + proofs, ids, EVIDENCE_COLUMNS)
-    merge_table(s3, a.bucket, ORIGINAL, [new_row(rows[c.sample], c) for c in chosen], ids, INDEX_COLUMNS)
+    merge_table(s3, a.bucket, ORIGINAL, [new_row(rows[c.sample], c, remark(c)) for c in chosen], ids, INDEX_COLUMNS)
     print(f"{len(ids)} samples written to the tables of {a.bucket}")
 
 

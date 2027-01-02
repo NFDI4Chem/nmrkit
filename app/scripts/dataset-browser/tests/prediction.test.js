@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { Molecule } from 'openchemlib';
-import { isJoined, networkNames, predictedRows, reportedBy, splittingOf, supportOf, tellingSignal } from '../src/prediction.js';
+import { atomsAround, isJoined, networkNames, predictedRows, reportedBy, splittingOf, supportOf, tellingSignal } from '../src/prediction.js';
 import { predictedSignals, predictedState } from '../src/predictedSpectra.js';
 
 it('takes the signal on which the table and the network differ most as the example', () => {
@@ -20,7 +20,7 @@ it('marks predicted shifts as predicted and tells what they rest on', () => {
     expect(proton.atoms).toEqual([4, 5]); // the carbons, as the table names them
     expect(proton.signals[0].atoms).toEqual([7, 8]); // the hydrogens, as the drawing lights them up
     expect([row.key, proton.key]).toEqual(['13C 0', '1H 0']);
-    expect(supportOf(row)).toBe('26 compounds: 2 of ours, 25 in nmrshiftdb2');
+    expect(supportOf(row)).toBe('26 compounds: 2 of ours, 25 in nmrshiftdb2 (some in more than one source)');
     expect(supportOf({ compounds: 9, origins: { nmrexp: 9 } })).toBe('9 compounds: 9 in NMRexp');
     expect(supportOf({ compounds: 1, origins: {}, origin: 'dft8k' })).toBe('1 compound in DFT8K, whose shifts are calculated');
     expect(supportOf({ compounds: 3, origins: {}, origin: 'coconut' })).toBe('3 natural products in COCONUT, whose shifts are predicted');
@@ -74,4 +74,11 @@ it('shows how papers report the splitting of a signal', () => {
     const multiplet = { pattern: 'dd', share: 0.91, couplings: [8.1, 2], compounds: 11, spheres: 6 };
     expect([splittingOf(multiplet), splittingOf({ ...multiplet, pattern: 's', couplings: [] }), splittingOf(undefined)]).toEqual(['dd, 8.1, 2.0', 's', '']);
     expect([reportedBy(multiplet), reportedBy(undefined)]).toEqual(['Reported for 91% of 11 compounds, 6 spheres', undefined]);
+});
+
+it('finds the atoms that a HOSE code with so many spheres describes', () => {
+    const molfile = Molecule.fromSmiles('CCCCO').toMolfile();
+    expect(atomsAround(molfile, 1, 1).sort()).toEqual([0, 1, 2]);
+    expect(atomsAround(molfile, 0, 3).sort()).toEqual([0, 1, 2, 3]);
+    expect(atomsAround(molfile, 0, 6)).toHaveLength(5);
 });

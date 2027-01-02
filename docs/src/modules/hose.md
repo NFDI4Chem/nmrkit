@@ -300,6 +300,9 @@ Ten 3D structures of the molecule are made. The network predicts the five lowest
 25 °C. `FAR APART` marks atoms where network and table differ by more than 2 ppm (¹³C) or 0.2 ppm (¹H). It needs the `csp5` package, runs on
 your computer, and works without a graphics card. Most molecules take less than 4 seconds.
 
+The dataset browser explains networks and table together on the page "How shifts are predicted" (menu *About the data*, address `#prediction-method`), with an example.
+Its figures are in `app/modules/shift_prediction.py` and, for the table, in `hose/cumulative.json`.
+
 For ¹H our own network is used if its file is there: CSP5 trained further with `hose shiftmodel`. Put the `model.pt` of a ¹H run
 into the cache of nmrkit (`NMRKIT_CACHE`, else `~/.cache/nmrkit`) as `shift-model-1H.pt`, or name it in `SHIFT_MODEL_1H`.
 
@@ -320,7 +323,16 @@ Until January 2027 the shift was a weighted mean of network and table. On about 
 
 The quick check of the dataset still joins both. `hose cumulative` learns how much CSP5 counts there, and the ranges, and stores them in the tables `csp5_weights` and
 `csp5_ranges` of `cumulative.sqlt`. For that it needs `csp5.sqlt` in the `--root` folder, which `hose build --csp5` writes. It learns from the
-shifts that authors assigned, without the test group. The ranges were learned with CSP5 and one 3D structure, so they are rather too wide for the averaged shifts.
+shifts that authors assigned, without the test group. The ranges were learned with CSP5 and one 3D structure, and are made for 90%.
+
+They held 83% of the ¹³C and 84% of the ¹H shifts that authors assigned in the test group, with the joined shift of then. With the shifts of the prediction page:
+
+| Within ± | ¹³C | ¹H |
+|---|---|---|
+| Compounds from recent papers (1,600 of them) | 96% | 95% |
+| Our own compounds in no training data | 97% | 86% |
+
+Both compare with the best fitting peak of a list, which makes the shares look a little too good. Part of the misses are lists that lack peaks, above all for ¹H.
 
 ## Peak lists from papers (NMRexp)
 
@@ -458,6 +470,8 @@ or the same network from zero. 3D structures are made as CSP5 makes them, one fo
 | `more` | writes `entries-more.parquet`: peak lists of the full [NMRexp](https://zenodo.org/records/17296666) for structures that CSP5's copy lacks, nearly all with two or more stereocentres |
 | `papers` | a second test, in a folder of its own: peak lists from open papers (CC BY) newer than all training data. Names are read by OPSIN and must give the formula that the paper states. Needs `py2opsin` and Java |
 | `shapes` | 3D structures, on processors, can be shared by several jobs; with `--conformers 10` the 5 lowest in energy are kept |
+| `doubts` | writes `doubts.parquet`: training lists that are shifted as a whole or lack a peak that CSP5 expects; on a graphics card |
+| `faults` | writes `faults.parquet`: which of these are faults of the list, because the lookup table agrees with CSP5. Needs Java. `train --cleaned` leaves them out |
 | `train` | one training on a graphics card; stores its state after every pass and when its time is up, and goes on from there |
 | `test` | errors of all trainings, CSP5 and the lookup table on the same lists, with 95% ranges over compounds |
 
@@ -466,6 +480,7 @@ or the same network from zero. 3D structures are made as CSP5 makes them, one fo
 - **Conformers:** the test averages the shifts over them by Boltzmann shares at 25 °C, from force field energies. In training, each pass takes one conformer, drawn by its share.
   With 10 conformers instead of one, the published CSP5 is 5.6% better for ¹³C and 1.6% for ¹H on the test.
 - **Structures read from drawings** can be wrong, so lists from `more` are learned from only if they fit CSP5 as well as 95% of the dataset's own do.
+- **Weak spots:** `train --weak 4` counts kinds of atoms with many large errors four times: C=N, C=S, alkene carbons on O or N, acetals, and N-CH of amides.
 - **Left out:** the constitutions and papers of the fixed test group, samples that do not fit their structure or have several compounds,
   and licences that are missing or do not allow changed copies.
 - **Test:** compounds of the fixed test group that are neither in nmrshiftdb2 nor in NMRexp, so CSP5 has not seen them. The test compares lists:

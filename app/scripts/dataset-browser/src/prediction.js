@@ -1,3 +1,5 @@
+import { Molecule } from 'openchemlib';
+
 /** Brings predicted shifts into the form that the drawing of a structure takes. */
 
 export const PREDICTION = 'prediction'; // where a measured signal names its sample
@@ -44,8 +46,9 @@ export function supportOf({ compounds, origins, origin }) {
         return `${compounds} ${compounds === 1 ? 'compound' : 'compounds'} in DFT8K, whose shifts are calculated`;
     }
     const known = [origins.dataset && `${origins.dataset} of ours`, origins.nmrshiftdb2 && `${origins.nmrshiftdb2} in nmrshiftdb2`, origins.nmrexp && `${origins.nmrexp} in NMRexp`].filter(Boolean);
+    const shared = (origins.dataset ?? 0) + (origins.nmrshiftdb2 ?? 0) + (origins.nmrexp ?? 0) > compounds ? (compounds === 1 ? ' (the same one)' : ' (some in more than one source)') : '';
 
-    return `${compounds} ${compounds === 1 ? 'compound' : 'compounds'}${known.length ? `: ${known.join(', ')}` : ''}`;
+    return `${compounds} ${compounds === 1 ? 'compound' : 'compounds'}${known.length ? `: ${known.join(', ')}${shared}` : ''}`;
 }
 
 /** How a hydrogen signal is probably split, such as "dd, 8.1, 2.0". Empty where the table does not know. */
@@ -54,3 +57,15 @@ export const splittingOf = (multiplet) => (multiplet ? [multiplet.pattern, ...mu
 /** What that rests on, such as "Reported for 91% of 11 compounds, 6 spheres". */
 export const reportedBy = (multiplet) =>
     multiplet ? `Reported for ${Math.round(100 * multiplet.share)}% of ${multiplet.compounds} ${multiplet.compounds === 1 ? 'compound' : 'compounds'}, ${multiplet.spheres} spheres` : undefined;
+
+/** The atoms that lie at most so many bonds away from one, itself included: what a HOSE code with as many spheres describes. */
+export function atomsAround(molfile, atom, spheres) {
+    const molecule = Molecule.fromMolfile(molfile);
+    const found = new Set([atom]);
+    for (let n = 0, edge = [atom]; n < spheres; n++) {
+        edge = edge.flatMap((a) => Array.from({ length: molecule.getAllConnAtoms(a) }, (_, i) => molecule.getConnAtom(a, i))).filter((a) => !found.has(a));
+        edge.forEach((a) => found.add(a));
+    }
+
+    return [...found];
+}
