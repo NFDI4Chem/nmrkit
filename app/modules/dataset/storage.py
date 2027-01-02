@@ -15,7 +15,7 @@ from app.modules.dataset.tables import merge_table, read_table
 WORKERS = 16
 CONNECTIONS = 96  # kept open; an import uploads several samples at once
 # only ever in the bucket: written by the browser and by commands
-NOT_SYNCED = ("metadata/", "quickcheck/", "hose/", "formulas/", "statistics/", "history/")
+NOT_SYNCED = ("metadata/", "quickcheck/", "hose/", "formulas/", "statistics/", "history/", "imports/")
 SHARED_TABLES = {"original/index.csv", "original/evidence.csv", "anonymised/index.csv",
                  "standardised/index.csv"}  # rows from every collection
 

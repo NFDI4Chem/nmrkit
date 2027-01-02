@@ -117,6 +117,7 @@ def describe(number: str, study: dict | None, size: int, etag: str) -> Sample:
 
 class NmrXiv(Source):
     name = "nmrxiv"
+    names_compounds = True
 
     def __init__(self, cache: Path | None = None, s3=None, today: str | None = None, public=public_samples) -> None:
         super().__init__(cache)

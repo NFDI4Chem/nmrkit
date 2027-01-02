@@ -8,7 +8,7 @@
             </a>
             <nav class="order-last flex w-full flex-wrap gap-x-2.5 gap-y-1 text-xs sm:order-none sm:ml-auto sm:w-auto sm:gap-x-4 sm:text-sm font-semibold text-gray-700" aria-label="Pages">
                 <a :href="`#${group?.id ?? lastGroup ?? ''}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': !elsewhere }">Compounds</a>
-                <HeaderMenu id="contribute" title="Contribute" :pages="CONTRIBUTE" :current="checking ? CHECK : challenge ? CHALLENGE : uploading ? UPLOAD : issues ? ISSUES : null" />
+                <HeaderMenu id="contribute" title="Contribute" :pages="CONTRIBUTE" :current="checking ? CHECK : matching ? MATCHES : challenge ? CHALLENGE : uploading ? UPLOAD : issues ? ISSUES : null" />
                 <template v-if="settings.prediction || asking">
                     <a :href="`#${PREDICTION}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': predicting }">Prediction</a>
                 </template>
@@ -25,9 +25,10 @@
         </p>
 
         <PredictionPage v-if="visited" v-show="predicting" :method="`#${METHOD}`" />
-        <MethodPage v-if="explaining" :lookup="settings.lookup ? '#lookup' : ''" />
+        <ArticlePage v-if="explaining" :address="METHOD" :part="explaining.id" />
         <CheckPage v-if="checking" :id="checking.id" :loading="loading" :groups="groups" :answers="shownAnswers" :status="status" :votes="votes" @select="select($event ? `${CHECK}/${$event}` : CHECK)" @assigned="onAssigned" @show-names="showNames = true" />
         <ChallengePage v-if="challenge" :id="challenge.id" :loading="loading" :samples="samples" @select="select(`${CHALLENGE}/${$event}`)" />
+        <MatchPage v-if="matching" :id="matching.id" :loading="loading" :samples="samples" :show-names="showNames" @select="select($event ? `${MATCHES}/${$event}` : MATCHES)" @show-names="showNames = true" />
         <AilsaPage v-if="ailsa" :case-id="ailsa.id" :loading="loading" :samples="samples" :answers="shownAnswers" :show-names="showNames" @show-names="showNames = true" />
         <template v-for="{ id, name, version } in frames" :key="id">
             <FramePage v-if="seen.has(id)" v-show="selected === id" :src="`/api/${id}.html`" :title="name" :version="version" />
@@ -82,7 +83,7 @@
                 <PageOutline v-else-if="loading" :compound="Boolean(selected)" />
             </main>
         </div>
-        <ReportIssue :page="selected ?? ''" :raised="Boolean(checking || challenge)" @sent="reports?.refresh()" />
+        <ReportIssue :page="selected ?? ''" :raised="Boolean(checking || challenge || matching)" @sent="reports?.refresh()" />
     </div>
 </template>
 
@@ -91,6 +92,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import AppLogo from '@viewer/components/AppLogo.vue';
 import AccountMenu from './AccountMenu.vue';
 import AilsaPage from './AilsaPage.vue';
+import ArticlePage from './ArticlePage.vue';
 import ChallengePage from './ChallengePage.vue';
 import CheckPage from './CheckPage.vue';
 import CompoundList from './CompoundList.vue';
@@ -98,7 +100,7 @@ import CompoundPage from './CompoundPage.vue';
 import FramePage from './FramePage.vue';
 import HeaderMenu from './HeaderMenu.vue';
 import IssuesPage from './IssuesPage.vue';
-import MethodPage from './MethodPage.vue';
+import MatchPage from './MatchPage.vue';
 import PageOutline from './PageOutline.vue';
 import PredictionPage from './PredictionPage.vue';
 import ReportIssue from './ReportIssue.vue';
@@ -114,6 +116,7 @@ const PREDICTION = 'prediction'; // its address, beside those of the compounds
 const METHOD = 'prediction-method'; // how the prediction works
 const CHECK = 'check'; // alone, or before the id of a compound: check/C2345678A
 const CHALLENGE = 'challenge'; // alone, or before the id of a sample: challenge/N2345678A
+const MATCHES = 'matches'; // alone, or before the id of a sample: matches/N2345678A
 const UPLOAD = 'upload'; // alone, or before an upload and what is open of it: upload/<id>/S001
 const AILSA = 'ailsa'; // alone, or before a run: ailsa/CASE001
 
@@ -129,7 +132,16 @@ const calculated = shallowRef({}); // the compounds that Nutmeg has calculated
 const around = shallowRef({}); // the compounds before and after this one in the list
 const showNames = ref(localStorage.getItem('hide-names') !== 'yes');
 const naming = ref(showNames.value); // while names and structures are on their way
-const idInAddress = () => decodeURIComponent(window.location.hash.slice(1)) || null;
+const MOVED = { lookup: METHOD }; // pages that are part of another one now
+const idInAddress = () => {
+    const id = decodeURIComponent(window.location.hash.slice(1));
+
+    if (MOVED[id]) {
+        window.history.replaceState(null, '', `#${MOVED[id]}`);
+    }
+
+    return MOVED[id] ?? (id || null);
+};
 const selected = ref(idInAddress()); // from the start, so that a page opens before the lists are there
 const dirty = ref(false);
 const loading = ref(true);
@@ -142,11 +154,12 @@ const group = computed(
     () => groups.value.find((g) => g.id === selected.value) ?? groups.value.find((g) => g.samples.some((s) => s.id === selected.value)),
 );
 const predicting = computed(() => selected.value === PREDICTION);
-const explaining = computed(() => selected.value === METHOD);
 /** What follows the name of a page in the address; null on another page. */
 const pageOf = (name) => (selected.value === name || selected.value?.startsWith(`${name}/`) ? { id: selected.value.slice(name.length + 1) } : null);
+const explaining = computed(() => pageOf(METHOD));
 const checking = computed(() => pageOf(CHECK));
 const challenge = computed(() => pageOf(CHALLENGE));
+const matching = computed(() => pageOf(MATCHES));
 const ailsa = computed(() => pageOf(AILSA));
 const uploading = computed(() => pageOf(UPLOAD));
 const issues = computed(() => selected.value === ISSUES);
@@ -155,26 +168,26 @@ const reports = ref(null);
 const FRAMES = [
     { id: 'statistics', icon: 'chart', name: 'Statistics', about: 'Compounds, samples and spectra in numbers' },
     { id: 'diversity', icon: 'several', name: 'Diversity', about: 'Which chemistry the dataset covers' },
-    { id: 'lookup', icon: 'collection', name: 'HOSE code lookup', about: 'The table in detail: sources, coverage and errors' },
 ];
 const frames = computed(() => FRAMES.map((page) => ({ ...page, version: settings.value[page.id] })).filter(({ version }) => version));
 const about = computed(() => {
     const pages = FRAMES.map((page) => (page.id === 'statistics' && settings.value.statisticsLink ? { ...page, link: settings.value.statisticsLink } : page)).filter(({ id, link }) => asking.value || link || settings.value[id]);
-    const method = { id: METHOD, icon: 'spectrum', name: 'How shifts are predicted', about: 'Neural networks and lookup table together' };
+    const method = { id: METHOD, icon: 'spectrum', name: 'How shifts are predicted', about: 'Article: methods, experiments, benchmark and limits' };
 
-    return asking.value || settings.value.prediction ? [...pages.filter(({ id }) => id !== 'lookup'), method, ...pages.filter(({ id }) => id === 'lookup')] : pages;
+    return asking.value || settings.value.prediction ? [...pages, method] : pages;
 });
 const CONTRIBUTE = computed(() => [
     ...(settings.value.uploads ? [{ id: UPLOAD, icon: 'upload', name: 'Upload', about: 'Check your own spectra and publish them in nmrXiv' }] : []),
     { id: CHECK, icon: 'check', name: 'Check', about: 'Confirm structures against their spectra' },
     { id: CHALLENGE, icon: 'structure', name: 'Solve', about: 'Propose structures for unidentified samples' },
-    ...(settings.value.proposals ? [{ id: `${AILSA}/${PROPOSALS}`, icon: 'several', name: 'Confirm', about: 'Review the structures AILSA proposed' }] : []),
+    ...(settings.value.matches ? [{ id: MATCHES, icon: 'collection', name: 'Confirm matches', about: 'Review compounds found by comparing peak lists' }] : []),
+    ...(settings.value.proposals ? [{ id: `${AILSA}/${PROPOSALS}`, icon: 'several', name: 'Confirm AILSA’s structures', about: 'Review the structures AILSA proposed' }] : []),
     { id: ISSUES, icon: 'flag', name: 'Reported issues', about: 'What people found wrong on these pages' },
 ]);
 const seen = ref(new Set()); // these stay too: they are large
 const framed = computed(() => (FRAMES.some(({ id }) => id === selected.value) && (asking.value || settings.value[selected.value]) ? selected.value : null));
 watch(framed, (id) => id && seen.value.add(id), { immediate: true });
-const elsewhere = computed(() => Boolean(predicting.value || explaining.value || checking.value || ailsa.value || challenge.value || uploading.value || framed.value || issues.value));
+const elsewhere = computed(() => Boolean(predicting.value || explaining.value || checking.value || matching.value || ailsa.value || challenge.value || uploading.value || framed.value || issues.value));
 const visited = ref(predicting.value); // then the page stays, with the structure drawn on it
 const lastGroup = ref(null);
 watch(predicting, (now) => (visited.value ||= now));

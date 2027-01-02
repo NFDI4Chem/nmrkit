@@ -70,6 +70,9 @@ class Source:
 
     name = ""
     part: tuple[int, int] | None = None  # (2, 4) for the second of four parts; for sources that can be split
+    names_compounds = False  # whether samples() gives the structure, so that one without it is unclear
+    since = ""  # a date: look only at what was added or changed from then on; for sources that state such dates
+    versions: frozenset[str] = frozenset()  # of the samples imported before
 
     def __init__(self, cache: Path | None = None) -> None:
         self.cache = cache

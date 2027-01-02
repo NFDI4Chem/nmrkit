@@ -97,6 +97,10 @@ keep their own label. When only some spectra carry a wrong label, name them:
 | `rereference` | Moves the shift scale so that the CDCl3 signals are at 7.26 and 77.16 ppm. Signal files are not touched, and JCAMP files keep their own scale. Needs a 1H and a 13C raw signal |
 | `withhold` | Reason; the sample is taken out of `anonymised/` |
 
+To take many samples out of a bucket, such as mixtures, run `dataset withhold LIST --bucket NAME --root FOLDER --why ...` with a CSV
+file of `id` and `why`. It writes the entries, and deletes the copies and bags but not the originals. Run
+`dataset compounds` afterwards.
+
 Deleting an entry rebuilds the copy without it, but values it wrote to `index.csv` stay.
 
 `run` also points out what a person should look at, in the `findings` column of
@@ -368,6 +372,9 @@ papers and folder names to leave out, and the papers whose folders have to be re
 folder names of new papers before importing them.
 
 Zip files with only MestReNova documents (`.mnova`) are left out, because nmrkit cannot read them.
+
+`dataset daily` does all this every night for the sources that need no look first: see
+[Daily import](/deployment/daily-import).
 
 To add a source, write a class with `samples()` and `fetch()` in
 `app/modules/dataset/sources/` and name it in `SOURCES`. The base class explains both.

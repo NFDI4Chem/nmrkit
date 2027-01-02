@@ -37,7 +37,8 @@ export default defineConfigWithTheme<ThemeConfig>({
                 { text: 'Overview', link: '/deployment/overview' },
                 { text: 'Docker', link: '/deployment/docker' },
                 { text: 'Cluster Deployment (K8S)', link: '/deployment/cluster-deployment' },
-                { text: 'Dataset browser', link: '/deployment/dataset-browser' }
+                { text: 'Dataset browser', link: '/deployment/dataset-browser' },
+                { text: 'Daily import', link: '/deployment/daily-import' }
               ]
             },
             {
@@ -59,6 +60,7 @@ export default defineConfigWithTheme<ThemeConfig>({
                 { text: 'Quick check', link: '/modules/quickcheck' },
                 { text: 'HOSE codes and shift lookup', link: '/modules/hose' },
                 { text: 'AILSA runs', link: '/modules/ailsa' },
+                { text: 'Matching spectra', link: '/modules/matching' },
                 { text: 'Uploads to nmrXiv', link: '/modules/uploads' },
                 { text: 'Elucidation connector', link: '/modules/elucidation' },
                 { text: 'Review', link: '/modules/review' },
