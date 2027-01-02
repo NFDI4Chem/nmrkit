@@ -95,6 +95,13 @@ export const saveReview = (id, review) =>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(review),
     });
+export const loadMatches = () => json('/matches');
+export const saveMatchReview = (id, review) =>
+    json(`/matches/${id}/review`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(review),
+    });
 export const loadChecks = () => json('/checks');
 export const saveCheck = (compound, check) =>
     json(`/compounds/${compound}/check`, {

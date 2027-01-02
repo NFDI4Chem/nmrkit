@@ -4,9 +4,11 @@
             <div class="flex items-center gap-1">
                 <h3 class="text-base font-bold">Is the proposed structure correct?</h3>
                 <InfoTip about="the review">
-                    <p>The compound of this sample is not known. AILSA proposed the structure from the spectra and the molecular formula.</p>
-                    <p>Compare it with the spectra, the assignments and the other candidates below. Your verdict is saved under your name.</p>
-                    <p>A structure is confirmed when {{ NEEDED }} spectroscopists known to the maintainers find it correct and nobody finds it incorrect. If they disagree, it is disputed. The maintainers can then add a confirmed structure to the dataset, marked as proposed by AILSA, with the names of those who confirmed it.</p>
+                    <slot name="about">
+                        <p>The compound of this sample is not known. AILSA proposed the structure from the spectra and the molecular formula.</p>
+                        <p>Compare it with the spectra, the assignments and the other candidates below. Your verdict is saved under your name.</p>
+                    </slot>
+                    <p>A structure is confirmed when {{ NEEDED }} spectroscopists known to the maintainers find it correct and nobody finds it incorrect. If they disagree, it is disputed. The maintainers can then add a confirmed structure to the dataset, marked as a proposal, with the names of those who confirmed it.</p>
                     <p>You see the names and notes of others after you have given your own verdict.</p>
                 </InfoTip>
             </div>
@@ -42,7 +44,7 @@
 </template>
 
 <script setup>
-/** Confirm or reject a structure that AILSA proposed for a sample without a known compound. */
+/** Confirm or reject a structure that was proposed for a sample without a known compound, by AILSA unless `send` says otherwise. */
 import { computed, ref } from 'vue';
 import InfoTip from './InfoTip.vue';
 import StructureInput from './StructureInput.vue';
@@ -56,6 +58,8 @@ const props = defineProps({
     run: { type: Object, required: true },
     /** What the server tells of its reviews: { mine, counts, theirs }; undefined if there are none. */
     review: { type: Object, default: undefined },
+    /** Saves the review under the id of the run. */
+    send: { type: Function, default: saveReview },
 });
 const emit = defineEmits(['reviewed']);
 
@@ -102,7 +106,7 @@ async function save(choice) {
     // The structure counts only if the person changed it.
     const own = choice !== 'correct' && drawing.value && drawn !== props.run.proposed ? drawn : '';
     try {
-        const answer = await saveReview(props.run.case, choice ? { verdict: choice, proposed: props.run.proposed, note: note.value, structure: own } : { verdict: '' });
+        const answer = await props.send(props.run.case, choice ? { verdict: choice, proposed: props.run.proposed, note: note.value, structure: own } : { verdict: '' });
         emit('reviewed', answer.review ?? undefined);
         saved.value = Boolean(choice);
         await Promise.resolve();

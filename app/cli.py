@@ -5,6 +5,7 @@ Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,ver
                                   stats,formulas,review,history} --root ROOT ...
        python -m app.cli hose {build,cumulative,predict,diversity,nmrexp,learn} ...
        python -m app.cli ailsa {publish,enter} ...
+       python -m app.cli matches {find,enter} ...
 
 To add a group of commands, write a function like add_dataset_commands and call it in main.
 Exit codes: 0 clean, 1 at least one sample has a problem, 2 usage error.
@@ -493,6 +494,42 @@ def add_ailsa_commands(groups) -> None:
     enter.set_defaults(func=enter_ailsa, rules=RULES)
 
 
+FIND_HELP = "Compare the peaks of the samples without a compound with printed peak lists and with our named samples, and propose compounds " \
+            "for people to confirm. Changes nothing in the dataset. See docs/src/modules/matching.md."
+
+
+def find_matches(a, rules) -> int:
+    from app.modules.matching import run  # only this command needs these packages
+    return run.find(a, rules)
+
+
+def enter_matches(a, rules) -> int:
+    from app.modules.matching import confirmed
+    return confirmed.enter(a, rules)
+
+
+def add_matching_commands(groups) -> None:
+    group = groups.add_parser("matches", help="name samples by comparing their spectra with those of known compounds")
+    commands = group.add_subparsers(dest="command", required=True)
+
+    find = commands.add_parser("find", help="propose compounds for the samples that have none", description=FIND_HELP)
+    find.add_argument("--bucket", required=True)
+    find.add_argument("--root", type=Path, required=True, help="folder for peaks and predictions, which are kept for the next run")
+    find.add_argument("--printed", type=Path, required=True, metavar="PARQUET", help="NMRexp_10to24_1_1004.parquet from doi 10.5281/zenodo.17296666")
+    find.add_argument("--test", type=int, default=0, metavar="N", help="name N samples whose compound is known, and count how many are right; stores nothing")
+    find.add_argument("--minutes", type=float, default=90, help="stop fetching peaks after this time; the next run goes on")
+    find.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    find.add_argument("--upload", action="store_true", help="store the proposals in matches/ in the bucket")
+    find.set_defaults(func=find_matches, rules=RULES)
+
+    enter = commands.add_parser("enter", help="give samples the proposed structures that two people have confirmed; only shows what it would do, unless --apply is given")
+    enter.add_argument("--bucket", required=True)
+    enter.add_argument("--apply", action="store_true", help="enter the structures; without it nothing is changed")
+    enter.add_argument("--by", default="", help="your name, for the history of the samples (or set DATASET_AUTHOR; else your name in git)")
+    enter.add_argument("--why", default="", help="the reason for the change, for the history of the samples")
+    enter.set_defaults(func=enter_matches, rules=RULES)
+
+
 def add_hmbc_commands(groups) -> None:
     group = groups.add_parser("hmbc", help="learn which HMBC peaks come from 2 or 3 bonds, for structure elucidation")
     commands = group.add_subparsers(dest="command", required=True)
@@ -535,6 +572,7 @@ def main(argv=None) -> int:
     add_dataset_commands(groups)
     add_hose_commands(groups)
     add_ailsa_commands(groups)
+    add_matching_commands(groups)
     add_hmbc_commands(groups)
     a = parser.parse_args(argv)
     if a.command == "add" and len(a.folders) > 1 and (a.name or a.cas or a.source_path or a.clues):
