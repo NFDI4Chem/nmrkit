@@ -898,13 +898,15 @@ class Site(unittest.TestCase):
         answers = {"api.crossref.org/works/10.1021%2Fx": crossref, "api.datacite.org/dois/10.57992%2Fx": datacite, "pub.orcid.org": record, "api.ror.org": ror}
         with mock.patch("app.modules.uploads.lookup.ask", lambda address: next((v for k, v in answers.items() if k in address), None)):
             found = self.site.get("/api/uploads/lookup/article?doi=10.1021/x").json()["found"]
-            self.assertEqual(found["citation"], {"title": "On anisole", "authors": "Lovelace AM", "text": "J. Org. Chem., 2026, 91(2), 1-9", "doi": "10.1021/x"})
+            self.assertEqual(found["citation"], {"title": "On anisole", "authors": "Lovelace AM, A group", "text": "J. Org. Chem., 2026, 91(2), 1-9", "doi": "10.1021/x"})
             self.assertEqual(found["authors"], [{"given": "Ada Mary", "family": "Lovelace", "orcid": "0000-0002-1825-0097", "affiliation": "Jena", "ror": ""}])
             self.assertEqual(self.site.get("/api/uploads/lookup/article?doi=10.57992/x").json()["found"]["citation"]["text"], "nmrXiv, 2025")
             self.assertIsNone(self.site.get("/api/uploads/lookup/article?doi=10.9999/x").json()["found"])
             self.assertEqual(self.site.get("/api/uploads/lookup/person?orcid=0000-0002-1825-0097").json()["found"], {"given": "Ada", "family": "Lovelace", "orcid": "0000-0002-1825-0097", "affiliation": "Jena", "ror": "https://ror.org/05qpz1x62"})
             self.assertEqual(self.site.get("/api/uploads/lookup/organisations?name=jena").json()["found"], [{"name": "University of Jena", "place": "Jena, Germany", "ror": "https://ror.org/05qpz1x62"}])
         self.assertEqual(self.site.get("/api/uploads/lookup/article?doi=../x").status_code, 422)
+        with mock.patch("app.modules.uploads.lookup.ask", return_value={"message": {"issued": {"date-parts": [[]]}}}):
+            self.assertEqual(self.site.get("/api/uploads/lookup/article?doi=10.1021/x").status_code, 503)
         with mock.patch("app.modules.uploads.lookup.ask", side_effect=lookup.Unreachable):
             self.assertEqual(self.site.get("/api/uploads/lookup/article?doi=10.1021/x").status_code, 503)
 

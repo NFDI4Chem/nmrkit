@@ -240,7 +240,7 @@ def add_routes(app: FastAPI, uploads: batches.Uploads, person_of: Callable[[Requ
         person(request)
         try:
             return {"found": find(wanted)}
-        except lookup.Unreachable:
+        except (lookup.Unreachable, AttributeError, IndexError, KeyError, TypeError):  # no answer, or one in a form that we do not know
             raise HTTPException(503, "The directory did not answer. You can type it in yourself.")
 
     @app.get("/api/uploads/lookup/article")

@@ -21,7 +21,7 @@
                     <label class="label sm:col-span-3">Role
                         <select v-model="author.role" class="field"><option v-for="role in roles" :key="role" :value="role">{{ spaced(role) }}</option></select>
                     </label>
-                    <label class="label col-span-2 sm:col-span-3">Email <input v-model="author.email" type="email" class="field" maxlength="320" /></label>
+                    <label class="label col-span-2 sm:col-span-3">Email <input v-model="author.email" type="email" class="field" placeholder="Becomes public" maxlength="320" /></label>
                     <label class="label col-span-2 sm:col-span-4">Affiliation <input :value="author.affiliation" class="field" :list="`places-${index}`" maxlength="300" placeholder="Type to search" autocomplete="off" @input="search(author, $event.target.value)" />
                         <datalist :id="`places-${index}`"><option v-for="place in places" :key="place.ror" :value="longName(place)"></option></datalist>
                         <a v-if="author.ror" :href="author.ror" target="_blank" rel="noopener noreferrer" class="font-normal text-teal-700 hover:underline">{{ author.ror.replace('https://', '') }} ↗</a>
