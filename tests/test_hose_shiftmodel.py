@@ -86,6 +86,8 @@ def test_training_goes_on_where_it_stopped(small, tmp_path, monkeypatch):
         assert not training.train(plan, table, shapes, tmp_path, "cpu", 0.06)
     state = training.torch.load(tmp_path / "state.pt", weights_only=False)
     assert (state["epoch"], state["steps"]) == (0, 1)
+    del state["plan"]["weak"], state["plan"]["cleaned"]  # as in trainings from before these existed
+    training.torch.save(state, tmp_path / "state.pt")
     assert training.train(plan, table, shapes, tmp_path, "cpu", 1.0)
     model, kept = training.load(tmp_path / "model.pt", "cpu")
     assert kept == plan

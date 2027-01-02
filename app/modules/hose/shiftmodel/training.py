@@ -251,7 +251,7 @@ def train(plan: Plan, entries, shapes: Shapes, folder: Path, device: str, hours:
     log, first, spent, skip = [], 0, 0.0, 0
     if state_file.exists():
         state = torch.load(state_file, map_location=device, weights_only=False)
-        if state["plan"] != asdict(plan):
+        if Plan(**state["plan"]) != plan:  # the defaults stand for what older trainings did not know
             raise ValueError(f"{folder} holds another training: {state['plan']}")
         model.load_state_dict(state["model"])
         average.load_state_dict(state["average"])
