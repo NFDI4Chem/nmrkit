@@ -92,6 +92,6 @@
     "spinsolve", "form", "lists", "nmr", "proton", "carbon", "cosy", "dqfcosy", "hsqc", "hmqc", "hmbc", "noesy", "roesy", "tocsy", "dept", "dept90", "dept135",
     "apt", "inadequate", "wobble", "1h", "13c", "15n", "19f", "31p", "data", "raw", "spectra", "spectrum", "test", "sample", "unknown",
     "none", "unsauber", "fehlerhaft", "topspin", "bruker", "molecule", "structure",
-    "varian", "agilent", "jeol", "jcamp", "mnova", "vnmrj", "delta", "parm", "proc", "solvent", "size", "pulse", "sequence", "phase", "nmr fid", "nmr spectrum", "pabbo", "probe", "water", "presat", "wet", "aihe", "29si", "11b", "77se", "2d", "1d", "7li", "23na", "27al", "119sn", "125te", "195pt", "213c", "gpph", "hfx2ch", "comp4", "cigarad", "199hg", "spec", "selmlgp.2"
+    "varian", "agilent", "jeol", "jcamp", "mnova", "vnmrj", "delta", "parm", "proc", "solvent", "size", "pulse", "sequence", "phase", "nmr fid", "nmr spectrum", "pabbo", "probe", "water", "presat", "wet", "aihe", "29si", "11b", "77se", "2d", "1d", "7li", "23na", "27al", "119sn", "125te", "195pt", "213c", "gpph", "hfx2ch", "comp4", "cigarad", "1h13c", "garp", "adeq11", "sino", "sino984", "gaus", "gauss", "reburp", "eburp", "iburp", "sinc", "199hg", "spec", "selmlgp.2"
   ]
 }
