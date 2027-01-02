@@ -275,6 +275,8 @@ class Acs(Source):
         papers: dict[str, list[dict]] = {}
         for item in sorted(items.values(), key=lambda i: (i["published_date"], i["doi"]), reverse=True):
             papers.setdefault(item["resource_doi"] or re.sub(r"\.s\d+$", "", item["doi"]), []).append(item)
+        if self.since:
+            papers = {doi: found for doi, found in papers.items() if any(i["modified_date"][:10] >= self.since for i in found)}
         part, parts = self.part or (1, 1)
         return [(doi, sorted(found, key=lambda i: i["doi"])) for doi, found in papers.items()
                 if int(hashlib.md5(doi.encode()).hexdigest(), 16) % parts == part - 1]
@@ -327,6 +329,8 @@ class Acs(Source):
             paths = json.loads(plan.read_text(encoding="utf-8"))
             if set(paths) <= known:
                 return [Sample(path=p, version=version) for p in paths]
+        elif self.since and version in self.versions:  # only the description at Figshare changed
+            return []
         zips = [f for i in items for f in i["files"] if is_zip(f)]
         lists = {f["name"]: self.noted("contents", f"{f['id']}-{f['computed_md5']}", lambda f=f: names_in(f)) for f in zips}
         useful = [f for f in zips if roots_of(lists[f["name"]]) or any(n.lower().endswith(ARCHIVES) for n in lists[f["name"]])]

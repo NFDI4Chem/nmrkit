@@ -50,6 +50,10 @@ class Labels(unittest.TestCase):
         self.assertEqual(set(samples("JA-7-fr2/1", "JA-7-fr3/1", sample=r"/(JA-\d+)")), {"JA-7"})
         self.assertEqual(set(samples("x/1/1", "y/2/1", whole="cubebin")), {"cubebin"})
 
+    def test_solvent_is_no_circular_dichroism(self):
+        found = group(["10c CD3OD/nmr_fid.dx", "10c CD/scan.dx"], {"sample": r"/(\d+c) "}, "archive")
+        self.assertEqual([g.experiments for g in found.values()], [["10c CD3OD/nmr_fid.dx"]])
+
     def test_parameters_without_signal(self):
         self.assertEqual(group(["x/3/1/acqus"], {}, "archive"), {})
 

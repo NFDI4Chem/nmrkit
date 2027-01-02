@@ -28,7 +28,7 @@ Nothing is sent to a service: all structures stay on your computer and in the bu
 | `contradictions.csv` | Shifts that contradict others, of the dataset and of nmrshiftdb2 |
 | `report.html`, `summary.json` | The numbers of the build |
 | `cumulative.sqlt.gz`, `cumulative.json` | The [cumulative table](#the-cumulative-table) and its numbers: codes, sources, errors |
-| `lookup.html` | The page about the table in the dataset browser. `hose cumulative` writes it from the two JSON files, so it always shows the table beside it |
+| `lookup.html` | A page about the table that can be opened by itself. `hose cumulative` writes it from the two JSON files. The dataset browser shows the article on the prediction instead |
 
 They name the compounds. Never copy them into `anonymised/`.
 
@@ -282,7 +282,7 @@ On 6,592 signals of compounds that were left out with their papers:
 | Couplings, where the pattern is right | median error 0.1 Hz, mean 0.3 Hz |
 
 Each build judges the patterns again on 4,000 constitutions left out of the counts (not their papers), and writes the result to
-`multiplets` in `cumulative.json`. The lookup page shows it with an example, and the prediction page of the dataset browser has a column for pattern and J.
+`multiplets` in `cumulative.json`. The article in the dataset browser shows it with an example, and the prediction page of the dataset browser has a column for pattern and J.
 
 In a test that ranked 954 compounds against about 24 isomers each, patterns and couplings put the right one first in 70% of cases, instead of 62%
 with ¹H shifts alone. With ¹³C shifts too it was 89% instead of 88%, no better than with the n+1 rule. Couplings depend on the 3D shape, which 2D codes do not show.
@@ -300,8 +300,8 @@ Ten 3D structures of the molecule are made. The network predicts the five lowest
 25 °C. `FAR APART` marks atoms where network and table differ by more than 2 ppm (¹³C) or 0.2 ppm (¹H). It needs the `csp5` package, runs on
 your computer, and works without a graphics card. Most molecules take less than 4 seconds.
 
-The dataset browser explains networks and table together on the page "How shifts are predicted" (menu *About the data*, address `#prediction-method`), with an example.
-Its figures are in `app/modules/shift_prediction.py` and, for the table, in `hose/cumulative.json`.
+The dataset browser has one article on networks and table: methods, experiments, benchmark, limits (menu *About the data*, address `#prediction-method`; `#lookup` leads there too). Its text is `app/scripts/dataset-browser/src/article/prediction.md`, the results behind its figures are in `results.js` beside it. What the table holds and how it does on the test group comes from `cumulative.json`, so these figures follow the current table. Change the text when a network, the averaging or the table changes.
+The mean errors on the prediction page are in `app/modules/shift_prediction.py`.
 
 For ¹H our own network is used if its file is there: CSP5 trained further with `hose shiftmodel`. Put the `model.pt` of a ¹H run
 into the cache of nmrkit (`NMRKIT_CACHE`, else `~/.cache/nmrkit`) as `shift-model-1H.pt`, or name it in `SHIFT_MODEL_1H`.
@@ -310,12 +310,12 @@ Mean errors in ppm on compounds from papers of July 2025 to December 2026, which
 
 | | ¹³C | ¹H |
 |---|---|---|
-| Table | 1.24 | 0.146 |
+| Table | 1.25 | 0.146 |
 | CSP5, one 3D structure | 0.739 | 0.0891 |
 | CSP5, averaged | **0.718** | 0.0865 |
 | Our network, averaged | | **0.0846** |
 
-The networks were tested on 8,397 compounds, the table on 2,500 of them drawn by lot. The papers do not say which peak belongs to which atom, so each shift was compared with the
+All were tested on the same lists. The papers do not say which peak belongs to which atom, so each shift was compared with the
 peak that fits it best; true errors are somewhat larger.
 
 Until January 2027 the shift was a weighted mean of network and table. On about 600 of these compounds, that made the averaged network worse: 0.748 instead of 0.702 ppm for
