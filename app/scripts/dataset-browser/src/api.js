@@ -171,7 +171,13 @@ export const zipOf = (batch, items) => `/api/uploads/${batch}/zip?${new URLSearc
 export const extraOf = (batch, sample, name) => `/api${ofUpload(batch, sample)}/extras/${encodePath(name)}`;
 export const uploadedFiles = (batch, sample) => `${ofUpload(batch, sample)}/files`;
 export const loadUploadedFiles = (batch, sample) => json(uploadedFiles(batch, sample));
-/** The token is for nmrXiv. The server keeps it in its memory only and never sends it back. */
+/** Where nmrXiv asks the person whether this site may publish for them. It sends them back to the page `back` of the uploads. */
+export const leaveForNmrXiv = (back) => send('POST', '/uploads/account/connect', { back });
+const lookUp = async (what, query) => (await json(`/uploads/lookup/${what}?${new URLSearchParams(query)}`)).found;
+export const findArticle = (doi) => lookUp('article', { doi });
+export const findPerson = (orcid) => lookUp('person', { orcid });
+export const findOrganisations = (name) => lookUp('organisations', { name });
+/** The token is for nmrXiv. The server keeps it encrypted and never sends it back. */
 export const connectNmrXiv = (token) => send('PUT', '/uploads/account', { token });
 export const disconnectNmrXiv = () => json('/uploads/account', { method: 'DELETE' });
 export const submitUploaded = (batch, submission) => send('POST', `/uploads/${batch}/submit`, submission);

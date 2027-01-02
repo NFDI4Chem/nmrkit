@@ -2,11 +2,11 @@
     <div class="flex flex-wrap items-center gap-2">
         <button type="button" class="chip" @click="$emit('back')">‹ Uploads</button>
         <h2 class="mr-auto text-xl font-bold">{{ batch.samples.length ? count(batch.samples.length, 'sample') : 'New upload' }}</h2>
-        <div v-if="batch.samples.length || batch.removed.length" class="flex gap-1 rounded-lg bg-gray-100 p-1" role="group" aria-label="View">
+        <div v-if="batch.samples.length || batch.removed.length" data-tour="views" class="flex gap-1 rounded-lg bg-gray-100 p-1" role="group" aria-label="View">
             <button type="button" class="segment segment-on" aria-pressed="true">Samples</button>
             <button type="button" class="segment" aria-pressed="false" @click="$emit('open', 'files')">Files</button>
         </div>
-        <button v-if="batch.samples.length" type="button" class="chip" :aria-expanded="pasting" @click="pasting = !pasting">Add structures</button>
+        <button v-if="batch.samples.length" type="button" class="chip" data-tour="structures" :aria-expanded="pasting" @click="pasting = !pasting">Add structures</button>
         <button type="button" class="act" aria-label="Delete this upload" title="Delete this upload" :disabled="mine" @click="ask"><AppIcon name="close" /></button>
     </div>
 
@@ -46,7 +46,7 @@
         <div class="flex gap-1 overflow-x-auto rounded-lg bg-gray-100 p-1 sm:w-fit" role="group" aria-label="Show">
             <button v-for="[key, name, which] in LISTS" :key="key" type="button" class="segment" :class="{ 'segment-on': list === key }" :aria-pressed="list === key" @click="list = key">{{ name }} <span class="text-xs font-normal tabular-nums">{{ batch.samples.filter(which).length }}</span></button>
         </div>
-        <ul class="divide-y divide-gray-200 overflow-hidden rounded-lg border border-gray-200 bg-white">
+        <ul data-tour="list" class="divide-y divide-gray-200 overflow-hidden rounded-lg border border-gray-200 bg-white">
             <li v-for="sample in rows" :key="sample.id" class="flex items-center gap-2 px-3 hover:bg-teal-50/50" :class="{ 'opacity-60': sample.left_out }">
                 <span v-if="limits.nmrxiv && batch.samples.some(isReady)" class="w-5 shrink-0">
                     <input v-if="isReady(sample)" type="checkbox" class="h-4 w-4 align-middle accent-teal-600" :checked="!chosen.out.has(sample.id)" :aria-label="`Submit ${sample.name}`" @change="toggle(sample.id)" />
@@ -69,7 +69,7 @@
             <li v-if="!rows.length" class="p-8 text-center text-sm text-gray-600">No samples here</li>
         </ul>
         <DropZone v-if="batch.samples.length < limits.mostSamples" class="flex flex-wrap items-center justify-center gap-3 p-3 text-sm text-gray-600" :disabled="isSending" @files="$emit('files', $event)">Add more samples</DropZone>
-        <div v-if="limits.nmrxiv && (ready.length || list === 'ready')" class="sticky bottom-0 -mx-3 flex max-lg:pr-16 lg:max-2xl:pr-36 items-center gap-3 border-t border-gray-200 bg-white px-3 py-2.5 sm:mx-0 sm:rounded-lg sm:border sm:shadow-lg">
+        <div v-if="limits.nmrxiv && (ready.length || list === 'ready')" data-tour="submit" class="sticky bottom-0 -mx-3 flex max-lg:pr-16 lg:max-2xl:pr-36 items-center gap-3 border-t border-gray-200 bg-white px-3 py-2.5 sm:mx-0 sm:rounded-lg sm:border sm:shadow-lg">
             <span class="flex-1 text-sm">{{ ready.length }} of {{ count(batch.samples.filter(isReady).length, 'sample') }} selected</span>
             <button type="button" class="rounded-md bg-teal-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" :disabled="!ready.length" @click="$emit('submit')">Submit to nmrXiv…</button>
         </div>

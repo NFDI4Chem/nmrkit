@@ -190,8 +190,9 @@ class NmrXiv:
         if time.monotonic() >= known_until:
             try:
                 status, said = self._ask(f"/api/v1/{SENDER}/features", "", patience=5)
-                found = {k: said.get(k) is True for k in ("connect", "publications")} if status == 200 else {}
-                self.can = time.monotonic() + REMEMBERED, found
+                if status in {200, 404}:  # any other answer can be different soon
+                    found = {k: said.get(k) is True for k in ("connect", "publications")} if status == 200 else {}
+                self.can = time.monotonic() + (REMEMBERED if status in {200, 404} else REMEMBERED / 10), found
             except Unclear:
                 self.can = time.monotonic() + REMEMBERED / 10, found
         return found
