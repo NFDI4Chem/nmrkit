@@ -17,7 +17,8 @@ python -m app.cli matches find --bucket nmr-data --root WORK --printed NMRexp_10
 ```
 
 `WORK` keeps the peaks and the predicted shifts for the next run. Reading the peaks of 36,000 samples takes about ten minutes, the
-comparison about as long. The command needs `pyarrow` and `csp5`. `--upload` stores the proposals in `matches/proposals.json.gz`. They name
+comparison about as long. The command needs `pyarrow` and `csp5`. After an import,
+`--source NAME` names only the samples of that collection, and keeps the stored proposals for the others. `--upload` stores the proposals in `matches/proposals.json.gz`. They name
 compounds, so they must never be copied to `anonymised/`.
 
 A proposal needs all of these:

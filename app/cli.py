@@ -418,6 +418,12 @@ def add_hose_commands(groups) -> None:
     group.add_argument("--upload", action="store_true", help="store the list as hose/test-group.csv in the bucket")
     group.set_defaults(func=run_hose("testgroup"), rules=RULES)
 
+    extend = commands.add_parser("extend", help="let an unpacked table know compounds added since it was built, for the quick check; needs the csp5 package")
+    extend.add_argument("--bucket", required=True)
+    extend.add_argument("--root", required=True, help="the folder with corpus.sqlt and csp5.sqlt; both are changed, the bucket is not")
+    extend.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    extend.set_defaults(func=run_hose("extend"), rules=RULES)
+
     cumulative = commands.add_parser("cumulative", help="one table of the measured shifts and the predicted ones of the COCONUT natural products")
     cumulative.add_argument("--root", required=True, help="the folder that hose build used; its corpus.sqlt is read")
     cumulative.add_argument("--bucket", help="where --upload stores cumulative.sqlt.gz")
@@ -540,6 +546,7 @@ def add_matching_commands(groups) -> None:
     find.add_argument("--bucket", required=True)
     find.add_argument("--root", type=Path, required=True, help="folder for peaks and predictions, which are kept for the next run")
     find.add_argument("--printed", type=Path, required=True, metavar="PARQUET", help="NMRexp_10to24_1_1004.parquet from doi 10.5281/zenodo.17296666")
+    find.add_argument("--source", nargs="+", metavar="NAME", help="only samples of these collections; the stored proposals for the others are kept")
     find.add_argument("--test", type=int, default=0, metavar="N", help="name N samples whose compound is known, and count how many are right; stores nothing")
     find.add_argument("--minutes", type=float, default=90, help="stop fetching peaks after this time; the next run goes on")
     find.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
