@@ -37,7 +37,7 @@
         <button type="button" class="chip font-semibold" @click="startAssigning">Assign peaks</button>
     </p>
 
-    <div class="grid gap-3 lg:grid-cols-[25rem_minmax(0,1fr)]">
+    <div class="grid gap-3 lg:grid-cols-[25rem_minmax(0,1fr)]" data-tour="spectra">
         <div class="flex min-w-0 flex-col gap-3">
             <StructureMap v-if="sample.structure" fill class="lg:min-h-[20rem] lg:flex-1" :smiles="sample.structure.smiles" :assigned="assigned && { ...assigned, signals }" :focus="focus" :assignable="tab === 'assign' ? assigning.assignable.value : null" @point="pointed = $event" @keep="keep" />
             <div v-else-if="!drawing" class="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-gray-300 bg-white p-6 text-sm text-gray-600">
@@ -64,33 +64,43 @@
     </div>
     <p v-if="missing" class="text-xs text-gray-600">Not shown: {{ missing }}</p>
 
-    <section v-if="tabs.length" ref="results" class="rounded-lg border border-gray-200 bg-white">
-        <div class="flex flex-wrap items-center gap-1 border-b border-gray-200 px-2 pt-1.5">
-            <button v-for="[key, title] in tabs" :key="key" type="button" class="tab" :class="{ 'tab-on': tab === key }" :aria-pressed="tab === key" @click="tab = key">{{ title }}</button>
-            <span class="ml-auto pb-1 text-xs text-gray-600">{{ assignedOf(sample) }}</span>
+    <section ref="results" class="rounded-lg border border-gray-200 bg-white">
+        <div class="flex flex-wrap items-center gap-1 border-b border-gray-200 px-2 pt-1.5" data-tour="tabs">
+            <button v-for="[key, title] in tabs" :key="key" type="button" class="tab" :class="{ 'tab-on': tab === key }" :aria-pressed="tab === key" @click="openTab(key)">{{ title }}</button>
+            <span class="ml-auto pb-1 text-xs text-gray-600 max-sm:hidden">{{ assignedOf(sample) }}</span>
         </div>
         <AssignPanel v-if="tab === 'assign'" class="h-80" bulk :work="assigning" @point="pointed = $event" @choose="showOne" />
-        <QuickCheck v-else :check="assigned.check" :structure="assigned.molfile" :focus="focus" :signals="signals" @point="pointed = $event" @keep="keep" />
-    </section>
-
-    <details v-if="!fixed" class="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm">
-        <summary class="cursor-pointer font-semibold">Experiments and sample</summary>
-        <ul class="mt-2 grid gap-x-6 text-xs text-gray-700 sm:grid-cols-2">
-            <li v-for="experiment in sample.experiments" :key="experiment.name"><span class="font-mono">{{ experiment.name }}</span> {{ nameOf(experiment) }}<template v-if="experiment.solvent">, {{ experiment.solvent }}</template></li>
-        </ul>
-        <div class="mt-3 flex flex-wrap items-center gap-2 border-t border-gray-200 pt-3">
-            <button type="button" class="chip" :disabled="saving" @click="save({ left_out: !sample.left_out })">{{ sample.left_out ? 'Take in again' : 'Leave out' }}</button>
-            <button type="button" class="chip" @click="$emit('open', 'files')">Move, rename or remove files</button>
-            <button v-if="sample.experiments.length > 1" type="button" class="chip" :disabled="saving" title="If the folder holds one spectrum each of several samples" @click="split">One sample per experiment</button>
-            <label v-if="others.length" class="flex items-center gap-1.5">
-                <span>Merge with</span>
-                <select class="field !mt-0 !w-48" :disabled="saving" @change="merge">
-                    <option value="">Sample…</option>
-                    <option v-for="other in others" :key="other.id" :value="other.id">{{ other.name }}</option>
-                </select>
-            </label>
+        <QuickCheck v-else-if="tab === 'check'" :check="assigned.check" :structure="assigned.molfile" :focus="focus" :signals="signals" @point="pointed = $event" @keep="keep" />
+        <FileBrowser v-else-if="tab === 'files'" class="!rounded-t-none !border-0" :batch="batch" :limits="limits" :only="sample.id" @changed="$emit('changed', $event)" @open="$emit('open', $event)" />
+        <div v-else class="text-sm">
+            <div class="overflow-x-auto">
+                <table class="w-full">
+                    <thead class="text-left text-xs text-gray-600"><tr class="border-b border-gray-200"><th class="px-3 py-1.5">Experiment</th><th class="px-3">Kind</th><th class="px-3">Solvent</th><th class="px-3 max-sm:hidden">Pulse program</th><th class="px-3 max-sm:hidden">Title</th><th class="px-3 text-right">Size</th></tr></thead>
+                    <tbody class="divide-y divide-gray-100">
+                        <tr v-for="experiment in sample.experiments" :key="experiment.name">
+                            <td class="px-3 py-1.5 font-mono text-xs [overflow-wrap:anywhere]">{{ experiment.name }}</td>
+                            <td class="px-3 font-semibold">{{ nameOf(experiment) }}</td>
+                            <td class="px-3">{{ experiment.solvent || '–' }}</td>
+                            <td class="px-3 max-sm:hidden">{{ experiment.pulse || '–' }}</td>
+                            <td class="px-3 max-sm:hidden [overflow-wrap:anywhere]">{{ experiment.title || '–' }}</td>
+                            <td class="whitespace-nowrap px-3 text-right tabular-nums text-gray-600">{{ megabytes(experiment.bytes) }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div v-if="!fixed" class="flex flex-wrap items-center gap-2 border-t border-gray-200 px-3 py-2">
+                <button type="button" class="chip" :disabled="saving" title="The sample stays here, but is not submitted" @click="save({ left_out: !sample.left_out })">{{ sample.left_out ? 'Take in again' : 'Leave out this sample' }}</button>
+                <button v-if="sample.experiments.length > 1" type="button" class="chip" :disabled="saving" title="If the folder holds one spectrum each of several samples" @click="split">One sample per experiment</button>
+                <label v-if="others.length" class="flex items-center gap-1.5">
+                    <span>Merge with</span>
+                    <select class="field !mt-0 !w-48" :disabled="saving" @change="merge">
+                        <option value="">Sample…</option>
+                        <option v-for="other in others" :key="other.id" :value="other.id">{{ other.name }}</option>
+                    </select>
+                </label>
+            </div>
         </div>
-    </details>
+    </section>
 </template>
 
 <script setup>
@@ -98,6 +108,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import AppIcon from './AppIcon.vue';
 import AssignPanel from './AssignPanel.vue';
+import FileBrowser from './FileBrowser.vue';
 import QuickCheck from './QuickCheck.vue';
 import SpectraCard from './SpectraCard.vue';
 import StructureInput from './StructureInput.vue';
@@ -109,12 +120,13 @@ import { useAssigning } from './assigning.js';
 import { formulaOf } from './challenge.js';
 import { combine, eachOf, inOrder, loadSpectrum, withinBudget } from './spectra.js';
 import { thumbnail } from './structure.js';
-import { asksForPeaks, assignedOf, count, isSubmitted, nameOf, needsReason, spectraOf } from './uploads.js';
+import { asksForPeaks, assignedOf, count, isSubmitted, megabytes, nameOf, needsReason, spectraOf } from './uploads.js';
 import { withUsers } from './users.js';
 
 const props = defineProps({
     batch: { type: Object, required: true },
     sample: { type: Object, required: true },
+    limits: { type: Object, required: true },
 });
 const emit = defineEmits(['changed', 'back', 'open']);
 
@@ -250,8 +262,8 @@ const alone = shallowRef(null); // the one that is shown alone
 const inside = computed(() => [{ id: props.sample.id, spectra: opened.value }]);
 const spectra = computed(() => (assigned.value?.molfile ? assignableSpectra(inside.value) : []));
 const chosen = ref('check');
-const tabs = computed(() => [...(assigned.value?.check ? [['check', 'Quick check']] : []), ...(spectra.value.length && !fixed.value ? [['assign', 'Assign peaks']] : [])]);
-const tab = computed({ get: () => (tabs.value.some(([key]) => key === chosen.value) ? chosen.value : null), set: (key) => (chosen.value = key) });
+const tabs = computed(() => [...(assigned.value?.check ? [['check', 'Quick check']] : []), ...(spectra.value.length && !fixed.value ? [['assign', 'Assign peaks']] : []), ['experiments', 'Experiments'], ['files', 'Files']]);
+const tab = computed({ get: () => (tabs.value.some(([key]) => key === chosen.value) ? chosen.value : 'experiments'), set: (key) => (chosen.value = key) });
 const assigning = useAssigning({
     compound: props.sample.id,
     me: () => 'you',
@@ -272,11 +284,13 @@ watch(tab, (now, before) => {
     }
 });
 const results = ref(null);
-async function startAssigning() {
-    tab.value = 'assign';
+/** The spectra can fill the window, so what the tab shows is brought into view. */
+async function openTab(key) {
+    tab.value = key;
     await nextTick();
-    results.value.scrollIntoView({ block: 'end' });
+    results.value.scrollIntoView({ block: results.value.offsetHeight > window.innerHeight * 0.8 ? 'start' : 'end' });
 }
+const startAssigning = () => openTab('assign');
 async function showOne(spectrum) {
     const mine = (turn.value += 1);
     alone.value = spectrum;
@@ -335,7 +349,9 @@ async function show() {
 }
 onMounted(show);
 watch(() => props.sample.experiments.map((e) => e.name).join('\n'), () => {
-    chosen.value = 'check';
+    if (chosen.value === 'assign') {
+        chosen.value = 'check';
+    }
     void show();
 }); // after a merge or a split
 onBeforeUnmount(() => (left = true));

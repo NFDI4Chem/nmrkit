@@ -47,7 +47,7 @@ from app.modules.dataset.reader import reader_command
 from app.modules.dataset.registry import ID_RE
 from app.modules.newcomer_turns import NewcomerTurns
 from app.modules.people import is_newcomer
-from app.modules.shift_prediction import ShiftPrediction
+from app.modules.shift_prediction import CACHE, ShiftPrediction
 from app.modules.slow_requests import SlowRequests
 from app.modules.uploads import batches, neighbours
 from app.modules.uploads import nmrxiv as submitting
@@ -465,8 +465,9 @@ class Assignments(BaseModel, extra="forbid"):
 
 
 def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", user_header: str = "", nutmeg: str = "",
-               uploads: Path | None = None, to: submitting.NmrXiv | None = None, outbox: submitting.Outbox | None = None, signin: bool = False) -> FastAPI:
-    """People can check their own spectra if there is a folder for `uploads`, and submit them if there are also `to` and `outbox`."""
+               uploads: Path | None = None, to: submitting.NmrXiv | None = None, outbox: submitting.Outbox | None = None, signin: bool = False, key: Path | None = None) -> FastAPI:
+    """People can check their own spectra if there is a folder for `uploads`, and submit them if there are also `to` and `outbox`.
+    `key` is a file for the key of the nmrXiv accounts that they connect."""
     app = FastAPI(title="NMR dataset browser", docs_url=None, redoc_url=None, openapi_url=None)
     writing = threading.Lock()
     pool = ThreadPoolExecutor(AT_ONCE, "storage")
@@ -1135,7 +1136,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         return [{"path": path, "size": size} for path, size in there.list("").items()], lambda paths: together(there, pool, paths)
 
     if uploads:
-        app.state.uploads = batches.Uploads(uploads, prediction.expected, reader_command(), in_dataset, record, to, outbox, of_paper)
+        app.state.uploads = batches.Uploads(uploads, prediction.expected, reader_command(), in_dataset, record, to, outbox, of_paper, key)
         upload_routes.add_routes(app, app.state.uploads, person, files_below)
 
     @app.get("/api/{path:path}")
@@ -1179,7 +1180,7 @@ def browse(a, rules) -> int:
     print(f"Open http://localhost:{a.port} in your browser. Press Ctrl+C to stop.")
     outbox = submitting.BucketOutbox(storage.connect(), a.transfer_bucket) if a.transfer_bucket else None
     to = submitting.NmrXiv(a.nmrxiv_url, a.site_url) if a.nmrxiv_url else None
-    app = create_app(store, a.author, statistics=a.statistics_url, user_header=a.user_header, nutmeg=a.nutmeg_url, uploads=a.uploads, to=to, outbox=outbox, signin=a.signin)
+    app = create_app(store, a.author, statistics=a.statistics_url, user_header=a.user_header, nutmeg=a.nutmeg_url, uploads=a.uploads, to=to, outbox=outbox, signin=a.signin, key=CACHE / "nmrxiv-accounts.key")
     if a.uploads:
         app.state.uploads.start()
     threading.Thread(target=keep_ready, args=[app.state.prepare, app.state.renew], daemon=True).start()

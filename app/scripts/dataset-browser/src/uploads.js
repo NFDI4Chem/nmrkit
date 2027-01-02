@@ -279,3 +279,58 @@ export function doiOf(text) {
 
     return !doi || /^10\.\d{4,9}\/\S+$/.test(doi) ? doi : null;
 }
+
+/** The words of a list with commas between them, each once. */
+export const wordsOf = (text) => [...new Map(text.split(/[,;\n]/).map((word) => word.trim()).filter(Boolean).map((word) => [word.toLowerCase(), word])).values()];
+
+/** Tomorrow, the first day for an embargo, as a date field takes it. */
+export const tomorrow = (now = new Date()) => new Date(now.getTime() + 24 * 3600 * 1000).toISOString().slice(0, 10);
+
+const SUMMARY = 20; // letters that nmrXiv wants in the description of a publication
+/** What is still missing in a submission, in words. */
+export function lackingOf(form, { account, terms = true, now = new Date() }) {
+    const together = form.publish_as === 'project';
+    const later = together && form.embargo;
+
+    return [
+        !account && 'your nmrXiv account',
+        together && !form.name.trim() && 'a title',
+        together && form.description.trim().length < SUMMARY && `a description of at least ${SUMMARY} letters`,
+        together && !wordsOf(form.keywords).length && 'a keyword',
+        !form.authors.every((a) => a.given.trim() && a.family.trim()) && 'the names of the authors',
+        form.authors.some((a) => orcidOf(a.orcid) === null) && 'a valid ORCID iD',
+        form.authors.some((a) => a.email.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a.email.trim())) && 'a valid email address',
+        together && !form.citations.length && 'a citation',
+        form.citations.some((c) => !c.title.trim() || !c.authors.trim()) && 'title and authors of each citation',
+        form.citations.some((c) => doiOf(c.doi) === null) && 'a valid DOI',
+        together && !later && form.citations.some((c) => !c.doi.trim()) && 'the DOI of each citation, or an embargo',
+        later && !(form.release_date >= tomorrow(now)) && 'a release date in the future',
+        !form.licence && 'a licence',
+        !terms && 'your agreement to both statements',
+    ].filter(Boolean);
+}
+
+/** A submission as the server takes it. */
+export function submissionOf(form, samples) {
+    const together = form.publish_as === 'project';
+
+    return {
+        samples,
+        publish_as: form.publish_as,
+        name: together ? form.name : '',
+        licence: form.licence,
+        authors: form.authors.map((a) => ({ ...a, orcid: orcidOf(a.orcid) })),
+        description: form.description,
+        keywords: wordsOf(form.keywords),
+        citations: form.citations.map((c) => ({ ...c, doi: doiOf(c.doi) })),
+        release_date: together && form.embargo ? form.release_date : null,
+        extras: form.extras,
+        confirmed: true,
+        terms: true,
+    };
+}
+
+export const GUIDES = 'https://docs.nmrxiv.org/submission-guides/';
+export const blankAuthor = () => ({ title: '', given: '', family: '', email: '', orcid: '', role: 'Researcher', affiliation: '', ror: '' });
+/** CC BY 4.0, from the name that ends with it in brackets. */
+export const shortLicence = ({ name }) => /\(([^()]+)\)$/.exec(name)?.[1] ?? name;
