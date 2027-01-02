@@ -120,6 +120,13 @@ class Leaving(BaseModel, extra="forbid"):
     back: Annotated[str, Field(pattern=rf"^({batches.ID}(/[A-Za-z0-9]{{1,10}})?)?$")] = ""  # the page of the uploads where the person is
 
 
+class Found(BaseModel, extra="forbid"):
+    """What Crossref told the page about an article, in the form of its `message`."""
+
+    doi: Annotated[str, Field(min_length=8, max_length=200, pattern=neighbours.DOI)]
+    message: dict
+
+
 class Author(BaseModel, extra="forbid", str_strip_whitespace=True):
     """As nmrXiv asks for them."""
 
@@ -244,8 +251,12 @@ def add_routes(app: FastAPI, uploads: batches.Uploads, person_of: Callable[[Requ
             raise HTTPException(503, "The directory did not answer. You can type it in yourself.")
 
     @app.get("/api/uploads/lookup/article")
-    def article_of(request: Request, doi: Annotated[str, Query(min_length=8, max_length=200, pattern=neighbours.DOI)]):
-        return looked_up(request, lookup.article, doi)
+    def article_of(request: Request, doi: Annotated[str, Query(min_length=8, max_length=200, pattern=neighbours.DOI)], crossref: bool = True):
+        return looked_up(request, lambda wanted: lookup.article(wanted, crossref), doi)
+
+    @app.post("/api/uploads/lookup/article")
+    def article_told(given: Found, request: Request):
+        return looked_up(request, lambda doi: lookup.of_crossref(doi, given.message), given.doi)
 
     @app.get("/api/uploads/lookup/person")
     def researcher(request: Request, orcid: Annotated[str, Query(pattern=r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$")]):

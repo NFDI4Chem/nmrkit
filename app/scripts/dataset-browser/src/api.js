@@ -174,7 +174,27 @@ export const loadUploadedFiles = (batch, sample) => json(uploadedFiles(batch, sa
 /** Where nmrXiv asks the person whether this site may publish for them. It sends them back to the page `back` of the uploads. */
 export const leaveForNmrXiv = (back) => send('POST', '/uploads/account/connect', { back });
 const lookUp = async (what, query) => (await json(`/uploads/lookup/${what}?${new URLSearchParams(query)}`)).found;
-export const findArticle = (doi) => lookUp('article', { doi });
+const TOLD = ['title', 'author', 'issued', 'container-title', 'volume', 'issue', 'page', 'article-number']; // what the server reads of Crossref's answer
+/** What is known about a DOI. Where our server cannot reach Crossref, this page asks there itself, as nmrXiv's pages do. */
+export async function findArticle(doi) {
+    try {
+        return await lookUp('article', { doi });
+    } catch (e) {
+        if (e.status !== 503) {
+            throw e;
+        }
+        const answer = await fetch(`https://api.crossref.org/works/${encodeURIComponent(doi)}`, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(12_000) }).catch(() => null);
+        if (answer?.status === 404) {
+            return lookUp('article', { doi, crossref: false });
+        }
+        if (!answer?.ok) {
+            throw e;
+        }
+        const { message } = await answer.json();
+
+        return (await send('POST', '/uploads/lookup/article', { doi, message: Object.fromEntries(TOLD.filter((key) => key in message).map((key) => [key, message[key]])) })).found;
+    }
+}
 export const findPerson = (orcid) => lookUp('person', { orcid });
 export const findOrganisations = (name) => lookUp('organisations', { name });
 /** The token is for nmrXiv. The server keeps it encrypted and never sends it back. */

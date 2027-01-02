@@ -1,6 +1,7 @@
 """What the page looks up for the authors and the citation, in the places where nmrXiv does: Crossref, DataCite, ORCID and ROR.
 
-The page cannot ask them itself, because it may only talk to this server. They get what was typed, and nothing about the person.
+They get what was typed, and nothing about the person. Where a proxy keeps this server from Crossref, the page asks it itself, as the pages of nmrXiv do, and sends the
+answer here to be read.
 """
 
 from __future__ import annotations
@@ -79,10 +80,10 @@ def of_datacite(doi: str, found: dict) -> dict:
     return _said(first(found.get("titles")).get("title", ""), authors, ", ".join(str(p) for p in [publisher, found.get("publicationYear")] if p), doi)
 
 
-def article(doi: str) -> dict | None:
-    """Title, authors and journal of a DOI."""
+def article(doi: str, crossref: bool = True) -> dict | None:
+    """Title, authors and journal of a DOI. Without `crossref` only from DataCite, when the page knows that Crossref does not have it."""
     quoted = urllib.parse.quote(doi, safe="")
-    if found := ask(f"https://api.crossref.org/works/{quoted}"):
+    if crossref and (found := ask(f"https://api.crossref.org/works/{quoted}")):
         return of_crossref(doi, found.get("message") or {})
     if found := ask(f"https://api.datacite.org/dois/{quoted}"):
         return of_datacite(doi, (found.get("data") or {}).get("attributes") or {})

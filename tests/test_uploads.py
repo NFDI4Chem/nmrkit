@@ -904,6 +904,9 @@ class Site(unittest.TestCase):
             self.assertIsNone(self.site.get("/api/uploads/lookup/article?doi=10.9999/x").json()["found"])
             self.assertEqual(self.site.get("/api/uploads/lookup/person?orcid=0000-0002-1825-0097").json()["found"], {"given": "Ada", "family": "Lovelace", "orcid": "0000-0002-1825-0097", "affiliation": "Jena", "ror": "https://ror.org/05qpz1x62"})
             self.assertEqual(self.site.get("/api/uploads/lookup/organisations?name=jena").json()["found"], [{"name": "University of Jena", "place": "Jena, Germany", "ror": "https://ror.org/05qpz1x62"}])
+            self.assertIsNone(self.site.get("/api/uploads/lookup/article?doi=10.1021/x&crossref=false").json()["found"])
+        self.assertEqual(self.site.post("/api/uploads/lookup/article", json={"doi": "10.1021/x", **crossref}).json()["found"], found)  # asked by the page
+        self.assertEqual(self.site.post("/api/uploads/lookup/article", json={"doi": "10.1021/x", "message": {"author": 1}}).status_code, 503)
         self.assertEqual(self.site.get("/api/uploads/lookup/article?doi=../x").status_code, 422)
         with mock.patch("app.modules.uploads.lookup.ask", return_value={"message": {"issued": {"date-parts": [[]]}}}):
             self.assertEqual(self.site.get("/api/uploads/lookup/article?doi=10.1021/x").status_code, 503)

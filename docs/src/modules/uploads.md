@@ -82,7 +82,7 @@ sample `exchanges` (`null` if it was not compared, an empty list if nothing was 
 Publishing is on when both `--nmrxiv-url` and `--transfer-bucket` are given.
 
 1. The submitter connects their nmrXiv account, once.
-2. They enter authors, citations, keywords and a licence, and agree to nmrXiv's terms. An ORCID iD fills in an author, a DOI a citation, and affiliations are searched in ROR.
+2. They enter authors, citations, keywords and a licence, and agree to nmrXiv's terms. An ORCID iD fills in an author, a DOI a citation, and affiliations are searched in ROR. The server looks these up. If it cannot reach Crossref, the page asks Crossref itself, which then sees the DOI and the visitor's IP address.
 3. The server puts a zip of the samples in the transfer bucket and sends nmrXiv a link that works for one day.
 4. nmrXiv validates the samples and publishes them with DOIs. This cannot be undone.
 5. The server deletes the zip and shows the DOI.
