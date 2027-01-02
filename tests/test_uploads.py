@@ -647,6 +647,11 @@ class Site(unittest.TestCase):
         methyl = next(a.GetIdx() for a in mol.GetAtoms() if a.GetTotalNumHs() == 3)
         self.assertEqual({(a["spectrum"], a["shift"]): a["atoms"] for a in user["assignments"] if len(a["atoms"]) == 1 and a["shift"] < 100}, {("1", 55.1): [methyl], ("2", 3.8): [methyl]})
 
+    def test_equivalent_atoms_share_a_shift_unless_they_have_their_own(self):
+        block = structures.molfile("CC(C)=CCOc1ccccc1")  # methyls 1 and 3, ortho 8 and 12, meta 9 and 11
+        given = {("13C", 17.7): {1}, ("13C", 25.7): {3}, ("13C", 114.7): {8}, ("1H", 7.3): {11}}
+        self.assertEqual(assigned.with_equivalent(given, block), {("13C", 17.7): {1}, ("13C", 25.7): {3}, ("13C", 114.7): {8, 12}, ("1H", 7.3): {9, 11}})
+
     def test_reads_assignments_of_mestrenova(self):
         from test_dataset_mnova import FULL
         (given,) = assigned.in_file("x.mnova", FULL)
