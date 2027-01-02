@@ -647,6 +647,16 @@ class Site(unittest.TestCase):
         methyl = next(a.GetIdx() for a in mol.GetAtoms() if a.GetTotalNumHs() == 3)
         self.assertEqual({(a["spectrum"], a["shift"]): a["atoms"] for a in user["assignments"] if len(a["atoms"]) == 1 and a["shift"] < 100}, {("1", 55.1): [methyl], ("2", 3.8): [methyl]})
 
+    def test_equivalent_atoms_share_a_shift_unless_they_have_their_own(self):
+        def filled(smiles, given):
+            return assigned.with_equivalent({("13C", float(n)): atoms for n, atoms in enumerate(given)}, structures.molfile(smiles)).values()
+
+        prenyl = "CC(C)=CCOc1ccccc1"  # methyls 1 and 3, ortho 8 and 12, meta 9 and 11
+        self.assertEqual([*filled(prenyl, [{1}, {3}, {8}, {11}])], [{1}, {3}, {8, 12}, {9, 11}])
+        self.assertEqual([*filled(prenyl, [{1}, {8}, {12}])], [{1}, {8}, {12}])  # the other methyl has another shift
+        self.assertEqual([*filled("CC(C)(C)OC(C)(C)C", [{1}])], [{1, 3, 4}])
+        self.assertEqual([*filled("CC(C)C(O)c1ccccc1", [{1}])], [{1}])  # beside a stereocentre
+
     def test_reads_assignments_of_mestrenova(self):
         from test_dataset_mnova import FULL
         (given,) = assigned.in_file("x.mnova", FULL)
