@@ -46,8 +46,9 @@ export function supportOf({ compounds, origins, origin }) {
         return `${compounds} ${compounds === 1 ? 'compound' : 'compounds'} in DFT8K, whose shifts are calculated`;
     }
     const known = [origins.dataset && `${origins.dataset} of ours`, origins.nmrshiftdb2 && `${origins.nmrshiftdb2} in nmrshiftdb2`, origins.nmrexp && `${origins.nmrexp} in NMRexp`].filter(Boolean);
+    const shared = (origins.dataset ?? 0) + (origins.nmrshiftdb2 ?? 0) + (origins.nmrexp ?? 0) > compounds ? (compounds === 1 ? ' (the same one)' : ' (some in more than one source)') : '';
 
-    return `${compounds} ${compounds === 1 ? 'compound' : 'compounds'}${known.length ? `: ${known.join(', ')}` : ''}`;
+    return `${compounds} ${compounds === 1 ? 'compound' : 'compounds'}${known.length ? `: ${known.join(', ')}${shared}` : ''}`;
 }
 
 /** How a hydrogen signal is probably split, such as "dd, 8.1, 2.0". Empty where the table does not know. */
