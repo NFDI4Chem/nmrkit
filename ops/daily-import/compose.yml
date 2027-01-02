@@ -1,0 +1,38 @@
+# The daily look for new data. See docs/src/deployment/daily-import.md.
+name: nmr-daily-import
+
+services:
+  daily:
+    image: nmr-daily-import
+    build:
+      context: ../..
+      dockerfile: ops/daily-import/Dockerfile
+      args: [HTTP_PROXY, HTTPS_PROXY, NMRKIT_COMMIT]
+    command: ["--bucket", "${BUCKET:-nmr-data}"]
+    environment:
+      AWS_ENDPOINT: ${AWS_ENDPOINT:?}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
+      # Docker may set a proxy of its own in every container, in both spellings, so both are set here
+      HTTP_PROXY: ${STORAGE_PROXY:-}
+      http_proxy: ${STORAGE_PROXY:-}
+      HTTPS_PROXY: ${STORAGE_PROXY:-}
+      https_proxy: ${STORAGE_PROXY:-}
+      NO_PROXY: localhost,127.0.0.1
+      no_proxy: localhost,127.0.0.1
+    mem_limit: ${DAILY_MEMORY:-6g}
+    cpus: ${DAILY_CPUS:-2}  # not more than the server has
+    shm_size: 1g  # for Chromium
+    init: true
+    stop_grace_period: 15m  # an import that is stopped finishes the samples it is working on
+    read_only: true
+    tmpfs: [/tmp]
+    volumes:
+      - work:/work  # lists, logs and work in progress
+      - ./nmrium:/nmrium:ro  # the page that draws the spectra
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  work:

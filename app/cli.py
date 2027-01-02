@@ -2,7 +2,7 @@
 
 Usage: python -m app.cli dataset {plan,register,add,import,rebuild,run,check,verify,bag,bag-bucket,validate,sync,
                                   list,compounds,quickcheck,browse,challenge,paper-formulas,labels,match,zenodo-structures,mnova,
-                                  stats,formulas,review,history} --root ROOT ...
+                                  stats,formulas,review,daily,history} --root ROOT ...
        python -m app.cli hose {build,cumulative,predict,diversity,nmrexp,learn} ...
        python -m app.cli ailsa {publish,enter} ...
 
@@ -19,7 +19,7 @@ from pathlib import Path
 
 from app.modules import dataset, history, paper_formulas
 from app.modules.dataset import (
-    anonymise, articles, bags, bucket_bags, compounds, drawings, formulas, grouping, importer, labels, match,
+    anonymise, articles, bags, bucket_bags, compounds, daily, drawings, formulas, grouping, importer, labels, match,
     reader, registry, stats, stats_page, storage,
 )
 from app.modules.dataset.mnova import collect
@@ -153,6 +153,7 @@ def add_dataset_commands(groups) -> None:
     fetch.add_argument("--only", nargs="+", metavar="PATH", help="only these samples, by their address at the source")
     fetch.add_argument("--cache", type=Path, help="folder where the source may keep large downloads")
     fetch.add_argument("--part", metavar="K/N", help="only the K-th of N parts of a journal; several parts can run at the same time")
+    fetch.add_argument("--since", metavar="DATE", help="only papers whose files were added or changed from this day on; for journals")
     fetch.set_defaults(func=importer.run_import)
 
     again = commands.add_parser("rebuild", help="build anonymised copies again from the originals in an S3 bucket")
@@ -348,6 +349,20 @@ def add_dataset_commands(groups) -> None:
     known.add_argument("--bucket", required=True)
     known.add_argument("--root", required=True, help="folder for spectra.csv, the same as for stats")
     known.set_defaults(func=formulas.run, rules=RULES)
+
+    nightly = commands.add_parser("daily", help="look for new data at the sources, import it, and do all steps that follow",
+                                  description=daily.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    nightly.add_argument("--bucket", required=True)
+    nightly.add_argument("--root", required=True, type=Path, help="folder for work in progress, logs and lists; keep it between runs")
+    nightly.add_argument("--check", action="store_true", help="only show what is new, and change nothing")
+    nightly.add_argument("--sources", nargs="+", default=list(daily.AUTOMATIC), choices=daily.AUTOMATIC, metavar="NAME",
+                         help=f"import from these only, of {', '.join(daily.AUTOMATIC)}")
+    nightly.add_argument("--resume", nargs="+", default=[], choices=daily.AUTOMATIC, metavar="NAME", help="import again from a source that was paused")
+    nightly.add_argument("--most", type=int, default=daily.MOST, metavar="N",
+                         help=f"a source with more new samples than this in one run is paused after them ({daily.MOST})")
+    nightly.add_argument("--hours", type=float, default=5, help="start no further step after this time (5)")
+    nightly.add_argument("--jobs", type=int, default=2, help="samples to work on at the same time (2)")
+    nightly.set_defaults(func=daily.run, rules=RULES)
 
     past = commands.add_parser("history", help="show what was changed in a sample, and record changes that were missed",
                                description=history.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

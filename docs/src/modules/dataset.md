@@ -357,6 +357,9 @@ folder names of new papers before importing them.
 
 Zip files with only MestReNova documents (`.mnova`) are left out, because nmrkit cannot read them.
 
+`dataset daily` does all this every night for the sources that need no look first: see
+[Daily import](/deployment/daily-import).
+
 To add a source, write a class with `samples()` and `fetch()` in
 `app/modules/dataset/sources/` and name it in `SOURCES`. The base class explains both.
 

@@ -38,6 +38,7 @@ export default defineConfigWithTheme<ThemeConfig>({
                 { text: 'Docker', link: '/deployment/docker' },
                 { text: 'Cluster Deployment (K8S)', link: '/deployment/cluster-deployment' },
                 { text: 'Dataset browser', link: '/deployment/dataset-browser' }
+                { text: 'Daily import', link: '/deployment/daily-import' }
               ]
             },
             {
