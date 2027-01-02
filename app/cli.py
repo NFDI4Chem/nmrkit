@@ -292,11 +292,11 @@ def add_dataset_commands(groups) -> None:
     one.add_argument("--offline", action="store_true", help="do not look trivial names up in PubChem")
     one.set_defaults(func=labels.run, rules=RULES)
 
-    fill = commands.add_parser("zenodo-structures", help="look again for the structures of samples imported from Zenodo or for Angewandte Chemie",
+    fill = commands.add_parser("zenodo-structures", help="look again for the structures of samples imported from Zenodo or for a journal",
                                description=zenodo.fill_in.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     fill.add_argument("--bucket", required=True)
     fill.add_argument("--cache", required=True, type=Path, help="as for the import; may hold structures.csv and papers/<record>/*.pdf")
-    fill.add_argument("--source", choices=["zenodo", "angewandte"], default="zenodo")
+    fill.add_argument("--source", choices=["zenodo", "angewandte", "journals", "imperial"], default="zenodo")
     fill.add_argument("--dry-run", action="store_true", help="only show what would be filled in")
     fill.set_defaults(func=zenodo.fill_in, rules=RULES)
     documents = commands.add_parser("mnova", help="read MestReNova documents: metadata, multiplets, assignments, structures",

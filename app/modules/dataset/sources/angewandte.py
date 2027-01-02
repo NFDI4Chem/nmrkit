@@ -39,7 +39,7 @@ class Angewandte(zenodo.Zenodo):
             raise UsageError(f"{self.name}: no way to read {doi}")
         wanted = options.get("archives")
         record["files"] = [f for f in record["files"] if not wanted or f["key"] in wanted]
-        record["metadata"]["related_identifiers"] = [{"identifier": options["paper"]}]
+        record["metadata"]["related_identifiers"] = [{"identifier": options["paper"]}] if options.get("paper") else []
         return {**record, "id": rid, "doi": doi}
 
 
@@ -62,7 +62,7 @@ def from_dataverse(home: str, about: dict) -> dict:
     for entry in version["files"]:
         file, folder = entry["dataFile"], entry.get("directoryLabel")
         files.append((f"{folder}/{file['filename']}" if folder else file["filename"], file["filesize"], file["md5"], f"{home}/api/access/datafile/{file['id']}"))
-    licence = version.get("license") or {}
+    licence = version.get("license") or version.get("termsOfUse") or ""
     return as_record(version["releaseTime"], [a["authorName"]["value"] for a in fields["author"]],
                      licence.get("name", "") if isinstance(licence, dict) else licence, files)
 
