@@ -11,7 +11,6 @@ put into one archive here.
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
