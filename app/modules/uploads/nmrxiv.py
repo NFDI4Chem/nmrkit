@@ -113,10 +113,9 @@ def study(sample: dict, details: dict, assigned_rows: list[dict] = ()) -> dict:
     compound = sample.get("compound") or sample["name"]
     said = "Fits the structure" if sample["verdict"] == "fits" else f"Looked at by the submitter: {sample['reason']}"
     text = " ".join(filter(None, [details.get("description", "").strip() if details.get("publish_as") != "project" else "", f"Quick check of the NMR dataset browser: {said}."]))
+    molecule = {"@type": "MolecularEntity", "name": compound, "molecularFormula": structure["formula"], "inChI": structure["inchi"], "inChIKey": structure["inchikey"], "smiles": structure["smiles"]}
     made = {"@type": "Study", "name": name, "description": text, "license": {"@type": "CreativeWork", "rightsIdentifier": details["licence"]}, "author": authors_of(details),
-            "keywords": keywords_of(details), "about": {"@type": "ChemicalSubstance", "name": compound, "hasBioChemEntityPart": {
-                 "@type": "MolecularEntity", "name": compound, "molecularFormula": structure["formula"], "inChI": structure["inchi"],
-                 "inChIKey": structure["inchikey"], "smiles": structure["smiles"]}}}
+            "keywords": keywords_of(details), "about": {"@type": "ChemicalSubstance", "name": compound, "hasBioChemEntityPart": molecule}}
     datasets = [{"@type": "Dataset", "name": name, "assignments": {"atom_peaks": peaks}} for e, name in names_there(sample["experiments"]).items()
                 if (peaks := assigned.peaks_of(assigned_rows, e))]
     if datasets:
