@@ -361,7 +361,7 @@ def work(a, s3, steps, report: dict) -> None:
             matched = True
             steps.run(f"match {name}", "match", name, "--bucket", a.bucket, "--cache", str(cache), "--workers", str(a.jobs), "--papers", *papers)
     linked = {r["sample_id"] for r in read_table(s3, a.bucket, LINKS)[0]}
-    if matched or any(r["id"] not in linked for r in rows):
+    if matched or any(r["id"] not in linked for r in rows if r["anonymised"] != "withheld"):
         steps.run("compounds", "compounds", "--bucket", a.bucket)
 
     rows = read_table(s3, a.bucket, ORIGINAL)[0]

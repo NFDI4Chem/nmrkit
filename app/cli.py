@@ -20,7 +20,7 @@ from pathlib import Path
 from app.modules import dataset, history, paper_formulas
 from app.modules.dataset import (
     anonymise, articles, bags, bucket_bags, compounds, daily, drawings, formulas, grouping, importer, labels, match,
-    reader, registry, stats, stats_page, storage,
+    reader, registry, stats, stats_page, storage, withhold,
 )
 from app.modules.dataset.mnova import collect
 from app.modules.dataset.common import RULES, UsageError, load_rules
@@ -178,6 +178,14 @@ def add_dataset_commands(groups) -> None:
     remote.add_argument("--force", action="store_true", help="rebuild bags that are up to date")
     remote.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="samples to build at the same time")
     remote.set_defaults(func=bucket_bags.bag_bucket)
+
+    out = commands.add_parser("withhold", help="take samples out of an S3 bucket's dataset, with a reason for each; what was received stays",
+                              description=withhold.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    out.add_argument("list", type=Path, help="CSV file with the columns id and why")
+    out.add_argument("--bucket", required=True)
+    out.add_argument("--jobs", type=int, default=16, help="samples to clear at the same time")
+    out.add_argument("--dry-run", action="store_true", help="only check the list")
+    out.set_defaults(func=withhold.withhold)
 
     show = commands.add_parser("list", help="show ids and the compounds behind them")
     show.set_defaults(func=registry.show)
