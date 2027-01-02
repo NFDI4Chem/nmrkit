@@ -265,3 +265,19 @@ def test_title_with_a_reference_and_section_number(paper):
     assert paper("Figure S3: 13C NMR (101 MHz, CDCl3) spectrum of methyl 3-phenylpropanoate, 3kk.\n", ["3kk"])["3kk"].formula == "C10H12O2"
     assert paper("Synthesis of methyl 3-phenylpropanoate, 3af 21\n", ["3af"])["3af"].formula == "C10H12O2"
     assert ("methyl 3-phenylpropanoate", True) in labels.name_starts("\n\n7.2.1.2 methyl 3-phenylpropanoate ")
+
+
+def test_hydrogen_of_a_ring_is_not_a_nucleus():
+    assert read_label("(4-(ethoxycarbonyl)-1H-pyrazol-5-olate)sodium (14)").name == "(4-(ethoxycarbonyl)-1H-pyrazol-5-olate)sodium"
+    assert read_label("3-phenyl-1H-indole 1H NMR").name == "3-phenyl-1H-indole"
+    assert read_label("menthol 1H-cosy").name == "menthol"
+
+
+def test_number_with_a_run_code():
+    assert read_label("33-(LER-088)") == Label(number="33")
+    assert read_label("24-(LER-034 a)").number == "24"
+    assert read_label("menthol (CDCl3)").number == ""
+
+
+def test_number_and_colon_in_front_of_a_name(paper):
+    assert paper("19: methyl 3-phenylpropanoate\nIt was made by procedure B.\n", ["19"])["19"].formula == "C10H12O2"
