@@ -94,9 +94,9 @@ def fetch_part(url: str, target: Path, start: int, end: int) -> None:
                     out.write(chunk)
                 if out.tell() == end:
                     return
-        except (OSError, http.client.HTTPException):
-            if attempt == TRIES - 1:
-                raise
+        except (OSError, http.client.HTTPException) as error:
+            if attempt == TRIES - 1:  # as an OSError, so that the import goes on with the next record
+                raise OSError(f"{target.name} did not arrive complete: {error}") from error
     raise OSError(f"{target.name} did not arrive complete")
 
 
