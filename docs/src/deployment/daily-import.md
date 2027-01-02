@@ -8,10 +8,12 @@ The files in `ops/daily-import/` run it on a server every night.
 1. **Room.** Nothing is imported if the storage account has less than 300 GB left or the disk less than 30 GB, or if
    the last run is still going.
 2. **Import** of samples that are not in the index yet, from `nmrxiv`, `chemotion`, `acs-joc` and `acs-orglett`.
-   They get an id, the original and the anonymised copy.
+   They get an id, the original and the anonymised copy. Only small molecules are taken: a structure over 1,500 g/mol
+   or with open ends, or words such as "polymer" or "crude NMR" in the title, put a sample on the waiting list instead
+   (`small.py`). A structure that is found only after the import and is over the limit is named in the report.
 3. **Waiting list.** The other ACS journals and Zenodo are only looked at. What has raw NMR data goes to
    `imports/waiting.csv`, because somebody has to see first whether it is of small molecules in solution, and how
-   the authors sorted it.
+   the authors sorted it. Zenodo records that were looked at and refused are under `left_out` in `sources/zenodo.json`.
 4. **Structures** for the new samples of journals, from the supporting information (`dataset match`), then the
    **compound table** and the **bags** in `standardised/`. A structure is tried for 3 days, a bag for 14.
 5. **Check and report.** Every new sample must have its folders in the bucket.

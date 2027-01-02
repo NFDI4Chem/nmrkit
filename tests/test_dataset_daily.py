@@ -8,7 +8,8 @@ import pytest
 from app.modules.dataset import daily, importer
 from app.modules.dataset.common import RULES, UsageError, load_rules
 from app.modules.dataset.registry import INDEX_COLUMNS
-from app.modules.dataset.sources import acs
+from app.modules.dataset.small import not_small
+from app.modules.dataset.sources import Sample, acs
 from app.modules.dataset.tables import read_table, table_bytes
 from tests.test_dataset_acs import Here, Web
 from tests.test_dataset_import import FakeS3
@@ -19,6 +20,8 @@ OLD = {"id": "NOLD00001", "source": "acs-joc", "source_path": "10.1/old#1", "doi
 
 class Steps:
     """Instead of each import, adds the given samples to the index."""
+
+    large: dict = {}
 
     def __init__(self, s3, comes, fails=()):
         self.s3, self.comes, self.fails, self.results, self.commands = s3, comes, fails, [], []
@@ -37,7 +40,7 @@ class Steps:
             for r in new:
                 for folder in ("original", "anonymised"):
                     self.s3.put_object("b", f"{folder}/{r['id']}/x", b"x")
-        self.results.append({"step": name, "result": "failed" if name in self.fails else "ok", "last_line": "said so"})
+        self.results.append({"step": name, "result": "failed" if name in self.fails else "ok", "last_line": "said so", "not_small": self.large.get(name, [])})
         return name not in self.fails
 
 
@@ -112,6 +115,42 @@ def test_what_waits_leaves_the_list_once_imported():
     rows = [{"source": "zenodo", "source_path": "7/3a", "doi": ""}]
     left = daily.still_waiting(old, [{"source": "acs-jacs", "address": "10.1/a"}, {"source": "acs-jacs", "address": "10.1/b"}], rows)
     assert [(r["address"], r["found"]) for r in left] == [("10.1/a", "2027-01-01"), ("10.1/b", DAY)]
+
+
+def test_only_small_molecules_are_taken():
+    assert not not_small(Sample("a", title="3a", smiles="CCO", credit="A. Person; Synthesis of a P-glycoprotein inhibitor by solid-phase synthesis"))
+    assert "g/mol" in not_small(Sample("a", smiles="CCO; " + "C" * 120))
+    assert "open ends" in not_small(Sample("a", smiles="*CC*"))
+    assert "Homopolymers" in not_small(Sample("a", title="3a", credit="Easy Access to Conjugated Homopolymers"))
+    assert not_small(Sample("a", title="crude NMR of 3a"))
+
+
+def test_what_is_not_small_waits_for_a_look(start, monkeypatch):
+    s3, run = start
+    monkeypatch.setattr(Steps, "large", {"import nmrxiv": ["https://nmrxiv.org/S9: 6512 g/mol"]})
+    code, _, report, _ = run({})
+    assert code == 0 and report["not_small"] == 1
+    row = next(r for r in read_table(s3, "b", daily.WAITING)[0] if r["source"] == "nmrxiv")
+    assert row["address"] == "https://nmrxiv.org/S9" and "6512" in row["title"]
+
+
+def test_the_importer_leaves_out_what_is_not_small(tmp_path, capsys):
+    from app.modules.dataset.sources import Source
+
+    class Large(Source):
+        name = "nmrxiv"
+
+        def samples(self, known):
+            yield Sample("big", smiles="C" * 120)
+            yield Sample("late")
+
+        def fetch(self, sample, folder):
+            sample.smiles = "C" * 120
+
+    s3 = FakeS3()
+    a = argparse.Namespace(root=str(tmp_path), bucket="b", rules=RULES, limit=None, only=None, workers=1, small=True)
+    assert importer.run_import(a, load_rules(RULES), s3=s3, source=Large()) == 0
+    assert capsys.readouterr().out.count(importer.NOT_SMALL) == 2 and importer.ORIGINAL not in s3.objects("b")
 
 
 def test_steps_stop_in_time_and_keep_what_failed(tmp_path, monkeypatch):

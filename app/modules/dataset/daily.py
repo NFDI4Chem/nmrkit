@@ -3,7 +3,8 @@
 Made to be started by cron, see ops/daily-import/. One run does this:
 
 1. Stops if another run is still going, or if the storage or the disk is nearly full.
-2. Imports what is new at the sources in AUTOMATIC: samples that are not in the index yet.
+2. Imports what is new at the sources in AUTOMATIC: samples that are not in the index yet. Only small molecules, see
+   small.py; the others go to the list of step 3.
 3. Lists what is new at the sources in LOOK_FIRST and on Zenodo, without importing it: somebody has to see first whether
    it is raw data of small molecules, and how the authors sorted it. The list is imports/waiting.csv in the bucket.
 4. Finds the structures of the new journal samples, updates the compound table and builds the new bags.
@@ -41,7 +42,8 @@ from pathlib import Path
 from app.modules.dataset.bags import WITHOUT_BAG
 from app.modules.dataset.common import JCAMP_EXT, UsageError
 from app.modules.dataset.compounds import LINKS
-from app.modules.dataset.importer import ORIGINAL
+from app.modules.dataset.importer import NOT_SMALL, ORIGINAL
+from app.modules.dataset.small import LARGEST, heaviest
 from app.modules.dataset.sources import SOURCES, load_source
 from app.modules.dataset.sources import acs, zenodo
 from app.modules.dataset.sources.sifolders import roots_of
@@ -142,6 +144,8 @@ class Steps:
                   "minutes": round((time.monotonic() - began) / 60, 1), "last_line": next((x for x in reversed(lines) if x.strip()), "")[:300]}
         if failed := [x[:300] for x in lines if "FAILED" in x]:
             result |= {"failed": len(failed), "examples": failed[:10]}
+        if large := [x.removeprefix(NOT_SMALL) for x in lines if x.startswith(NOT_SMALL)]:
+            result["not_small"] = large
         self.results.append(result)
         print(f"{name}: {result['result']}, {result['last_line']}", flush=True)
         return good
@@ -181,13 +185,14 @@ def new_papers(name: str, start: str, known: set[str], cache: Path) -> list[dict
 
 def new_records(start: str, known: set[str]) -> list[dict]:
     """Records on Zenodo that speak of raw NMR data and have files that could hold some."""
+    refused = json.loads(zenodo.RECORDS.read_text(encoding="utf-8"))["left_out"]
     found, page = [], 1
     while True:
         query = urllib.parse.urlencode({"q": ZENODO.format(start), "size": 25, "page": page, "sort": "mostrecent"})
         hits = zenodo.get_json(f"{zenodo.API.rstrip('/')}?{query}")["hits"]
         for hit in hits["hits"]:
             names = [f["key"].lower() for f in hit.get("files") or []]
-            if str(hit["id"]) not in known and any(n.endswith((".zip", ".jdf", *JCAMP_EXT)) for n in names):
+            if str(hit["id"]) not in known and str(hit["id"]) not in refused and any(n.endswith((".zip", ".jdf", *JCAMP_EXT)) for n in names):
                 found.append({"source": "zenodo", "address": f"https://zenodo.org/records/{hit['id']}", "title": acs.plain(hit["metadata"]["title"]),
                               "published": hit["metadata"].get("publication_date", ""), "experiments": ""})
         if page * 25 >= hits["total"] or not hits["hits"]:
@@ -200,7 +205,7 @@ def known_addresses(rows: list[dict], source: str) -> set[str]:
     if source == "zenodo":
         return {r["source_path"].split("/")[0] for r in rows if r["source"] == "zenodo"} | {
             m[1] for r in rows if (m := re.search(r"zenodo\.(\d+)", r["source_path"] + " " + r["doi"]))}
-    return {r["doi"] for r in rows if r["source"] == source}
+    return {r[k] for r in rows if r["source"] == source for k in ("doi", "source_path")}
 
 
 def look(rows: list[dict], state: dict, cache: Path) -> tuple[list[dict], list[str], list[str]]:
@@ -227,7 +232,9 @@ def still_waiting(old: list[dict], found: list[dict], rows: list[dict]) -> list[
     for row in found:
         table[row["address"]] = {**row, "found": table.get(row["address"], {}).get("found") or day}
     there = {s: known_addresses(rows, s) for s in {r["source"] for r in table.values()}}
-    return [r for r in table.values() if r["address"].removeprefix("https://zenodo.org/records/") not in there[r["source"]]]
+    refused = json.loads(zenodo.RECORDS.read_text(encoding="utf-8"))["left_out"]
+    short = {address: address.removeprefix("https://zenodo.org/records/") for address in table}
+    return [r for address, r in table.items() if short[address] not in there[r["source"]] and short[address] not in refused]
 
 
 def recent(rows: list[dict], started: str, days: int) -> list[dict]:
@@ -324,7 +331,7 @@ def work(a, s3, steps, report: dict) -> None:
             problems.append(f"{name} is paused since {paused[name]}: look whether its new samples are really new, then run with --resume {name}")
             continue
         command = ["import", name, "--bucket", a.bucket, "--root", str(a.root / "work" / name), "--cache", str(cache), "--workers", str(a.jobs),
-                   "--limit", str(a.most + 1)]
+                   "--limit", str(a.most + 1), "--small"]
         if name in JOURNALS:
             command += ["--since", since(state, name, before)]
         good = steps.run(f"import {name}", *command)
@@ -339,6 +346,9 @@ def work(a, s3, steps, report: dict) -> None:
     rows = read_table(s3, a.bucket, ORIGINAL)[0]
     found, done, failed = look(rows, state, cache)
     problems += failed
+    large = [{"source": s["step"].removeprefix("import "), "address": path, "title": f"not a small molecule: {why}", "published": "", "experiments": ""}
+             for s in steps.results for path, _, why in (x.rpartition(": ") for x in s.get("not_small", []))]
+    found += large
     waiting = still_waiting(read_table(s3, a.bucket, WAITING)[0], found, rows)
     s3.put_object(Bucket=a.bucket, Key=WAITING, Body=table_bytes(waiting, WAITING_COLUMNS), ContentType="text/csv; charset=utf-8")
     looked |= dict.fromkeys(done, day)
@@ -362,6 +372,8 @@ def work(a, s3, steps, report: dict) -> None:
         steps.run("bags", "bag-bucket", a.bucket, *without, "--root", str(a.root / "work" / "bags"), "--jobs", str(a.jobs))
         bagged = {r["id"] for r in read_table(s3, a.bucket, BAGS)[0]}
 
+    if large_ones := [r["id"] for r in new if heaviest(r["smiles"]) > LARGEST]:  # the structure was found only after the import
+        problems.append(f"over {LARGEST} g/mol, look whether they may stay: {', '.join(large_ones)}")
     if wrong := missing_files(s3, a.bucket, new):
         problems.append(f"files missing in the bucket: {', '.join(wrong)}")
     problems += [f"{s['step']}: {s['result']}, {s.get('last_line', '')}" for s in steps.results if s["result"] != "ok"]
@@ -369,4 +381,5 @@ def work(a, s3, steps, report: dict) -> None:
         status="attention" if problems else "ok", problems=problems,
         new={"samples": len(new), "by_source": Counter(r["source"] for r in new), "anonymised": Counter(r["anonymised"] or "not built" for r in new),
              "with_structure": sum(bool(r["inchikey"]) for r in new), "with_bag": sum(r["id"] in bagged for r in new), "ids": [r["id"] for r in new]},
+        not_small=len(large),
         waiting={"all": len(waiting), "new": sum(r["found"] == day for r in waiting)})

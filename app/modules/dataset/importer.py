@@ -23,6 +23,7 @@ from pathlib import Path
 from app.modules import history
 from app.modules.dataset import anonymise, registry
 from app.modules.dataset.common import Blocked, UsageError, load_rules
+from app.modules.dataset.small import not_small
 from app.modules.dataset.sources import Sample, Source, load_source
 from app.modules.dataset.storage import connect, local_files, md5, remote_files
 from app.modules.dataset.tables import merge_corrections, merge_table, read_table
@@ -31,6 +32,7 @@ ORIGINAL, EVIDENCE, PUBLIC = "original/index.csv", "original/evidence.csv", "ano
 MERGE_EVERY = 100  # samples between two updates of the shared tables, if --merge-every does not say otherwise
 UPLOADS = 48  # files sent at the same time, of all samples together; each takes the storage about 0.2 s
 REDO = ("blocked", "held")
+NOT_SMALL = "NOT SMALL  "
 
 
 def facts_of(sample: Sample) -> dict[str, str]:
@@ -198,6 +200,13 @@ def run_import(a, rules, s3=None, source: Source | None = None) -> int:
     taken = {r["id"] for r in rows}
 
     skipped: list[str] = []
+    small = getattr(a, "small", False)
+
+    def too_large(sample: Sample) -> bool:
+        reason = not_small(sample) if small else ""
+        if reason:
+            print(f"{NOT_SMALL}{sample.path}: {reason}", flush=True)
+        return bool(reason)
 
     def wanted():
         count = 0
@@ -211,6 +220,8 @@ def run_import(a, rules, s3=None, source: Source | None = None) -> int:
             if old:
                 if (old.get("version") or "") != sample.version:
                     print(f"{old['id']}  CHANGED at the source since it was imported: {sample.path}")
+                continue
+            if too_large(sample):
                 continue
             if a.limit and count >= a.limit:
                 return
@@ -227,6 +238,8 @@ def run_import(a, rules, s3=None, source: Source | None = None) -> int:
             except Blocked as e:
                 work.counts["without usable files"] = work.counts.get("without usable files", 0) + 1
                 print(f"SKIPPED  {sample.path}: {e}", flush=True)
+                return
+            if too_large(sample):  # some sources describe a sample only now
                 return
             (home / "left_out.json").write_text(json.dumps(left_out or []), encoding="utf-8")
             said = processes.submit(prepare, home, source.name, sample, sid, work.rules).result()

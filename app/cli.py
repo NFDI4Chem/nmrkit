@@ -154,6 +154,7 @@ def add_dataset_commands(groups) -> None:
     fetch.add_argument("--cache", type=Path, help="folder where the source may keep large downloads")
     fetch.add_argument("--part", metavar="K/N", help="only the K-th of N parts of a journal; several parts can run at the same time")
     fetch.add_argument("--since", metavar="DATE", help="only papers whose files were added or changed from this day on; for journals")
+    fetch.add_argument("--small", action="store_true", help="leave out, and name, what does not look like a small molecule in solution")
     fetch.set_defaults(func=importer.run_import)
 
     again = commands.add_parser("rebuild", help="build anonymised copies again from the originals in an S3 bucket")
