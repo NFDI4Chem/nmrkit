@@ -65,9 +65,9 @@ SIZE_DIGITS = 16  # see together()
 TEXT = (".json", ".nmrium", ".txt", ".cff")
 LABEL_COLUMNS = ["compound_name", "cas", "formula", "smiles", "inchikey", "credit", "doi"]
 COMPOUND_COLUMNS = ["name", "other_names", "cas", "formula", "smiles", "inchikey", "stereo", "review"]
-# NMRium compiles code at run time, hence unsafe-eval. The page may only talk to this server.
+# NMRium compiles code at run time, hence unsafe-eval. The page may only talk to this server, and ask Crossref about a DOI that somebody typed in where this server cannot.
 CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; "
-       "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; worker-src 'self' blob:; "
+       "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob: https://api.crossref.org/works/; worker-src 'self' blob:; "
        "frame-src 'self' about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 # A stored page must not be able to use this server.
 REPORT_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
