@@ -15,7 +15,7 @@ COPY app/scripts/nmr-cli ./
 RUN npm run build && npm prune --omit=dev && chmod a+rx build/index.js
 
 FROM python:3.11-slim
-RUN pip install --no-cache-dir "fastapi<0.116" uvicorn pydantic boto3 "numpy<2" "rdkit>=2024.3" jpype1==1.5.2 "pystow>=0.4.9"
+RUN pip install --no-cache-dir "fastapi<0.116" uvicorn pydantic boto3 "numpy<2" "rdkit>=2024.3" jpype1==1.5.2 "pystow>=0.4.9" cryptography
 # CSP5, the neural network of the prediction page; the usual torch would bring 5 GB for graphics cards
 ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
 RUN pip install --no-cache-dir torch --index-url $TORCH_INDEX && pip install --no-cache-dir csp5==0.3.3 "numpy<2"

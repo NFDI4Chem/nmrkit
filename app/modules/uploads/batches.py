@@ -5,7 +5,7 @@
                            /samples/<id>/<experiment>/...
                            /results/<id>.peaks.json, <id>.report.json
 
-Everything that has to outlive a restart is in these files. The tokens for nmrXiv are only in memory, so a person gives theirs again after a restart.
+Everything that has to outlive a restart is in these files. The connected nmrXiv accounts are beside them, encrypted, see accounts.py.
 """
 
 from __future__ import annotations
@@ -24,10 +24,11 @@ from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
+from app.modules.dataset.bags import folder_name
 from app.modules.dataset.common import sha256
-from app.modules.people import is_newcomer
+from app.modules.people import is_newcomer, is_orcid
 from app.modules.quickcheck.compare import FITS, LOOK, MISMATCH, UNCLEAR
-from app.modules.uploads import assigned, checking, files, neighbours, nmrxiv, structures
+from app.modules.uploads import accounts, assigned, checking, files, neighbours, nmrxiv, structures
 from app.modules.uploads.common import Changed, Gone, new_sample, now
 from app.modules.uploads.files import MOST_BATCH, MOST_SAMPLES, Refused
 from app.modules.uploads.folders import Folders, check_room, in_order
@@ -41,7 +42,8 @@ MOST_BATCHES = 20  # of one person
 MOST_TRIES = 2  # a sample that stopped the server twice is not tried again
 ID = r"[0-9a-f]{16}"
 SAMPLE = r"S\d{3}"
-QUEUED, SENT, PUBLISHED, FAILED = "queued", "sent", "published", "failed"  # of a submission
+QUEUED, SENT, PUBLISHED, EMBARGO, FAILED = "queued", "sent", "published", "embargo", "failed"  # of a submission
+SUMMARY = 20  # letters that nmrXiv wants in the description of a publication
 WAIT = 20  # seconds between questions to nmrXiv
 PATIENCE = 900  # seconds that nmrXiv has to find the sample, or to try again after a failure
 MOST_WAIT = 6 * 3600  # after that the person has to look in nmrXiv
@@ -96,12 +98,14 @@ class Uploads(Folders, assigned.Assigning):
     was submitted, `of_paper(doi)` the checked samples that the dataset has from a paper. Without `nmrxiv` and `outbox` nothing can be submitted."""
 
     def __init__(self, root: Path, predict: Callable, command: list[str], known: Callable = lambda *_: [], record: Callable = lambda *_: None,
-                 to: nmrxiv.NmrXiv | None = None, outbox: nmrxiv.Outbox | None = None, of_paper: Callable = lambda doi: []):
+                 to: nmrxiv.NmrXiv | None = None, outbox: nmrxiv.Outbox | None = None, of_paper: Callable = lambda doi: [], key: Path | None = None):
+        # `key` is the file with the key for the connected nmrXiv accounts. Without it they are forgotten at a restart.
         self.of_paper = of_paper
         self.root, self.predict, self.command, self.known, self.record, self.to, self.outbox = root, predict, command, known, record, to, outbox
         self.lock = threading.RLock()  # for batch.json
         self.wake, self.wake_sender, self.wake_comparison = threading.Event(), threading.Event(), threading.Event()
-        self.tokens: dict[str, tuple[str, str]] = {}  # by person: the token and the name in nmrXiv
+        self.accounts = accounts.Accounts(to.address if to else "", root / "accounts", key)
+        self.trouble: dict[str, str] = {}  # by person: why their account was not connected
         self.asked: dict[str, float] = {}  # when nmrXiv was asked about a submission
         root.mkdir(parents=True, exist_ok=True)
         for left in root.glob("*/*/.work-*"):
@@ -602,116 +606,166 @@ class Uploads(Folders, assigned.Assigning):
         if not self.can_submit:
             raise Changed("Submitting to nmrXiv is not switched on")
         name = self.to.who(token)
-        self.tokens[person] = token, name
+        self.accounts.put(person, token, name)
         self.wake_sender.set()
         return name
 
+    def leave(self, person: str, back: str) -> str:
+        """The page of nmrXiv where the person agrees to connect their account."""
+        if not self.can_submit or not self.to.features().get("connect"):
+            raise Changed("This nmrXiv cannot connect accounts yet. Please use an API token.")
+        return self.to.door(*self.accounts.leave(person, back), is_orcid(person))
+
+    def come_back(self, person: str, state: str, code: str) -> str:
+        """Connects the account, and gives the page where the person was. Why it did not work is told there."""
+        verifier, back = self.accounts.come_back(person, state)
+        try:
+            if not verifier or not code:
+                raise nmrxiv.Problem("The account was not connected. Please try again.")
+            self.sign_in(person, self.to.exchange(code, verifier))
+            self.trouble.pop(person, None)
+        except (nmrxiv.Problem, Changed) as e:
+            self.trouble[person] = str(e)
+        return back
+
     def sign_out(self, person: str) -> None:
-        self.tokens.pop(person, None)
+        token, _ = self.accounts.get(person)
+        self.accounts.remove(person)
+        if token and self.to:
+            try:
+                self.to.revoke(token)
+            except nmrxiv.Problem:
+                pass  # the person can remove it in nmrXiv too
 
     def signed_in(self, person: str) -> str:
-        return self.tokens.get(person, ("", ""))[1]
+        return self.accounts.get(person)[1]
 
     def submit(self, person: str, batch: str, sids: list[str], details: dict) -> None:
         """After the person has confirmed exactly these samples. The rules are checked here again, whatever the page showed."""
         if not self.can_submit:
             raise Changed("Submitting to nmrXiv is not switched on")
-        if person not in self.tokens:
+        if not self.signed_in(person):
             raise Changed("Connect your nmrXiv account first")
+        together = details.get("publish_as") == "project"
+        if together and not self.to.features().get("publications"):
+            raise Changed("This nmrXiv takes only single samples")
         folder = self.folder(person, batch)
         with self.lock:
             b = self._load(folder)
             chosen = [self._sample(b, sid) for sid in dict.fromkeys(sids)]
             if wrong := next((f"{s['name']}: {why}" for s in chosen if (why := self._obstacle(s))), ""):
                 raise Changed(wrong)
+            if together and len({folder_name(s["name"]).lower() for s in chosen}) < len(chosen):
+                raise Changed("Two of the samples have the same name. Please rename one")
             b["details"] = details
+            # The same id at every attempt: nmrXiv then updates what it has, and refuses what it has published, so nothing appears twice.
+            # Other samples make another publication.
+            group = "p" + hashlib.sha256(" ".join(sorted(s["id"] for s in chosen)).encode()).hexdigest()[:10]
             for s in chosen:
-                # The same id at every attempt: nmrXiv then updates what it has, and refuses what it has published, so nothing appears twice.
-                s["submission"] = {"state": QUEUED, "id": f"{nmrxiv.SENDER}-{batch}-{s['id'].lower()}", "details": details, "confirmed": now(), "sent": "", "failing": "", "file": "",
-                                   "status": "", "error": "", "url": "", "doi": "", "identifier": ""}
+                s["submission"] = {"state": QUEUED, "id": f"{nmrxiv.SENDER}-{batch}-{group if together else s['id'].lower()}", "details": details, "confirmed": now(), "sent": "", "failing": "", "file": "",
+                                   "status": "", "error": "", "url": "", "doi": "", "identifier": "", "project": None}
             self._save(folder, b)
         self.wake_sender.set()
 
-    def submissions(self) -> list[tuple[Path, str, dict]]:
+    def submissions(self) -> list[tuple[Path, str, list[dict]]]:
+        """What is under way, each with its samples: one, or all of a publication."""
         with self.lock:
-            return [(f, b["person"], s) for f in self._folders() for b in [self._load(f)] for s in b["samples"] if (s["submission"] or {}).get("state") in {QUEUED, SENT}]
+            found = {}
+            for folder in self._folders():
+                b = self._load(folder)
+                for s in b["samples"]:
+                    if (s["submission"] or {}).get("state") in {QUEUED, SENT}:
+                        found.setdefault(s["submission"]["id"], (folder, b["person"], []))[2].append(s)
+            return list(found.values())
 
     def deliver(self) -> None:
         """One round: sends what is waiting and asks how the rest is doing."""
-        for folder, person, s in self.submissions():
-            token = self.tokens.get(person, ("", ""))[0]
+        for folder, person, samples in self.submissions():
+            token = self.accounts.get(person)[0]
             if not token:
                 continue
-            sub = s["submission"]
+            sub = samples[0]["submission"]
             if sub["state"] == QUEUED:
-                self._send(folder, person, s, token)
+                self._send(folder, person, samples, token)
             elif time.monotonic() - self.asked.get(sub["id"], -WAIT) >= WAIT:
                 self.asked[sub["id"]] = time.monotonic()
-                self._ask(folder, person, s, token)
+                self._ask(folder, person, samples, token)
 
-    def _note(self, folder: Path, person: str, s: dict, **new) -> None:
+    def _update(self, folder: Path, samples: list[dict], **new) -> None:
         def change(b: dict) -> None:
-            self._sample(b, s["id"])["submission"].update(new)
+            for s in samples:
+                self._sample(b, s["id"])["submission"].update(new)
 
         self._change(folder, change)
-        s["submission"].update(new)
-        sub = s["submission"]
-        try:
-            self.record(person, {"id": sub["id"], "state": sub["state"], "at": now(), "confirmed": sub["confirmed"], "name": s["name"], "inchikey": s["structure"]["inchikey"],
-                                 "verdict": s["verdict"], "scores": s["scores"], "reason": s["reason"], "licence": sub["details"]["licence"],
-                                 **{k: sub[k] for k in ("error", "url", "doi", "identifier") if sub[k]}})
-        except Exception:
-            log.exception("a submission was not recorded")
+        for s in samples:
+            s["submission"].update(new)
 
-    def _send(self, folder: Path, person: str, s: dict, token: str) -> None:
-        sub = s["submission"]
+    def _note(self, folder: Path, person: str, samples: list[dict], **new) -> None:
+        self._update(folder, samples, **new)
+        for s in samples:
+            sub = s["submission"]
+            together = sub["details"].get("publish_as") == "project"
+            project = sub.get("project") or {}
+            try:
+                self.record(person, {"id": f"{sub['id']}-{s['id'].lower()}" if together else sub["id"], "state": sub["state"], "at": now(), "confirmed": sub["confirmed"], "name": s["name"],
+                                     "inchikey": s["structure"]["inchikey"], "verdict": s["verdict"], "scores": s["scores"], "reason": s["reason"], "licence": sub["details"]["licence"],
+                                     **({"publication": project.get("doi") or sub["id"]} if together else {}), **({"release_date": sub["details"]["release_date"]} if sub["details"].get("release_date") else {}),
+                                     **{k: sub[k] for k in ("error", "url", "doi", "identifier") if sub[k]}})
+            except Exception:
+                log.exception("a submission was not recorded")
+
+    def _send(self, folder: Path, person: str, samples: list[dict], token: str) -> None:
+        sub = samples[0]["submission"]
         name = sub["file"] or nmrxiv.new_name()
-        packed = folder / f".work-{s['id']}.zip"
+        packed = folder / f".work-{samples[0]['id']}.zip"
         try:
-            nmrxiv.pack(folder / "samples" / s["id"], s, sub["details"], packed, assigned.current(folder, s), folder / "extras" / s["id"])
-            self._change(folder, lambda b: self._sample(b, s["id"])["submission"].update(file=name))
-            sub["file"] = name
+            nmrxiv.pack([(folder / "samples" / s["id"], s, assigned.current(folder, s), folder / "extras" / s["id"]) for s in samples], sub["details"], packed)
+            self._update(folder, samples, file=name)
             link = self.outbox.put(name, packed)
             try:
-                self.to.send(sub["id"], link, token)
+                self.to.send(sub["id"], link, token, sub["details"])
             except nmrxiv.Unclear:
                 pass  # sent, perhaps: the next question to nmrXiv will tell
-            self._note(folder, person, s, state=SENT, sent=now())
+            self._note(folder, person, samples, state=SENT, sent=now())
         except nmrxiv.Problem as e:
-            self._end(folder, person, s, state=FAILED, error=str(e))
+            self._end(folder, person, samples, state=FAILED, error=str(e))
         except Exception:
             log.exception("cannot send a sample to nmrXiv")
-            self._end(folder, person, s, state=FAILED, error="The sample could not be handed over")
+            self._end(folder, person, samples, state=FAILED, error="The sample could not be handed over")
         finally:
             packed.unlink(missing_ok=True)
 
-    def _ask(self, folder: Path, person: str, s: dict, token: str) -> None:
-        sub = s["submission"]
+    def _ask(self, folder: Path, person: str, samples: list[dict], token: str) -> None:
+        sub = samples[0]["submission"]
         waited = since(sub["sent"])
         try:
             found = self.to.state(sub["id"], token)
         except nmrxiv.Unclear:
             return
         except nmrxiv.Problem:
-            self.sign_out(person)  # the page asks for a new token
+            self.accounts.remove(person)  # the page asks them to connect again
             return
         status = found["status"]
-        if status == "PUBLISHED":
-            self._end(folder, person, s, state=PUBLISHED, status=status, **{k: found[k] for k in ("url", "doi", "identifier")})
+        if status in {"PUBLISHED", "EMBARGO"}:
+            by_name = {f["name"]: f for f in found["samples"]}
+            for s in samples:
+                there = by_name.get(folder_name(s["name"])) or (found["samples"][0] if len(samples) == 1 and found["samples"] else {})
+                self._update(folder, [s], status=status, project=found["project"], url=there.get("url", "") if status == "PUBLISHED" else "", **{k: there.get(k, "") for k in ("doi", "identifier")})
+            self._end(folder, person, samples, state=PUBLISHED if status == "PUBLISHED" else EMBARGO)
         elif status == "FAILED" and sub["failing"] and since(sub["failing"]) > PATIENCE:
-            self._end(folder, person, s, state=FAILED, status=status, error="nmrXiv could not process the sample")
+            self._end(folder, person, samples, state=FAILED, status=status, error="nmrXiv could not process the sample")
         elif status == "UNKNOWN" and waited > PATIENCE:
-            self._end(folder, person, s, state=FAILED, status=status, error="nmrXiv did not receive the sample")
+            self._end(folder, person, samples, state=FAILED, status=status, error="nmrXiv did not receive the sample")
         elif waited > MOST_WAIT:
-            self._end(folder, person, s, state=FAILED, status=status, error="nmrXiv has not published it. Its validation may have found something: see your drafts in nmrXiv")
+            self._end(folder, person, samples, state=FAILED, status=status, error="nmrXiv has not published it. Its validation may have found something: see your drafts in nmrXiv")
         elif status != sub["status"]:
-            self._change(folder, lambda b: self._sample(b, s["id"])["submission"].update(status=status, failing=now() if status == "FAILED" else ""))
+            self._update(folder, samples, status=status, failing=now() if status == "FAILED" else "")
 
-    def _end(self, folder: Path, person: str, s: dict, **new) -> None:
-        self._note(folder, person, s, **new)
-        if s["submission"]["file"]:
+    def _end(self, folder: Path, person: str, samples: list[dict], **new) -> None:
+        self._note(folder, person, samples, **new)
+        if name := samples[0]["submission"]["file"]:
             try:
-                self.outbox.remove(s["submission"]["file"])
+                self.outbox.remove(name)
             except Exception:
                 log.exception("a file for nmrXiv was not removed")
 

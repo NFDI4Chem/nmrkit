@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 from collections.abc import Callable
@@ -10,11 +11,12 @@ from urllib.parse import quote
 
 from anyio import CapacityLimiter, to_thread
 from fastapi import FastAPI, HTTPException, Path as PathParam, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from pydantic import AfterValidator, BaseModel, Field
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
+from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 from app.modules import compound_assignments
-from app.modules.uploads import batches, neighbours, nmrxiv
+from app.modules.people import is_orcid
+from app.modules.uploads import batches, lookup, neighbours, nmrxiv
 from app.modules.uploads.files import MOST_BATCH, MOST_SAMPLE, MOST_SAMPLES, Refused, path_of
 from app.modules.uploads.structures import molfile
 
@@ -114,21 +116,55 @@ class Token(BaseModel):
     token: str  # checked by hand, because FastAPI's answer to a wrong field repeats it
 
 
+class Leaving(BaseModel, extra="forbid"):
+    back: Annotated[str, Field(pattern=rf"^({batches.ID}(/[A-Za-z0-9]{{1,10}})?)?$")] = ""  # the page of the uploads where the person is
+
+
 class Author(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """As nmrXiv asks for them."""
+
+    title: Annotated[str, Field(max_length=32)] = ""
     given: Annotated[str, Field(min_length=1, max_length=100)]
     family: Annotated[str, Field(min_length=1, max_length=100)]
+    email: Annotated[str, Field(max_length=320, pattern=r"^([^@\s]+@[^@\s]+\.[^@\s]+)?$")] = ""
     orcid: Annotated[str, Field(pattern=r"^(\d{4}-\d{4}-\d{4}-\d{3}[\dX])?$")] = ""
+    role: Literal[nmrxiv.ROLES] = "Researcher"
     affiliation: Line = ""
+    ror: Annotated[str, Field(pattern=r"^(https://ror\.org/[a-z0-9]{9})?$")] = ""
+
+
+class Citation(BaseModel, extra="forbid", str_strip_whitespace=True):
+    title: Annotated[str, Field(min_length=1, max_length=500)]
+    authors: Annotated[str, Field(min_length=1, max_length=2000)]
+    text: Annotated[str, Field(max_length=500)] = ""  # journal, year, pages
+    doi: Annotated[str, Field(max_length=200, pattern=neighbours.DOI)] = ""
 
 
 class Submission(BaseModel, extra="forbid", str_strip_whitespace=True):
     samples: Annotated[list[Annotated[str, Field(pattern=f"^{batches.SAMPLE}$")]], Field(min_length=1, max_length=MOST_SAMPLES)]
+    publish_as: Literal["samples", "project"] = "samples"  # each on its own, or as one publication
+    name: Annotated[str, Field(max_length=250)] = ""  # of the publication
     licence: Literal[tuple(nmrxiv.LICENCES)]
     authors: Annotated[list[Author], Field(min_length=1, max_length=50)]
     description: Annotated[str, Field(max_length=5000)] = ""
-    doi: Annotated[str, Field(max_length=200, pattern=neighbours.DOI)] = ""  # of the article
+    keywords: Annotated[list[Annotated[str, Field(min_length=1, max_length=100)]], Field(max_length=30)] = []
+    citations: Annotated[list[Citation], Field(max_length=20)] = []
+    release_date: Optional[dt.date] = None  # for an embargo
     extras: bool = False  # whether to publish the other files of the samples too
     confirmed: Literal[True]  # that these samples become public and cannot be taken back
+    terms: Literal[True]  # nmrXiv's terms of service and privacy policy
+
+    @model_validator(mode="after")
+    def complete(self):
+        """What nmrXiv wants of a publication. An embargo is only possible for one."""
+        if self.release_date and (self.publish_as != "project" or self.release_date <= dt.datetime.now(dt.timezone.utc).date()):
+            raise ValueError("An embargo needs a publication and a day in the future")
+        if self.publish_as == "project":
+            if not self.name or len(self.description) < batches.SUMMARY or not self.keywords or not self.citations:
+                raise ValueError("A publication needs a name, a description, keywords and a citation")
+            if not self.release_date and not all(c.doi for c in self.citations):
+                raise ValueError("Without an embargo each citation needs its DOI")
+        return self
 
 
 class Paths(BaseModel, extra="forbid"):
@@ -168,7 +204,8 @@ def add_routes(app: FastAPI, uploads: batches.Uploads, person_of: Callable[[Requ
     def listed(request: Request):
         who = person(request)
         return {"uploads": uploads.all(who), "days": batches.DAYS, "piece": PIECE, "mostSamples": MOST_SAMPLES, "mostSample": MOST_SAMPLE, "mostBatch": MOST_BATCH,
-                "nmrxiv": uploads.to.address if uploads.can_submit else "", "licences": nmrxiv.LICENCES, "account": uploads.signed_in(who)}
+                "nmrxiv": uploads.to.address if uploads.can_submit else "", "account": uploads.signed_in(who), "orcid": who if is_orcid(who) else "", "can": uploads.to.features() if uploads.can_submit else {},
+                "licences": [{"id": key, "name": name, "about": about} for key, (name, about) in nmrxiv.LICENCES.items()], "roles": nmrxiv.ROLES, "trouble": uploads.trouble.pop(who, "")}
 
     @app.post("/api/uploads")
     def create(request: Request):
@@ -176,7 +213,7 @@ def add_routes(app: FastAPI, uploads: batches.Uploads, person_of: Callable[[Requ
 
     @app.put("/api/uploads/account")
     def sign_in(given: Token, request: Request):
-        """The token stays in the memory of this server. It is not written down, and no answer contains it."""
+        """The token is kept encrypted, see accounts.py. No answer contains it."""
         token = given.token.strip()
         if not re.fullmatch(r"[\x21-\x7e]{10,200}", token):
             raise HTTPException(422, "This is not a token of nmrXiv")
@@ -186,6 +223,37 @@ def add_routes(app: FastAPI, uploads: batches.Uploads, person_of: Callable[[Requ
     def sign_out(request: Request):
         uploads.sign_out(person(request))
         return {"account": ""}
+
+    @app.post("/api/uploads/account/connect")
+    def connect(given: Leaving, request: Request):
+        return {"url": uploads.leave(person(request), given.back)}
+
+    @app.get(nmrxiv.RETURN)
+    def returned(request: Request, state: Annotated[str, Query(max_length=200)] = "", code: Annotated[str, Query(max_length=200)] = ""):
+        """nmrXiv sends the person here after they agreed. Only who left from here with this `state` is connected."""
+        back = uploads.come_back(person(request), state, code)
+        return RedirectResponse(f"/#upload/{back}" if back else "/#upload", status_code=303)
+
+    # What the page looks up for authors and citations
+
+    def looked_up(request: Request, find: Callable, wanted: str):
+        person(request)
+        try:
+            return {"found": find(wanted)}
+        except lookup.Unreachable:
+            raise HTTPException(503, "The directory did not answer. You can type it in yourself.")
+
+    @app.get("/api/uploads/lookup/article")
+    def article_of(request: Request, doi: Annotated[str, Query(min_length=8, max_length=200, pattern=neighbours.DOI)]):
+        return looked_up(request, lookup.article, doi)
+
+    @app.get("/api/uploads/lookup/person")
+    def researcher(request: Request, orcid: Annotated[str, Query(pattern=r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$")]):
+        return looked_up(request, lookup.person, orcid)
+
+    @app.get("/api/uploads/lookup/organisations")
+    def organisations(request: Request, name: Annotated[str, Query(min_length=3, max_length=150)]):
+        return looked_up(request, lookup.organisations, name)
 
     @app.get("/api/uploads/{batch}")
     def one(batch: BatchId, request: Request):
@@ -336,7 +404,7 @@ def add_routes(app: FastAPI, uploads: batches.Uploads, person_of: Callable[[Requ
 
     @app.post("/api/uploads/{batch}/submit")
     def submit(batch: BatchId, given: Submission, request: Request):
-        details = given.model_dump(exclude={"samples", "confirmed"})
+        details = given.model_dump(mode="json", exclude={"samples", "confirmed", "terms"})
         uploads.submit(person(request), batch, given.samples, details)
         return shown(person(request), batch)
 
