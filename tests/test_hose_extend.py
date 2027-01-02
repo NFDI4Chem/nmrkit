@@ -54,6 +54,5 @@ class Extend(unittest.TestCase):
                                  [("C2", 0, 2, 3), ("C2", 1, 1, 0), ("C2", 2, 2, 3), ("C3", 0, 1, 3), ("C3", 1, 1, 2)])
 
 
-
 if __name__ == "__main__":
     unittest.main()
