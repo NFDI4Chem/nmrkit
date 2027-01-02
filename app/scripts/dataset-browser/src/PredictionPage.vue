@@ -9,8 +9,8 @@
                 <div class="flex items-center gap-3">
                     <button type="submit" class="rounded-md bg-teal-600 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50" :disabled="busy || !smiles.trim()">Predict</button>
                     <p v-if="busy" class="text-sm text-gray-500">Predicting… The first time takes a minute.</p>
-                    <a v-if="lookup" :href="lookup" class="ml-auto text-sm font-semibold text-teal-700 hover:underline">About the lookup table</a>
-                    <InfoTip :class="{ 'ml-auto': !lookup }" about="the prediction">
+                    <a :href="method" class="ml-auto text-sm font-semibold text-teal-700 hover:underline">How it works</a>
+                    <InfoTip about="the prediction">
                         <p v-if="joined">The shifts come from neural networks that learned from measured spectra: {{ networkNames(found.networks) }}. They are averaged over several 3D shapes of the molecule.</p>
                         <p>{{ joined ? 'The lookup table gives a second opinion, from' : 'The shifts come from' }} measured shifts of similar atoms, in our dataset, in nmrshiftdb2 and in NMRexp, which holds peak lists from papers. Where those know the surroundings of an atom too little, they come from calculated or predicted shifts, which are marked.</p>
                         <p>Nothing is saved, and the structure is not sent to any other service.</p>
@@ -125,8 +125,8 @@ import { isJoined, networkNames, predictedRows, reportedBy, SOLVENTS, splittingO
 import { isotopes } from './spectra.js';
 
 defineProps({
-    /** The address of the page about the lookup table, if there is one. */
-    lookup: { type: String, default: '' },
+    /** The address of the page that explains the prediction. */
+    method: { type: String, required: true },
 });
 
 const smiles = ref('');

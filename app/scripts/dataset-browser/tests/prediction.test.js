@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { Molecule } from 'openchemlib';
-import { isJoined, networkNames, predictedRows, reportedBy, splittingOf, supportOf, tellingSignal } from '../src/prediction.js';
+import { atomsAround, isJoined, networkNames, predictedRows, reportedBy, splittingOf, supportOf, tellingSignal } from '../src/prediction.js';
 import { predictedSignals, predictedState } from '../src/predictedSpectra.js';
 
 it('takes the signal on which the table and the network differ most as the example', () => {
@@ -74,4 +74,11 @@ it('shows how papers report the splitting of a signal', () => {
     const multiplet = { pattern: 'dd', share: 0.91, couplings: [8.1, 2], compounds: 11, spheres: 6 };
     expect([splittingOf(multiplet), splittingOf({ ...multiplet, pattern: 's', couplings: [] }), splittingOf(undefined)]).toEqual(['dd, 8.1, 2.0', 's', '']);
     expect([reportedBy(multiplet), reportedBy(undefined)]).toEqual(['Reported for 91% of 11 compounds, 6 spheres', undefined]);
+});
+
+it('finds the atoms that a HOSE code with so many spheres describes', () => {
+    const molfile = Molecule.fromSmiles('CCCCO').toMolfile();
+    expect(atomsAround(molfile, 1, 1).sort()).toEqual([0, 1, 2]);
+    expect(atomsAround(molfile, 0, 3).sort()).toEqual([0, 1, 2, 3]);
+    expect(atomsAround(molfile, 0, 6)).toHaveLength(5);
 });
