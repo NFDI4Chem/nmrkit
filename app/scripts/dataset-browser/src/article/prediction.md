@@ -126,9 +126,9 @@ Caption: ¹³C list error on unseen own compounds for the training variants (thr
 
 Adding the molecules that CSP5 had excluded lowered the ¹³C error on unseen own compounds with two or more stereocentres from 0.730 to 0.705 ppm (269 lists; interval not determined); otherwise it hardly changed. The lead of the final design over CSP5 for such molecules was 8.7% [6.0, 11.4] there, but only 0.7% [−2.6, 3.9] on recent papers (997 lists). For ¹H on recent papers it was 4.6% [1.2, 8.1] with two or more stereocentres (862 lists) and 3.0% [2.0, 4.1] with fewer, which is no clear difference.
 
-Three variants were scored on recent papers and lay close together (¹³C 0.710 to 0.717 ppm, ¹H 0.0836 to 0.0850 ppm). The final design was the lowest for both nuclei; section 5 compares it with CSP5.
+Three variants up to the final design were scored on recent papers and lay close together (¹³C 0.710 to 0.717 ppm, ¹H 0.0836 to 0.0850 ppm). The final design was the lowest of them for both nuclei; section 5 compares it with CSP5.
 
-On 2 January 2027 a further training, with faulty lists removed and more weight on kinds of atoms with many large errors, was still running. It is not part of the results or conclusions of this article.
+**Cleaned lists and weak points.** As large errors often came from faulty lists and from a few kinds of atoms (section 3.4), we repeated the final design in two ways: with the training lists cleaned, and with four times the weight on C=N and C=S carbons, acetals, alkene carbons on O or N and carbons on the nitrogen of tertiary amides in addition. Cleaning left out 0.6% of the ¹³C and 0.2% of the ¹H lists and moved back 0.9% and 1.6%. Hardly anything changed (Table S1). With both changes, the ¹³C list error on unseen own compounds fell from 0.583 to 0.579 ppm (difference 0.004 [0.0006, 0.0075]); on recent papers the difference of 0.002 ppm may be chance. For ¹H there was no gain. The share of large errors did not change clearly in any test: for ¹³C on recent papers, costs of pairing included, it was 3.59% before and 3.55% after. Among the weak points only C=N and C=S carbons improved (18.3% to 16.5% large errors; interval not determined). The test lists were not cleaned for this comparison.
 
 ### 3.4 Where large errors come from
 
@@ -149,7 +149,7 @@ These shares must not be applied to all large errors. Those not judged concern r
 The table gave the correct ¹H pattern for 85% of 15,786 signals of left-out compounds (Figure {{ref:multiplets}}), and for 83% of 6,592 signals with whole papers left out. Where the pattern was right, the couplings had a median error of 0.1 Hz (mean 0.3 Hz). Signals reported as "m" were excluded, so these rates do not hold for overlapped or strongly coupled signals.
 
 {{FIG:multiplets}}
-Caption: Multiplicities and coupling constants given by the table for ibuprofen.
+Caption: Multiplicities and coupling constants given by the table for ibuprofen: the share of compounds for which a pattern was reported, and the median couplings. The shares can add up to more than 100%, because a compound reported with different patterns counts for each of them.
 
 We then ranked 954 compounds, each among about 24 isomers, by table shifts obtained without the compound and its papers. By ¹H shifts alone, the correct structure came first in 62.4% of cases, with the n+1 rule in 64.0% and with table multiplets in 69.7%. By ¹³C and ¹H shifts it did so in 87.6%; the n+1 rule (89.0%) and the table multiplets (89 to 90%) made no clear difference, as the standard error is about one percentage point.
 
@@ -186,6 +186,7 @@ Table: Main experiments and decisions. Errors are means in ppm; on recent papers
 | Further training, public assigned data only | Is more training enough? | ¹³C 0.657 against 0.659 (same set) | Not sufficient |
 | Further training with own spectra | Do new compounds help? | ¹³C 0.645 against 0.659 (same set) | Adopted for ¹H |
 | Molecules with several stereocentres | Does filling this gap help? | ¹³C better for such molecules on unseen own compounds; on recent papers only small changes overall (¹³C 0.715 to 0.710, ¹H 0.0844 to 0.0836; no intervals) | Kept in the final design; in use for ¹H |
+| Training with cleaned lists and more weight on weak kinds of atoms | Can large errors be trained away? | ¹³C 0.583 to 0.579 (unseen own compounds), 0.710 to 0.708 (recent papers); ¹H no gain; large errors unchanged (section 3.3) | Not adopted |
 | Hybridisation, bonds and rings in a second, correcting model | Does the network lack chemical knowledge? | No improvement; large ¹³C errors stayed at 3.2% (recent papers). Only 2 of about 4,200 had a prediction outside the usual range of the hybridisation and the peak inside it | Not adopted |
 | Further trained network for ¹³C | Is it better on recent papers? | One network: no gain shown; three: small lead (section 5) | CSP5 kept |
 | Further trained network for ¹H | Is it better on recent papers? | Yes, already with one network (section 5) | One network adopted |
@@ -256,7 +257,7 @@ Table: Published mean errors on other test sets, in ppm.
 - **Conformers.** Populations come from a force field in vacuum and are approximate. Predicted shifts of flexible molecules can differ slightly between computers, because the conformer search does not always give the same geometries.
 - **Independence.** Table and networks share nmrshiftdb2 and NMRexp. These two also stand for the training list of CSP5 0.3.3, which is not known to us, when we call a compound new to CSP5.
 - **Data quality.** No person has checked the automatic assignments or the matched NMRexp lists.
-- **Benchmark.** Recent papers lack assignments and served for model selection. Natural products, organometallic compounds and poor lists are probably under-represented. Differences between seeds were not evaluated. CSP5 is the only external network tested; commercial predictors were not.
+- **Benchmark.** Recent papers lack assignments and served for model selection. Natural products, organometallic compounds and poor lists are probably under-represented. Differences between seeds were not evaluated. The five variants scored on recent papers were all compared on the same set. CSP5 is the only external network tested; commercial predictors were not.
 - **Own ¹H data.** Some of our lists lack phenyl protons near 7.26 ppm, because the solvent region was cut out. This explains only part of the large ¹H errors on unseen own compounds.
 
 ## 7 Future directions
@@ -294,7 +295,7 @@ The code is available at [github.com/NFDI4Chem/nmrkit](https://github.com/NFDI4C
 - [@kuhn2015] S. Kuhn, N. E. Schlörer, Facilitating quality control for spectra assignments of small organic molecules: nmrshiftdb2, *Magn. Reson. Chem.* 2015, 53, 582-589. https://doi.org/10.1002/mrc.4263
 - [@guan2021] Y. Guan et al., Real-time prediction of 1H and 13C chemical shifts with DFT accuracy using a 3D graph neural network, *Chem. Sci.* 2021, 12, 12012-12026. https://doi.org/10.1039/D1SC03343C
 - [@chandrasekhar2025] V. Chandrasekhar et al., COCONUT 2.0, *Nucleic Acids Res.* 2025, 53, D634-D643. https://doi.org/10.1093/nar/gkae1063; predicted shifts: https://doi.org/10.5281/zenodo.24872451
-- [@jin2026] Y. Jin et al., From Human Labels to Literature: Semi-Supervised Learning of NMR Chemical Shifts at Scale, arXiv 2601.18524. https://arxiv.org/abs/2601.18524
+- [@jin2026] Y. Jin et al., From Human Labels to Literature: Semi-Supervised Learning of NMR Chemical Shifts at Scale, *Proc. ICML*, PMLR 2026, 306, 54071-54088. https://proceedings.mlr.press/v306/jin26k.html
 - [@xu2024] F. Xu et al., Towards a Unified Benchmark and Framework for Deep Learning-Based Prediction of NMR Chemical Shifts, arXiv 2408.15681. https://arxiv.org/abs/2408.15681
 - [@riniker2015] S. Riniker, G. A. Landrum, Better Informed Distance Geometry, *J. Chem. Inf. Model.* 2015, 55, 2562-2574. https://doi.org/10.1021/acs.jcim.5b00654
 - [@tosco2014] P. Tosco, N. Stiefl, G. Landrum, Bringing the MMFF force field to the RDKit, *J. Cheminform.* 2014, 6, 37. https://doi.org/10.1186/s13321-014-0037-3
@@ -321,7 +322,7 @@ The code is available at [github.com/NFDI4Chem/nmrkit](https://github.com/NFDI4C
 - **Structures:** ETKDGv3 embedding and up to 200 steps of minimisation with MMFF94, or with UFF where MMFF94 lacked parameters.
 - **Network:** six rounds of message passing; at most 20 neighbours within 5 Å.
 - **Licences:** samples without a licence, or with one that forbids derivatives, were left out.
-- **Hardware:** NVIDIA A100 processors of the cluster "Draco" of the University of Jena; 19.9 hours for all networks whose results are given here.
+- **Hardware:** NVIDIA A100 processors of the cluster "Draco" of the University of Jena; 28.7 hours for all networks whose results are given here.
 - **Software:** CSP5 0.3.3; analyses with RDKit 2026.09 and PyTorch 2.5.
 
 ### Training data and variants
@@ -343,6 +344,9 @@ Table: S1. Training variants. List error in ppm, ¹³C / ¹H. Every variant was 
 | CSP5 (final design) | All, and 408,436 lists that CSP5 had excluded | Drawn by weight | Averaged | Three | 0.583 / 0.145 | 0.710 / 0.0836 |
 | CSP5 (final design) | As above | Drawn by weight | Averaged | One | 0.590 / 0.145 | 0.714 / 0.0846 |
 | CSP5 (final design) | As above | Drawn by weight | One | Three | Not listed | 0.729 / 0.0861 |
+| CSP5 | As the final design, lists cleaned (¹³C only) | Drawn by weight | Averaged | Three | 0.582 / not trained | 0.709 / not trained |
+| CSP5 | As the final design, lists cleaned, weak kinds of atoms with weight 4 | Drawn by weight | Averaged | Three | 0.579 / 0.145 | 0.708 / 0.0838 |
+| CSP5 | As above | Drawn by weight | Averaged | One | 0.585 / 0.147 | 0.713 / 0.0846 |
 
 ### Selection and scoring of lists
 
