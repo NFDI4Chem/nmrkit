@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { comparisonOf, doiOf, exportsIn, isBusy, isComparing, isReady, isSubmitted, kindsOf, nameParts, orcidOf, partsOf, sendPart, siteName, working } from '../src/uploads.js';
+import { comparisonOf, doiOf, exportsIn, isBusy, isComparing, isReady, isSubmitted, kindsOf, lackingOf, nameParts, orcidOf, partsOf, sendPart, siteName, submissionOf, tomorrow, wordsOf, working } from '../src/uploads.js';
 
 const file = (text) => new Blob([text]);
 const failure = (status, body = {}) => Object.assign(new Error('no'), { status, body });
@@ -182,4 +182,29 @@ it('compares the samples once all are checked', () => {
     ]);
     const failed = { ...batch(null), not_compared: true };
     expect([isComparing(failed), comparisonOf(failed)]).toEqual([false, 'The samples could not be compared with each other. This is tried again.']);
+});
+
+describe('a submission', () => {
+    const now = new Date('2027-01-02T12:00:00Z');
+    const ada = { title: '', given: 'Ada', family: 'Lovelace', email: '', orcid: '', role: 'Researcher', affiliation: '', ror: '' };
+    const paper = { title: 'On anisole', authors: 'Lovelace A', text: '', doi: '' };
+    const form = (more = {}) => ({ publish_as: 'samples', name: '', description: '', keywords: '', authors: [ada], citations: [], licence: 'CC-BY-4.0', embargo: false, release_date: '', extras: false, ...more });
+    const whole = { publish_as: 'project', name: 'Ethers', description: 'Two samples of anisole', keywords: 'ethers, Ethers; NMR', citations: [paper] };
+    const lacks = (more) => lackingOf(form(more), { account: 'Ada', now });
+
+    it('asks for what nmrXiv needs', () => {
+        expect(lacks()).toEqual([]);
+        expect(lackingOf(form(), { account: '', terms: false, now })).toHaveLength(2);
+        expect(lacks({ licence: '', authors: [{ ...ada, given: ' ' }] })).toEqual(['the names of the authors', 'a licence']);
+        expect(lacks({ publish_as: 'project' })).toHaveLength(4);
+        expect(lacks(whole)).toEqual(['the DOI of each citation, or an embargo']);
+        expect(lacks({ ...whole, citations: [{ ...paper, doi: 'https://doi.org/10.1021/x' }] })).toEqual([]);
+        expect(lacks({ ...whole, embargo: true, release_date: '2027-01-02' })).toEqual(['a release date in the future']);
+        expect(lacks({ ...whole, embargo: true, release_date: tomorrow(now) })).toEqual([]);
+    });
+    it('is sent without what belongs to the other way of publishing', () => {
+        expect(wordsOf('a, b;A\n ,c')).toEqual(['A', 'b', 'c']);
+        expect(submissionOf(form({ ...whole, publish_as: 'samples', embargo: true, release_date: '2027-02-01' }), ['S001'])).toMatchObject({ name: '', release_date: null, samples: ['S001'] });
+        expect(submissionOf(form({ ...whole, embargo: true, release_date: '2027-02-01' }), ['S001'])).toMatchObject({ name: 'Ethers', release_date: '2027-02-01', keywords: ['Ethers', 'NMR'] });
+    });
 });
