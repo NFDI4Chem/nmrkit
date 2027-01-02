@@ -72,4 +72,30 @@ was given for: if the run is repeated with another answer, it has to be reviewed
 
 A proposal is **Confirmed** when two people find it correct and nobody finds it incorrect. After the first it says **1 of 2
 confirmations**. If one finds it correct and another incorrect, it is **Disputed**. Neither proposals nor verdicts change the
-dataset. **Solve** mentions AILSA's proposal only to people who have proposed a structure for that sample themselves.
+dataset by themselves; a maintainer enters confirmed structures with the command below. **Solve** mentions
+AILSA's proposal only to people who have proposed a structure for that sample themselves.
+
+## Entering confirmed structures
+
+`ailsa enter` gives a sample without a compound the structure that AILSA proposed, once people have confirmed it on the page:
+
+```bash
+python -m app.cli ailsa enter --bucket my-bucket --papers comparison-with-papers.csv          # only shows what it would do
+python -m app.cli ailsa enter --bucket my-bucket --papers comparison-with-papers.csv --apply  # enters the structures
+```
+
+A structure is entered if
+
+- two different named people find it correct and none finds it incorrect. People who only signed in with ORCID cannot confirm. If
+  one of them finds it incorrect, the structure is held back and listed;
+- the sample has no compound yet;
+- the table `--papers` (columns `case`, `verdict`, `note`, `ailsa_proposal`) says that this structure has been compared with the
+  paper: `same`, or `not checkable`. With any other verdict it is held back and listed. Keep this table out of the bucket,
+  because the people who judge the proposals must not see it.
+
+The command writes the structure to `original/index.csv`, with the remark that AILSA proposed it and who confirmed it, adds the
+same to `original/evidence.csv`, and brings the tables of compounds up to date. The history of each sample records it. AILSA's
+assignments of peaks to atoms are not taken over, and nothing is written to `anonymised/`. Run the command again when there are new
+confirmations. If somebody disagrees with a structure after it was entered, it is listed, and stays until a person decides.
+`dataset match --again` takes such a structure out like any other that is not in the paper's files; the next run enters it again.
+Afterwards, `dataset bag-bucket` with the ids brings the bags up to date.

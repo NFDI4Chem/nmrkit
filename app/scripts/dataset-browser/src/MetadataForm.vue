@@ -1,7 +1,8 @@
 <template>
     <form class="space-y-3" @submit.prevent="save">
         <p v-if="!fields && !error" class="text-sm text-gray-500">Loading…</p>
-        <template v-if="fields">
+        <p v-if="fields && account.newcomer" class="text-sm text-gray-600">Only people known to the maintainers can change these fields.</p>
+        <fieldset v-if="fields" :disabled="account.newcomer" class="min-w-0 space-y-3">
             <div class="grid gap-3 sm:grid-cols-2">
                 <label class="label">
                     Compound name
@@ -72,7 +73,7 @@
             >
                 {{ saving ? 'Saving…' : 'Save' }}
             </button>
-        </template>
+        </fieldset>
 
         <p v-if="error" role="alert" class="text-sm text-red-700">
             {{ error }}
@@ -84,6 +85,7 @@
 
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
+import { account } from './account.js';
 import { structureSvg } from './structure.js';
 import { loadMetadata, saveMetadata } from './api.js';
 

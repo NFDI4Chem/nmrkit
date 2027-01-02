@@ -8,7 +8,7 @@
             </a>
             <nav class="order-last flex w-full flex-wrap gap-x-2.5 gap-y-1 text-xs sm:order-none sm:ml-auto sm:w-auto sm:gap-x-4 sm:text-sm font-semibold text-gray-700" aria-label="Pages">
                 <a :href="`#${group?.id ?? lastGroup ?? ''}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': !elsewhere }">Compounds</a>
-                <HeaderMenu id="contribute" title="Contribute" :pages="CONTRIBUTE" :current="checking ? CHECK : challenge ? CHALLENGE : uploading ? UPLOAD : issues ? ISSUES : null" />
+                <HeaderMenu id="contribute" title="Contribute" :pages="CONTRIBUTE" :current="checking ? CHECK : matching ? MATCHES : challenge ? CHALLENGE : uploading ? UPLOAD : issues ? ISSUES : null" />
                 <template v-if="settings.prediction || asking">
                     <a :href="`#${PREDICTION}`" class="hover:text-teal-700" :class="{ 'text-teal-700 underline underline-offset-4': predicting }">Prediction</a>
                 </template>
@@ -16,6 +16,7 @@
                 <a v-if="settings.nutmeg || asking" :href="settings.nutmeg" target="_blank" rel="noopener noreferrer" class="hover:text-teal-700" title="Calculates NMR spectra with density functional theory. Opens in a new tab">Nutmeg<span aria-hidden="true" class="ml-0.5 text-gray-400">↗</span></a>
                 <HeaderMenu v-if="about.length" id="about" title="About the data" :pages="about" :current="explaining ? METHOD : framed" at-end />
             </nav>
+            <AccountMenu v-if="settings.signin" />
         </header>
 
         <p v-if="error" role="alert" class="border-b border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800">
@@ -27,6 +28,7 @@
         <MethodPage v-if="explaining" :lookup="settings.lookup ? '#lookup' : ''" />
         <CheckPage v-if="checking" :id="checking.id" :loading="loading" :groups="groups" :answers="shownAnswers" :status="status" :votes="votes" @select="select($event ? `${CHECK}/${$event}` : CHECK)" @assigned="onAssigned" @show-names="showNames = true" />
         <ChallengePage v-if="challenge" :id="challenge.id" :loading="loading" :samples="samples" @select="select(`${CHALLENGE}/${$event}`)" />
+        <MatchPage v-if="matching" :id="matching.id" :loading="loading" :samples="samples" :show-names="showNames" @select="select($event ? `${MATCHES}/${$event}` : MATCHES)" @show-names="showNames = true" />
         <AilsaPage v-if="ailsa" :case-id="ailsa.id" :loading="loading" :samples="samples" :answers="shownAnswers" :show-names="showNames" @show-names="showNames = true" />
         <template v-for="{ id, name, version } in frames" :key="id">
             <FramePage v-if="seen.has(id)" v-show="selected === id" :src="`/api/${id}.html`" :title="name" :version="version" />
@@ -81,13 +83,14 @@
                 <PageOutline v-else-if="loading" :compound="Boolean(selected)" />
             </main>
         </div>
-        <ReportIssue :page="selected ?? ''" :raised="Boolean(checking || challenge)" @sent="reports?.refresh()" />
+        <ReportIssue :page="selected ?? ''" :raised="Boolean(checking || challenge || matching)" @sent="reports?.refresh()" />
     </div>
 </template>
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import AppLogo from '@viewer/components/AppLogo.vue';
+import AccountMenu from './AccountMenu.vue';
 import AilsaPage from './AilsaPage.vue';
 import ChallengePage from './ChallengePage.vue';
 import CheckPage from './CheckPage.vue';
@@ -96,12 +99,14 @@ import CompoundPage from './CompoundPage.vue';
 import FramePage from './FramePage.vue';
 import HeaderMenu from './HeaderMenu.vue';
 import IssuesPage from './IssuesPage.vue';
+import MatchPage from './MatchPage.vue';
 import MethodPage from './MethodPage.vue';
 import PageOutline from './PageOutline.vue';
 import PredictionPage from './PredictionPage.vue';
 import ReportIssue from './ReportIssue.vue';
 import StartPage from './StartPage.vue';
 import UploadPage from './UploadPage.vue';
+import { account, loadAccount } from './account.js';
 import { loadAnswers, loadGroups, loadNutmeg, loadSamples, loadSettings, loadStatus, loadVotes } from './api.js';
 import { groupByCompound } from './filters.js';
 import { ISSUES } from './issues.js';
@@ -111,6 +116,7 @@ const PREDICTION = 'prediction'; // its address, beside those of the compounds
 const METHOD = 'prediction-method'; // how the prediction works
 const CHECK = 'check'; // alone, or before the id of a compound: check/C2345678A
 const CHALLENGE = 'challenge'; // alone, or before the id of a sample: challenge/N2345678A
+const MATCHES = 'matches'; // alone, or before the id of a sample: matches/N2345678A
 const UPLOAD = 'upload'; // alone, or before an upload and what is open of it: upload/<id>/S001
 const AILSA = 'ailsa'; // alone, or before a run: ailsa/CASE001
 
@@ -144,6 +150,7 @@ const explaining = computed(() => selected.value === METHOD);
 const pageOf = (name) => (selected.value === name || selected.value?.startsWith(`${name}/`) ? { id: selected.value.slice(name.length + 1) } : null);
 const checking = computed(() => pageOf(CHECK));
 const challenge = computed(() => pageOf(CHALLENGE));
+const matching = computed(() => pageOf(MATCHES));
 const ailsa = computed(() => pageOf(AILSA));
 const uploading = computed(() => pageOf(UPLOAD));
 const issues = computed(() => selected.value === ISSUES);
@@ -165,13 +172,14 @@ const CONTRIBUTE = computed(() => [
     ...(settings.value.uploads ? [{ id: UPLOAD, icon: 'upload', name: 'Upload', about: 'Check your own spectra and publish them in nmrXiv' }] : []),
     { id: CHECK, icon: 'check', name: 'Check', about: 'Confirm structures against their spectra' },
     { id: CHALLENGE, icon: 'structure', name: 'Solve', about: 'Propose structures for unidentified samples' },
-    ...(settings.value.proposals ? [{ id: `${AILSA}/${PROPOSALS}`, icon: 'several', name: 'Confirm', about: 'Review the structures AILSA proposed' }] : []),
+    ...(settings.value.matches ? [{ id: MATCHES, icon: 'collection', name: 'Confirm matches', about: 'Review compounds found by comparing peak lists' }] : []),
+    ...(settings.value.proposals ? [{ id: `${AILSA}/${PROPOSALS}`, icon: 'several', name: 'Confirm AILSA’s structures', about: 'Review the structures AILSA proposed' }] : []),
     { id: ISSUES, icon: 'flag', name: 'Reported issues', about: 'What people found wrong on these pages' },
 ]);
 const seen = ref(new Set()); // these stay too: they are large
 const framed = computed(() => (FRAMES.some(({ id }) => id === selected.value) && (asking.value || settings.value[selected.value]) ? selected.value : null));
 watch(framed, (id) => id && seen.value.add(id), { immediate: true });
-const elsewhere = computed(() => Boolean(predicting.value || explaining.value || checking.value || ailsa.value || challenge.value || uploading.value || framed.value || issues.value));
+const elsewhere = computed(() => Boolean(predicting.value || explaining.value || checking.value || matching.value || ailsa.value || challenge.value || uploading.value || framed.value || issues.value));
 const visited = ref(predicting.value); // then the page stays, with the structure drawn on it
 const lastGroup = ref(null);
 watch(predicting, (now) => (visited.value ||= now));
@@ -283,7 +291,13 @@ function onUnload(event) {
 /** Which pages there are, and in which version. */
 const renew = () =>
     loadSettings().then(
-        (found) => (settings.value = found),
+        (found) => {
+            if (found.signin && !settings.value.signin) {
+                void loadAccount().catch(() => {}); // only for the header
+            }
+            settings.value = found;
+            account.value = { ...account.value, newcomer: Boolean(found.newcomer) };
+        },
         () => {}, // the page works without the links
     ).finally(() => (asking.value = false));
 let timer = null;

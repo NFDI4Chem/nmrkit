@@ -41,7 +41,7 @@ NAMED_EXT = STRUCTURE_EXT | {".mnova", ".pdf", ".docx", ".pptx", ".jdx", ".dx", 
 PULSE_NAME = re.compile(r"^g?(?:zg|zgpg|cosy|hsqc|hmqc|hmbc|noesy|roesy|tocsy|dipsi|mlev|dept|apt|inad)"
                         r"(?:gp|ad|et|ed|ph|pr|qf|qn|nd|lp|pl|si|sp|dc|dq|mf|pp|ig|fq|fh|\d)*$")
 SETTING = re.compile(r"^(?:ns|td|s)\d+$")  # '1H_ns16' in a title is the number of scans, S16.zip a file of nmrXiv
-EXPERIMENT_WORD = re.compile(r"zg|noah|selno|hetero|hetcor|jres|jmod|trosy|inept|rpdlf|h2bc|qmbc|hqqc|dipsi|presat|t1rho|esgp|cosy|hsqc|hmqc|hmbc|noesy|roesy|tocsy|dept|inad|nmr|1h|13c")
+EXPERIMENT_WORD = re.compile(r"zg|noah|crapt|selno|hetero|hetcor|jres|jmod|trosy|inept|rpdlf|h2bc|qmbc|hqqc|dipsi|presat|t1rho|esgp|cosy|hsqc|hmqc|hmbc|noesy|roesy|tocsy|dept|inad|nmr|1h|13c")
 # Files that say they hold no measured spectrum; the dataset takes measured ones only.
 NOT_MEASURED = re.compile(r"simulated|predicted|calculated", re.I)
 # Words of JEOL and Varian experiment names such as single_pulse.ex2 or dqf_cosy_pfg.ex2, which exports carry in their file names.

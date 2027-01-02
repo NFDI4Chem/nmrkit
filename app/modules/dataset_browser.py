@@ -3,7 +3,7 @@
 The server keeps the storage keys and hands the browser only what the app needs. It reads
 standardised/, metadata/, the tables in original/, the peak assignments in quickcheck/ and
 hose/ and the results in ailsa/, and writes nothing but metadata/<id>.json, votes/<person>.json, checks/<person>.json,
-suggestions/<person>.json, reviews/<person>.json, submissions/<person>.json and assignments/<compound id>/<sample id>/<person>.json.
+suggestions/<person>.json, reviews/<person>.json, matches/reviews/<person>.json, submissions/<person>.json and assignments/<compound id>/<sample id>/<person>.json.
 Spectra that people upload to check them stay on this computer, see uploads/.
 It has no login, so it only listens on this computer. A server in front of it that has one can
 pass on who is logged in, in the header named by --user-header.
@@ -39,11 +39,14 @@ from rdkit.Chem.rdMolDescriptors import CalcMolFormula
 
 # These load RDKit. Two requests that load it at the same moment, in two threads, leave it half loaded.
 from app.modules import ailsa_runs, challenge, compound_assignments, history, nutmeg_links
+from app.modules.matching import ABOUT, confirmed
 from app.modules.compound_search import CompoundSearch
 from app.modules.dataset import storage
 from app.modules.dataset.common import CAS_RE, UsageError, is_junk, valid_cas
 from app.modules.dataset.reader import reader_command
 from app.modules.dataset.registry import ID_RE
+from app.modules.newcomer_turns import NewcomerTurns
+from app.modules.people import is_newcomer
 from app.modules.shift_prediction import ShiftPrediction
 from app.modules.slow_requests import SlowRequests
 from app.modules.uploads import batches, neighbours
@@ -178,7 +181,7 @@ def read(store, key: str) -> Optional[bytes]:
         return None
 
 
-SUGGESTED, REVIEWED = "molecule suggested", "AILSA's structure reviewed"  # in the history
+SUGGESTED, REVIEWED, MATCH_REVIEWED = "molecule suggested", "AILSA's structure reviewed", "match reviewed"  # in the history
 
 
 def votes_key(person: str) -> str:
@@ -195,6 +198,10 @@ def suggestions_key(person: str) -> str:
 
 def reviews_key(person: str) -> str:
     return f"reviews/{quote(person, safe='')}.json"
+
+
+def match_reviews_key(person: str) -> str:
+    return f"{confirmed.REVIEWS}{quote(person, safe='')}.json"
 
 
 def issues_key(person: str) -> str:
@@ -222,6 +229,26 @@ def right_structure(smiles: str) -> dict:
     if mol is None or not mol.GetNumAtoms():
         raise HTTPException(422, "This structure cannot be read")
     return {"smiles": Chem.MolToSmiles(mol), "inchikey": Chem.MolToInchiKey(mol), "formula": CalcMolFormula(mol)}
+
+
+def reviewed_structure(given, proposed: str, inchikey: str) -> dict:
+    """What is kept of a review of a proposed structure."""
+    if given.verdict and given.proposed != proposed:
+        raise HTTPException(409, "The proposal has changed. Reload the page")
+    new = {key: value for key, value in given.model_dump().items() if value}
+    if given.verdict == "correct":
+        new.pop("structure", None)
+    if "structure" in new:
+        new["structure"] = right_structure(given.structure)
+        if new["structure"]["inchikey"] == inchikey:
+            raise HTTPException(422, "This is the structure that was proposed")
+    return new
+
+
+def seen_reviews(given: dict[str, dict], name: str) -> dict:
+    """The reviews of one proposal, as `name` may see them: those of others only once they have given their own."""
+    return {"mine": given.get(name), "counts": Counter(review["verdict"] for person, review in given.items() if not is_newcomer(person)),
+            "theirs": {person: review for person, review in given.items() if person != name} if name in given else {}}
 
 
 def recent(name: str, day: Optional[str]) -> dict[str, str]:
@@ -391,7 +418,7 @@ class Confirmation(BaseModel, extra="forbid", str_strip_whitespace=True):
 
 
 class Review(BaseModel, extra="forbid", str_strip_whitespace=True):
-    """What a person makes of a structure that AILSA proposed for a sample without a compound. It changes nothing in the dataset."""
+    """What a person makes of a structure that AILSA proposed for a sample without a compound. Confirmed structures enter the dataset with the command `ailsa enter`."""
 
     verdict: Literal["correct", "wrong", "unsure", ""]  # empty takes it back
     proposed: Annotated[str, Field(max_length=5000)] = ""  # SMILES of the structure they saw
@@ -438,7 +465,7 @@ class Assignments(BaseModel, extra="forbid"):
 
 
 def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", user_header: str = "", nutmeg: str = "",
-               uploads: Path | None = None, to: submitting.NmrXiv | None = None, outbox: submitting.Outbox | None = None) -> FastAPI:
+               uploads: Path | None = None, to: submitting.NmrXiv | None = None, outbox: submitting.Outbox | None = None, signin: bool = False) -> FastAPI:
     """People can check their own spectra if there is a folder for `uploads`, and submit them if there are also `to` and `outbox`."""
     app = FastAPI(title="NMR dataset browser", docs_url=None, redoc_url=None, openapi_url=None)
     writing = threading.Lock()
@@ -466,6 +493,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             response.headers["Cache-Control"] = "no-cache"
         return response
 
+    app.add_middleware(NewcomerTurns, header=user_header, paths={"/api/predict", "/api/search"})
     app.add_middleware(SlowRequests, pools={"files": pool, "versions": versions})
     # Added last, so it runs first: a foreign host name that resolves to 127.0.0.1 gets nothing.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOSTS)
@@ -476,6 +504,10 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
     def person(request: Request) -> str:
         return request.headers.get(user_header, "").strip() if user_header else author
+
+    def named_only(request: Request) -> None:
+        if is_newcomer(person(request)):
+            raise HTTPException(403, "Only people whom the maintainers of the dataset know can change this")
 
     def note(name: str, who: str, what: str, where: str, old: dict, new: dict) -> None:
         """Add a line to the history of a sample or compound. What was saved is saved, so a failure here is only reported."""
@@ -504,12 +536,13 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
     calculated = nutmeg_links.Finished(nutmeg if nutmeg.startswith("https://") else "")
 
     @app.get("/api/settings")
-    def settings():
+    def settings(request: Request):
         """Which pages there are. Those about the whole dataset come with their version, so that an open one can be renewed."""
-        found = versions.map(store.version, [LOOKUP, STATISTICS, INTERACTIVE, DIVERSITY, PREDICTION, ailsa_runs.RUNS, ailsa_runs.PROPOSALS])
-        lookup, figures, interactive, diversity, prediction, ailsa, proposals = (str(version or "") for version in found)
+        found = versions.map(store.version, [LOOKUP, STATISTICS, INTERACTIVE, DIVERSITY, PREDICTION, ailsa_runs.RUNS, ailsa_runs.PROPOSALS, confirmed.PROPOSALS])
+        lookup, figures, interactive, diversity, prediction, ailsa, proposals, matches = (str(version or "") for version in found)
         link = "" if figures or not statistics.startswith("https://") else statistics
-        return {"lookup": lookup, "statistics": figures, "statisticsLink": link, "diversity": interactive or diversity, "prediction": bool(prediction), "ailsa": bool(ailsa or proposals), "proposals": bool(proposals), "nutmeg": calculated.url, "uploads": bool(uploads)}
+        return {"lookup": lookup, "statistics": figures, "statisticsLink": link, "diversity": interactive or diversity, "prediction": bool(prediction), "ailsa": bool(ailsa or proposals), "proposals": bool(proposals), "matches": bool(matches), "nutmeg": calculated.url, "uploads": bool(uploads),
+                "newcomer": is_newcomer(person(request)), "signin": signin}
 
     def interactive_page(key: str, request: Request, policy: str = INTERACTIVE_CSP) -> Optional[Response]:
         def make() -> Optional[bytes]:
@@ -775,6 +808,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
     @app.put("/api/samples/{sid}/metadata")
     def save(sid: SampleId, edit: Edit, request: Request):
+        named_only(request)
         cas = edit.fields.cas
         m = CAS_RE.fullmatch(cas)
         if cas and not (m and "_" not in cas and valid_cas(m)):
@@ -803,7 +837,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             found += history.lines_of(data or b"")
         told = [{**{k: line.get(k, "") for k in ("at", "what", "where", "by", "why", "code")}, "details": history.describe(line, 500),
                  "recovered": bool(line.get("recovered")), "unrecorded": bool(line.get("unrecorded"))}
-                for line in found if line["what"] not in {SUGGESTED, REVIEWED} or line.get("by") == name]
+                for line in found if line["what"] not in {SUGGESTED, REVIEWED, MATCH_REVIEWED} or line.get("by") == name]
         return sorted(told, key=lambda line: line["at"], reverse=True)
 
     @app.get("/api/votes")
@@ -856,6 +890,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
     @app.put("/api/issues/{issue}")
     def settle(issue: Annotated[str, PathParam(pattern=r"^[0-9a-f]{12}$")], given: Settled, request: Request):
+        named_only(request)
         name = person(request)
         if not name:
             raise HTTPException(403, "The server does not know who you are, so it cannot save this")
@@ -901,9 +936,12 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             note(cid, name, "check saved", confirmed_key(name), before or {}, mine["checks"].get(cid) or {})
         return {"me": name, "check": mine["checks"].get(cid)}
 
-    def unsolved() -> dict[str, dict]:
+    def unsolved_version() -> tuple[Hashable, dict[str, dict]]:
         tables = [*challenge.TABLES, challenge.FORMULAS]
-        return kept.versioned("unsolved", tables, lambda: challenge.unsolved(*(read_table(store, table) for table in tables)), later=True)[1]
+        return kept.versioned("unsolved", tables, lambda: challenge.unsolved(*(read_table(store, table) for table in tables)), later=True)
+
+    def unsolved() -> dict[str, dict]:
+        return unsolved_version()[1]
 
     app.state.prepare.insert(len(tables), unsolved)
     app.state.renew.append(unsolved)
@@ -973,7 +1011,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
         return proposals()
 
     def reviewed(name: str) -> dict[str, dict]:
-        """What people made of each proposed structure. Who gave which verdict, and why, is told once the person has given their own. Verdicts on an earlier structure do not count."""
+        """What people made of each proposed structure. Who gave which verdict, and why, is told once the person has given their own. Verdicts on an earlier structure do not count, and those of newcomers are not among the counts."""
         now = {run["case"]: run["proposed"] for run in proposals()["runs"]}
         found: dict[str, dict] = {}
         for data in pool.map(lambda key: read(store, key), store.list("reviews/")):
@@ -981,8 +1019,7 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             for case, review in theirs.get("reviews", {}).items():
                 if now.get(case) == review["proposed"]:
                     found.setdefault(case, {})[theirs["person"]] = review
-        return {case: {"mine": given.get(name), "counts": Counter(review["verdict"] for review in given.values()),
-                       "theirs": {person: review for person, review in given.items() if person != name} if name in given else {}} for case, given in found.items()}
+        return {case: seen_reviews(given, name) for case, given in found.items()}
 
     @app.get("/api/ailsa/reviews")
     def reviews(request: Request):
@@ -991,22 +1028,14 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
 
     @app.put("/api/ailsa/{case}/review")
     def review(case: Annotated[str, PathParam(pattern=CASE)], given: Review, request: Request):
-        """Kept like the checks, in a file for each person. The sample stays without a compound."""
+        """Kept like the checks, in a file for each person. The sample gets no compound here, but from `ailsa enter`."""
         name = person(request)
         if not name:
             raise HTTPException(403, "The server does not know who you are, so it cannot save this")
         run = next((run for run in proposals()["runs"] if run["case"] == case and run["proposed"]), None)
         if run is None:
             raise HTTPException(404, "AILSA has not proposed a structure in this run")
-        if given.verdict and given.proposed != run["proposed"]:
-            raise HTTPException(409, "AILSA's proposal has changed. Reload the page")
-        new = {key: value for key, value in given.model_dump().items() if value}
-        if given.verdict == "correct":
-            new.pop("structure", None)
-        if "structure" in new:
-            new["structure"] = right_structure(given.structure)
-            if new["structure"]["inchikey"] == run["inchikey"]:
-                raise HTTPException(422, "This is the structure that AILSA proposed")
+        new = reviewed_structure(given, run["proposed"], run["inchikey"])
         with writing:
             mine = json.loads(read(store, reviews_key(name)) or "{}") or {"format": 1, "person": name, "reviews": {}}
             before = mine["reviews"].pop(case, None)
@@ -1015,6 +1044,47 @@ def create_app(store, author: str = "", web: Path = WEB, statistics: str = "", u
             store.write(reviews_key(name), json.dumps(mine, indent=1, ensure_ascii=False).encode())
             note(run["sample"], name, REVIEWED, reviews_key(name), before or {}, mine["reviews"].get(case) or {})
         return {"me": name, "review": reviewed(name).get(case)}
+
+    def matches() -> dict[str, dict]:
+        """The compounds proposed by comparing peak lists, by sample. Samples that got a compound since are left out."""
+        version, waiting = unsolved_version()
+        return kept("matches", [confirmed.PROPOSALS], lambda: {
+            m["sample"]: m for m in confirmed.read_proposals(read(store, confirmed.PROPOSALS))["matches"] if m["sample"] in waiting}, also=version)
+
+    def matches_reviewed(name: str) -> dict[str, dict]:
+        """As `reviewed`, for the matches."""
+        now, found = matches(), {}
+        for data in pool.map(lambda key: read(store, key), store.list(confirmed.REVIEWS)):
+            theirs = json.loads(data or "{}")
+            for sid, review in theirs.get("reviews", {}).items():
+                if sid in now and now[sid]["proposed"] == review["proposed"]:
+                    found.setdefault(sid, {})[theirs["person"]] = review
+        return {sid: seen_reviews(given, name) for sid, given in found.items()}
+
+    @app.get("/api/matches")
+    def proposed_matches(request: Request):
+        """They name compounds, so the app does not ask while names are hidden."""
+        name = person(request)
+        return unpacked_for(request, packed({"me": name, "about": ABOUT, "matches": list(matches().values()), "reviews": matches_reviewed(name)}), "application/json")
+
+    @app.put("/api/matches/{sid}/review")
+    def review_match(sid: SampleId, given: Review, request: Request):
+        """Kept like the reviews of AILSA's proposals. The sample gets no compound here, but from `matches enter`."""
+        name = person(request)
+        if not name:
+            raise HTTPException(403, "The server does not know who you are, so it cannot save this")
+        match = matches().get(sid)
+        if match is None:
+            raise HTTPException(404, "No compound is proposed for this sample")
+        new = reviewed_structure(given, match["proposed"], match["inchikey"])
+        with writing:
+            mine = json.loads(read(store, match_reviews_key(name)) or "{}") or {"format": 1, "person": name, "reviews": {}}
+            before = mine["reviews"].pop(sid, None)
+            if given.verdict:
+                mine["reviews"][sid] = {**new, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+            store.write(match_reviews_key(name), json.dumps(mine, indent=1, ensure_ascii=False).encode())
+            note(sid, name, MATCH_REVIEWED, match_reviews_key(name), before or {}, mine["reviews"].get(sid) or {})
+        return {"me": name, "review": matches_reviewed(name).get(sid)}
 
     def of_run(key: str, request: Request, media_type: str) -> Response:
         data = read(store, key)
@@ -1109,7 +1179,7 @@ def browse(a, rules) -> int:
     print(f"Open http://localhost:{a.port} in your browser. Press Ctrl+C to stop.")
     outbox = submitting.BucketOutbox(storage.connect(), a.transfer_bucket) if a.transfer_bucket else None
     to = submitting.NmrXiv(a.nmrxiv_url, a.site_url) if a.nmrxiv_url else None
-    app = create_app(store, a.author, statistics=a.statistics_url, user_header=a.user_header, nutmeg=a.nutmeg_url, uploads=a.uploads, to=to, outbox=outbox)
+    app = create_app(store, a.author, statistics=a.statistics_url, user_header=a.user_header, nutmeg=a.nutmeg_url, uploads=a.uploads, to=to, outbox=outbox, signin=a.signin)
     if a.uploads:
         app.state.uploads.start()
     threading.Thread(target=keep_ready, args=[app.state.prepare, app.state.renew], daemon=True).start()

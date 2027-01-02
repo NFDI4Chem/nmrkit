@@ -224,8 +224,29 @@ class BrowserTest(unittest.TestCase):
             self.assertTrue(page.headers["content-security-policy"].startswith("sandbox allow-scripts; default-src 'none';"))
             self.assertNotIn("allow-same-origin", page.headers["content-security-policy"])
 
+    def test_reviews_of_matches(self):
+        self.assertEqual(self.client.get("/api/matches").json()["matches"], [])
+        (self.root / "original/index.csv").write_text(f"id,source,inchikey\n{SID},lab,X\n{OTHER},lab,\n", encoding="utf-8")
+        self.client = self.serve(FolderStore(self.root))
+        match = {"sample": OTHER, "proposed": "CCO", "inchikey": "LFQSCWFLJHTTHZ-UHFFFAOYSA-N"}
+        (self.root / "matches").mkdir()
+        (self.root / "matches/proposals.json.gz").write_bytes(gzip.compress(json.dumps({"matches": [match, {**match, "sample": SID}]}).encode()))
+        self.assertTrue(self.client.get("/api/settings").json()["matches"])
+        self.assertEqual(self.client.get("/api/matches").json()["matches"], [match])  # the other one has a compound
+
+        def review(sid=OTHER, **given):
+            return self.client.put(f"/api/matches/{sid}/review", json={"verdict": "correct", "proposed": "CCO", **given}, headers=HERE)
+
+        self.assertEqual([review(SID).status_code, review(proposed="CCC").status_code, review(verdict="wrong", structure="OCC").status_code], [404, 409, 422])
+        self.assertEqual(review().json()["review"]["counts"], {"correct": 1})
+        changed = review(verdict="wrong", structure="COC", note="an ether").json()["review"]
+        self.assertEqual((changed["counts"], changed["mine"]["structure"]["smiles"]), ({"wrong": 1}, "COC"))
+        self.assertEqual(self.client.get("/api/matches").json()["reviews"][OTHER]["mine"]["note"], "an ether")
+        self.assertEqual([line["what"] for line in self.client.get(f"/api/samples/{OTHER}/history").json()], ["match reviewed"] * 2)
+        self.assertIsNone(review(verdict="").json()["review"])
+
     def test_links_pages_about_the_dataset_that_exist(self):
-        self.assertEqual(self.client.get("/api/settings").json(), {"lookup": "", "statistics": "", "statisticsLink": "", "diversity": "", "prediction": False, "ailsa": False, "proposals": False, "nutmeg": "", "uploads": False})
+        self.assertEqual(self.client.get("/api/settings").json(), {"lookup": "", "statistics": "", "statisticsLink": "", "diversity": "", "prediction": False, "ailsa": False, "proposals": False, "matches": False, "nutmeg": "", "uploads": False, "newcomer": False, "signin": False})
         self.assertEqual(self.client.get("/api/diversity.html").status_code, 404)
         (self.root / "hose").mkdir()
         (self.root / "hose/report.html").write_text("<p>diverse</p>")

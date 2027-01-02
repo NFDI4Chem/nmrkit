@@ -25,6 +25,7 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 from app.modules.dataset.common import sha256
+from app.modules.people import is_newcomer
 from app.modules.quickcheck.compare import FITS, LOOK, MISMATCH, UNCLEAR
 from app.modules.uploads import assigned, checking, files, neighbours, nmrxiv, structures
 from app.modules.uploads.common import Changed, Gone, new_sample, now
@@ -33,6 +34,8 @@ from app.modules.uploads.folders import Folders, check_room, in_order
 
 DAYS = 14
 MOST_STORED = 20 * 2**30  # bytes of all uploads
+MOST_NEWCOMER = 2 * 2**30  # of one newcomer
+MOST_NEWCOMERS = 10 * 2**30  # of all of them, so that the others always have room
 ABANDONED = 6 * 3600  # a part that got nothing for so many seconds does not come any more
 MOST_BATCHES = 20  # of one person
 MOST_TRIES = 2  # a sample that stopped the server twice is not tried again
@@ -196,6 +199,11 @@ class Uploads(Folders, assigned.Assigning):
             b = self._load(folder)
             if self._reserved(b) + size > MOST_BATCH:
                 raise Refused(f"At most {MOST_BATCH // 2**30} GB can be uploaded at once.")
+            if is_newcomer(person):
+                if self._stored(lambda who: who == person) + size > MOST_NEWCOMER:
+                    raise Refused(f"You can have {MOST_NEWCOMER // 2**30} GB here. Please delete an upload first.")
+                if self._stored(is_newcomer) + size > MOST_NEWCOMERS:
+                    raise Refused("The server is full at the moment. Please try again tomorrow.")
             if self._stored() + size > MOST_STORED:
                 raise Refused("The server is full at the moment. Please try again tomorrow.")
             number = max(map(int, b["parts"]), default=0) + 1
@@ -209,8 +217,8 @@ class Uploads(Folders, assigned.Assigning):
         """The bytes of an upload that are there, and those that were announced."""
         return b["bytes"] + sum(p["size"] for p in b["parts"].values() if p["state"] in {"sending", "waiting"})
 
-    def _stored(self) -> int:
-        return sum(self._reserved(self._load(f)) for f in self._folders())
+    def _stored(self, of: Callable[[str], bool] = lambda who: True) -> int:
+        return sum(self._reserved(b) for b in map(self._load, self._folders()) if of(b["person"]))
 
     def arriving(self, person: str, batch: str, part: int) -> tuple[Path, int]:
         """The file for a part, and the size that it will have."""

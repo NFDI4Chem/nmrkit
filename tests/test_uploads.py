@@ -416,6 +416,18 @@ class Site(unittest.TestCase):
         self.assertEqual(announce(11), 200)
         self.assertEqual([p["size"] for p in self.site.get(f"/api/uploads/{batch}").json()["parts"]], [11])
 
+    def test_newcomers_leave_room_for_others(self):
+        def announce(who, size):
+            head = {"x-user": who}
+            batch = self.site.post("/api/uploads", headers=head).json()["id"]
+            return self.site.post(f"/api/uploads/{batch}/parts", json={"name": "x", "size": size}, headers=head).status_code
+
+        people = [f"0000-0000-0000-000{n}" for n in range(3)]
+        with mock.patch.object(batches, "MOST_NEWCOMER", 100), mock.patch.object(batches, "MOST_NEWCOMERS", 150):
+            self.assertEqual([announce(people[0], 80), announce(people[0], 30)], [200, 422])
+            self.assertEqual([announce(people[1], 60), announce(people[2], 20)], [200, 422])
+            self.assertEqual(announce("bob", 1000), 200)
+
     def test_leaves_out_the_fragments_of_the_spectrometer_software(self):
         mol = structures.molfile(ANISOLE)
         batch = self.send({**bruker("A/1"), "A/structure.mol": mol, "A/Fragments.sdf": structures.molfile("CCO") + "$$$$\n", "A/FragmentEditor.mol": structures.molfile("CC")})

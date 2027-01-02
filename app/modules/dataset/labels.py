@@ -689,20 +689,22 @@ def drop_vague_names(answer: dict[str, Match], labels: dict[str, Label]) -> None
 
 def match_paper(doi: str, pdfs: list[Path], structure_files: list[Path], labels: Iterable[str],
                 look_up: Callable | None = look_up_name, folders: dict[str, list[str]] | None = None,
-                abstract: str = "") -> dict[str, Match]:
+                abstract: str = "", home: Path | None = None) -> dict[str, Match]:
     """What the labels of one paper stand for.
 
     `structure_files` keep their folders in the path, because these often carry the number. The answer has an entry
     for each label with a structure or at least a name; `inchikey` is empty if no structure is certain. `folders`
     maps labels to the paths of their spectra, which may add a name to a number: 'Compound 4 (denigrin G)/COSY', and
     `abstract` often names the main compounds: 'denigrins D-G (1-4)'. Give look_up=None to send no names to PubChem.
+    `home` is the folder that holds the structure files, if its own path says nothing: a temporary 'tmpm67ahm_2' would
+    be read as compound 2.
     """
     wanted = {text: with_name(read_label(text), (folders or {}).get(text, [])) for text in labels}
     distinct = list(dict.fromkeys(wanted.values()))
     drawings = [(p, *x) for p in structure_files if p.suffix.lower() == ".cdxml" for x in labelled_drawing(p)]
     several = {p for p, count in collections.Counter(p for p, _, _ in drawings).items() if count > 1}
     drawings = [d for d in drawings if d[0] in several]
-    files = [(p, labels_of_file(p, distinct)) for p in structure_files if p.suffix.lower() in STRUCTURE_FILES and p not in several]
+    files = [(p, labels_of_file(p.relative_to(home) if home else p, distinct)) for p in structure_files if p.suffix.lower() in STRUCTURE_FILES and p not in several]
     text = "\n".join(pdf_text(p) for p in pdfs)
     everywhere = formulas_in(text)
     places = mentions(text, {w.number for w in distinct if w.number})
