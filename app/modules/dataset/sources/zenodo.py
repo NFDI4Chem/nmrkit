@@ -41,6 +41,7 @@ AGENT = {"User-Agent": "nmrkit-dataset-import (https://github.com/NFDI4Chem/nmrk
 SPACING = 0.5  # seconds between requests: Zenodo allows 133 a minute without login
 TRIES = 6
 CHUNK = 1 << 20
+PIECE = 1 << 16  # read at a time from a server, so that little is lost when it breaks off
 DOCUMENT = re.compile(r"support|compound|(?:^|[^a-z])e?si(?:[^a-z]|$)|structure|supplement", re.I)
 BLOCK = 4 << 20
 PART = 48 << 20
@@ -84,20 +85,27 @@ def get_json(url: str) -> dict:
 
 
 def fetch_part(url: str, target: Path, start: int, end: int) -> None:
-    for attempt in range(TRIES):
+    """Fetch some bytes of a file. Goes on where a connection broke off, and gives up when several in a row bring nothing."""
+    failures = 0
+    while start < end:
+        before = start
         try:
             with request(url, start, end) as answer, open(target, "r+b") as out:
                 if answer.status != 206:
                     raise OSError("the server ignores ranges")
                 out.seek(start)
-                while chunk := answer.read(CHUNK):
+                while chunk := answer.read(PIECE):
                     out.write(chunk)
-                if out.tell() == end:
-                    return
-        except (OSError, http.client.HTTPException) as error:
-            if attempt == TRIES - 1:  # as an OSError, so that the import goes on with the next record
+                    start += len(chunk)
+            error: Exception | None = None
+        except (OSError, http.client.HTTPException) as broken:
+            error = broken
+        if start == before:
+            failures += 1
+            if failures == TRIES:  # as an OSError, so that the import goes on with the next record
                 raise OSError(f"{target.name} did not arrive complete: {error}") from error
-    raise OSError(f"{target.name} did not arrive complete")
+        else:
+            failures = 0
 
 
 def download(url: str, target: Path, size: int, checksum: str, ranges: list[tuple[int, int]] | None = None) -> Path:
